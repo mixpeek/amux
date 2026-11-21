@@ -9144,10 +9144,16 @@ fn wake_author_is_privileged(author: &str) -> bool {
     a.starts_with("coordinator") || matches!(a.as_str(), "james" | "human" | "ethan" | "badschaff")
 }
 
-fn wake_throttle_at(owner: &str, author: &str, state_changed: bool, now: f64) -> Option<String> {
+fn wake_throttle_at(
+    owner: &str,
+    author: &str,
+    state_changed: bool,
+    verdict_note: bool,
+    now: f64,
+) -> Option<String> {
     use std::sync::Mutex;
     static LAST: Mutex<Option<std::collections::HashMap<String, f64>>> = Mutex::new(None);
-    let privileged = state_changed || wake_author_is_privileged(author);
+    let privileged = state_changed || verdict_note || wake_author_is_privileged(author);
     let Ok(mut g) = LAST.lock() else { return None };
     let m = g.get_or_insert_with(Default::default);
     let last = m.get(owner).copied();
@@ -9162,12 +9168,22 @@ fn wake_throttle_at(owner: &str, author: &str, state_changed: bool, now: f64) ->
     ))
 }
 
-fn wake_throttle(owner: &str, author: &str, state_changed: bool) -> Option<String> {
+fn wake_throttle(
+    owner: &str,
+    author: &str,
+    state_changed: bool,
+    verdict_note: bool,
+) -> Option<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
-    wake_throttle_at(owner, author, state_changed, now)
+    wake_throttle_at(owner, author, state_changed, verdict_note, now)
+}
+
+fn is_review_verdict_note(note: &str) -> bool {
+    note.lines()
+        .any(|line| line.trim_start().starts_with("VERDICT:"))
 }
 
 #[cfg(test)]
@@ -9177,22 +9193,46 @@ mod wake_throttle_tests {
     #[test]
     fn progress_notes_batch_to_one_wake_per_lane_per_15_min() {
         let t0 = 1_000_000.0;
-        assert!(wake_throttle_at("lane-a", "peer", false, t0).is_none(), "first wakes");
-        assert!(wake_throttle_at("lane-a", "peer", false, t0 + 60.0).is_some());
-        assert!(wake_throttle_at("lane-a", "other-peer", false, t0 + 600.0).is_some());
-        assert!(wake_throttle_at("lane-a", "peer", false, t0 + 901.0).is_none(), "window over");
+        assert!(
+            wake_throttle_at("lane-a", "peer", false, false, t0).is_none(),
+            "first wakes"
+        );
+        assert!(wake_throttle_at("lane-a", "peer", false, false, t0 + 60.0).is_some());
+        assert!(wake_throttle_at("lane-a", "other-peer", false, false, t0 + 600.0).is_some());
+        assert!(
+            wake_throttle_at("lane-a", "peer", false, false, t0 + 901.0).is_none(),
+            "window over"
+        );
         // other lane is independent
-        assert!(wake_throttle_at("lane-b", "peer", false, t0 + 61.0).is_none());
+        assert!(wake_throttle_at("lane-b", "peer", false, false, t0 + 61.0).is_none());
     }
 
     #[test]
     fn state_change_and_privileged_authors_always_wake() {
         let t0 = 2_000_000.0;
-        assert!(wake_throttle_at("lane-c", "peer", false, t0).is_none());
-        assert!(wake_throttle_at("lane-c", "peer", true, t0 + 1.0).is_none(), "status/blocked_on change");
-        assert!(wake_throttle_at("lane-c", "coordinator-18c1d247", false, t0 + 2.0).is_none());
-        assert!(wake_throttle_at("lane-c", "James", false, t0 + 3.0).is_none());
-        assert!(wake_throttle_at("lane-c", "peer", false, t0 + 4.0).is_some(), "peer still batched");
+        assert!(wake_throttle_at("lane-c", "peer", false, false, t0).is_none());
+        assert!(
+            wake_throttle_at("lane-c", "peer", true, false, t0 + 1.0).is_none(),
+            "status/blocked_on change"
+        );
+        assert!(wake_throttle_at("lane-c", "coordinator-18c1d247", false, false, t0 + 2.0).is_none());
+        assert!(wake_throttle_at("lane-c", "James", false, false, t0 + 3.0).is_none());
+        assert!(
+            wake_throttle_at("lane-c", "peer", false, false, t0 + 4.0).is_some(),
+            "peer still batched"
+        );
+    }
+
+    #[test]
+    fn review_verdict_notes_bypass_batching() {
+        let t0 = 2_500_000.0;
+        assert!(is_review_verdict_note("VERDICT: CHANGES at abc - fix this"));
+        assert!(is_review_verdict_note("context first\n  VERDICT: MERGE at abc"));
+        assert!(!is_review_verdict_note("review progress: tests are still running"));
+
+        assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0).is_none());
+        assert!(wake_throttle_at("lane-verdict", "peer", false, true, t0 + 1.0).is_none());
+        assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0 + 2.0).is_some());
     }
 
     /// VERIFY replay: a 124-notes/hour stream (one per ~29s) from peers wakes
@@ -9201,7 +9241,10 @@ mod wake_throttle_tests {
     fn dry_run_replay_stays_at_or_under_4_wakes_per_hour() {
         let t0 = 3_000_000.0;
         let woken = (0..124)
-            .filter(|i| wake_throttle_at("lane-replay", "peer", false, t0 + *i as f64 * 29.0).is_none())
+            .filter(|i| {
+                wake_throttle_at("lane-replay", "peer", false, false, t0 + *i as f64 * 29.0)
+                    .is_none()
+            })
             .count();
         assert!(woken <= 4, "got {woken} wakes");
         assert!(woken >= 1);
@@ -9251,9 +9294,11 @@ enum PatchOut {
         /// the next turn boundary, deduped.
         progress_notify: Option<(String, String, String)>,
         /// AMUX-364: status or blocked_on moved in this same PATCH. Only such
-        /// a note (or one from a human/coordinator) may wake the owner more
-        /// than once per WAKE_WINDOW_SECS.
+        /// a note, a review verdict, or one from a human/coordinator may wake
+        /// the owner more than once per WAKE_WINDOW_SECS.
         wake_state_changed: bool,
+        /// Review verdict notes are actionable even during the batching window.
+        wake_verdict: bool,
         /// The REVIEWER a note in `review` is actually for (AMUX-3771). Separate
         /// from `progress_notify` because owner and reviewer are different roles
         /// and the workaround this replaces was to conflate them.
@@ -13386,6 +13431,9 @@ pub async fn patch_item(
                     wake_state_changed: status_event.is_some()
                         || row.blocked_on.as_deref().map(str::trim).unwrap_or("")
                             != next.blocked_on.as_deref().map(str::trim).unwrap_or(""),
+                    wake_verdict: appended_note_for_reviewer
+                        .as_deref()
+                        .is_some_and(is_review_verdict_note),
                     // FIRE ON THE TRANSITION INTO REVIEW, not only on a note
                     // append (AMUX-3771, second pass, found by backend).
                     //
@@ -13527,6 +13575,7 @@ pub async fn patch_item(
             status_transition,
             progress_notify,
             wake_state_changed,
+            wake_verdict,
             reviewer_notify,
         }) => {
             body["applied"] = json!(true);
@@ -13560,7 +13609,7 @@ pub async fn patch_item(
                          needs their attention"
                     ));
                 } else if let Some(why) =
-                    wake_throttle(&owner, &caller_for_notify, wake_state_changed)
+                    wake_throttle(&owner, &caller_for_notify, wake_state_changed, wake_verdict)
                 {
                     // AMUX-364: batched wakes. The note is saved; only the
                     // extra turn-boundary interruption is withheld.
