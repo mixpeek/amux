@@ -13737,7 +13737,12 @@ pub async fn patch_item(
                          needs their attention"
                     ));
                 } else {
-                    match wake_throttle(&owner, &caller_for_notify, wake_state_changed, wake_verdict) {
+                    match wake_throttle(
+                        &owner,
+                        &caller_for_notify,
+                        wake_state_changed,
+                        wake_verdict,
+                    ) {
                         Err(why) => {
                             // AMUX-364: batched wakes. The note is saved; only the
                             // extra turn-boundary interruption is withheld.
@@ -13745,43 +13750,43 @@ pub async fn patch_item(
                             body["owner_notify_reason"] = json!(why);
                         }
                         Ok(wake_permit) => {
-                // THE NOTE'S CONTENT IS PART OF THE KEY (AMUX-3935).
-            //
-            // The key was (owner, card, author) with a 10-minute window, which
-            // collapses "the same note twice" and "a second, DIFFERENT note
-            // about the same card" into one case. A review conversation is
-            // necessarily the second kind: context first, then the verdict that
-            // rests on it — so the later message is systematically the
-            // higher-value one, and it is the one that was dropped.
-            //
-            // Two instances on 2026-08-30, both from mixpeek-homepage-claude,
-            // both with that ordering. The first dropped a review verdict
-            // carrying a BLOCKING condition on how AMUX-3920 should close; it
-            // reached me only because they appended a pointer to a third card.
-            // The second dropped a verification result on AMUX-3933 — and the
-            // note it suppressed was their close-out on THIS defect, which is
-            // as self-demonstrating as it gets.
-            //
-            // Flood protection is preserved exactly: a burst of IDENTICAL
-            // appends still collapses to one notice. What no longer collapses is
-            // a note that says something new.
-            if !progress_notify_once(&format!(
-                "{owner}|{id}|{caller_for_notify}|{:x}",
-                {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    note.hash(&mut h);
-                    h.finish()
-                }
-            )) {
-                    body["owner_notified"] = json!(false);
-                    body["owner_notify_reason"] = json!(
+                            // THE NOTE'S CONTENT IS PART OF THE KEY (AMUX-3935).
+                            //
+                            // The key was (owner, card, author) with a 10-minute window, which
+                            // collapses "the same note twice" and "a second, DIFFERENT note
+                            // about the same card" into one case. A review conversation is
+                            // necessarily the second kind: context first, then the verdict that
+                            // rests on it — so the later message is systematically the
+                            // higher-value one, and it is the one that was dropped.
+                            //
+                            // Two instances on 2026-08-30, both from mixpeek-homepage-claude,
+                            // both with that ordering. The first dropped a review verdict
+                            // carrying a BLOCKING condition on how AMUX-3920 should close; it
+                            // reached me only because they appended a pointer to a third card.
+                            // The second dropped a verification result on AMUX-3933 — and the
+                            // note it suppressed was their close-out on THIS defect, which is
+                            // as self-demonstrating as it gets.
+                            //
+                            // Flood protection is preserved exactly: a burst of IDENTICAL
+                            // appends still collapses to one notice. What no longer collapses is
+                            // a note that says something new.
+                            if !progress_notify_once(&format!(
+                                "{owner}|{id}|{caller_for_notify}|{:x}",
+                                {
+                                    use std::hash::{Hash, Hasher};
+                                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                                    note.hash(&mut h);
+                                    h.finish()
+                                }
+                            )) {
+                                body["owner_notified"] = json!(false);
+                                body["owner_notify_reason"] = json!(
                         "an IDENTICAL note from you on this card was already delivered in the \
                          last 10 minutes (deduped); the note itself is saved. A note with \
                          different text always delivers (AMUX-3935)."
                     );
-                } else {
-                    let prompt = format!(
+                            } else {
+                                let prompt = format!(
                         // "[board note on ...]", NOT "[amux board note on ...]".
                         // There is no `note` verb; the old header read as a
                         // command a lane could run, in the one position — the
@@ -13794,52 +13799,52 @@ pub async fn patch_item(
                          is delivery of a peer's note, not a status request.)",
                         title.chars().take(60).collect::<String>()
                     );
-                    // REPORT WHAT THE ENQUEUE ACTUALLY DID (AMUX-3938). This
-                    // was `let _ =` followed by an unconditional
-                    // `owner_notified: true`, so the sender was told the owner
-                    // had been notified even when the chokepoint REFUSED — an
-                    // isolated lane, an archived lane, a permanently blocked
-                    // target. That is the same sender/recipient disagreement
-                    // this card family is about: from the sender it looked
-                    // delivered, from the owner it never arrived, and neither
-                    // side could see the mismatch. `steer_enqueue` is
-                    // `#[must_use]` precisely so this is a decision, not an
-                    // oversight; the honest handling is to pass the refusal on.
-                    match crate::api::session_verbs::steer_enqueue(
-                        &state,
-                        &owner,
-                        &prompt,
-                        "board-progress",
-                        &caller_for_notify,
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            wake_permit.finish(Some(wake_now()));
-                            body["owner_notified"] = json!(true);
-                            body["owner_notify_note"] = json!(format!(
-                                "{owner} will see the note at their next turn boundary"
-                            ));
-                        }
-                        Err(reason) => {
-                            body["owner_notified"] = json!(false);
-                            body["owner_notify_reason"] = json!(format!(
+                                // REPORT WHAT THE ENQUEUE ACTUALLY DID (AMUX-3938). This
+                                // was `let _ =` followed by an unconditional
+                                // `owner_notified: true`, so the sender was told the owner
+                                // had been notified even when the chokepoint REFUSED — an
+                                // isolated lane, an archived lane, a permanently blocked
+                                // target. That is the same sender/recipient disagreement
+                                // this card family is about: from the sender it looked
+                                // delivered, from the owner it never arrived, and neither
+                                // side could see the mismatch. `steer_enqueue` is
+                                // `#[must_use]` precisely so this is a decision, not an
+                                // oversight; the honest handling is to pass the refusal on.
+                                match crate::api::session_verbs::steer_enqueue(
+                                    &state,
+                                    &owner,
+                                    &prompt,
+                                    "board-progress",
+                                    &caller_for_notify,
+                                )
+                                .await
+                                {
+                                    Ok(_) => {
+                                        wake_permit.finish(Some(wake_now()));
+                                        body["owner_notified"] = json!(true);
+                                        body["owner_notify_note"] = json!(format!(
+                                            "{owner} will see the note at their next turn boundary"
+                                        ));
+                                    }
+                                    Err(reason) => {
+                                        body["owner_notified"] = json!(false);
+                                        body["owner_notify_reason"] = json!(format!(
                                 "the note is saved on the card, but {owner} could NOT be \
                                  notified: {reason}"
                             ));
-                            tracing::warn!(
-                                board_note_undelivered = %owner,
-                                card = %id,
-                                sender = %caller_for_notify,
-                                reason = reason,
-                                "board note saved but owner not notified"
-                            );
-                        }
-                    }
+                                        tracing::warn!(
+                                            board_note_undelivered = %owner,
+                                            card = %id,
+                                            sender = %caller_for_notify,
+                                            reason = reason,
+                                            "board note saved but owner not notified"
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
             }
             // DELIVER TO THE REVIEWER (AMUX-3771). A card in `review` names the
             // party the note is for; notifying only the owner is how BACKE-3467
