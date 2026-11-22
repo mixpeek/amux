@@ -9186,9 +9186,32 @@ fn is_review_verdict_note(note: &str) -> bool {
         .any(|line| line.trim_start().starts_with("VERDICT:"))
 }
 
+/// AMUX-364 item 2: a reviewer's progress note on a card in review is saved on
+/// the card but never wakes the author lane. Verdict notes still wake.
+fn review_progress_stays_on_card(
+    reviewer: Option<&str>,
+    caller: &str,
+    in_review: bool,
+    note: Option<&str>,
+) -> bool {
+    let is_reviewer = reviewer.map(str::trim).is_some_and(|r| !r.is_empty() && r == caller);
+    in_review && is_reviewer && note.is_some_and(|n| !is_review_verdict_note(n))
+}
+
 #[cfg(test)]
 mod wake_throttle_tests {
     use super::*;
+
+    #[test]
+    fn reviewer_progress_notes_do_not_wake_author_but_verdicts_do() {
+        let p = Some("review progress: tests running");
+        let v = Some("VERDICT: MERGE at abc");
+        assert!(review_progress_stays_on_card(Some("rev"), "rev", true, p));
+        assert!(!review_progress_stays_on_card(Some("rev"), "rev", true, v));
+        assert!(!review_progress_stays_on_card(Some("rev"), "peer", true, p));
+        assert!(!review_progress_stays_on_card(Some("rev"), "rev", false, p));
+        assert!(!review_progress_stays_on_card(None, "rev", true, p));
+    }
 
     #[test]
     fn progress_notes_batch_to_one_wake_per_lane_per_15_min() {
@@ -13378,9 +13401,18 @@ pub async fn patch_item(
                 .filter(|r| !r.is_empty() && *r != caller_lane)
                 .filter(|r| Some(r.as_str()) != next.session.as_deref())
                 .filter(|_| bs::parse_status(&next.status) == Some(TaskStatus::Review));
+            let reviewer_progress_only = review_progress_stays_on_card(
+                next.reviewer.as_deref(),
+                &caller_lane,
+                bs::parse_status(&next.status) == Some(TaskStatus::Review),
+                appended_note_for_reviewer.as_deref(),
+            );
             let progress_notify = appended_note.and_then(|note| {
                 let owner = next.session.clone().unwrap_or_default();
-                (!owner.is_empty() && !caller_lane.is_empty() && owner != caller_lane)
+                (!owner.is_empty()
+                    && !caller_lane.is_empty()
+                    && owner != caller_lane
+                    && !reviewer_progress_only)
                     .then(|| (owner, next.title.clone(), note))
             });
             // A NOTE ON AN ARCHIVED CARD REACHES NOBODY, AND THE WRITE SUCCEEDS
