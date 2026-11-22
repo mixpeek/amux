@@ -13765,7 +13765,7 @@ pub async fn patch_item(
             // Flood protection is preserved exactly: a burst of IDENTICAL
             // appends still collapses to one notice. What no longer collapses is
             // a note that says something new.
-            } else if !progress_notify_once(&format!(
+            if !progress_notify_once(&format!(
                 "{owner}|{id}|{caller_for_notify}|{:x}",
                 {
                     use std::hash::{Hash, Hasher};
