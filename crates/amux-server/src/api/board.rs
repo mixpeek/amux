@@ -9133,10 +9133,8 @@ mod progress_notify_dedupe_tests {
     }
 }
 
-/// AMUX-364 item 1: at most ONE owner wake per lane per 15 minutes, unless the
-/// note rode along with a status/blocked_on change or was written by a human or
-/// the coordinator. Progress notes alone never wake more often. Returns
-/// Some(reason) when the wake is withheld. FAIL OPEN: a poisoned lock delivers.
+/// Shared per-lane window for qualifying note wakes. Ordinary peer progress
+/// stays on the card; state changes and verdicts retain immediate delivery.
 const WAKE_WINDOW_SECS: f64 = 900.0;
 
 fn wake_author_is_privileged(author: &str) -> bool {
@@ -9192,8 +9190,9 @@ impl Drop for WakePermit {
 }
 
 /// Reserve the shared lane slot until enqueue succeeds or fails. State changes,
-/// verdicts, review requests and human/coordinator notes always pass.
-/// FAIL OPEN: a poisoned lock delivers without reserving.
+/// verdicts and review requests bypass the window. Human/coordinator notes are
+/// limited per lane; ordinary peer progress does not wake.
+/// FAIL OPEN on a poisoned lock only for qualifying notes.
 fn wake_reserve_at(
     lane: &str,
     author: &str,
@@ -9201,13 +9200,16 @@ fn wake_reserve_at(
     verdict_note: bool,
     now: f64,
 ) -> Result<WakePermit, String> {
-    let privileged = state_changed || verdict_note || wake_author_is_privileged(author);
+    let urgent = state_changed || verdict_note;
+    if !urgent && !wake_author_is_privileged(author) {
+        return Err("ordinary progress is saved on the card without waking the lane".to_string());
+    }
     let Ok(mut guard) = WAKE_STATE.lock() else {
         return Ok(WakePermit { lane: lane.to_string(), tracked: false });
     };
     let lanes = guard.get_or_insert_with(Default::default);
     let state = lanes.entry(lane.to_string()).or_default();
-    if !privileged {
+    if !urgent {
         let last = state.last_delivered_at;
         if state.pending > 0 || last.is_some_and(|at| now - at < WAKE_WINDOW_SECS) {
             return Err(format!(
@@ -9283,88 +9285,43 @@ mod wake_throttle_tests {
     }
 
     #[test]
-    fn progress_notes_batch_to_one_wake_per_lane_per_15_min() {
+    fn ordinary_progress_never_wakes_either_path() {
         let t0 = 1_000_000.0;
-        assert!(
-            wake_throttle_at("lane-a", "peer", false, false, t0).is_none(),
-            "first wakes"
-        );
-        assert!(wake_throttle_at("lane-a", "peer", false, false, t0 + 60.0).is_some());
-        assert!(wake_throttle_at("lane-a", "other-peer", false, false, t0 + 600.0).is_some());
-        assert!(
-            wake_throttle_at("lane-a", "peer", false, false, t0 + 901.0).is_none(),
-            "window over"
-        );
-        // other lane is independent
-        assert!(wake_throttle_at("lane-b", "peer", false, false, t0 + 61.0).is_none());
+        for lane in ["owner-progress", "reviewer-progress"] {
+            assert!(wake_reserve_at(lane, "peer", false, false, t0).is_err());
+            assert!(wake_reserve_at(lane, "peer", false, false, t0 + 901.0).is_err());
+        }
     }
 
     #[test]
-    fn state_change_and_privileged_authors_always_wake() {
+    fn qualifying_notes_share_lane_window_and_urgent_events_bypass_it() {
         let t0 = 2_000_000.0;
-        assert!(wake_throttle_at("lane-c", "peer", false, false, t0).is_none());
-        assert!(
-            wake_throttle_at("lane-c", "peer", true, false, t0 + 1.0).is_none(),
-            "status/blocked_on change"
-        );
-        assert!(wake_throttle_at("lane-c", "coordinator-18c1d247", false, false, t0 + 2.0).is_none());
-        assert!(wake_throttle_at("lane-c", "James", false, false, t0 + 3.0).is_none());
-        assert!(
-            wake_throttle_at("lane-c", "peer", false, false, t0 + 4.0).is_some(),
-            "peer still batched"
-        );
+        assert!(wake_throttle_at("lane-shared", "human", false, false, t0).is_none());
+        assert!(wake_throttle_at("lane-shared", "coordinator-1", false, false, t0 + 1.0).is_some());
+        assert!(wake_throttle_at("lane-shared", "peer", true, false, t0 + 2.0).is_none());
+        assert!(wake_throttle_at("lane-shared", "peer", false, true, t0 + 3.0).is_none());
+        assert!(wake_throttle_at("lane-shared", "human", false, false, t0 + 904.0).is_none());
+        assert!(wake_throttle_at("lane-other", "human", false, false, t0).is_none());
     }
 
     #[test]
-    fn review_verdict_notes_bypass_batching() {
-        let t0 = 2_500_000.0;
+    fn reservation_is_atomic_and_failed_enqueue_releases_slot() {
+        let t0 = 4_000_000.0;
+        let pending = wake_reserve_at("lane-pending", "human", false, false, t0).unwrap();
+        assert!(wake_reserve_at("lane-pending", "coordinator", false, false, t0 + 1.0).is_err());
+        drop(pending);
+        let delivered = wake_reserve_at("lane-pending", "human", false, false, t0 + 2.0).unwrap();
+        delivered.finish(Some(t0 + 2.0));
+        assert!(wake_reserve_at("lane-pending", "human", false, false, t0 + 3.0).is_err());
+    }
+
+    #[test]
+    fn review_verdict_is_recognized() {
         assert!(is_review_verdict_note("VERDICT: CHANGES at abc - fix this"));
         assert!(is_review_verdict_note("context first\n  VERDICT: MERGE at abc"));
         assert!(!is_review_verdict_note("review progress: tests are still running"));
-
-        assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0).is_none());
-        assert!(wake_throttle_at("lane-verdict", "peer", false, true, t0 + 1.0).is_none());
-        assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0 + 2.0).is_some());
     }
 
-    #[test]
-    fn check_does_not_consume_slot_until_commit() {
-        let t0 = 4_000_000.0;
-        // a failed or deduped enqueue never commits: next note still wakes
-        let failed = wake_reserve_at("lane-nc", "peer", false, false, t0).unwrap();
-        assert!(wake_reserve_at("lane-nc", "peer", false, false, t0 + 1.0).is_err());
-        drop(failed);
-        let delivered = wake_reserve_at("lane-nc", "peer", false, false, t0 + 2.0).unwrap();
-        delivered.finish(Some(t0 + 2.0));
-        assert!(wake_reserve_at("lane-nc", "peer", false, false, t0 + 3.0).is_err());
-    }
-
-    #[test]
-    fn owner_and_reviewer_paths_share_one_lane_limit() {
-        let t0 = 5_000_000.0;
-        // owner path delivered to lane-x; reviewer path for the same lane is limited
-        assert!(wake_throttle_at("lane-x", "peer", false, false, t0).is_none());
-        assert!(wake_reserve_at("lane-x", "peer", false, false, t0 + 30.0).is_err());
-        // review request (state change) is never stranded
-        assert!(wake_reserve_at("lane-x", "peer", true, false, t0 + 31.0).is_ok());
-        // human note qualifies
-        assert!(wake_reserve_at("lane-x", "human", false, false, t0 + 32.0).is_ok());
-    }
-
-    /// VERIFY replay: a 124-notes/hour stream (one per ~29s) from peers wakes
-    /// the lane at most 4 times in the hour.
-    #[test]
-    fn dry_run_replay_stays_at_or_under_4_wakes_per_hour() {
-        let t0 = 3_000_000.0;
-        let woken = (0..124)
-            .filter(|i| {
-                wake_throttle_at("lane-replay", "peer", false, false, t0 + *i as f64 * 29.0)
-                    .is_none()
-            })
-            .count();
-        assert!(woken <= 4, "got {woken} wakes");
-        assert!(woken >= 1);
-    }
 }
 
 enum PatchOut {
@@ -13918,9 +13875,8 @@ pub async fn patch_item(
                         );
                         // AMUX-364: same per-lane 15 minute limit as the owner
                         // path. Entering review (empty note), a status or
-                        // blocked_on change, a verdict, or a human/coordinator
-                        // author always delivers, so a review request is
-                        // never stranded by the throttle.
+                        // blocked_on change or a verdict always delivers, so a
+                        // review request is never stranded by the throttle.
                         let review_request = note.trim().is_empty();
                         let reservation = wake_throttle(
                             &reviewer,
