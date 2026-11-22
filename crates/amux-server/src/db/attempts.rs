@@ -382,6 +382,67 @@ pub fn consume_pickup_outcome(
     }))
 }
 
+/// Outcome a native pickup receipt records when the lane reports READY: the
+/// work is staged and waiting for review, which is a success, not a failure.
+pub const READY_OUTCOME: &str = "ready";
+
+/// Where a recorded outcome is routed next. READY and review share the review
+/// queue; failures go to recovery; everything else needs no routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeRoute {
+    Review,
+    Recovery,
+    None,
+}
+
+/// Routing for an attempt outcome. READY is never a recovery case: a lane that
+/// reports READY has succeeded, so routing it to recovery would re-run done work.
+pub fn route_for_outcome(outcome: &str) -> OutcomeRoute {
+    match outcome {
+        READY_OUTCOME | "review" => OutcomeRoute::Review,
+        "failed" | "abandoned" | "orphaned" => OutcomeRoute::Recovery,
+        _ => OutcomeRoute::None,
+    }
+}
+
+/// True only for outcomes that are execution failures. READY is explicitly not one.
+pub fn is_execution_failure(outcome: &str) -> bool {
+    route_for_outcome(outcome) == OutcomeRoute::Recovery
+}
+
+/// A READY receipt, bound to the attempt and lease generation (the version)
+/// it was issued against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadyReceipt<'a> {
+    pub card: &'a str,
+    pub attempt: i64,
+    pub generation: i64,
+}
+
+/// Accept a READY receipt only while it names the card's RUNNING attempt at the
+/// same generation. A receipt for an earlier attempt, or for a generation the
+/// lease has since moved past, is stale and must not be recorded as READY.
+pub fn ready_receipt_is_current(conn: &Connection, receipt: ReadyReceipt<'_>) -> rusqlite::Result<bool> {
+    let inner = || -> rusqlite::Result<bool> {
+        let mut st = conn.prepare(
+            "SELECT attempt, generation FROM task_attempts WHERE card = ?1 AND ended_at IS NULL",
+        )?;
+        let mut rows = st.query([receipt.card])?;
+        match rows.next()? {
+            Some(row) => {
+                let attempt: i64 = row.get(0)?;
+                let generation: i64 = row.get(1)?;
+                Ok(attempt == receipt.attempt && generation == receipt.generation)
+            }
+            None => Ok(false),
+        }
+    };
+    match inner() {
+        Err(e) if missing_table(&e) => Ok(false),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,5 +611,48 @@ mod schema_at_boot {
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_attempts'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 1, "task_attempts must be created by apply_all");
+    }
+
+    #[test]
+    fn ready_is_a_success_routed_to_review_and_never_a_failure() {
+        assert_eq!(route_for_outcome(READY_OUTCOME), OutcomeRoute::Review);
+        assert_eq!(route_for_outcome("review"), OutcomeRoute::Review);
+        assert!(!is_execution_failure(READY_OUTCOME));
+        assert!(!is_execution_failure("review"));
+        assert!(!is_execution_failure("done"));
+    }
+
+    #[test]
+    fn failures_keep_recovery_routing_across_versions() {
+        for outcome in ["failed", "abandoned", "orphaned"] {
+            assert_eq!(route_for_outcome(outcome), OutcomeRoute::Recovery, "{outcome}");
+            assert!(is_execution_failure(outcome), "{outcome}");
+        }
+        assert_eq!(route_for_outcome("blocked"), OutcomeRoute::None);
+        assert_eq!(route_for_outcome("released"), OutcomeRoute::None);
+    }
+
+    #[test]
+    fn ready_binds_to_the_running_attempt_and_its_generation() {
+        let conn = crate::db::migrate::test_memdb();
+        card(&conn, "C", "doing", Some("a"));
+        // Attempt 1 at generation 1, reaped, then attempt 2 at generation 3.
+        record_lease_change(&conn, "C", None, Some("a"), 1, "doing", "a", None, 100).unwrap();
+        record_lease_change(&conn, "C", Some("a"), None, 2, "todo", LEASE_REAPER_ACTOR, None, 200).unwrap();
+        record_lease_change(&conn, "C", None, Some("b"), 3, "doing", "b", None, 300).unwrap();
+
+        let current = ReadyReceipt { card: "C", attempt: 2, generation: 3 };
+        assert!(ready_receipt_is_current(&conn, current).unwrap());
+
+        // Earlier attempt, earlier generation, or a wrong version: stale.
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 1, generation: 1 }).unwrap());
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 2, generation: 1 }).unwrap());
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 2, generation: 4 }).unwrap());
+        // A card with no running attempt cannot be READY.
+        record_lease_change(&conn, "C", Some("b"), None, 4, "review", "b", None, 400).unwrap();
+        assert!(!ready_receipt_is_current(&conn, current).unwrap());
+        // A card whose table was never created reads as not current, not an error.
+        let empty = crate::db::migrate::test_memdb();
+        assert!(!ready_receipt_is_current(&empty, current).unwrap());
     }
 }
