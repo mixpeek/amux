@@ -9144,42 +9144,81 @@ fn wake_author_is_privileged(author: &str) -> bool {
     a.starts_with("coordinator") || matches!(a.as_str(), "james" | "human" | "ethan" | "badschaff")
 }
 
-static WAKE_LAST: std::sync::Mutex<Option<std::collections::HashMap<String, f64>>> =
+#[derive(Default)]
+struct WakeLaneState {
+    last_delivered_at: Option<f64>,
+    pending: usize,
+}
+
+static WAKE_STATE: std::sync::Mutex<Option<std::collections::HashMap<String, WakeLaneState>>> =
     std::sync::Mutex::new(None);
 
-/// Pure check, consumes nothing. Some(reason) = withhold the wake. State
-/// changes, verdicts, review requests and human/coordinator notes always pass.
-/// FAIL OPEN: a poisoned lock delivers.
-fn wake_blocked_at(
+/// A pending wake reserves the shared lane slot while its asynchronous enqueue
+/// runs. Dropping the permit (including cancellation) releases the reservation.
+struct WakePermit {
+    lane: String,
+    tracked: bool,
+}
+
+impl WakePermit {
+    fn finish(mut self, delivered_at: Option<f64>) {
+        self.release(delivered_at);
+    }
+
+    fn release(&mut self, delivered_at: Option<f64>) {
+        if !self.tracked {
+            return;
+        }
+        if let Ok(mut guard) = WAKE_STATE.lock() {
+            if let Some(lanes) = guard.as_mut() {
+                if let Some(state) = lanes.get_mut(&self.lane) {
+                    if let Some(at) = delivered_at {
+                        state.last_delivered_at = Some(
+                            state.last_delivered_at.map_or(at, |last| last.max(at)),
+                        );
+                    }
+                    state.pending = state.pending.saturating_sub(1);
+                }
+            }
+        }
+        self.tracked = false;
+    }
+}
+
+impl Drop for WakePermit {
+    fn drop(&mut self) {
+        self.release(None);
+    }
+}
+
+/// Reserve the shared lane slot until enqueue succeeds or fails. State changes,
+/// verdicts, review requests and human/coordinator notes always pass.
+/// FAIL OPEN: a poisoned lock delivers without reserving.
+fn wake_reserve_at(
     lane: &str,
     author: &str,
     state_changed: bool,
     verdict_note: bool,
     now: f64,
-) -> Option<String> {
+) -> Result<WakePermit, String> {
     let privileged = state_changed || verdict_note || wake_author_is_privileged(author);
-    if privileged {
-        return None;
+    let Ok(mut guard) = WAKE_STATE.lock() else {
+        return Ok(WakePermit { lane: lane.to_string(), tracked: false });
+    };
+    let lanes = guard.get_or_insert_with(Default::default);
+    let state = lanes.entry(lane.to_string()).or_default();
+    if !privileged {
+        let last = state.last_delivered_at;
+        if state.pending > 0 || last.is_some_and(|at| now - at < WAKE_WINDOW_SECS) {
+            return Err(format!(
+                "{lane} was already woken or is being woken within the last 15 minutes and this note changes no status or \
+                 blocked_on (batched, AMUX-364); the note is saved on the card and they will see it \
+                 on their next card read. Use a status change or `amux board ask` if it is urgent."
+            ));
+        }
     }
-    let Ok(g) = WAKE_LAST.lock() else { return None };
-    let last = g.as_ref().and_then(|m| m.get(lane)).copied();
-    if last.is_none_or(|at| now - at >= WAKE_WINDOW_SECS) {
-        return None;
-    }
-    Some(format!(
-        "{lane} was already woken in the last 15 minutes and this note changes no status or \
-         blocked_on (batched, AMUX-364); the note is saved on the card and they will see it \
-         on their next card read. Use a status change or `amux board ask` if it is urgent."
-    ))
-}
-
-/// Consume the lane's slot. Call ONLY after the enqueue succeeded, so a dedupe
-/// drop or a refused enqueue never burns the window. Shared by the owner and
-/// reviewer paths: one limit per lane, not per path.
-fn wake_commit_at(lane: &str, now: f64) {
-    if let Ok(mut g) = WAKE_LAST.lock() {
-        g.get_or_insert_with(Default::default).insert(lane.to_string(), now);
-    }
+    state.pending += 1;
+    Ok(WakePermit { lane: lane.to_string(), tracked: true })
 }
 
 fn wake_now() -> f64 {
@@ -9189,7 +9228,7 @@ fn wake_now() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Check + commit in one step (tests and replay model a delivered wake).
+/// Reserve + commit in one step (tests and replay model a delivered wake).
 #[cfg(test)]
 fn wake_throttle_at(
     lane: &str,
@@ -9198,15 +9237,17 @@ fn wake_throttle_at(
     verdict_note: bool,
     now: f64,
 ) -> Option<String> {
-    let r = wake_blocked_at(lane, author, state_changed, verdict_note, now);
-    if r.is_none() {
-        wake_commit_at(lane, now);
+    match wake_reserve_at(lane, author, state_changed, verdict_note, now) {
+        Ok(permit) => {
+            permit.finish(Some(now));
+            None
+        }
+        Err(reason) => Some(reason),
     }
-    r
 }
 
-fn wake_throttle(lane: &str, author: &str, state_changed: bool, verdict_note: bool) -> Option<String> {
-    wake_blocked_at(lane, author, state_changed, verdict_note, wake_now())
+fn wake_throttle(lane: &str, author: &str, state_changed: bool, verdict_note: bool) -> Result<WakePermit, String> {
+    wake_reserve_at(lane, author, state_changed, verdict_note, wake_now())
 }
 
 fn is_review_verdict_note(note: &str) -> bool {
@@ -9290,10 +9331,12 @@ mod wake_throttle_tests {
     fn check_does_not_consume_slot_until_commit() {
         let t0 = 4_000_000.0;
         // a failed or deduped enqueue never commits: next note still wakes
-        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0).is_none());
-        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0 + 1.0).is_none());
-        wake_commit_at("lane-nc", t0 + 2.0);
-        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0 + 3.0).is_some());
+        let failed = wake_reserve_at("lane-nc", "peer", false, false, t0).unwrap();
+        assert!(wake_reserve_at("lane-nc", "peer", false, false, t0 + 1.0).is_err());
+        drop(failed);
+        let delivered = wake_reserve_at("lane-nc", "peer", false, false, t0 + 2.0).unwrap();
+        delivered.finish(Some(t0 + 2.0));
+        assert!(wake_reserve_at("lane-nc", "peer", false, false, t0 + 3.0).is_err());
     }
 
     #[test]
@@ -9301,11 +9344,11 @@ mod wake_throttle_tests {
         let t0 = 5_000_000.0;
         // owner path delivered to lane-x; reviewer path for the same lane is limited
         assert!(wake_throttle_at("lane-x", "peer", false, false, t0).is_none());
-        assert!(wake_blocked_at("lane-x", "peer", false, false, t0 + 30.0).is_some());
+        assert!(wake_reserve_at("lane-x", "peer", false, false, t0 + 30.0).is_err());
         // review request (state change) is never stranded
-        assert!(wake_blocked_at("lane-x", "peer", true, false, t0 + 31.0).is_none());
+        assert!(wake_reserve_at("lane-x", "peer", true, false, t0 + 31.0).is_ok());
         // human note qualifies
-        assert!(wake_blocked_at("lane-x", "human", false, false, t0 + 32.0).is_none());
+        assert!(wake_reserve_at("lane-x", "human", false, false, t0 + 32.0).is_ok());
     }
 
     /// VERIFY replay: a 124-notes/hour stream (one per ~29s) from peers wakes
@@ -13693,13 +13736,15 @@ pub async fn patch_item(
                          nobody was told; re-run `amux board ask {id}` when they are up if it \
                          needs their attention"
                     ));
-                } else if let Some(why) =
-                    wake_throttle(&owner, &caller_for_notify, wake_state_changed, wake_verdict)
-                {
-                    // AMUX-364: batched wakes. The note is saved; only the
-                    // extra turn-boundary interruption is withheld.
-                    body["owner_notified"] = json!(false);
-                    body["owner_notify_reason"] = json!(why);
+                } else {
+                    match wake_throttle(&owner, &caller_for_notify, wake_state_changed, wake_verdict) {
+                        Err(why) => {
+                            // AMUX-364: batched wakes. The note is saved; only the
+                            // extra turn-boundary interruption is withheld.
+                            body["owner_notified"] = json!(false);
+                            body["owner_notify_reason"] = json!(why);
+                        }
+                        Ok(wake_permit) => {
                 // THE NOTE'S CONTENT IS PART OF THE KEY (AMUX-3935).
             //
             // The key was (owner, card, author) with a 10-minute window, which
@@ -13770,7 +13815,7 @@ pub async fn patch_item(
                     .await
                     {
                         Ok(_) => {
-                            wake_commit_at(&owner, wake_now());
+                            wake_permit.finish(Some(wake_now()));
                             body["owner_notified"] = json!(true);
                             body["owner_notify_note"] = json!(format!(
                                 "{owner} will see the note at their next turn boundary"
@@ -13789,6 +13834,8 @@ pub async fn patch_item(
                                 reason = reason,
                                 "board note saved but owner not notified"
                             );
+                        }
+                    }
                         }
                     }
                 }
@@ -13869,46 +13916,49 @@ pub async fn patch_item(
                         // author always delivers, so a review request is
                         // never stranded by the throttle.
                         let review_request = note.trim().is_empty();
-                        let withheld = wake_throttle(
+                        let reservation = wake_throttle(
                             &reviewer,
                             &caller_for_notify,
                             wake_state_changed || review_request,
                             wake_verdict,
                         );
-                        if let Some(why) = withheld {
-                            body["reviewer_notified"] = json!(false);
-                            body["reviewer_notify_reason"] = json!(why);
-                        } else {
-                        match crate::api::session_verbs::steer_enqueue(
-                            &state,
-                            &reviewer,
-                            &prompt,
-                            "board-progress",
-                            &caller_for_notify,
-                        )
-                        .await
-                        {
-                            Ok(_) => {
-                                wake_commit_at(&reviewer, wake_now());
-                                body["reviewer_notified"] = json!(true);
-                                body["reviewer_notify_note"] = json!(format!(
-                                    "{reviewer} will see the review request at their next turn \
-                                     boundary"
-                                ));
-                            }
-                            Err(reason) => {
+                        match reservation {
+                            Err(why) => {
                                 body["reviewer_notified"] = json!(false);
-                                body["reviewer_notify_reason"] = json!(format!(
-                                    "the note is on the card, but reviewer '{reviewer}' could \
-                                     NOT be notified: {reason}"
-                                ));
-                                tracing::warn!(
-                                    reviewer_undelivered = %reviewer,
-                                    reason = reason,
-                                    "board note: review request not delivered"
-                                );
+                                body["reviewer_notify_reason"] = json!(why);
                             }
-                        }
+                            Ok(wake_permit) => {
+                                match crate::api::session_verbs::steer_enqueue(
+                                    &state,
+                                    &reviewer,
+                                    &prompt,
+                                    "board-progress",
+                                    &caller_for_notify,
+                                )
+                                .await
+                                {
+                                    Ok(_) => {
+                                        wake_permit.finish(Some(wake_now()));
+                                        body["reviewer_notified"] = json!(true);
+                                        body["reviewer_notify_note"] = json!(format!(
+                                            "{reviewer} will see the review request at their next turn \
+                                             boundary"
+                                        ));
+                                    }
+                                    Err(reason) => {
+                                        body["reviewer_notified"] = json!(false);
+                                        body["reviewer_notify_reason"] = json!(format!(
+                                            "the note is on the card, but reviewer '{reviewer}' could \
+                                             NOT be notified: {reason}"
+                                        ));
+                                        tracing::warn!(
+                                            reviewer_undelivered = %reviewer,
+                                            reason = reason,
+                                            "board note: review request not delivered"
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
