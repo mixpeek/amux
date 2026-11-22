@@ -13840,6 +13840,7 @@ pub async fn patch_item(
                     }
                 }
             }
+            }
             // DELIVER TO THE REVIEWER (AMUX-3771). A card in `review` names the
             // party the note is for; notifying only the owner is how BACKE-3467
             // sat reading healthy while waiting on nobody.
