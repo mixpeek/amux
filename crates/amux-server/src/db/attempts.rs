@@ -407,16 +407,17 @@ pub fn route_for_outcome(outcome: &str) -> OutcomeRoute {
 
 /// True only for outcomes that are execution failures. READY is explicitly not one.
 pub fn is_execution_failure(outcome: &str) -> bool {
-    route_for_outcome(outcome) == OutcomeRoute::Recovery
+    outcome == "failed"
 }
 
-/// A READY receipt, bound to the attempt and lease generation (the version)
+/// A READY receipt, bound to the attempt, lease generation and card version
 /// it was issued against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadyReceipt<'a> {
     pub card: &'a str,
     pub attempt: i64,
     pub generation: i64,
+    pub card_version: i64,
 }
 
 /// Accept a READY receipt only while it names the card's RUNNING attempt at the
@@ -425,14 +426,16 @@ pub struct ReadyReceipt<'a> {
 pub fn ready_receipt_is_current(conn: &Connection, receipt: ReadyReceipt<'_>) -> rusqlite::Result<bool> {
     let inner = || -> rusqlite::Result<bool> {
         let mut st = conn.prepare(
-            "SELECT attempt, generation FROM task_attempts WHERE card = ?1 AND ended_at IS NULL",
+            "SELECT a.attempt, a.generation, i.version FROM task_attempts a \
+             JOIN issues i ON i.id = a.card WHERE a.card = ?1 AND a.ended_at IS NULL",
         )?;
         let mut rows = st.query([receipt.card])?;
         match rows.next()? {
             Some(row) => {
                 let attempt: i64 = row.get(0)?;
                 let generation: i64 = row.get(1)?;
-                Ok(attempt == receipt.attempt && generation == receipt.generation)
+                let version: i64 = row.get(2)?;
+                Ok(attempt == receipt.attempt && generation == receipt.generation && version == receipt.card_version)
             }
             None => Ok(false),
         }
@@ -626,7 +629,7 @@ mod schema_at_boot {
     fn failures_keep_recovery_routing_across_versions() {
         for outcome in ["failed", "abandoned", "orphaned"] {
             assert_eq!(route_for_outcome(outcome), OutcomeRoute::Recovery, "{outcome}");
-            assert!(is_execution_failure(outcome), "{outcome}");
+            assert_eq!(is_execution_failure(outcome), outcome == "failed", "{outcome}");
         }
         assert_eq!(route_for_outcome("blocked"), OutcomeRoute::None);
         assert_eq!(route_for_outcome("released"), OutcomeRoute::None);
@@ -641,13 +644,17 @@ mod schema_at_boot {
         record_lease_change(&conn, "C", Some("a"), None, 2, "todo", LEASE_REAPER_ACTOR, None, 200).unwrap();
         record_lease_change(&conn, "C", None, Some("b"), 3, "doing", "b", None, 300).unwrap();
 
-        let current = ReadyReceipt { card: "C", attempt: 2, generation: 3 };
+        let version: i64 = conn.query_row("SELECT version FROM issues WHERE id='C'", [], |r| r.get(0)).unwrap();
+        let current = ReadyReceipt { card: "C", attempt: 2, generation: 3, card_version: version };
         assert!(ready_receipt_is_current(&conn, current).unwrap());
 
         // Earlier attempt, earlier generation, or a wrong version: stale.
-        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 1, generation: 1 }).unwrap());
-        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 2, generation: 1 }).unwrap());
-        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card: "C", attempt: 2, generation: 4 }).unwrap());
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { attempt: 1, ..current }).unwrap());
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { generation: 1, ..current }).unwrap());
+        assert!(!ready_receipt_is_current(&conn, ReadyReceipt { card_version: version + 1, ..current }).unwrap());
+        conn.execute("UPDATE issues SET version = version + 1 WHERE id='C'", []).unwrap();
+        assert!(!ready_receipt_is_current(&conn, current).unwrap());
+        assert!(ready_receipt_is_current(&conn, ReadyReceipt { card_version: version + 1, ..current }).unwrap());
         // A card with no running attempt cannot be READY.
         record_lease_change(&conn, "C", Some("b"), None, 4, "review", "b", None, 400).unwrap();
         assert!(!ready_receipt_is_current(&conn, current).unwrap());
