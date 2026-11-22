@@ -3948,6 +3948,14 @@
     padding: var(--space-2-5) var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--fs-md); font-weight: 600;
   }
   .notif-panel-empty { color: var(--dim); font-size: var(--fs-md); text-align: center; padding: var(--space-8) var(--space-3); }
+  /* Settings > Notifications: what this device notifies about. */
+  .notif-kinds-list { display: flex; flex-direction: column; }
+  .notif-kind-row {
+    display: flex; align-items: center; gap: var(--space-2); cursor: pointer;
+    font-size: var(--fs-md); min-height: 36px;
+  }
+  .notif-kind-row input { width: auto; margin: 0; accent-color: var(--accent); }
+  @media (max-width: 600px) { .notif-kind-row { min-height: 44px; } }
   .notif-panel-item {
     display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2-5) var(--space-3);
     border-bottom: 1px solid var(--border); cursor: pointer;
