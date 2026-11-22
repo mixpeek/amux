@@ -9144,41 +9144,69 @@ fn wake_author_is_privileged(author: &str) -> bool {
     a.starts_with("coordinator") || matches!(a.as_str(), "james" | "human" | "ethan" | "badschaff")
 }
 
-fn wake_throttle_at(
-    owner: &str,
+static WAKE_LAST: std::sync::Mutex<Option<std::collections::HashMap<String, f64>>> =
+    std::sync::Mutex::new(None);
+
+/// Pure check, consumes nothing. Some(reason) = withhold the wake. State
+/// changes, verdicts, review requests and human/coordinator notes always pass.
+/// FAIL OPEN: a poisoned lock delivers.
+fn wake_blocked_at(
+    lane: &str,
     author: &str,
     state_changed: bool,
     verdict_note: bool,
     now: f64,
 ) -> Option<String> {
-    use std::sync::Mutex;
-    static LAST: Mutex<Option<std::collections::HashMap<String, f64>>> = Mutex::new(None);
     let privileged = state_changed || verdict_note || wake_author_is_privileged(author);
-    let Ok(mut g) = LAST.lock() else { return None };
-    let m = g.get_or_insert_with(Default::default);
-    let last = m.get(owner).copied();
-    if privileged || last.is_none_or(|at| now - at >= WAKE_WINDOW_SECS) {
-        m.insert(owner.to_string(), now);
+    if privileged {
+        return None;
+    }
+    let Ok(g) = WAKE_LAST.lock() else { return None };
+    let last = g.as_ref().and_then(|m| m.get(lane)).copied();
+    if last.is_none_or(|at| now - at >= WAKE_WINDOW_SECS) {
         return None;
     }
     Some(format!(
-        "{owner} was already woken in the last 15 minutes and this note changes no status or \
+        "{lane} was already woken in the last 15 minutes and this note changes no status or \
          blocked_on (batched, AMUX-364); the note is saved on the card and they will see it \
          on their next card read. Use a status change or `amux board ask` if it is urgent."
     ))
 }
 
-fn wake_throttle(
-    owner: &str,
+/// Consume the lane's slot. Call ONLY after the enqueue succeeded, so a dedupe
+/// drop or a refused enqueue never burns the window. Shared by the owner and
+/// reviewer paths: one limit per lane, not per path.
+fn wake_commit_at(lane: &str, now: f64) {
+    if let Ok(mut g) = WAKE_LAST.lock() {
+        g.get_or_insert_with(Default::default).insert(lane.to_string(), now);
+    }
+}
+
+fn wake_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Check + commit in one step (tests and replay model a delivered wake).
+#[cfg(test)]
+fn wake_throttle_at(
+    lane: &str,
     author: &str,
     state_changed: bool,
     verdict_note: bool,
+    now: f64,
 ) -> Option<String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0);
-    wake_throttle_at(owner, author, state_changed, verdict_note, now)
+    let r = wake_blocked_at(lane, author, state_changed, verdict_note, now);
+    if r.is_none() {
+        wake_commit_at(lane, now);
+    }
+    r
+}
+
+fn wake_throttle(lane: &str, author: &str, state_changed: bool, verdict_note: bool) -> Option<String> {
+    wake_blocked_at(lane, author, state_changed, verdict_note, wake_now())
 }
 
 fn is_review_verdict_note(note: &str) -> bool {
@@ -9256,6 +9284,28 @@ mod wake_throttle_tests {
         assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0).is_none());
         assert!(wake_throttle_at("lane-verdict", "peer", false, true, t0 + 1.0).is_none());
         assert!(wake_throttle_at("lane-verdict", "peer", false, false, t0 + 2.0).is_some());
+    }
+
+    #[test]
+    fn check_does_not_consume_slot_until_commit() {
+        let t0 = 4_000_000.0;
+        // a failed or deduped enqueue never commits: next note still wakes
+        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0).is_none());
+        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0 + 1.0).is_none());
+        wake_commit_at("lane-nc", t0 + 2.0);
+        assert!(wake_blocked_at("lane-nc", "peer", false, false, t0 + 3.0).is_some());
+    }
+
+    #[test]
+    fn owner_and_reviewer_paths_share_one_lane_limit() {
+        let t0 = 5_000_000.0;
+        // owner path delivered to lane-x; reviewer path for the same lane is limited
+        assert!(wake_throttle_at("lane-x", "peer", false, false, t0).is_none());
+        assert!(wake_blocked_at("lane-x", "peer", false, false, t0 + 30.0).is_some());
+        // review request (state change) is never stranded
+        assert!(wake_blocked_at("lane-x", "peer", true, false, t0 + 31.0).is_none());
+        // human note qualifies
+        assert!(wake_blocked_at("lane-x", "human", false, false, t0 + 32.0).is_none());
     }
 
     /// VERIFY replay: a 124-notes/hour stream (one per ~29s) from peers wakes
@@ -9977,7 +10027,10 @@ pub async fn patch_item(
     let slot: Arc<Mutex<Option<PatchOut>>> = Arc::new(Mutex::new(None));
     let slot_w = slot.clone();
     let id_w = id.clone();
-    let caller_for_notify = caller_lane.clone();
+    // AMUX-364: a verified local human has an empty caller_lane (kept empty on
+    // purpose for the guards), but their notes DO qualify to wake the owner.
+    let notify_human = is_local_member;
+    let caller_for_notify = if notify_human { "human".to_string() } else { caller_lane.clone() };
 
     let write = state
         .store
@@ -13410,7 +13463,7 @@ pub async fn patch_item(
             let progress_notify = appended_note.and_then(|note| {
                 let owner = next.session.clone().unwrap_or_default();
                 (!owner.is_empty()
-                    && !caller_lane.is_empty()
+                    && (!caller_lane.is_empty() || notify_human)
                     && owner != caller_lane
                     && !reviewer_progress_only)
                     .then(|| (owner, next.title.clone(), note))
@@ -13717,6 +13770,7 @@ pub async fn patch_item(
                     .await
                     {
                         Ok(_) => {
+                            wake_commit_at(&owner, wake_now());
                             body["owner_notified"] = json!(true);
                             body["owner_notify_note"] = json!(format!(
                                 "{owner} will see the note at their next turn boundary"
@@ -13809,6 +13863,22 @@ pub async fn patch_item(
                             body.get("id").and_then(Value::as_str).unwrap_or(""),
                             title.chars().take(60).collect::<String>()
                         );
+                        // AMUX-364: same per-lane 15 minute limit as the owner
+                        // path. Entering review (empty note), a status or
+                        // blocked_on change, a verdict, or a human/coordinator
+                        // author always delivers, so a review request is
+                        // never stranded by the throttle.
+                        let review_request = note.trim().is_empty();
+                        let withheld = wake_throttle(
+                            &reviewer,
+                            &caller_for_notify,
+                            wake_state_changed || review_request,
+                            wake_verdict,
+                        );
+                        if let Some(why) = withheld {
+                            body["reviewer_notified"] = json!(false);
+                            body["reviewer_notify_reason"] = json!(why);
+                        } else {
                         match crate::api::session_verbs::steer_enqueue(
                             &state,
                             &reviewer,
@@ -13819,6 +13889,7 @@ pub async fn patch_item(
                         .await
                         {
                             Ok(_) => {
+                                wake_commit_at(&reviewer, wake_now());
                                 body["reviewer_notified"] = json!(true);
                                 body["reviewer_notify_note"] = json!(format!(
                                     "{reviewer} will see the review request at their next turn \
@@ -13837,6 +13908,7 @@ pub async fn patch_item(
                                     "board note: review request not delivered"
                                 );
                             }
+                        }
                         }
                     }
                 }
