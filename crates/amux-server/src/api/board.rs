@@ -9257,6 +9257,15 @@ fn is_review_verdict_note(note: &str) -> bool {
         .any(|line| line.trim_start().starts_with("VERDICT:"))
 }
 
+/// An explicit request for review appended to a card already in review. It is
+/// delivered to the reviewer immediately, unlike ordinary progress.
+fn is_explicit_review_request(note: &str) -> bool {
+    let lower = note.to_ascii_lowercase();
+    ["review request", "request review", "please review", "ready for review"]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+}
+
 /// AMUX-364 item 2: a reviewer's progress note on a card in review is saved on
 /// the card but never wakes the author lane. Verdict notes still wake.
 fn review_progress_stays_on_card(
@@ -9320,6 +9329,17 @@ mod wake_throttle_tests {
         assert!(is_review_verdict_note("VERDICT: CHANGES at abc - fix this"));
         assert!(is_review_verdict_note("context first\n  VERDICT: MERGE at abc"));
         assert!(!is_review_verdict_note("review progress: tests are still running"));
+    }
+
+    #[test]
+    fn explicit_review_request_on_card_in_review_is_urgent_progress_is_not() {
+        let t0 = 5_000_000.0;
+        // A peer's explicit request appended to a card already in review passes.
+        assert!(is_explicit_review_request("Please review the reservation fix"));
+        assert!(wake_reserve_at("lane-rr", "peer", is_explicit_review_request("Review request: rebased"), false, t0).is_ok());
+        // Ordinary peer progress on the same card is still throttled.
+        assert!(!is_explicit_review_request("tests are green locally"));
+        assert!(wake_reserve_at("lane-rr-progress", "peer", false, false, t0).is_err());
     }
 
 }
@@ -13877,7 +13897,8 @@ pub async fn patch_item(
                         // path. Entering review (empty note), a status or
                         // blocked_on change or a verdict always delivers, so a
                         // review request is never stranded by the throttle.
-                        let review_request = note.trim().is_empty();
+                        let review_request =
+                            note.trim().is_empty() || is_explicit_review_request(&note);
                         let reservation = wake_throttle(
                             &reviewer,
                             &caller_for_notify,
