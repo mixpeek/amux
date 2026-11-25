@@ -7265,7 +7265,7 @@ pub async fn get_item(
             }
             body["attempts"] = json!(attempts);
             body["pickup_outcome"] = match pickup_outcome {
-                Some((receipt, route)) => json!({"receipt": receipt, "route": route}),
+                Some((receipt, route)) => json!({"execution_failure": crate::db::attempts::is_execution_failure(&receipt.outcome), "receipt": receipt, "route": route}),
                 None => serde_json::Value::Null,
             };
             (StatusCode::OK, headers, Json(body)).into_response()
