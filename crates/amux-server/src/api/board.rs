@@ -7219,7 +7219,8 @@ pub async fn get_item(
             // Owner notes on the ask that is open now: what any answer to it
             // must carry (gs12 review finding 2).
             if bs::parse_status(&row.status) == Some(TaskStatus::NeedsYou) {
-                body["ask_owner_notes"] = json!(bs::owner_notes_since_ask(row.log.as_deref().unwrap_or("")));
+                body["ask_owner_notes"] =
+                    json!(bs::owner_notes_since_ask(row.log.as_deref().unwrap_or("")));
             }
             body["artifacts"] = json!(artifacts);
             body["asset_links"] = json!(asset_links);
@@ -7265,7 +7266,9 @@ pub async fn get_item(
             }
             body["attempts"] = json!(attempts);
             body["pickup_outcome"] = match pickup_outcome {
-                Some((receipt, route)) => json!({"execution_failure": crate::db::attempts::is_execution_failure(&receipt.outcome), "receipt": receipt, "route": route}),
+                Some((receipt, route)) => {
+                    json!({"execution_failure": crate::db::attempts::is_execution_failure(&receipt.outcome), "receipt": receipt, "route": route})
+                }
                 None => serde_json::Value::Null,
             };
             (StatusCode::OK, headers, Json(body)).into_response()

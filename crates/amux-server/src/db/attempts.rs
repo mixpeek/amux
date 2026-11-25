@@ -545,12 +545,19 @@ mod tests {
             .is_none());
         record_lease_change(&conn, "C", None, Some("a"), 3, "doing", "a", None, 3).unwrap();
         record_lease_change(&conn, "C", Some("a"), None, 4, "quarantined", "a", None, 4).unwrap();
-        let (failure, route) = consume_pickup_outcome(&conn, "C", 2, 3, version + 1).unwrap().unwrap();
+        let (failure, route) = consume_pickup_outcome(&conn, "C", 2, 3, version + 1)
+            .unwrap()
+            .unwrap();
         assert!(is_execution_failure(&failure.outcome));
         assert_eq!(route, OutcomeRoute::Recovery);
-        assert!(consume_pickup_outcome(&conn, "C", 1, 1, version).unwrap().is_none());
-        conn.execute("UPDATE issues SET version=version+1 WHERE id='C'", []).unwrap();
-        assert!(consume_pickup_outcome(&conn, "C", 2, 3, version + 1).unwrap().is_none());
+        assert!(consume_pickup_outcome(&conn, "C", 1, 1, version)
+            .unwrap()
+            .is_none());
+        conn.execute("UPDATE issues SET version=version+1 WHERE id='C'", [])
+            .unwrap();
+        assert!(consume_pickup_outcome(&conn, "C", 2, 3, version + 1)
+            .unwrap()
+            .is_none());
         for outcome in ["abandoned", "orphaned"] {
             assert_eq!(route_for_outcome(outcome), OutcomeRoute::Recovery);
             assert!(!is_execution_failure(outcome));
@@ -566,9 +573,12 @@ mod schema_at_boot {
     fn task_attempts_exists_after_apply_all() {
         let conn = crate::db::migrate::test_memdb();
         let n: i64 = conn
-            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_attempts'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_attempts'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(n, 1, "task_attempts must be created by apply_all");
     }
-
 }
