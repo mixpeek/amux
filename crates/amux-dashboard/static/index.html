@@ -319,12 +319,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="settings-btn" id="settings-btn" onclick="event.stopPropagation();toggleSettings()" aria-label="Settings" title="Settings">&#x2699;&#xFE0F;</button>
       <div class="settings-menu" id="settings-menu">
         <div class="settings-tabs" id="settings-tabs">
-          <!-- Two groups (owner, 2026-11-26: "a seperate settings from mac/client vs server"):
-               what this phone, browser or Mac keeps for itself (This device, This Mac), then, after
-               the Server label, what the server keeps for everyone. -->
+          <!-- What this phone, browser or Mac keeps for itself (This device, This Mac) comes first,
+               then what the server keeps for everyone (owner, 2026-11-26). Plain tab buttons, no
+               group label (owner, 2026-11-28: "we dont need the server text"). -->
           <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">This device</button>
           <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
-          <span class="settings-tab-group settings-tab-group-server" aria-hidden="true">Server</span>
           <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
           <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
           <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Alerts</button>
@@ -712,7 +711,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               <button class="btn" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);min-width:28px;" onclick="zoomOut(); _zoomShare()">−</button>
               <span id="zoom-level-display" style="font-size:var(--fs-md);font-weight:600;min-width:38px;text-align:center;">100%</span>
               <button class="btn" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);min-width:28px;" onclick="zoomIn(); _zoomShare()">+</button>
-              <button class="btn" style="font-size:var(--fs-3xs);padding:var(--space-0-5) var(--space-1-5);color:var(--dim);" onclick="resetZoom(); _zoomShare()">Reset</button>
+              <button class="btn" id="zoom-reset-btn" title="Every window and tab back to 100%" onclick="resetZoom(); _zoomShare(true)">Reset</button>
             </div>
           </div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">&#x2318;+/&#x2318;− or Ctrl+/Ctrl−</div>

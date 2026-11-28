@@ -2461,17 +2461,10 @@
     font-size: var(--fs-base); font-weight: 600; cursor: pointer; border-radius: var(--radius-lg);
     white-space: nowrap; -webkit-tap-highlight-color: transparent;
   }
-  /* This device | Server (owner, 2026-11-26). The labels sit in the one tab row
-     and scroll with it on a phone. */
-  .settings-tab-group {
-    flex: 0 0 auto; align-self: center; padding: 0 var(--space-0-5) 0 var(--space-1);
-    font-size: var(--fs-xs); font-weight: 600; color: var(--dim); text-transform: uppercase;
-    letter-spacing: .04em; white-space: nowrap;
-  }
-  .settings-tab-group-server { border-left: 1px solid var(--border); margin-left: var(--space-0-5); }
   .mac-limit-input { width: 6.5em; }
   .settings-tab-btn:active { background: var(--border); }
-  .settings-tab-btn.active { color: var(--text); background: var(--bg); }
+  /* The open tab reads as a tab: an accent underline, not only a lighter fill. */
+  .settings-tab-btn.active { color: var(--text); background: var(--bg); box-shadow: inset 0 -2px 0 var(--accent); }
   .settings-tab-panel { display: none; }
   .settings-tab-panel.active { display: block; }
   .settings-section { padding: var(--space-1-5) var(--space-3-5); }

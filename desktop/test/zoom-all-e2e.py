@@ -101,6 +101,17 @@ try:
     z = levels()
     check("the option reads off", z["all"] is False, str(z))
     check("only one window changed", sorted(z["levels"]) == [95, 100], str(z))
+    # Reset reaches every window even with the option off (Ethan, 2026-11-28).
+    send("zoom?op=reset")
+    z = until(lambda z: z["levels"] == [100, 100])
+    check("Actual Size with the option off puts both windows at 100%", z["levels"] == [100, 100], str(z))
+    check("the app logged the reset as reaching every page", "reset=1" in open(LOG, errors="replace").read())
+    send("zoom?op=in", 1.5)
+    # What app.js _zoomShare(true) sends after Settings' Reset or ⌘0.
+    send("js?code=" + quote("_zoomLevel=100;_applyZoom();window.webkit.messageHandlers.amuxZoomAll.postMessage(100)"))
+    z = until(lambda z: z["levels"] == [100, 100])
+    check("the page's Reset (amuxZoomAll) with the option off puts both at 100%", z["levels"] == [100, 100], str(z))
+    send("zoom?op=out"); send("zoom?op=out")
     send("zoom?op=all")
     z = until(lambda z: z["all"] and len(set(z["levels"])) == 1)
     check("turning it back on brings the other window to the same level", z["all"] and len(set(z["levels"])) == 1, str(z))

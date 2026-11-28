@@ -1,6 +1,7 @@
 // Settings layout (Ethan, 2026-10-14; regrouped 2026-11-26: "a seperate
-// settings from mac/client vs server"): This device and This Mac (in the
-// app), then Server (Account, Workers, Alerts, Connect). Connect lists connections first, folds Connection & security, and no
+// settings from mac/client vs server"; 2026-11-28: "we dont need the server
+// text, the tabs should just be tab buttons"): This device and This Mac (in
+// the app), then Account, Workers, Alerts, Connect, with no group label. Connect lists connections first, folds Connection & security, and no
 // longer carries Vault/Secrets, ChatGPT or API keys (a Vault tab will). Alerts
 // folds Standing approvals. The style guide lives only in Device.
 import { test, expect } from './fixtures';
@@ -13,7 +14,7 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   const menu = page.locator('#settings-menu');
   // This Mac (#settings-tab-mac) is in the markup but hidden outside the Mac app.
   await expect(menu.locator('.settings-tab-btn:visible')).toHaveText(['This device', 'Account', 'Workers', 'Alerts', 'Connect']);
-  await expect(menu.locator('.settings-tab-group')).toHaveText(['Server']);
+  await expect(menu.locator('#settings-tabs > :not(.settings-tab-btn)'), 'the strip holds only tab buttons').toHaveCount(0);
   // Every tab fits the menu's width at desktop size, so none hides off the edge.
   if ((page.viewportSize()?.width || 0) >= 1024) {
     const fits = await menu.locator('#settings-tabs').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
@@ -23,7 +24,7 @@ test('settings tabs, folds and the style guide sit where the owner put them', as
   expect(groups).toEqual(['device:device', 'mac:device', 'account:server', 'workers:server', 'notifications:server', 'integrations:server']);
   // One row of tabs on a phone too: every label and tab shares one line.
   const strip = await menu.locator('#settings-tabs').boundingBox();
-  const mids = await menu.locator('.settings-tab-group, .settings-tab-btn:visible').evaluateAll(es => es.map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }));
+  const mids = await menu.locator('.settings-tab-btn:visible').evaluateAll(es => es.map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }));
   const firstMid = mids[0];
   expect(mids.every(m => Math.abs(m - firstMid) < 4), 'the tab strip is one row: ' + mids.join(',')).toBe(true);
   expect(strip!.height, 'and no taller than one row of tabs').toBeLessThan(64);

@@ -575,8 +575,11 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxNotifyPrefs")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxNotifyPrefs")
         // A zoom from the page (app.js _zoomShare): every other page follows it.
+        // amuxZoomAll is a reset, which reaches every page even with Zoom All Windows off.
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxZoom")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoom")
+        cfg.userContentController.removeScriptMessageHandler(forName: "amuxZoomAll")
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoomAll")
         // Print from the file viewer (app.js _filePrint): WebKit here ignores
         // window.print(), so the page sends the file's bytes or its HTML.
         cfg.userContentController.removeScriptMessageHandler(forName: "amuxPrint")
@@ -619,8 +622,8 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             if (d["action"] as? String) == "state" { app.tellMacSettings(webView) } else { app.settingsAction(d) }
             return
         }
-        if message.name == "amuxZoom" {
-            if let n = message.body as? NSNumber { app?.zoomOthers(from: self, level: n.intValue) }
+        if message.name == "amuxZoom" || message.name == "amuxZoomAll" {
+            if let n = message.body as? NSNumber { app?.zoomOthers(from: self, level: n.intValue, all: message.name == "amuxZoomAll") }
             return
         }
         // ⌃F outside a text box (app.js _hkFindKey): this page's find bar.
@@ -2238,13 +2241,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     // With View > Zoom All Windows on, every other window, tab and pane takes
     // the new level too (Ethan, 2026-10-28). The page's own zoom controls
     // report theirs through amuxZoom (app.js _zoomShare).
+    //
+    // Actual Size resets every window and tab whatever that switch says; with it
+    // off, Zoom In and Zoom Out change only the tab you are in (Ethan, 2026-11-28:
+    // "zoom -> reset should do so for all windows/tabs. But I can optionally zoom
+    // in/out a particular tab/window").
     func zoom(_ fn: String, fallback: @escaping (WKWebView) -> Void) {
         guard let page = keyPage else { return }
         let wv = page.webView
+        let all = fn == "resetZoom"
         wv.evaluateJavaScript("typeof \(fn) === 'function' ? (\(fn)(), _zoomLevel) : 'none'") { [weak self] r, _ in
-            if let n = r as? NSNumber { self?.zoomOthers(from: page, level: n.intValue); return }
+            if let n = r as? NSNumber { self?.zoomOthers(from: page, level: n.intValue, all: all); return }
             fallback(wv)
-            self?.zoomOthers(from: page, level: Int((wv.pageZoom * 100).rounded()))
+            self?.zoomOthers(from: page, level: Int((wv.pageZoom * 100).rounded()), all: all)
         }
     }
 
@@ -2283,17 +2292,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     }
 
     /// Puts every page but `src` at `level` percent: the dashboard's own zoom
-    /// where the page has it, pageZoom elsewhere (the connect page).
-    func zoomOthers(from src: DashboardWindowController, level: Int) {
-        guard zoomAllWindows else { return }
+    /// where the page has it, pageZoom elsewhere (the connect page). `all` (a reset)
+    /// reaches them with Zoom All Windows off too.
+    func zoomOthers(from src: DashboardWindowController, level: Int, all: Bool = false) {
+        guard zoomAllWindows || all else { return }
         let lv = min(300, max(25, level))
         let others = allPages.filter { $0 !== src }
         var dashboard = 0, fallback = 0, pending = others.count
         func done() {
             pending -= 1
-            if pending == 0 { dlog("verdict=zoom_all level=\(lv) pages=\(others.count) dashboard=\(dashboard) page_zoom=\(fallback)") }
+            if pending == 0 { dlog("verdict=zoom_all level=\(lv) pages=\(others.count) dashboard=\(dashboard) page_zoom=\(fallback) reset=\(all ? 1 : 0)") }
         }
-        if others.isEmpty { dlog("verdict=zoom_all level=\(lv) pages=0"); return }
+        if others.isEmpty { dlog("verdict=zoom_all level=\(lv) pages=0 reset=\(all ? 1 : 0)"); return }
         for p in others {
             p.webView.evaluateJavaScript("typeof _applyZoom === 'function' ? (_zoomLevel = \(lv), _applyZoom(), 'dashboard') : 'none'") { r, _ in
                 if (r as? String) == "dashboard" { dashboard += 1 } else { p.webView.pageZoom = CGFloat(lv) / 100; fallback += 1 }

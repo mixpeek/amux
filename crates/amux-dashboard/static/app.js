@@ -1757,8 +1757,15 @@ function resetZoom() { _zoomLevel = 100; _applyZoom(); }
 // app, which puts its other windows at this level too (View > Zoom All
 // Windows). The app's menu zoom shares natively, and the app applies a level
 // through _applyZoom, which does not share, so nothing echoes.
-function _zoomShare() {
-  try { window.webkit.messageHandlers.amuxZoom.postMessage(_zoomLevel); } catch (e) {}
+// A reset (`all`) reaches every window and tab even with that switch off, so
+// one tab can be zoomed alone and Reset still puts them all back (Ethan,
+// 2026-11-28). The Settings window is a page of its own, so its + and − zoom
+// every window too. An app without amuxZoomAll gets the plain share.
+function _zoomShare(all) {
+  const h = window.webkit && window.webkit.messageHandlers;
+  if (!h) return;
+  const wide = all || (typeof _settingsWindowMode === 'function' && _settingsWindowMode());
+  try { ((wide && h.amuxZoomAll) || h.amuxZoom).postMessage(_zoomLevel); } catch (e) {}
 }
 if (_zoomLevel !== 100) _applyZoom();
 // Keyboard shortcuts: Cmd/Ctrl +/- for zoom.
@@ -1780,7 +1787,7 @@ document.addEventListener('keydown', function(e) {
   if (isPlus) zoomIn();
   else if (isMinus) zoomOut();
   else resetZoom();
-  _zoomShare();
+  _zoomShare(isZero);
 });
 
 // Connection & offline state
@@ -63391,7 +63398,7 @@ function _macSettingsRender() {
     + sec('Windows', _macToggleRow('menuBar', 'Show in menu bar', 'The amux icon, with who needs you, new windows, recording, computer use, pins and workspaces.')
       + _macToggleRow('notifications', 'Notifications', 'Each new item waiting on you, and Messages addressed to you.')
       + _macToggleRow('dockBadge', 'Show count on Dock icon', 'The number of items waiting on you.')
-      + _macToggleRow('zoomAllWindows', 'Zoom all windows together', 'Zooming one window zooms every amux window.')
+      + _macToggleRow('zoomAllWindows', 'Zoom all windows together', 'Zoom in and out changes every amux window and tab. Off: only the tab you are in. Reset always puts every window back to 100%.')
       + _macToggleRow('snapToGrid', 'Snap windows to a grid', 'While you drag, an outline shows where the window lands. Hold Option to place it freely.')
       + '<div class="settings-row mac-set-row"><label class="mac-set-label" for="mac-set-split"><b>Split opens the new pane</b></label><select class="input" id="mac-set-split" onchange="_macSettingsSend(\'splitDirection\',\'\',this.value)">' + split + '</select></div>')
     + _macStorageSection(s.storage, sec)
