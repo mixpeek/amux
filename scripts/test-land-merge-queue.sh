@@ -247,9 +247,10 @@ AMUX_LAND_REMOTE_LEASE_POLL_S=1 land; rc=$?
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
-# --- once a bisect step ran green the lease is kept to the end (mixpeek-dev
-# 2026-11-25: a handover after the green step let main move, the green prefix
-# could not be carried, and 40 min of bisect landed nothing). (h, w1) is green.
+# --- once a bisect step ran green, that prefix lands at once and the rest keep
+# their tickets (mixpeek-meta-worker 2026-11-28: keeping the lease to the end of
+# the bisect held main about 2 h with 46 lands waiting). No handover happens
+# after the green step, so main cannot move under it. (h, w1) is green.
 setup; queue_on; commit_file h x
 key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
 q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
@@ -259,8 +260,11 @@ other_waits
 AMUX_LAND_REMOTE_LEASE_POLL_S=1 land; rc=$?
 { [ "$rc" = 0 ] && main_has h && main_has w1 && ! main_has bad; } \
   && ok "bisect after a green step: the green prefix lands" || bad "green-step bisect rc=$rc; $(grep -a 'merge queue\|lease' "$H/.amux/logs/land.log" | tail -6)"
-{ grep -q 'verdict=mq_bisect_keeps_lease' "$H/.amux/logs/land.log" && [ "$(handovers)" = 0 ]; } \
-  && ok "bisect after a green step: no handover, and land.log says the lease is kept" || bad "handovers=$(handovers): $(grep -a 'lease\|keeps' "$H/.amux/logs/land.log" | tail -4)"
+{ grep -q 'verdict=mq_bisect_prefix_early' "$H/.amux/logs/land.log" && [ "$(handovers)" = 0 ]; } \
+  && ok "bisect after a green step: no handover, and land.log says the prefix lands early" || bad "handovers=$(handovers): $(grep -a 'lease\|early' "$H/.amux/logs/land.log" | tail -4)"
+[ "$(dispatches)" = 2 ] && ok "bisect after a green step: no step runs after the green one (2 runs: full, prefix of 2)" || bad "dispatches=$(dispatches): $(cat "$H/dispatched")"
+[ "$(ls "$q" | grep -c .)" = 2 ] && ! grep -q "refused the batch on your commit" "$H/.amux/locks/land-$key.r/"* 2>/dev/null \
+  && ok "bisect after a green step: w2 and w3 keep their tickets and nobody is refused" || bad "tickets: $(ls "$q"); results: $(cat "$H/.amux/locks/land-$key.r/"* 2>/dev/null)"
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
@@ -280,7 +284,7 @@ AMUX_LAND_REMOTE_LEASE_POLL_S=1 land; rc=$?
   && ok "parallel bisect: the full run, then all 4 prefixes in one round" || bad "dispatches=$(dispatches): $(cat "$H/dispatched")"
 { grep -q "dispatched 4 prefixes at once.*verdict=mq_bisect_parallel" "$H/.amux/logs/land.log" && grep -q "verdict=mq_bisect_cancel_rest" "$H/.amux/logs/land.log" && grep -q "^run cancel" "$H/gh.log"; } \
   && ok "parallel bisect: land.log says so, and the run past the culprit is cancelled" || bad "no parallel/cancel lines: $(grep -a 'bisect' "$H/.amux/logs/land.log" | tail -4); $(grep cancel "$H/gh.log")"
-{ [ "$(handovers)" = 0 ] && ! grep -q "verdict=mq_bisect_keeps_lease" "$H/.amux/logs/land.log"; } \
+{ [ "$(handovers)" = 0 ] && ! grep -q "verdict=mq_bisect_prefix_early" "$H/.amux/logs/land.log"; } \
   && ok "parallel bisect: one round, so no step boundary to hand over or hold at" || bad "handovers=$(handovers)"
 [ "$(mq_refs)" = 0 ] && ok "parallel bisect: no candidate ref left" || bad "mq refs left: $(git --git-dir="$H/origin.git" for-each-ref refs/heads/mq/)"
 kill $PIDS 2>/dev/null; wait 2>/dev/null

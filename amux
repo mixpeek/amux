@@ -12260,9 +12260,17 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
     # prefix then could not be carried (mq_carry_changes_members), and 40 min
     # of runs landed nothing while 14 lands queued behind it. The handover
     # stays for a bisect with no green step yet, which has nothing to lose.
+    # MAIN NEVER WAITS ON THE REST OF A BISECT (mixpeek-meta-worker,
+    # 2026-11-28): keeping the lease after a green step held main for the rest
+    # of the bisect. mongo-harness's 7-landing bisect on mixpeek-dev held it
+    # about 2 h while 46 lands waited on the Mac, a priority production fix
+    # among them. Once a step ran green, that prefix lands now and the lease
+    # goes; the landings after it keep their tickets and are composed again by
+    # the next holder, the culprit among them.
     if [ $(( hi - lo )) -gt 1 ]; then
       if [ "$gtip" != - ]; then
-        _land_log "merge queue: a prefix of $(( lo + 1 )) ran green; keeping the lease for the rest of the bisect so main cannot move under it (verdict=mq_bisect_keeps_lease)"
+        _land_log "merge queue: a prefix of $(( lo + 1 )) ran green with the culprit not yet found; landing that prefix now, and the $(( n - lo )) landing(s) after it keep their tickets (verdict=mq_bisect_prefix_early)"
+        echo "partial $(( lo + 1 )) $url $gtip"; return 0
       elif ! _land_rl_handover "$remote" "$branch" "$lock"; then
         echo "unmeasured lease_lost_between_bisect_steps"; return 0
       fi
@@ -14255,8 +14263,11 @@ $f"
             fi
             _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
             _mq_b="$(_land_mq_bisect "$_mq_base" "$_mq_id" "$_mq_own" "$_mq_url")"
-            local _mq_bi _mq_burl _mq_bg
+            local _mq_bi _mq_burl _mq_bg _mq_early=""
             read -r _mq_bi _mq_burl _mq_bg <<< "$_mq_b"
+            # A prefix that ran green before the culprit was found lands like the
+            # prefix before a culprit, and nobody is ejected (mq_bisect_prefix_early).
+            [ "$_mq_bi" = partial ] && { _mq_early=1; read -r _ _mq_bi _mq_burl _mq_bg <<< "$_mq_b"; }
             case "$_mq_bi" in
               0)
                 _land_mq_ledger phase=refused batch="$_mq_id" lane="$me" run="$_mq_burl"
@@ -14264,11 +14275,13 @@ $f"
                 return 6 ;;
               [1-9]*)
                 _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_mq_bi}p" | awk '{print $1}')"
-                batch_skip="$batch_skip$_mq_tk "
-                echo "excluded: the merge queue refused the batch on your commit (bisected; run $_mq_burl); fix it and run amux land again" > "$rdir/$_mq_tk"
-                rm -f -- "${q:?}/${_mq_tk:?}"
+                if [ -z "$_mq_early" ]; then
+                  batch_skip="$batch_skip$_mq_tk "
+                  echo "excluded: the merge queue refused the batch on your commit (bisected; run $_mq_burl); fix it and run amux land again" > "$rdir/$_mq_tk"
+                  rm -f -- "${q:?}/${_mq_tk:?}"
+                fi
                 _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_mq_bi}p" | awk '{print $2}')"
-                _land_mq_ledger phase=ejected batch="$_mq_id" lane="$_mq_tk" run="$_mq_burl"
+                [ -n "$_mq_early" ] || _land_mq_ledger phase=ejected batch="$_mq_id" lane="$_mq_tk" run="$_mq_burl"
                 # LAND WHAT ALREADY PASSED. The prefix before the culprit ran green on
                 # this base; land exactly that candidate, tell its waiters, and leave
                 # the waiters after the culprit their tickets for the next holder.
@@ -14303,9 +14316,17 @@ $f"
                   lanes="$(printf '%s' "$stack_in" | awk 'NF {printf "%s%s", sep, $2; sep=", "}')"
                   stack_tip="$_mq_bg"
                   _land_mq_ledger phase=prefix batch="$_mq_id" base="$_mq_base" candidate="$stack_tip" landings="$_mq_bi" lanes="$me${lanes:+, $lanes}"
-                  _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it and landing the prefix that already passed (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); the waiters after it keep their places for the next holder"
+                  if [ -n "$_mq_early" ]; then
+                    _land_log "merge queue: landing the prefix that ran green (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); ${_mq_tk} and the waiters after it keep their places for the next holder, which tests them again"
+                  else
+                    _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it and landing the prefix that already passed (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); the waiters after it keep their places for the next holder"
+                  fi
                 else
-                  _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it, re-composing the rest (attempt $i)"
+                  if [ -n "$_mq_early" ]; then
+                    _land_log "merge queue: the green prefix could not be carried onto $branch, re-composing the rest (attempt $i)"
+                  else
+                    _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it, re-composing the rest (attempt $i)"
+                  fi
                   _land_mq_release_kept "$remote" "$lock" "the green prefix's carry was refused; re-composing"
                   continue
                 fi ;;
