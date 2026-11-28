@@ -35373,10 +35373,20 @@ function _mdxAutosave() {
 // merges.
 const _MDX_FOLLOW_MS = 4000;
 async function _mdxFollow() {
-  if (!_mdxActive() || document.hidden || !_fileData || !_fileData.etag || _fileData._isNew || _fileData.conflict || _fileEditDirty()) return;
+  if (!_mdxActive() || document.hidden || !_fileData || !_fileData.etag || _fileData._isNew || _fileData.conflict || _fileData.gone || _fileEditDirty()) return;
   const path = _fileData.path, had = _fileData.etag;
   let r;
   try { r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path), { headers: _authHeaders({ 'If-None-Match': had }), cache: 'no-store' }); } catch (e) { return; }
+  // A file moved or deleted while open stops being followed (GitHub #472: one
+  // open view re-read a deleted file all week, 4,839 404s, the second-largest
+  // error group). The view says so, once.
+  if (r && (r.status === 404 || r.status === 410) && _fileData && _fileData.path === path) {
+    _fileData.gone = true;
+    const d = document.getElementById('mdx-dirty');
+    if (d) { d.textContent = 'Moved or deleted'; d.classList.add('on'); }
+    window._clientDebug?.('file-collab', { verdict: 'file_gone', status: r.status, measured: true, n_considered: 1 });
+    return;
+  }
   if (!r || r.status !== 200 || !_fileData || _fileData.path !== path || _fileData.etag !== had || _fileEditDirty()) return;
   const text = await r.text(), etag = r.headers.get('etag');
   const ta = document.getElementById('file-edit-ta');
