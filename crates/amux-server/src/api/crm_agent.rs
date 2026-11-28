@@ -522,6 +522,7 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
     if sets.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "nothing to change" }));
     }
+    let skipping = body.get("status").and_then(Value::as_str) == Some("skipped");
     let res = state
         .store
         .write_async(move |conn| {
@@ -543,6 +544,11 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
                     set_sql.join(", "), params.len() - 1, params.len()),
                 rusqlite::params_from_iter(params.iter()),
             )?;
+            // A skipped sequence touch whose person cannot be reached frees them
+            // to be enrolled again (amux-gtm, 2026-11-28).
+            if n > 0 && skipping {
+                super::crm_outbound::skip_touch(conn, &id)?;
+            }
             Ok(WriteOutcome { applied: n > 0, events: if n > 0 { vec![ev("crm_touch", &id, MutationKind::Updated)] } else { vec![] } })
         })
         .await;

@@ -304,6 +304,20 @@ pub(crate) fn reachable(conn: &rusqlite::Connection, contact: &str, channel: &st
     .unwrap_or(false)
 }
 
+/// Channels that need nothing on the person's record (post, event, in person).
+fn offline(channel: &str) -> bool {
+    matches!(channel, "post" | "event" | "in_person" | "other")
+}
+
+/// The step (0-based) a person enters a sequence at: the first one they can be
+/// reached on. A later step on an offline channel is never an entry: amux-gtm,
+/// 2026-11-28, SEQ-1 started two people with no email at step 3, an
+/// office-hours invite on the event channel, with no hello first and no way to
+/// deliver it. Step 1 itself may be offline (a letter that opens a sequence).
+pub(crate) fn entry_step(conn: &rusqlite::Connection, contact: &str, channels: &[String]) -> Option<usize> {
+    channels.iter().enumerate().position(|(i, ch)| (i == 0 || !offline(ch)) && reachable(conn, contact, ch))
+}
+
 fn steps_of(conn: &rusqlite::Connection, seq: &str) -> Option<(Vec<Value>, String)> {
     conn.query_row("SELECT steps, assignee FROM crm_sequences WHERE id=?1 AND deleted IS NULL", [seq], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .ok()
@@ -335,6 +349,26 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     )?;
     conn.execute("UPDATE crm_enrollments SET step=?3, updated=?4 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, n as i64, now])?;
     Ok(Some(id))
+}
+
+/// After the assignee skips a sequence touch: when the person has no step they
+/// could enter at (entry_step), the enrollment reads `unreachable`, so they can
+/// be enrolled again once an address is found. Otherwise it stays as it is.
+pub(crate) fn skip_touch(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Result<bool> {
+    let row: Option<(String, String)> = conn.query_row("SELECT sequence, contact_id FROM crm_touches WHERE id=?1", [touch], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+    let Some((seq, contact)) = row.filter(|(s, c)| !s.is_empty() && !c.is_empty()) else { return Ok(false) };
+    let Some((steps, _)) = steps_of(conn, &seq) else { return Ok(false) };
+    let channels: Vec<String> = steps.iter().map(|s| s["channel"].as_str().unwrap_or("").to_string()).collect();
+    if entry_step(conn, &contact, &channels).is_some() {
+        return Ok(false);
+    }
+    let n = conn.execute("UPDATE crm_enrollments SET status='unreachable', updated=?3 WHERE sequence_id=?1 AND contact_id=?2 AND status='active'",
+        rusqlite::params![&seq, &contact, now_secs()])?;
+    if n > 0 {
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, touch = %touch, measured = true, n_considered = 1,
+            verdict = "crm_enrollment_unreachable", "a skipped touch's person has no step they could start at; enroll them again once one is found");
+    }
+    Ok(n > 0)
 }
 
 /// After a touch is done: plan its sequence's next step, or finish the enrollment.
@@ -694,17 +728,24 @@ pub(crate) fn enroll_people(conn: &rusqlite::Connection, seq: &str, ids: &[Strin
             continue;
         }
         let already: Option<String> = conn.query_row("SELECT status FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [seq, cid], |r| r.get(0)).ok();
-        if let Some(st) = already {
+        // `unreachable` is an enrollment whose touch was skipped because the
+        // person could not be reached (skip_touch below): they can come back
+        // once an address is found.
+        if let Some(st) = already.filter(|st| st != "unreachable") {
             skipped.push(json!({ "contact_id": cid, "verdict": "already_enrolled", "status": st }));
             continue;
         }
         // gtm-engine, 2026-11-25: SEQ-5 refused three people with no LinkedIn
         // whose next steps were an email and a letter. A person starts at the
-        // first step they can be reached on, due on step 1's day.
-        let Some(k) = channels.iter().position(|ch| reachable(conn, cid, ch)) else {
-            let mut uniq = channels.clone();
+        // first step they can be reached on, due on step 1's day; a later
+        // offline step never counts (entry_step).
+        let Some(k) = entry_step(conn, cid, &channels) else {
+            let mut uniq: Vec<String> = channels.iter().enumerate().filter(|(i, ch)| *i == 0 || !offline(ch)).map(|(_, ch)| ch.clone()).collect();
             uniq.dedup();
-            skipped.push(json!({ "contact_id": cid, "verdict": "crm_touch_no_channel", "why": format!("no address or channel for any step ({})", uniq.join(", ")) }));
+            let why = format!("no address or channel for a step they could start at ({}); a later post or event step is never a first contact. Enroll them again once one is found", uniq.join(", "));
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %cid, measured = true, n_considered = 1,
+                verdict = "crm_touch_no_channel", "{why}");
+            skipped.push(json!({ "contact_id": cid, "verdict": "crm_touch_no_channel", "why": why }));
             continue;
         };
         let (ch, ac) = (steps[k]["channel"].as_str().unwrap_or(""), steps[k]["action"].as_str().unwrap_or(""));
@@ -713,6 +754,7 @@ pub(crate) fn enroll_people(conn: &rusqlite::Connection, seq: &str, ids: &[Strin
             continue;
         }
         let now = now_secs();
+        conn.execute("DELETE FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND status='unreachable'", rusqlite::params![seq, cid])?;
         conn.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,enrolled_by,created,updated,cohort,signal) VALUES (?1,?2,?3,?4,?4,?5,?6)", rusqlite::params![seq, cid, by, now, cohort, signal])?;
         let touch = plan_step_due(conn, seq, cid, k + 1, Some(first_day), worker, &format!("sequence:{seq}"))?;
         if k > 0 {
@@ -1051,6 +1093,46 @@ mod tests {
         let row = t.as_array().unwrap().iter().find(|x| x["id"] == touch.as_str()).cloned().unwrap();
         assert_eq!((row["channel"].as_str(), row["step"].as_i64(), row["due_date"].as_str()),
             (Some("email"), Some(2), Some(chrono::Local::now().format("%Y-%m-%d").to_string().as_str())), "due on step 1's day: {row}");
+    }
+
+    /// amux-gtm, 2026-11-28: SEQ-1 started two people with no email at step 3,
+    /// an office-hours invite on the event channel. A later offline step is
+    /// never an entry, so they are refused; a skipped touch of someone already
+    /// stuck there frees them, and they enroll at step 1 once an email is found.
+    #[tokio::test]
+    async fn a_later_event_step_is_never_a_first_contact_and_a_skip_lets_them_come_back() {
+        let (app, state, _ids) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "amux-gtm")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Matthieu", "company": "Nomail"}))).await;
+        let pid = p["id"].as_str().unwrap().to_string();
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "office hours", "steps": [
+            {"day": 0, "channel": "email", "action": "email", "template": "hi"}, {"day": 3, "channel": "linkedin", "action": "dm"},
+            {"day": 7, "channel": "event", "action": "invite"}]}))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [pid.clone()]}))).await;
+        assert_eq!(e["enrolled"], json!([]), "not started at the event step: {e}");
+        assert_eq!(e["skipped"][0]["verdict"].as_str(), Some("crm_touch_no_channel"), "{e}");
+        assert!(e["skipped"][0]["why"].as_str().unwrap().contains("(email, linkedin)"), "{e}");
+
+        // Someone the old rule left at the event step: skipping it frees them.
+        static TOUCH: Mutex<String> = Mutex::new(String::new());
+        let (sq, pd) = (seq.clone(), pid.clone());
+        state.store.write_async(move |c| {
+            c.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,enrolled_by,created,updated) VALUES (?1,?2,'t',1,1)", rusqlite::params![&sq, &pd])?;
+            *slot(&TOUCH) = plan_step(c, &sq, &pd, 3, "", "test")?.unwrap_or_default();
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let touch = slot(&TOUCH).clone();
+        let (st, _) = call(&app, "PATCH", &format!("/touches/{touch}"), &w, Some(json!({"status": "skipped", "result": "no email; the event channel cannot deliver it"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let status: String = state.store.read().unwrap().query_row("SELECT status FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [&seq, &pid], |r| r.get(0)).unwrap();
+        assert_eq!(status, "unreachable");
+
+        // An email is found: they enroll again, at step 1.
+        call(&app, "PATCH", &format!("/contacts/{pid}"), &owner, Some(json!({"email": "m@nomail.example"}))).await;
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [pid.clone()]}))).await;
+        assert_eq!(e["enrolled"][0]["step"], json!(1), "{e}");
     }
 
     /// gtm-engine, 2026-11-25: a /demo booking did not stop a sequence (only a

@@ -6915,6 +6915,16 @@ for a in sys.argv[1:]:
 print(json.dumps(d))' "$@")
       _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/touches/$tid/done"; echo
       ;;
+    skip)
+      # amux crm skip TCH-1 [--stdin for why]: close a touch without doing it. A
+      # sequence touch whose person cannot be reached frees them to be enrolled
+      # again once an address is found.
+      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm skip TCH-1 [--stdin for why]"
+      shift
+      local text=""; for a in "$@"; do [ "$a" = --stdin ] && text=$(cat); done
+      local json; json=$(TEXT="$text" python3 -c 'import json, os; print(json.dumps({"status": "skipped", "result": os.environ.get("TEXT", "")}))')
+      _curl -sk -X PATCH -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/touches/$tid"; echo
+      ;;
     draft)
       # amux crm draft TCH-1 --stdin [--slop] [--override "why"]: the text the owner approves.
       # The CRM checks it against the voice and refuses a draft that breaks it
@@ -6999,6 +7009,7 @@ Agents (docs/design/crm.md):
   amux crm draft TCH-1 --stdin [--slop] [--override why]   Write or rewrite a touch's text (checked against the voice; it goes back for approval)
   amux crm touches [--mine] [status=approved]        Open touches
   amux crm done TCH-1 [url=U] [failed] --stdin       Record a touch done (outward ones need approval first)
+  amux crm skip TCH-1 --stdin                         Close a touch without doing it, with why
   amux crm brief PPL-1                      Everything known about a person, to make a touch personal
   amux crm voice [VOX-1|add --stdin]        The voice touches are written in; examples from the owner's edits
   amux crm voice check VOX-1 CH ACTION [STEP] < draft   The voice rules a draft breaks, and its dead links
