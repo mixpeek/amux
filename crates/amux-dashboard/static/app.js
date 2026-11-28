@@ -23597,6 +23597,13 @@ let _peekUnechoedReported = '';
 let _peekUnechoedEndedReported = '';
 function _peekUnechoedHtml(output, historyRaw) {
   if (!peekSession) return '';
+  // CLAUDE CODE ONLY (Ethan, 2026-11-28 11:04, "In red is a bug"): the list
+  // says Claude Code took a message into its running turn without printing
+  // it. Gemini draws its prompts in its own form, so on mixpeek-optimize-gemini
+  // three delivered messages from 5:35-8:37 were listed as taken under its
+  // status line hours later. Other providers have no such list.
+  const wp = (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === peekSession);
+  if (wp && wp.provider && wp.provider !== 'claude') return '';
   const canon = t => String(t || '').replace(/^\[\d{1,2}:\d{2}\s*(?:AM|PM)?\]\s*/i, '');
   // Letters and digits only. The recorded text and the drawn prompt differ in
   // markup: Ethan, 2026-10-22 11:47, mixpeek-ops-server printed "can you tell

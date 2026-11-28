@@ -14,11 +14,11 @@ const code = source.slice(source.indexOf('const _PEEK_UNECHOED_GRACE_MS'), sourc
 const T0 = Date.parse('2026-10-21T10:00:00-04:00');
 const at = (h, m) => T0 + ((h - 10) * 60 + m) * 60000;
 
-function render({created, history, now}) {
+function render({created, history, now, provider}) {
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return now; } }, Number, String, Set, Array, Math,
     peekSession: 'amux-helper',
-    sessions: [{name: 'amux-helper', session_created: created / 1000}],
+    sessions: [{name: 'amux-helper', session_created: created / 1000, provider}],
     _peekKindHints: [],
     _cmdHistory: history.map(([text, ts]) => ({session: 'amux-helper', type: 'user', text, ts})),
     _stripAnsi: s => s, esc: s => String(s), window: {},
@@ -57,4 +57,12 @@ test('a session with no session_created still lists the current turn after the n
   const html = render({created: 0, history, now: at(11, 8)});
   assert.ok(!html.includes('day of migration'), html);
   assert.ok(html.includes('pgvector counts'), html);
+});
+
+// Ethan, 2026-11-28 11:04 ("In red is a bug"): a Gemini worker listed three
+// delivered messages as "taken mid-turn" under its status line. The list is
+// about Claude Code, so another provider shows none.
+test('a Gemini worker lists nothing; a Claude Code worker still does', () => {
+  assert.equal(render({created: at(9, 0), history, now: at(11, 8), provider: 'gemini'}), '');
+  assert.ok(render({created: at(9, 0), history, now: at(11, 8), provider: 'claude'}).includes('pgvector counts'));
 });
