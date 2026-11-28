@@ -13589,6 +13589,70 @@ async function _outcomePresetDelete(btn) {
   _outcomePresetPick('');
   showToast(saved ? 'Preset "' + name + '" deleted' : 'Preset "' + name + '" deleted here; the server did not save it');
 }
+// The dialog's last state (owner, 2026-11-28): closing it keeps the preset,
+// every defaults-and-constraints field, the save-as-preset choice, whether the
+// section was open, and the attachments, as the description already was. It
+// all clears when a worker exists (_outcomeClearDraft) or on Reset.
+const _OC_FORM_KEY = 'amux_outcome_form';
+let _outcomeOpenPreset = '';
+function _outcomeFormRead() {
+  try { const f = JSON.parse(localStorage.getItem(_OC_FORM_KEY) || 'null'); return f && typeof f === 'object' ? f : null; }
+  catch (e) { console.warn('[outcome] saved form state unreadable; opening on the preset', e); return null; }
+}
+function _outcomeFormSave(cfg, preset) {
+  const on = (id) => !!document.getElementById(id)?.checked;
+  const state = { preset, ...cfg, save_preset: on('outcome-save-preset'),
+    preset_name: document.getElementById('outcome-preset-name')?.value || '',
+    open: !!document.querySelector('#modal-msg .outcome-settings')?.open };
+  try { localStorage.setItem(_OC_FORM_KEY, JSON.stringify(state)); }
+  catch (e) { console.warn('[outcome] form state not saved', e); }
+}
+function _outcomeFormApply(f) {
+  const sel = document.getElementById('outcome-preset');
+  const preset = _outcomePresetList.some(p => p.name === f.preset) ? f.preset : '';
+  if (f.preset && !preset) console.info('[outcome] the saved form\'s preset "' + f.preset + '" is gone; its fields are kept');
+  if (sel) sel.value = preset;
+  _outcomePresetPick(preset);
+  const set = (id, v) => { const el = document.getElementById(id); if (el && typeof v === 'string') el.value = v; };
+  const provSel = document.getElementById('outcome-provider');
+  const prov = typeof f.provider === 'string' && f.provider ? f.provider : '';
+  if (provSel && prov && provSel.value !== prov) {
+    if (![...provSel.options].some(o => o.value === prov)) provSel.add(new Option(prov, prov));
+    provSel.value = prov;
+    _ocLoadModels(prov);
+    const m = document.getElementById('outcome-model');
+    if (m) m.placeholder = prov === 'claude' ? (window._AMUX_DEFAULT_MODEL || 'Default') : 'Provider default';
+  }
+  set('outcome-dir', f.dir); set('outcome-model', f.model); set('outcome-constraints', f.constraints);
+  if (typeof f.group === 'string') _ocGroupsSet(f.group);
+  const iso = document.getElementById('outcome-isolated'); if (iso && typeof f.isolated === 'boolean') iso.checked = f.isolated;
+  const sp = document.getElementById('outcome-save-preset');
+  if (sp) { sp.checked = !!f.save_preset; const nf = document.getElementById('outcome-preset-name-field'); if (nf) nf.hidden = !sp.checked; }
+  set('outcome-preset-name', f.preset_name);
+  const det = document.querySelector('#modal-msg .outcome-settings'); if (det) det.open = !!f.open;
+}
+// A worker exists (or the request was answered or queued): the next dialog
+// starts fresh.
+function _outcomeClearDraft() {
+  localStorage.removeItem('amux_outcome_draft');
+  localStorage.removeItem(_OC_FORM_KEY);
+  _outcomeFiles.forEach(_outcomeForget);
+  _outcomeFiles = [];
+}
+// Reset: the description and attachments cleared, and every default back to
+// the preset the dialog opens on.
+function _outcomeReset() {
+  _outcomeClearDraft();
+  _outcomeRenderFiles();
+  const t = document.getElementById('outcome-text'); if (t) t.value = '';
+  const sel = document.getElementById('outcome-preset'); if (sel) sel.value = _outcomeOpenPreset;
+  _outcomePresetPick(_outcomeOpenPreset);
+  const sp = document.getElementById('outcome-save-preset'); if (sp) sp.checked = false;
+  const nf = document.getElementById('outcome-preset-name-field'); if (nf) nf.hidden = true;
+  _ocBrowseClose();
+  t?.focus();
+  showToast('Cleared' + (_outcomeOpenPreset ? '; defaults back to "' + _outcomeOpenPreset + '"' : '; defaults restored'));
+}
 async function openOutcome() {
   // Presets first: carrying old defaults over also sets the preset to open on.
   const providersLoad = _ocProviders();
@@ -13648,12 +13712,21 @@ async function openOutcome() {
       <label class="outcome-field" id="outcome-preset-name-field" hidden>Preset name (optional)<input id="outcome-preset-name" class="input" placeholder="Named from the folder and group"></label>
     </details>
   </div>`;
-  _outcomeFiles.forEach(_outcomeForget);
-  _outcomeFiles = [];
   const shown = showFormModal('Describe what you want', html, 'Start');
+  const title = document.querySelector('#modal-msg > div');
+  if (title) {
+    title.classList.add('outcome-title');
+    title.insertAdjacentHTML('beforeend', '<button type="button" class="btn outcome-reset" id="outcome-reset" onclick="_outcomeReset()"'
+      + ' title="Clear the description and attachments and restore the defaults" aria-label="Reset and clear fields">'
+      + '<span aria-hidden="true">&#x21BA;</span> Reset</button>');
+  }
   document.querySelectorAll('#modal-msg .oc-combo-list').forEach(l => l.addEventListener('mousedown', _ocComboMouse));
+  _outcomeOpenPreset = last;
   document.getElementById('outcome-preset').value = last;
   _outcomePresetPick(last);
+  const saved = _outcomeFormRead();
+  if (saved) _outcomeFormApply(saved);
+  _outcomeRenderFiles();   // attachments kept from the last close
   setTimeout(() => document.getElementById('outcome-text')?.focus(), 30);
   const ok = await shown;
   const v = (id) => (document.getElementById(id)?.value || '').trim();
@@ -13673,7 +13746,10 @@ async function openOutcome() {
     const saved = await _outcomePresetsEdit(list => list.filter(p => p.name !== name).concat([_outcomePresetClean({ ...cfg, name })]));
     showToast((saved ? '' : 'Saved on this device only: ') + 'Preset "' + name + '" ' + (replaced ? 'updated' : 'saved'));
     picked = name;
+    // Saved: the next open shows it picked, with the checkbox off.
+    const sp = document.getElementById('outcome-save-preset'); if (sp) sp.checked = false;
   }
+  _outcomeFormSave(cfg, picked);
   if (!ok) return;
   if (!text) { if (on('outcome-save-preset')) _ocHistRecord(cfg, picked); return; }
   const files = await _outcomeFilesReady();
@@ -13801,7 +13877,7 @@ async function _outcomeStart(text, cfg, files) {
   showToast('Reading your description' + (files.length ? ' and attachments' : '') + '...');
   const route = files.length || cfg.dir ? null : await _intentRoute(text);
   if (route?.action === 'answer' && route.answer) {
-    localStorage.removeItem('amux_outcome_draft');
+    _outcomeClearDraft();
     showFormModal(route.title || 'Answer', '<div class="outcome-answer">' + esc(route.answer).replace(/\n/g, '<br>') + '</div>', 'Done');
     return '';
   }
@@ -13809,7 +13885,7 @@ async function _outcomeStart(text, cfg, files) {
     const r = await fetch(API + '/api/sessions/' + encodeURIComponent(route.worker) + '/send', { method: 'POST',
       headers: _authHeaders({'Content-Type': 'application/json'}), body: JSON.stringify({ text, record_history: true }) }).catch(() => null);
     if (r && (r.ok || _isLocallyQueued(r))) {
-      localStorage.removeItem('amux_outcome_draft');
+      _outcomeClearDraft();
       showToast('Sent to ' + route.worker + (route.why ? ': ' + route.why : ''));
       return route.worker;
     }
@@ -13842,7 +13918,7 @@ async function _outcomeStart(text, cfg, files) {
   // The outbox holds this create durably and replays it once (a 5xx is queued
   // too). Keeping the draft here invited a second press: two workers, one goal.
   if (_isLocallyQueued(r)) {
-    localStorage.removeItem('amux_outcome_draft');
+    _outcomeClearDraft();
     showToast('Queued: ' + name + ' starts on its own when the server is reachable. See Pending operations.');
     return;
   }
@@ -13851,7 +13927,7 @@ async function _outcomeStart(text, cfg, files) {
     showToast('Not started: ' + (e || 'error ' + r.status) + '. Your description is kept.');
     return;
   }
-  localStorage.removeItem('amux_outcome_draft');
+  _outcomeClearDraft();
   showToast('Started ' + name + (dir ? ' in ' + dir : ''));
   await fetchSessions();
   document.querySelector('[data-session="' + CSS.escape(name) + '"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
