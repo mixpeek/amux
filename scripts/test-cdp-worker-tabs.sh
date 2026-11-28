@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# GitHub #469: `amux cdp open` waits for the page to load, a worker's tabs are
+# recorded and `close-mine` closes them, and a tab id dropped from the shared
+# page cache by another caller is found again instead of "No target matching".
+#
+# Runs cdp.mjs against a headless Chromium on its own port with its own runtime
+# dir, never the owner's Chrome. Exit 0 = all pass, 1 = a failure.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PASS=0; FAIL=0
+TMP=$(mktemp -d)
+CHROME=$(ls -d "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell \
+  "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell \
+  "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/*/headless_shell 2>/dev/null | tail -1) || true
+if [ -z "$CHROME" ]; then
+  # CI installs the shell first and sets this, so a missing browser is a failure there.
+  [ "${AMUX_REQUIRE_CHROMIUM:-}" = 1 ] && { echo "FAIL: no Playwright headless Chromium, and AMUX_REQUIRE_CHROMIUM=1"; exit 1; }
+  echo "SKIP: no Playwright headless Chromium on this machine"
+  echo "  population: 0 cells (unmeasured)"
+  exit 0
+fi
+PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+"$CHROME" --headless --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >/dev/null 2>&1 &
+CH_PID=$!
+trap 'kill "$CH_PID" 2>/dev/null; rm -rf "$TMP"' EXIT
+for _ in $(seq 1 100); do curl -s "http://127.0.0.1:$PORT/json/version" >/dev/null && break; sleep 0.1; done
+
+# A page whose load event fires 1.5 s after the document arrives.
+cat > "$TMP/slow.html" <<'HTML'
+<html><body>slow<img src="http://127.0.0.1:PORT2/img"></body></html>
+HTML
+cat > "$TMP/srv.mjs" <<'JS'
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+const page = readFileSync(process.argv[2], 'utf8');
+const srv = http.createServer((req, res) => {
+  if (req.url === '/img') return setTimeout(() => { res.writeHead(200, {'content-type': 'image/gif'}); res.end(); }, 1500);
+  if (req.url === '/hang') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(`<img src="http://127.0.0.1:${srv.address().port}/never">`); }
+  if (req.url === '/never') return; // accepted, never answered
+  res.writeHead(200, {'content-type': 'text/html'}); res.end(page.replace('PORT2', String(srv.address().port)));
+});
+srv.listen(0, '127.0.0.1', () => console.log(srv.address().port));
+JS
+node "$TMP/srv.mjs" "$TMP/slow.html" > "$TMP/web.port" &
+WEB_PID=$!
+# The tab daemons exit when Chrome goes away.
+trap 'kill "$CH_PID" "$WEB_PID" 2>/dev/null; rm -rf "$TMP"' EXIT
+for _ in $(seq 1 50); do [ -s "$TMP/web.port" ] && break; sleep 0.1; done
+WEB="http://127.0.0.1:$(head -1 "$TMP/web.port")/"
+
+cdp() { XDG_RUNTIME_DIR="$TMP/run" CDP_PORT="$PORT" CDP_NO_RELAY=1 AMUX_URL=http://127.0.0.1:9 AMUX_SESSION="$1" node skills/chrome-cdp/scripts/cdp.mjs "${@:2}"; }
+check() { if [ "$2" = 0 ]; then PASS=$((PASS+1)); echo "  ok    $1"; else FAIL=$((FAIL+1)); echo "  FAIL  $1  ($3)"; fi; }
+
+out=$(cdp w1 open "$WEB" 2>"$TMP/err1") || true; t1=$(echo "$out" | awk '{print $4}')
+ms=$(echo "$out" | sed -n 's/.*loaded in \([0-9]*\) ms.*/\1/p')
+[ -n "$ms" ] && [ "$ms" -ge 1000 ] && r=0 || r=1; check "open returns after the load event, not before" $r "$out"
+state=$(cdp w1 eval "$t1" 'document.readyState' 2>&1) || true
+[ "$state" = complete ] && r=0 || r=1; check "the page is loaded when open returns" $r "$state"
+start=$(date +%s)
+hung=$(CDP_OPEN_LOAD_TIMEOUT_MS=1500 cdp w1 open "${WEB}hang" 2>&1) || true
+[ $(( $(date +%s) - start )) -lt 20 ] && echo "$hung" | grep -q "did not finish loading within" && r=0 || r=1; check "a page that never loads times out instead of hanging" $r "$hung"
+cdp w1 open "$WEB" --no-wait >/dev/null 2>&1 || true
+t3=$(cdp w2 open about:blank 2>/dev/null | awk '{print $4}') || true
+# Another caller rewrites the shared cache without w1's first tab.
+python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); json.dump([x for x in d if not x['targetId'].startswith(sys.argv[2])], open(p,'w'))" "$TMP/run/cdp/port-$PORT/pages.json" "$t1"
+got=$(cdp w1 eval "$t1" '1+1' 2>"$TMP/err2") || true
+[ "$got" = 2 ] && r=0 || r=1; check "a tab dropped from the shared cache is found again" $r "$got $(cat "$TMP/err2")"
+grep -q "cdp_page_cache_refreshed" "$TMP/err2" && r=0 || r=1; check "and says the cache was refreshed" $r "$(cat "$TMP/err2")"
+closed=$(cdp w1 close-mine 2>"$TMP/err3") || true
+echo "$closed" | grep -q "Closed 3 tab" && r=0 || r=1; check "close-mine closes the worker's three tabs" $r "$closed"
+grep -q "verdict=cdp_tabs_closed worker=w1 closed=3" "$TMP/err3" && r=0 || r=1; check "and logs cdp_tabs_closed" $r "$(cat "$TMP/err3")"
+cdp w2 eval "$t3" '1' >/dev/null 2>&1 && r=0 || r=1; check "another worker's tab stays open" $r "w2 tab closed"
+gone=$(cdp w1 eval "$t1" '1' 2>&1) || true
+echo "$gone" | grep -q "is not open in Chrome any more" && r=0 || r=1; check "a closed tab is named as gone" $r "$gone"
+
+echo "cdp worker tabs: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

@@ -1012,6 +1012,10 @@ jobs:
       # feature looks exactly like a working one.
       - name: CDP keepalive reaches a self-signed amux
         run: ./scripts/test-cdp-keepalive.sh
+      # GitHub #469: `cdp open` waits for load (bounded), a worker's tabs close
+      # with close-mine, and a tab id dropped from the shared cache is found.
+      - name: CDP worker tabs against a headless Chromium
+        run: npm ci --ignore-scripts && npx playwright install --only-shell chromium && AMUX_REQUIRE_CHROMIUM=1 ./scripts/test-cdp-worker-tabs.sh
       # AMUX-4689: a refused test run must certify nothing. The refusal half
       # compiles nothing; the control reuses the workspace target dir and the
       # smallest crate, so this stays a seconds-scale step in the no-compile job.
