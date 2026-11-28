@@ -94,9 +94,13 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch(_) { d = { title: 'amux', body: e.data ? e.data.text() : '' }; }
   const title = d.title || 'amux';
   const tag = d.tag || 'amux-push';
-  // The page may already have shown this event under the same tag (a desktop
+  // The page may already have shown this goal under the same tag (a desktop
   // tab in the background sees a goal met before the server's push lands):
   // replace it without a second alert. A notification must still be shown.
+  // ONLY the same goal: every other tag (urgent, goal-stall) is shared by
+  // separate events, and each of those must alert.
+  const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
+  const repeat = n => tag.startsWith('goal-met:') && start(n.body) === start(d.body);
   e.waitUntil(self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
     body: d.body || '',
     // The mark without its app-icon background, and a one-colour badge
@@ -105,7 +109,7 @@ self.addEventListener('push', e => {
     icon: '/icon-notification-192.png',
     badge: '/icon-badge-96.png',
     tag,
-    renotify: !shown.length,
+    renotify: !shown.some(repeat),
     requireInteraction: true,
     data: { url: d.url || '/', session: d.session || '' },
   })));

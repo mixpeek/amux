@@ -142,7 +142,7 @@ test('a goal met already shown by the server push is replaced quietly, not repea
     const w = window as any;
     w._shown = [];
     const reg = {
-      showNotification: async (t: string, o: any) => { w._native.push(t); w._shown.push({ tag: o.tag, renotify: o.renotify }); },
+      showNotification: async (t: string, o: any) => { w._native.push(t); w._shown.push({ tag: o.tag, renotify: o.renotify, body: o.body }); },
       getNotifications: async ({ tag }: any) => w._shown.filter((n: any) => n.tag === tag),
       pushManager: { getSubscription: async () => null },
     };
@@ -152,16 +152,19 @@ test('a goal met already shown by the server push is replaced quietly, not repea
   await page.evaluate(() => { (window as any)._front = false; });
   // First: nothing showing yet, so it alerts.
   await fire(page, 'w1', 'goal');
-  await expect.poll(() => page.evaluate(() => (window as any)._shown)).toEqual([{ tag: 'goal-met:w1', renotify: true }]);
+  await expect.poll(() => page.evaluate(() => (window as any)._shown)).toEqual([{ tag: 'goal-met:w1', renotify: true, body: '' }]);
   // The server's push for w2 is already on screen under its tag: the page's
   // own notification replaces it with no second alert.
-  await page.evaluate(() => { (window as any)._shown.push({ tag: 'goal-met:w2', renotify: true }); });
+  await page.evaluate(() => { (window as any)._shown.push({ tag: 'goal-met:w2', renotify: true, body: '' }, { tag: 'goal-met:w3', renotify: true, body: 'an earlier goal' }); });
   await fire(page, 'w2', 'goal');
-  await expect.poll(() => page.evaluate(() => (window as any)._shown.length)).toBe(3);
-  expect(await page.evaluate(() => (window as any)._shown[2])).toEqual({ tag: 'goal-met:w2', renotify: false });
+  await expect.poll(() => page.evaluate(() => (window as any)._shown.length)).toBe(4);
+  expect(await page.evaluate(() => (window as any)._shown[3])).toEqual({ tag: 'goal-met:w2', renotify: false, body: '' });
+  // w3's EARLIER goal is still on screen: its next goal is news and alerts.
+  await fire(page, 'w3', 'goal');
+  await expect.poll(() => page.evaluate(() => (window as any)._shown[4])).toEqual({ tag: 'goal-met:w3', renotify: true, body: '' });
   // Other kinds keep their own per-worker tag.
   await fire(page, 'w1', 'stopped');
-  await expect.poll(() => page.evaluate(() => (window as any)._shown[3]?.tag)).toBe('amux-w1');
+  await expect.poll(() => page.evaluate(() => (window as any)._shown[5]?.tag)).toBe('amux-w1');
 });
 
 // A server older than the page (the trial: origin/main's server under a newer

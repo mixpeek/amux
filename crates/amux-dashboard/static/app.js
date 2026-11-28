@@ -7018,7 +7018,9 @@ async function _notifFireNative(title, body, session, card, sharedTag) {
       // rather than alerting a second time.
       if (sharedTag && reg.getNotifications) {
         try {
-          if ((await reg.getNotifications({ tag: sharedTag })).length) {
+          // The same goal only; this worker's next goal alerts again.
+          const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
+          if ((await reg.getNotifications({ tag: sharedTag })).some(n => start(n.body) === start(body))) {
             opts.renotify = false;
             try { _interactionDiagnostic({ kind: 'notification', verdict: 'notification_merged', notification_kind: 'native', reason: 'push_already_shown', measured: true, n_considered: 1 }); } catch (e) { console.warn('amux: notification_merged diagnostic failed', e); }
           }

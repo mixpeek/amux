@@ -2566,5 +2566,5 @@ fn the_goal_met_notification_tag_matches_the_servers_push() {
     let sw = std::fs::read_to_string(root.join("../amux-dashboard/static/sw.js")).unwrap();
     assert!(keeper.contains(r#"&format!("goal-met:{name}")"#), "goal_keeper.rs no longer pushes with tag goal-met:<name>");
     assert!(app.contains("kind === 'goal' && session ? 'goal-met:' + session"), "app.js no longer tags a goal notification goal-met:<name>");
-    assert!(sw.contains("renotify: !shown.length"), "sw.js no longer replaces an already-shown notification quietly");
+    assert!(sw.contains("tag.startsWith('goal-met:')") && sw.contains("renotify: !shown.some(repeat)"), "sw.js no longer replaces an already-shown notification quietly");
 }
