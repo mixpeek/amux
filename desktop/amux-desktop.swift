@@ -150,6 +150,45 @@ struct Config: Codable {
 /// One line in the app's log: NSLog, which reaches the file below too.
 func dlog(_ s: String) { NSLog("amux-desktop: %@", s) }
 
+/// The last name each page had, by the link its tab reopens (owner,
+/// 2026-11-28: a tab behind others read "amux" until it was opened). A tab
+/// waiting to load, or unloaded to free memory, has no page to name it, and
+/// one saved while still unnamed came back unnamed on every launch. Kept
+/// beside the config, so a test copy has its own.
+enum TabNames {
+    static let file = configURL.deletingLastPathComponent()
+        .appendingPathComponent(configURL.deletingPathExtension().lastPathComponent + "-tab-names.json")
+    private struct Entry: Codable { var name: String; var at: Double }
+    private static var entries: [String: Entry] =
+        (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))) ?? [:]
+    private static var saveQueued = false
+
+    static func name(for link: String?) -> String? {
+        guard let k = link, !k.isEmpty else { return nil }
+        return entries[k]?.name
+    }
+
+    static func remember(_ name: String, for link: String?) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let k = link, !k.isEmpty, !n.isEmpty, n != "amux", entries[k]?.name != n else { return }
+        entries[k] = Entry(name: n, at: Date().timeIntervalSince1970)
+        // The newest 500 pages; a tab not seen since then names itself when it loads.
+        if entries.count > 500 {
+            for (key, _) in entries.sorted(by: { $0.value.at < $1.value.at }).prefix(entries.count - 500) { entries[key] = nil }
+        }
+        guard !saveQueued else { return }
+        saveQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            saveQueued = false
+            do {
+                try JSONEncoder().encode(entries).write(to: file, options: .atomic)
+            } catch {
+                dlog("verdict=tab_names_save_failed error=\(error.localizedDescription)")
+            }
+        }
+    }
+}
+
 /// Launched from Finder the app's stderr is /dev/null, and its NSLog lines did
 /// not reach the unified log either: a whole session (2026-10-22) left no
 /// amux-desktop line anywhere, so a drag that failed could not say where. Under
@@ -664,8 +703,25 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
 
     var pageTitle: String {
         if let n = customName, !n.isEmpty { return n }
+        if !pageLabel.isEmpty { return pageLabel }
         let page = (webView.title ?? "").trimmingCharacters(in: .whitespaces)
-        return !pageLabel.isEmpty ? pageLabel : (page.isEmpty ? "amux" : page)
+        if !page.isEmpty, page != "amux" { return page }
+        // Not loaded yet, or not named yet: the name this page had last.
+        if let n = TabNames.name(for: savedURL()) {
+            if !cachedNameLogged {
+                cachedNameLogged = true
+                dlog("verdict=tab_name_from_cache waiting=\(deferredURL != nil ? 1 : 0) discarded=\(discarded ? 1 : 0)")
+            }
+            return n
+        }
+        return page.isEmpty ? "amux" : page
+    }
+    private var cachedNameLogged = false
+
+    /// The name the page gave itself, kept for when it is not loaded.
+    func rememberName() {
+        let page = (webView.title ?? "").trimmingCharacters(in: .whitespaces)
+        TabNames.remember(pageLabel.isEmpty ? page : pageLabel, for: savedURL())
     }
 
     func rename(_ name: String?) {
@@ -708,6 +764,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     }
 
     func updateTitle() {
+        rememberName()
         window?.title = pageTitle
         // A frozen workspace says so under every window's title (amux-workspace.swift).
         if paneHost == nil { window?.subtitle = (app?.isFrozen ?? false) ? "Frozen" : "" }

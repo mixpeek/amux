@@ -64,6 +64,10 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   window shows the app's own page (`verdict=settings_window_shown source=app reason=`).
   `mac-settings-e2e.py` proves it; `amux://test/settings-action` sends one action and
   `amux://test/js-pane?in=settings` runs script in the window.
+- A tab that has not loaded (waiting behind others at launch, or unloaded to free memory) shows the
+  name its page had last, from `TabNames` (`<config>-tab-names.json` beside the config, by the link
+  the tab reopens), never plain "amux". `verdict=tab_name_from_cache` logs each use;
+  `tab-name-cache-e2e.py` proves it.
 - A test screenshot captures its own window or rectangle, never the whole screen: the owner's
   screen can hold a live call.
 - The page side of a feature lives in `crates/amux-dashboard`; the app side is opt-in behind

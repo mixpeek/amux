@@ -275,7 +275,9 @@ extension AppDelegate {
                 c = openWindow(url: nil, frame: frame, activate: false, load: false)
                 c.deferredURL = u
                 c.lastServerURL = u
-                if let t = s.title, !t.isEmpty { c.pageLabel = t; c.updateTitle() }
+                // Saved unnamed, it takes the name this page had last (TabNames).
+                if let t = s.title, !t.isEmpty { c.pageLabel = t }
+                c.updateTitle()
             } else {
                 c = openWindow(url: URL(string: s.url), frame: frame, activate: false)
                 if let t = s.title, !t.isEmpty { c.pageLabel = t; c.updateTitle() }
@@ -1460,6 +1462,7 @@ extension AppDelegate {
                                          let pid = webPID(c)
                                          return ["view": c.viewHash, "shown": isShown(c), "pid": pid ?? 0,
                                                  "url": c.webView.url?.absoluteString ?? "", "saved": c.savedURL() ?? "", "discarded": c.discarded,
+                                                 "title": c.window?.title ?? "", "waiting": c.deferredURL != nil,
                                                  "mb": pid.flatMap { footprintMB($0) } ?? -1, "cpu_s": pid.flatMap { cpuSeconds($0) } ?? -1]
                                      },
                                      "app_mb": footprintMB(getpid()) ?? -1, "app_cpu_s": cpuSeconds(getpid()) ?? -1,
