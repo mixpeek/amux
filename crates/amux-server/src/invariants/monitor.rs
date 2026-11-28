@@ -2678,29 +2678,88 @@ async fn pane_scope_oom_kill_check() -> Vec<InvariantResult> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(6);
+    // mixpeek-meta-worker, 2026-11-28: every 30 s pass read the whole window,
+    // about 90,000 lines on mixpeek-dev (journalctl at 99.5% of a core for 5 s,
+    // then the server splitting all of it) to find about 14 tmux-spawn lines.
+    // The first pass in a process reads the window once; every later pass reads
+    // only what came after the last cursor and keeps the matching lines.
+    let cursor = slot(&PANE_OOM).cursor.clone();
     let since = format!("-{window_h}h");
-    let output = tokio::process::Command::new("journalctl")
-        .args(["--user", "-q", "--no-pager", "--since", &since])
-        .output()
-        .await;
+    let mut args = vec!["--user", "-q", "--no-pager", "-o", "short-unix", "--show-cursor"];
+    let after;
+    match &cursor {
+        Some(c) => {
+            after = format!("--after-cursor={c}");
+            args.push(&after);
+        }
+        None => args.extend(["--since", since.as_str()]),
+    }
+    let t0 = std::time::Instant::now();
+    let output = tokio::process::Command::new("journalctl").args(&args).output().await;
     match output {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout);
-            let lines: Vec<String> = text.lines().map(str::to_string).collect();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let mut st = slot(&PANE_OOM);
+            let (read, kept) = pane_oom_fold(&mut st, &text, now, window_h as f64 * 3600.0);
+            let ms = t0.elapsed().as_millis() as u64;
+            if cursor.is_none() || ms > 1000 {
+                tracing::info!(target: "amux::invariants", lines = read, kept, elapsed_ms = ms, incremental = cursor.is_some(),
+                    measured = true, n_considered = read, verdict = "pane_oom_journal_read", "read the user journal for pane-scope OOM kills");
+            }
+            let lines: Vec<String> = st.hits.iter().map(|(_, l)| l.clone()).collect();
             checks::no_pane_scope_oom_kills(&lines)
         }
-        Ok(out) => vec![InvariantResult::unknown(
-            ID,
-            format!(
-                "journalctl exited {} — cannot confirm no pane was OOM-killed",
-                out.status
-            ),
-        )],
+        Ok(out) => {
+            // A cursor the journal no longer has (rotated away) starts over.
+            slot(&PANE_OOM).cursor = None;
+            vec![InvariantResult::unknown(
+                ID,
+                format!(
+                    "journalctl exited {} — cannot confirm no pane was OOM-killed",
+                    out.status
+                ),
+            )]
+        }
         Err(e) => vec![InvariantResult::unknown(
             ID,
             format!("journalctl unavailable ({e}) — this host may not run systemd --user"),
         )],
     }
+}
+
+/// What the pane-scope OOM check carries between passes: the journal cursor it
+/// read up to, and the tmux-spawn lines inside the window with their time.
+#[derive(Default)]
+struct PaneOomJournal {
+    cursor: Option<String>,
+    hits: Vec<(f64, String)>,
+}
+
+static PANE_OOM: std::sync::Mutex<PaneOomJournal> = std::sync::Mutex::new(PaneOomJournal { cursor: None, hits: Vec::new() });
+
+fn slot<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Folds one `journalctl -o short-unix --show-cursor` read into `st`: keeps the
+/// lines that name a tmux-spawn scope, takes the new cursor, and drops kept
+/// lines older than the window. Returns (lines read, lines kept).
+fn pane_oom_fold(st: &mut PaneOomJournal, text: &str, now: f64, window_s: f64) -> (usize, usize) {
+    let mut read = 0;
+    for line in text.lines() {
+        if let Some(c) = line.strip_prefix("-- cursor: ") {
+            st.cursor = Some(c.trim().to_string());
+            continue;
+        }
+        read += 1;
+        if line.contains("tmux-spawn-") {
+            let ts = line.split_whitespace().next().and_then(|t| t.parse::<f64>().ok()).unwrap_or(now);
+            st.hits.push((ts, line.to_string()));
+        }
+    }
+    st.hits.retain(|(ts, _)| now - ts <= window_s);
+    (read, st.hits.len())
 }
 
 /// Is the report control plane UP — are self-reports landing at all?
@@ -5987,5 +6046,32 @@ mod capture_off_tests {
         assert_eq!(state(None), "", "no verdict still counts as a possible drop");
         assert_eq!(state(Some("not json")), "");
         assert_eq!(state(Some(r#"{"state":"board_capture_off"}"#)), "board_capture_off");
+    }
+}
+
+#[cfg(test)]
+mod pane_oom_journal_tests {
+    use super::*;
+
+    /// mixpeek-meta-worker, 2026-11-28: the check re-read six hours of journal
+    /// every pass. A fold keeps only tmux-spawn lines, takes the cursor, and
+    /// drops lines that left the window, so a later pass reads only new lines
+    /// and still fails on a kill it saw earlier.
+    #[test]
+    fn a_later_read_keeps_earlier_kills_takes_the_cursor_and_drops_old_ones() {
+        let mut st = PaneOomJournal::default();
+        let kill = "1000.5 host systemd[9]: tmux-spawn-abc.scope: Failed with result 'oom-kill'.";
+        let first = format!("900.0 host systemd[9]: tmux-spawn-old.scope: Failed with result 'oom-kill'.\n999.0 host sshd[1]: noise\n{kill}\n-- cursor: s=1;i=a\n");
+        assert_eq!(pane_oom_fold(&mut st, &first, 1001.0, 3600.0), (3, 2));
+        assert_eq!(st.cursor.as_deref(), Some("s=1;i=a"));
+        // The next read has only new noise; the kill stays, and with no cursor line the old cursor stays.
+        assert_eq!(pane_oom_fold(&mut st, "1002.0 host sshd[1]: more\n", 1002.0, 3600.0), (1, 2));
+        assert_eq!(st.cursor.as_deref(), Some("s=1;i=a"));
+        let lines: Vec<String> = st.hits.iter().map(|(_, l)| l.clone()).collect();
+        assert!(checks::no_pane_scope_oom_kills(&lines).iter().any(|r| !r.evidence.is_null()), "a kill seen on an earlier read still fails");
+        // Past the window the old kill is dropped.
+        pane_oom_fold(&mut st, "-- cursor: s=1;i=b\n", 4550.0, 3600.0);
+        assert_eq!(st.hits.len(), 1);
+        assert_eq!(st.cursor.as_deref(), Some("s=1;i=b"));
     }
 }
