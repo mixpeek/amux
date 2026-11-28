@@ -4266,6 +4266,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outboxServerBack": {
+      "kind": "command._outboxServerBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outboxSettleDecisions": {
       "kind": "command._outboxSettleDecisions",
       "feedback_required": true,

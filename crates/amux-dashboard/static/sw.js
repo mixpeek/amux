@@ -1,5 +1,12 @@
 const CACHE = 'amux-v__AMUX_ASSET_VER__';   // same derived hash as APP_VER, stamped at serve time
-const SHELL_URLS = ['/', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png'];
+// The shell's own script and stylesheet, by the versioned URLs index.html asks
+// for. Without them a page loaded before this worker took control (the first
+// load after every deploy) had nothing to start from when the SERVER was down
+// and the browser was online: the cached '/' came back, app.js and app.css did
+// not, and the page read "Failed to load", so the unsent messages in its
+// outbox could not be resent until a reload after the server was back (Ethan,
+// 2026-11-28: "anything that weren't sent ... automatically resent").
+const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png'];
 
 // Every CDN library and stylesheet index.html loads. Pre-cached one by one at
 // install so the WHOLE app works offline, including features not opened yet

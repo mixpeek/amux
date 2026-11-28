@@ -4975,6 +4975,7 @@ function setOnline(val) {
   if (!val) _liveSSE = false;
   updateConnectionStatus();
   if (!was && val) {
+    setTimeout(() => _outboxServerBack('online'), 0);
     // The visible sync checklist is the receipt; a toast would cover its rows.
     if (!offlineQueue.length && !drafts.length) showToast('Reconnected');
     // A RECONNECT WITH A BACKLOG SHOWS THE CHECKLIST (Ethan, 2026-09-24: "when
@@ -5012,6 +5013,46 @@ function setOnline(val) {
 let _syncBackoffMs = 0;
 const _SYNC_MIN_MS = 2000, _SYNC_MAX_MS = 60000;
 function _syncBackoffReset() { _syncBackoffMs = 0; }
+// THE SERVER ANSWERING AGAIN IS THE SIGNAL TO RESEND (Ethan, 2026-11-28 12:42:
+// "make sure messages and anything that weren't sent, upon connection to
+// server are automatically resent"). A server restart or a dropped tunnel
+// leaves the browser online: no `online` event, and one failed send does not
+// latch the page offline, so nothing drained the outbox but the retry
+// backoff, up to _SYNC_MAX_MS later. The event stream reopening, or a read
+// succeeding after a failed one, now resends at once.
+//
+// A MESSAGE THE SERVER NEVER SAW IS NOT A DECISION FOR A PERSON. Five failed
+// attempts mark a send "Never reached the server" (needs_decision
+// 'unreached') and the retry loop stops on it. The backoff makes five
+// attempts in about 62 s, so any outage longer than a minute left every
+// message typed during it waiting for a Retry click after the server was
+// back (measured 2026-11-28, e2e/outbox-server-reconnect.spec.ts, the long
+// outage case: not delivered 2 min after reconnect). It carries a msg_id the
+// server de-duplicates by, so the reconnect sends it again.
+function _outboxUnreachedResendable(q) {
+  return _outboxIsMessage(q) && q.needs_decision === 'unreached' && !_outboxServerAnswered(q)
+    && !!_outboxMessageId(q) && !_outboxActive.has(q.id);
+}
+let _outboxServerBackAt = 0;
+function _outboxServerBack(source) {
+  const unreached = offlineQueue.filter(_outboxUnreachedResendable).length;
+  const pending = unreached || offlineQueue.some(q => q.state !== 'blocked' || _outboxUncertainMessage(q)) || drafts.length
+    || _uploadSyncPending || _dictSyncPending || _outboxOwnedMissing() > 0;
+  if (!pending || !online || navigator.onLine === false) return false;
+  // One resend per reconnect: the stream, a read and the online edge can all report it.
+  if (Date.now() - _outboxServerBackAt < 3000) return false;
+  _outboxServerBackAt = Date.now();
+  _syncBackoffReset();
+  clearTimeout(_syncRetryTimer);
+  _outboxDiagnostic('outbox_resent_on_server_back', { source, queued: offlineQueue.length, unreached_rearmed: unreached,
+    measured: true, n_considered: offlineQueue.length });
+  const go = () => runSyncBanner(true);
+  if (!unreached) { go(); return true; }
+  _mutateQueue(current => current.forEach(q => {
+    if (_outboxUnreachedResendable(q)) _outboxRearmUnreached(q, 'server_back');
+  })).then(go, go);
+  return true;
+}
 function _scheduleSyncRetry() {
   clearTimeout(_syncRetryTimer);
   const pending = offlineQueue.some(q => q.state !== 'blocked' || _outboxUncertainMessage(q)) || drafts.length || _uploadSyncPending
@@ -5771,17 +5812,31 @@ function _outboxNeedsDecision(q) {
 function _outboxServerAnswered(q) {
   return !!(q.refused_status || /^(?:Error: )?[1-5]\d\d\b/.test(String(q.error || '')));
 }
+function _outboxServerReachable(now = Date.now()) {
+  return (typeof _liveSSE !== 'undefined' && _liveSSE) || (typeof _lastDataTime !== 'undefined' && now - (_lastDataTime || 0) < 30000);
+}
 function _outboxBlockedMessageDecision(q, now = Date.now()) {
   // Without a msg_id a resend could paste twice, so it waits for the reader.
   if (_outboxServerAnswered(q) || !_outboxMessageId(q)) return _outboxMarkDecision(q, 'refused', now);
   if ((q.attempts || 0) < 5) return _outboxRearmUnreached(q, 'no_server_answer');
+  // The server is answering this page right now (its event stream is live, or a
+  // read came back in the last 30 s), so a send that failed to reach it is a
+  // transient failure, not a decision for a person. Measured 2026-11-28 (e2e
+  // outbox-server-reconnect, the long outage case): the first resend after the
+  // server came back failed with "Failed to fetch" on a connection left over
+  // from the outage, that was attempt 6, and the message waited for a Retry
+  // click with the server up. It keeps its msg_id, so the server de-duplicates.
+  if (_outboxServerReachable(now)) return _outboxRearmUnreached(q, 'server_reachable');
   return _outboxMarkDecision(q, 'unreached', now);
 }
 function _outboxRearmUnreached(q, why) {
   try { _outboxDiagnostic('outbox_unanswered_send_rearmed', {id: q.id, msg_id: _outboxMessageId(q), why,
     error: String(q.error || '').slice(0, 120), attempts: q.attempts || 0, measured: true, n_considered: 1}); } catch (_) {}
+  // A rearm because the server answers again starts the count over: the
+  // delivery pass gives up, without sending, on anything at 5 attempts, so
+  // keeping the count made a rearm that never sent (blocked, rearmed, blocked).
   return Object.assign(q, {needs_decision: '', state: 'pending', delivery_uncertain: false,
-    attempts: why === 'mislabelled_refused' ? 0 : (q.attempts || 0)});
+    attempts: ['mislabelled_refused', 'server_reachable', 'server_back'].includes(why) ? 0 : (q.attempts || 0)});
 }
 function _outboxMarkDecision(q, reason, now = Date.now()) {
   Object.assign(q, {needs_decision: reason, state: 'blocked', delivery_uncertain: false,
@@ -6057,6 +6112,7 @@ async function apiCall(url, options) {
     // correctly: the outbox only intercepts POST/PATCH/PUT/DELETE, so a
     // successful GET really did reach the server.
     if (_isLocallyQueued(r)) return null;
+    if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('api_recovered'), 0);
     consecutiveFailures = 0;
     // No _warnIgnoredFields call here: apiCall goes through fetch, which the
     // watch at the top of this file already wraps. Calling it here too would
@@ -7545,6 +7601,7 @@ async function _fetchSessionsOnce() {
     // whole cost of the reconnect/resume refetches intermittent mobile fires.
     const r = await _stateQuery.response(['sessions', 'response'], () => fetch(API + '/api/sessions', { headers: _sessEtag ? { 'If-None-Match': _sessEtag, 'X-Amux-View': 'dashboard' } : { 'X-Amux-View': 'dashboard' } }));
     if (r.status === 304) {
+      if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('poll_recovered'), 0);
       consecutiveFailures = 0;
       _lastDataTime = Date.now();
       if (!online) setOnline(true);
@@ -7571,6 +7628,7 @@ async function _fetchSessionsOnce() {
       return;
     }
     _sessEtag = r.headers.get('ETag') || null;
+    if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('poll_recovered'), 0);
     consecutiveFailures = 0;
     _lastDataTime = Date.now();
     const firstLoad = _initialLoad;
@@ -60819,6 +60877,7 @@ function connectSSE() {
     // On reconnect after being offline / zombie: catch up on anything we missed.
     // Note: _sseRetries is reset above, so we key off wasOffline alone.
     if (wasOffline) {
+      _outboxServerBack('sse_reconnect');
       setTimeout(_runDeltaSync, 200);
       _stateSync.catchUp().catch(error => _interactionDiagnostic({verdict:'sync_catchup_failed', error:String(error), measured:true, n_considered:1}));
       setTimeout(() => { fetchSessions(); fetchBoard(); }, 250);
@@ -61401,7 +61460,7 @@ _idb.get('offline_queue').then(async val => {
   if (offlineQueue.length || (val && val.length)) {
     setTimeout(() => {
       if (online && navigator.onLine !== false && (offlineQueue.length || drafts.length)) {
-        runSyncBanner(true);
+        if (!_outboxServerBack('startup')) runSyncBanner(true);
       }
     }, 4000);
   }
