@@ -12078,6 +12078,27 @@ _land_mq_push_ref() { # <sha> <batch id>
 # Returns the push's status, so a caller can say when a ref was NOT dropped
 # (it used to end in `|| true`, and the sweep's failure line never fired).
 _land_mq_drop_ref() { git push --no-verify -q "$remote" ":refs/heads/mq/$1" >/dev/null 2>&1; }
+# A waiter ref (refs/amux/land-wait/<branch>/<host-pid>) whose land died is
+# left on the remote: _land_rl_unannounce never ran. Readers skipped it by its
+# expiry, but nothing deleted it, the mq sweep counted its pid as a live land,
+# and mixpeek-cicd's lease sampler read three of them for days (refs from 11-25
+# and 11-26, mixpeek-meta-worker 2026-11-28). This deletes one past its expiry
+# and the clock skew, only if the ref still points at the commit read (a
+# waiter that refreshed in between keeps it), and says so in land.log.
+_land_wait_stale() { # <remote> <ref> <sha>: 0 when the waiter ref is past its expiry, and deletes it
+  local _exp
+  git fetch -q --no-tags "$1" "+$2:refs/amux/land-wait-seen/${2#refs/amux/land-wait/}" 2>/dev/null || return 1
+  _exp="$(git log -1 --format=%B "$3" 2>/dev/null | sed -n 's/^expires_at=//p' | head -1)"
+  case "$_exp" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(date +%s)" -gt $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ] || return 1
+  if git push --no-verify -q --force-with-lease="$2:$3" "$1" ":$2" >/dev/null 2>&1; then
+    _land_log "land: deleted $2, a waiter past its expiry whose land is gone (verdict=land_wait_stale_dropped)"
+    git update-ref -d "refs/amux/land-wait-seen/${2#refs/amux/land-wait/}" 2>/dev/null || true
+  else
+    _land_log "WARN land: could not delete $2, a waiter past its expiry (verdict=land_wait_stale_drop_failed)"
+  fi
+  return 0
+}
 # A GREEN CANDIDATE'S REF STANDS until the land that carries it is pushed or it
 # is set aside, then it is dropped. deployd finds queue candidates only through
 # refs/heads/mq/* and boots one ahead of its land (mixpeek-meta-worker,
@@ -12287,9 +12308,15 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
 # lease over between steps and waits announced). Only a green step's ref
 # outlives its run, so nothing in flight matches (mixpeek-cicd, 2026-11-25).
 _land_mq_sweep() {
-  local cut ref name live
+  local cut ref name live _sha
   cut=$(( $(date +%s) - 2 * $(_land_mq_cfg BudgetMin 75) * 60 ))
-  live=" $$ $(git ls-remote "$remote" "refs/amux/land-wait/$branch/*" 2>/dev/null | awk '{n=$2; sub(/.*-/, "", n); printf "%s ", n}')"
+  # A waiter past its expiry is a land that died: its ref is deleted here and
+  # its pid keeps no step ref alive.
+  live=" $$ "
+  while read -r _sha ref; do
+    [ -n "$_sha" ] || continue
+    _land_wait_stale "$remote" "$ref" "$_sha" || live+="${ref##*-} "
+  done <<< "$(git ls-remote "$remote" "refs/amux/land-wait/$branch/*" 2>/dev/null)"
   # A loop exits with its body's last status: a young ref (another lane's
   # land in flight) ended it on a false test, and under set -e the whole land
   # exited 1 with no word right after "merge queue: enforce" (mixpeek-ops-server,
@@ -12891,8 +12918,11 @@ p.communicate(msg.encode())
       [ -n "$_sha" ] && [ "$_name" != "$_mine" ] && [ "${_name%/*}" = "$_pre" ] || continue
       git fetch -q --no-tags "$1" "+$_name:refs/amux/land-wait-seen/$2/${_name##*/}" 2>/dev/null || continue
       _exp="$(_land_rl_field "$_sha" expires_at)"; case "$_exp" in ''|*[!0-9]*) continue ;; esac
-      # A waiter that stopped refreshing (killed) is gone past its expiry and the skew.
-      [ "$(date +%s)" -le $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ] || continue
+      # A waiter that stopped refreshing (killed) is gone past its expiry and
+      # the skew; its ref is deleted so no other reader counts it.
+      if [ "$(date +%s)" -gt $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ]; then
+        _land_wait_stale "$1" "$_name" "$_sha" || true; continue
+      fi
       # First come, first served: a land that itself waits yields only to a
       # waiter that started waiting before it (ties by holder name), so two
       # waiters never yield to each other. One with no wait_since predates

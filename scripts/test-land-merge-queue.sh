@@ -186,10 +186,13 @@ done_case
 setup; queue_on; commit_file g1 x
 key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
 now=$(date +%s); mkdir -p "$H/.amux/locks"
-for n in "$now-11111-a1" "$now-999999-a2-b1" "$now-424242-a1-b1"; do git push -q origin "HEAD~1:refs/heads/mq/$n" 2>/dev/null; done
+for n in "$now-11111-a1" "$now-999999-a2-b1" "$now-424242-a1-b1" "$now-535353-a1-b1"; do git push -q origin "HEAD~1:refs/heads/mq/$n" 2>/dev/null; done
 echo "$now-11111-a1" > "$H/.amux/locks/land-$key.mq-kept"
 wc="$(printf 'amux land wait\n\nholder=othermac:424242\nlane=other-machine\nexpires_at=%s\n' $(( now + 900 )) | git commit-tree "$(git mktree </dev/null)")"
 git push -q origin "$wc:refs/amux/land-wait/main/othermac-424242" 2>/dev/null
+# A waiter that died days ago: its ref is past expires_at (mixpeek, 2026-11-28).
+dc="$(printf 'amux land wait\n\nholder=othermac:535353\nlane=gone\nexpires_at=%s\n' $(( now - 86400 )) | git commit-tree "$(git mktree </dev/null)")"
+git push -q origin "$dc:refs/amux/land-wait/main/othermac-535353" 2>/dev/null
 land; rc=$?
 has_ref() { git --git-dir="$H/origin.git" rev-parse -q --verify "refs/heads/mq/$1" >/dev/null; }
 { [ "$rc" = 0 ] && main_has g1 && ! has_ref "$now-11111-a1" && [ ! -e "$H/.amux/locks/land-$key.mq-kept" ]; } \
@@ -197,6 +200,11 @@ has_ref() { git --git-dir="$H/origin.git" rev-parse -q --verify "refs/heads/mq/$
 { ! has_ref "$now-999999-a2-b1" && grep -q "verdict=mq_sweep_orphan_step" "$H/.amux/logs/land.log"; } \
   && ok "a green step ref whose holder no longer lands is dropped at once" || bad "orphan step left: $(git --git-dir="$H/origin.git" for-each-ref refs/heads/mq/)"
 has_ref "$now-424242-a1-b1" && ok "a step ref of a land announced as waiting stays" || bad "the waiting land's step ref was dropped"
+{ ! git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-wait/main/othermac-535353 >/dev/null \
+  && git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-wait/main/othermac-424242 >/dev/null \
+  && grep -q "verdict=land_wait_stale_dropped" "$H/.amux/logs/land.log"; } \
+  && ok "a waiter ref past its expiry is deleted; a live one stays" || bad "stale waiter ref: $(git --git-dir="$H/origin.git" for-each-ref refs/amux/land-wait/)"
+! has_ref "$now-535353-a1-b1" && ok "a step ref of an expired waiter is dropped" || bad "the expired waiter kept its step ref"
 done_case
 
 # --- enforce, red batch whose culprit is the first waiter: the holder lands
