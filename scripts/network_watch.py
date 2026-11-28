@@ -150,7 +150,10 @@ GIT_AND_INHERITORS = {"git", "date", "grep", "sed", "awk", "cat", "head", "tail"
                       "ls", "touch", "ln", "chmod", "basename", "dirname", "readlink",
                       "realpath", "mktemp", "tee", "printf", "echo", "expr", "test",
                       "uname", "stat", "find", "uniq", "diff", "true", "false", "id",
-                      "whoami", "hostname", "pwd"}
+                      "whoami", "hostname", "pwd",
+                      # macOS keychain CLI: gh (go-keyring) execs it to read its
+                      # login while its GitHub socket is open (11-28).
+                      "security"}
 PER_DESTINATION = SHELLS | GIT_AND_INHERITORS
 
 

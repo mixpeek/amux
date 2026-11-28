@@ -145,7 +145,7 @@ check("git and a child that inherits its socket are quiet to GitHub and alert el
       git_rows == ["egress:git:203.0.113.7"], str(git_rows))
 check("a coreutil a git hook runs (mkdir, rm, mktemp) is quiet to GitHub and alerts elsewhere",
       [r["key"] for r in nw.evaluate(
-          {**snap, "egress": {"mkdir": {"140.82.112.4", "203.0.113.9"}, "mktemp": {"140.82.113.1"}}},
+          {**snap, "egress": {"mkdir": {"140.82.112.4", "203.0.113.9"}, "mktemp": {"140.82.113.1"}, "security": {"140.82.113.4"}}},
           base, reqs) if r["kind"] == "NEW-EGRESS"] == ["egress:mkdir:203.0.113.9"])
 check("a git-remote helper is judged per destination under any truncated name",
       all(nw.per_destination(n) for n in ["git-remot", "git-remote-http", "git-remote-https"])
