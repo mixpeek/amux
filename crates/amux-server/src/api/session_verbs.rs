@@ -16650,6 +16650,69 @@ fn seed_codex_dir_trust(work_dir: &str) {
     }
 }
 
+/// Gemini CLI's trust store, resolved the way Gemini CLI resolves it
+/// (`Storage.getTrustedFoldersPath`): `GEMINI_CLI_TRUSTED_FOLDERS_PATH`, else
+/// `<GEMINI_CLI_HOME or HOME>/.gemini/trustedFolders.json`.
+fn gemini_trusted_folders_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("GEMINI_CLI_TRUSTED_FOLDERS_PATH").filter(|p| !p.is_empty()) {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var_os("GEMINI_CLI_HOME")
+        .filter(|p| !p.is_empty())
+        .or_else(|| std::env::var_os("HOME"))
+        .unwrap_or_default();
+    PathBuf::from(base).join(".gemini/trustedFolders.json")
+}
+
+/// Gemini CLI asks "Do you trust the following folders being added to this
+/// workspace?" for every `--include-directories` entry its trust store has no
+/// rule for, and `--skip-trust` does not cover that dialog. amux adds its own
+/// logs and uploads dirs to every gemini launch, so on a host whose store has
+/// never seen them a detached start sat at the dialog until someone sent keys
+/// (mixpeek-optimize-neon, 2026-11-29). The Mac only worked because somebody
+/// had once picked "remember".
+///
+/// Same discipline as `seed_codex_dir_trust`: only a dir with NO rule is added,
+/// so an owner's DO_NOT_TRUST stands; an unreadable or unparseable store is left
+/// alone and launch goes on; the write is temp + rename.
+fn seed_gemini_include_trust(session: &str, path: &Path, dirs: &[String]) {
+    let mut rules = match std::fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => serde_json::Map::new(),
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(m)) => m,
+            _ => {
+                tracing::warn!(session, path = %path.display(), measured = false, n_considered = 0,
+                    verdict = "gemini_trust_store_unparsed",
+                    "gemini trust store is not a JSON object; amux's include dirs were not seeded and the folder-trust dialog may stop this launch");
+                return;
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(_) => return,
+    };
+    let known = |d: &str| {
+        let d = d.trim_end_matches('/').to_lowercase();
+        rules.keys().any(|k| k.trim_end_matches('/').to_lowercase() == d)
+    };
+    let missing: Vec<&String> = dirs.iter().filter(|d| !d.is_empty() && !known(d)).collect();
+    if missing.is_empty() {
+        return;
+    }
+    for d in &missing {
+        rules.insert((*d).clone(), Value::String("TRUST_FOLDER".into()));
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.amux-trust-tmp");
+    let body = serde_json::to_string_pretty(&Value::Object(rules)).unwrap_or_default();
+    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        tracing::info!(session, path = %path.display(), measured = true, n_considered = dirs.len(),
+            seeded = missing.len(), verdict = "gemini_include_dirs_trusted",
+            "trusted amux's own include dirs for gemini so its folder-trust dialog does not stop the launch");
+    }
+}
+
 /// A linked worktree's .git is a pointer file. Git writes objects in its
 /// common dir and the index/HEAD in its per-worktree git dir; neither can be
 /// inferred by appending /.git to the checkout. Resolve only this repository.
@@ -17464,6 +17527,11 @@ pub(crate) async fn start_session(
             // approval even in YOLO mode, which looks like a stuck composer.
             let uploads = home().join("uploads");
             let _ = std::fs::create_dir_all(&uploads);
+            seed_gemini_include_trust(
+                name,
+                &gemini_trusted_folders_path(),
+                &[logs.clone(), uploads.to_string_lossy().into_owned()],
+            );
             opts += &format!(
                 " --include-directories {}",
                 sh_quote(&uploads.to_string_lossy())
@@ -39387,6 +39455,35 @@ mod tests {
             codex_dir_already_known("[unclosed table", "/b"),
             "unparseable -> refuse to append"
         );
+    }
+
+    /// A fresh host has no gemini trust store, so Gemini CLI asked about amux's
+    /// own include dirs on the first detached start (mixpeek-optimize-neon,
+    /// 2026-11-29). The seed adds them, keeps every existing rule including a
+    /// DO_NOT_TRUST, and leaves a file it cannot parse alone.
+    #[test]
+    fn gemini_include_dirs_are_trusted_without_overriding_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(".gemini/trustedFolders.json");
+        let dirs = ["/h/.amux/logs".to_string(), "/h/.amux/uploads".to_string()];
+        let read = |p: &Path| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+
+        seed_gemini_include_trust("t", &store, &dirs);
+        let v = read(&store);
+        assert_eq!(v["/h/.amux/logs"], "TRUST_FOLDER", "fresh host: logs trusted, got {v}");
+        assert_eq!(v["/h/.amux/uploads"], "TRUST_FOLDER", "fresh host: uploads trusted, got {v}");
+
+        std::fs::write(&store, r#"{"/H/.amux/uploads/":"DO_NOT_TRUST","/w":"TRUST_PARENT"}"#).unwrap();
+        seed_gemini_include_trust("t", &store, &dirs);
+        let v = read(&store);
+        assert_eq!(v["/H/.amux/uploads/"], "DO_NOT_TRUST", "the owner's distrust stands, got {v}");
+        assert!(v.get("/h/.amux/uploads").is_none(), "no second rule for a known dir, got {v}");
+        assert_eq!(v["/w"], "TRUST_PARENT", "unrelated rules kept, got {v}");
+        assert_eq!(v["/h/.amux/logs"], "TRUST_FOLDER", "the missing dir is added, got {v}");
+
+        std::fs::write(&store, "not json").unwrap();
+        seed_gemini_include_trust("t", &store, &dirs);
+        assert_eq!(std::fs::read_to_string(&store).unwrap(), "not json", "an unparseable store is left alone");
     }
 
     /// AMUX-3364: `POST /api/sessions/<n>/start` used to answer an optimistic 202
