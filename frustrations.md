@@ -6460,3 +6460,15 @@ SYMPTOM: mixpeek's ci/tip/post_revert.py tells a reverted commit's author with a
 COST: revert notices reach their authors only through a hand relay, and the error read as if the worker did not exist.
 MECHANISM: the bash CLI's resolve_session searches only this machine's ~/.amux/sessions, and nothing in amux routes a send to another amux server.
 FIX: open for routing. Partial: the not-found error now names the machine it searched and says amux does not route across servers (verdict=worker_not_on_this_host).
+
+## amux land from a Gemini CLI session fails its ssh fetch with "unable to fork"
+AREA: gates
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-optimize-neon
+CARD: AF-1472
+SYMPTOM: `amux land --detach` from mixpeek-optimize-neon (VM, 05:56Z 11-29) passed precheck's python, compile and tenant gates, then refused with "proven-paths: UNMEASURED: refs/rows/holds not read (the fetch from origin failed: fatal: unable to fork)", treating every row as held. Relayed by mixpeek-meta-worker.
+COST: a refused land and a hand unset of fifteen GIT_CONFIG_* variables before the retry.
+MECHANISM: Gemini CLI exports GIT_CONFIG_COUNT=7 with GIT_CONFIG_KEY_3=core.sshCommand and an empty value into its shell tools, so git runs "" as ssh. land and its detached worker inherit the caller's environment.
+FIX: cmd_land drops a blank core.sshCommand pair from an inherited GIT_CONFIG block, renumbers the rest and keeps a non-empty one (verdict=land_blank_ssh_command_scrubbed); scripts/test-land-git-config-scrub.sh in checks.

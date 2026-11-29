@@ -12356,6 +12356,30 @@ _land_mq_sweep() {
   return 0
 }
 
+# Gemini CLI exports a GIT_CONFIG_COUNT block into its shell tools that sets
+# core.sshCommand to "", so every ssh fetch land makes from a gemini session
+# runs "" as ssh and fails with "fatal: unable to fork" (mixpeek-optimize-neon,
+# 11-29). Drop only a blank core.sshCommand pair, renumber the rest, and say so.
+_land_scrub_git_config_env() {
+  local n="${GIT_CONFIG_COUNT:-0}" i k v keep_k=() keep_v=() dropped=0
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) || return 0
+  for ((i = 0; i < n; i++)); do
+    k="GIT_CONFIG_KEY_$i"; v="GIT_CONFIG_VALUE_$i"
+    if [[ "$(printf '%s' "${!k:-}" | tr '[:upper:]' '[:lower:]')" == core.sshcommand && -z "${!v:-}" ]]; then
+      dropped=$((dropped + 1))
+    else
+      keep_k+=("${!k:-}"); keep_v+=("${!v:-}")
+    fi
+  done
+  (( dropped > 0 )) || return 0
+  for ((i = 0; i < n; i++)); do unset "GIT_CONFIG_KEY_$i" "GIT_CONFIG_VALUE_$i"; done
+  for ((i = 0; i < ${#keep_k[@]}; i++)); do
+    export "GIT_CONFIG_KEY_$i=${keep_k[$i]}" "GIT_CONFIG_VALUE_$i=${keep_v[$i]}"
+  done
+  if (( ${#keep_k[@]} > 0 )); then export GIT_CONFIG_COUNT=${#keep_k[@]}; else unset GIT_CONFIG_COUNT; fi
+  echo "amux land: an inherited GIT_CONFIG block set core.sshCommand to empty; dropped it for this land (verdict=land_blank_ssh_command_scrubbed dropped=$dropped kept=${#keep_k[@]})" >&2
+}
+
 cmd_land() {
   # amux land [--remote origin] [--branch main] [--tries 8] [--max-hold 3600] [--no-batch] [--batch-max N] [--priority] [--detach] [--sha <commit>] [--json] | --cancel | --status
   #
@@ -12473,6 +12497,7 @@ cmd_land() {
   # --json anywhere in the arguments: run the land and print its outcome as one
   # JSON object (see _land_json above). Stripped before parsing, so every other
   # flag means what it always meant.
+  _land_scrub_git_config_env
   case " $* " in
     *" --json "*)
       local _ja=() _jx
