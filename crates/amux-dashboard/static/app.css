@@ -2811,8 +2811,12 @@
     /* When the row is short the model chip yields first, then the status,
        and the name last. With the ask and the toolbar beside it, the badges
        kept their width and the name went to "m." (Ethan, 2026-11-29
-       screenshot). Shrink weights, not a floor: a min-width on the name widens
-       its box past a short name and pushes the badges right. */
+       screenshot). The name does not shrink until the row is narrower than
+       the name itself (max-width:100%): proportional shrink weights still took
+       under a pixel from it, which is enough for the ellipsis to eat its last
+       letter. A min-width floor is not used either: it widens a short name's
+       box and pushes the badges right. */
+    #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-title { flex: 0 0 auto !important; max-width: 100%; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-session-status { flex: 0 10 auto !important; min-width: 0; overflow: hidden; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-model-badge { flex: 0 100 auto !important; min-width: 0; }
     /* The task wraps: its full name stays readable (Ethan, 2026-10-16). */

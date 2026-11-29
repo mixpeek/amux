@@ -5,7 +5,7 @@
 // kept theirs, so the name absorbed every pixel the row was short.
 import { test, expect, Page } from './fixtures';
 
-const NAME = 'mxp-mongo-migration';
+const NAME = 'mixpeek-homepage-claude'; // measured live on 11-29: cut at 1120 and 1180
 const ASK = 'May I re-extract the 410 all-zero embeddings in the ledger and re-run the cleanup on the restored rows before the window closes?';
 const worker = {
   name: NAME, dir: '/tmp/', provider: 'claude', status: 'waiting', waiting_reason: 'owner', running: true, tags: ['e2e'],
@@ -25,9 +25,13 @@ async function openAt(page: Page, width: number) {
 }
 
 // How much of the name is on screen, in px, and the row it sits in.
+// Measured from the text's own box: scrollWidth rounds to whole pixels, so a
+// name cut by under a pixel (enough for the ellipsis to take its last letter,
+// seen live on 11-29) reads as fitting.
 const nameShown = (page: Page) => page.locator('#peek-title').evaluate(e => {
   const r = e.getBoundingClientRect(), row = e.parentElement!.getBoundingClientRect();
-  return { shown: Math.min(r.right, row.right) - Math.max(r.left, row.left), full: e.scrollWidth, row: row.width };
+  const rg = document.createRange(); rg.selectNodeContents(e);
+  return { shown: Math.min(r.right, row.right) - Math.max(r.left, row.left), full: rg.getBoundingClientRect().width, row: row.width };
 });
 
 test.describe('peek header name', () => {
@@ -43,7 +47,7 @@ test.describe('peek header name', () => {
       // The whole name, while the model chip still has room to give: the
       // 2026-11-29 screenshot showed two characters of it.
       const model = await page.locator('#peek-model-badge').evaluate(e => e.getBoundingClientRect().width);
-      if (model > 0) expect(n.shown, JSON.stringify({ ...n, model })).toBeGreaterThanOrEqual(n.full - 2);
+      if (model > 0) expect(n.shown, JSON.stringify({ ...n, model })).toBeGreaterThanOrEqual(n.full - 0.01);
       expect(n.shown, JSON.stringify(n)).toBeGreaterThan(80);
       // The ask yielded instead: it is still there, ellipsised.
       const ask = await page.locator('#peek-needs-input-row .ni-ask').evaluate(e => ({ w: e.clientWidth, full: e.scrollWidth }));
