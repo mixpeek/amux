@@ -528,6 +528,14 @@ mod tests {
         assert_eq!((f.thread.as_str(), f.subject.as_str()), ("th1", "Re: Your catalog"));
     }
 
+    /// `back` seconds before `now`, but never before local midnight: the code
+    /// counts today's sends from `start_of_today()`, so a seed of `now - 3600`
+    /// lands in yesterday when CI runs (in UTC) in the first hour after midnight,
+    /// and both tests below failed on main at 00:19Z and 00:47Z on 11-29.
+    fn earlier_today(now: i64, back: i64) -> i64 {
+        (now - back).max(crate::api::crm_mailboxes::start_of_today()).min(now)
+    }
+
     #[test]
     fn a_ramping_inbox_sends_no_more_than_its_cap_today() {
         let c = db();
@@ -535,9 +543,10 @@ mod tests {
         add_mailbox(&c, "a@usemixpeek.com", "warming", &started, true);
         assert_eq!(crate::api::crm_mailboxes::cap_today("warming", 15, &started, 14), 5, "day one after warm-up starts at 5");
         let now = crate::api::crm_accounts::now_secs();
+        let sent = earlier_today(now, 3600);
         for i in 0..5 {
             add_touch(&c, &format!("D{i}"), &format!("p{i}"), "a@usemixpeek.com", "Subject: x\n\ny", 1);
-            c.execute("UPDATE crm_touches SET status='done', done_at=?1 WHERE id=?2", rusqlite::params![now - 3600, format!("D{i}")]).unwrap();
+            c.execute("UPDATE crm_touches SET status='done', done_at=?1 WHERE id=?2", rusqlite::params![sent, format!("D{i}")]).unwrap();
         }
         add_touch(&c, "N", "q", "a@usemixpeek.com", "Subject: x\n\ny", 2);
         let (s, held) = due(&c, now, true);
@@ -569,7 +578,7 @@ mod tests {
         let p = warmup_pairs(&c, now);
         assert_eq!(p, vec![("a@usemixpeek.com".to_string(), "b@trymixpeek.com".to_string()), ("b@trymixpeek.com".to_string(), "a@usemixpeek.com".to_string())]);
         for i in 0..2 {
-            c.execute("INSERT INTO crm_warmup (id,from_addr,to_addr,sent_at) VALUES (?1,'a@usemixpeek.com','b@trymixpeek.com',?2)", rusqlite::params![format!("w{i}"), now - 3600 * (i + 1)]).unwrap();
+            c.execute("INSERT INTO crm_warmup (id,from_addr,to_addr,sent_at) VALUES (?1,'a@usemixpeek.com','b@trymixpeek.com',?2)", rusqlite::params![format!("w{i}"), earlier_today(now, 3600 * (i + 1))]).unwrap();
         }
         assert_eq!(warmup_pairs(&c, now).len(), 1, "a met its first day's target of 2");
     }
