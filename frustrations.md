@@ -6518,7 +6518,7 @@ CARD: AF-1483
 SYMPTOM: the VM's amux logged verdict=gemini_rows_priced_by_default for gemini-4-neon, "their cost is not [measured]". mixpeek-optimize-neon spent roughly 100 USD of Gemini API from 16Z to 18:16Z 11-29 against a 20 USD daily budget, and nothing in amux saw it until ops-server's cap warning (240 of 300 USD at 18:02Z).
 COST: about a third of the owner's November Gemini cap in two hours, close to Google pausing the Gemini API on the project.
 MECHANISM: price_for_model returns None for a non-Claude model with no table row (AMUX-4806), so its cost is withheld as 0. The warning text still said "DEFAULT price", and amux has no per-worker token-spend budget to act on a cost even when it has one.
-FIX: gemini-4-neon is in the price table at Google's published rate ($3 input, $0.15 cached, $15 output per million) and the warning now says UNMETERED. Open: a per-worker spend budget that pauses a worker at its limit.
+FIX: gemini-4-neon is in the price table at Google's published rate ($3 input, $0.15 cached, $15 output per million) and the warning and its verdict now say unmetered (verdict={provider}_rows_unmetered). Open: a per-worker spend budget that pauses a worker at its limit.
 
 ## The global CLAUDE.md showed graft-push.sh as its example, and lanes took it as a landing path
 AREA: docs

@@ -224,7 +224,7 @@ pub(crate) fn warn_unpriced(
     let expected: usize = batches.iter().map(|b| b.rows.len()).sum();
     if guessed > 0 {
         tracing::warn!(
-            verdict = %format!("{provider}_rows_priced_by_default"),
+            verdict = %format!("{provider}_rows_unmetered"),
             rows = guessed,
             models = %models.into_iter().collect::<Vec<_>>().join(","),
             measured = true,
