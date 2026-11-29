@@ -33983,6 +33983,8 @@ function _fvAnnCheck() {
     const s = _fvAnnSelection();
     if (!s) { _fvAnnHidePop(); return; }
     _fvAnnPending = s;
+    // Look up who made the file now, so the comment form opens with it.
+    if (_fvAnn.creatorFor !== _fvAnn.path) _fvAnnCreator(_fvAnn.path);
     let pop = document.getElementById('fv-ann-pop');
     if (!pop) {
       pop = document.createElement('div');

@@ -124,7 +124,11 @@ async fn creator(State(state): State<AppState>, req: Request) -> Response {
     let recorded: Result<Option<(String, String)>, String> = tokio::task::spawn_blocking(move || {
         let c = store.read().map_err(|e| e.to_string())?;
         c.query_row(
-            "SELECT worker_id, tool FROM _amux_tool_events WHERE tool IN ('Write','Edit','MultiEdit','write_file','replace') \
+            // INDEXED BY (0187): with statistics, SQLite scans the whole table
+            // for this IN list, 17 s on the live Mac; the index reads only the
+            // Write and Edit rows.
+            "SELECT worker_id, tool FROM _amux_tool_events INDEXED BY idx_amux_tool_events_tool \
+             WHERE tool IN ('Write','Edit','MultiEdit','write_file','replace') \
              AND instr(detail, ?2) > 0 AND json_extract(detail, '$.input') = ?1 ORDER BY id LIMIT 1",
             rusqlite::params![path2, serde_json::to_string(&path2).unwrap_or_default()],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
