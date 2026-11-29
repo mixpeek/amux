@@ -6472,3 +6472,26 @@ SYMPTOM: `amux land --detach` from mixpeek-optimize-neon (VM, 05:56Z 11-29) pass
 COST: a refused land and a hand unset of fifteen GIT_CONFIG_* variables before the retry.
 MECHANISM: Gemini CLI exports GIT_CONFIG_COUNT=7 with GIT_CONFIG_KEY_3=core.sshCommand and an empty value into its shell tools, so git runs "" as ssh. land and its detached worker inherit the caller's environment.
 FIX: cmd_land drops a blank core.sshCommand pair from an inherited GIT_CONFIG block, renumbers the rest and keeps a non-empty one (verdict=land_blank_ssh_command_scrubbed); scripts/test-land-git-config-scrub.sh in checks.
+
+## A gemini worker stopped at an approval prompt reads as waiting like any idle question
+AREA: instruments
+SEVERITY: slows
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1464
+SYMPTOM: mixpeek-optimize-neon (VM, before 04:1xZ 11-29) sat at Gemini CLI's "Allow execution of [Shell]?" for a read-only `git log ... && grep` until the coordinator read its pane and answered 1. amux reported the session as waiting, the same state as a worker idle at its prompt.
+COST: the lane's 06:00Z deliverable lost that time, and the coordinator now captures every gemini pane every 3 minutes to find these prompts.
+MECHANISM: derive_waiting_reason (sessions_legacy.rs) classified Gemini's "Allow execution?" selector as user_input, and status_chaos_tests pinned that.
+FIX: it is now permission_prompt, the question is published as waiting_prompt, and entering one logs verdict=waiting_at_permission_prompt. The prompt still needs an answer: Gemini CLI 0.71.1 raises it under --yolo and has no setting to turn it off.
+
+## lint-blame calls a lane's own uncommitted file another session's work, and says refused for a commit it let through
+AREA: gates
+SEVERITY: slows
+STATUS: open
+DATE: 2026-11-29
+SESSION: amux-frustrations
+CARD: AF-1478
+SYMPTOM: in this lane's own detached worktree, `git commit -- session_verbs.rs` printed clippy's error from sessions_legacy.rs and "amux lint-blame: BLOCKED BY ANOTHER SESSION'S IN-FLIGHT WORK - not your commit ... The commit is refused either way". sessions_legacy.rs was this lane's own edit in a worktree nobody else uses, and the commit was created (b9dbb58d3).
+COST: the hook told me not to fix my own file, and its "refused" line nearly caused a duplicate commit.
+FIX: attribute uncommitted offenders to the committing session when it is the worktree's only writer, and print "refused" from the hook's exit code.

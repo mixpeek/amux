@@ -481,10 +481,33 @@ fn derive_waiting_reason(raw: &str) -> &'static str {
         return "";
     }
     let low = current.to_lowercase();
-    if low.contains("do you want to proceed") || low.contains("approve") {
+    // Gemini CLI asks "Allow execution of [Shell]?" even under --yolo when it
+    // reads a flag as untrusted input; reported as plain user_input, a stalled
+    // gemini lane looked like one idle at a question (mixpeek-optimize-neon,
+    // 11-29, AF-1464).
+    if low.contains("do you want to proceed")
+        || low.contains("approve")
+        || low.contains("allow execution")
+    {
         return "permission_prompt";
     }
     "user_input"
+}
+
+/// The question a waiting pane is asking, for `waiting_prompt`: the last line
+/// of the current selector that ends in `?`, box-drawing stripped, capped.
+fn waiting_prompt_text(raw: &str) -> Option<String> {
+    let clean = strip_ansi(raw);
+    let lines: Vec<_> = clean.lines().collect();
+    let start = lines
+        .iter()
+        .rposition(|l| matches!(l.trim(), "❯" | "›"))
+        .unwrap_or_else(|| lines.len().saturating_sub(12));
+    lines[start..]
+        .iter()
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "│╭╮╰╯─".contains(c)))
+        .rfind(|l| l.ends_with('?'))
+        .map(|l| l.chars().take(160).collect())
 }
 
 /// Preview enrichment must not downgrade quota/errors/stopped to human input.
@@ -520,6 +543,14 @@ fn apply_preview_waiting_status(v: &mut serde_json::Value, raw: &str) {
     ) {
         v["waiting_reason"] = json!(wr);
         v["status"] = json!("waiting");
+        if let Some(q) = waiting_prompt_text(raw) {
+            if wr == "permission_prompt" && previous != "waiting" {
+                tracing::info!(target: "amux::status", session = %v["name"], measured = true,
+                    n_considered = 1, prompt = %q, verdict = "waiting_at_permission_prompt",
+                    "worker stopped at an approval prompt");
+            }
+            v["waiting_prompt"] = json!(q);
+        }
     }
 }
 
@@ -4860,6 +4891,7 @@ fn lay_status_report(row: &mut Value, state: &str, ts: f64) -> bool {
     row["status_authority"] = json!("authoritative");
     if let Some(o) = row.as_object_mut() {
         o.remove("waiting_reason");
+        o.remove("waiting_prompt");
     }
     true
 }
