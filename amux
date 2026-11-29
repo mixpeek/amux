@@ -9574,14 +9574,20 @@ _land_regenerate() {
       return 1
     fi
   fi
-  _matches() {
-    local q="$1" gg
-    # shellcheck disable=SC2053  # $gg is a glob on purpose
-    while read -r gg; do [ -n "$gg" ] && [[ "$q" == $gg ]] && return 0; done <<< "$globs"
-    return 1
+  # The regenerable files in the extract, sorted. find matches the globs
+  # itself: -path, like the [[ == ]] test it replaces, lets * cross a slash.
+  # The bash loop this replaces tested each of the extract's files against
+  # every glob, twice a land: about 6 s a pass over Mixpeek's 17,440 files
+  # for 125 matches, a quarter of a median regenerate (mixpeek-meta-worker,
+  # 2026-11-29: a 1-minute land p90).
+  _land_regen_list() {
+    local gg; local -a ex=()
+    while read -r gg; do [ -n "$gg" ] && ex+=( ${ex[0]+-o} -path "./$gg" ); done <<< "$globs"
+    [ "${#ex[@]}" -gt 0 ] || return 0
+    (cd "$tmp" && find . -type f \( "${ex[@]}" \) | sed 's|^\./||' | sort)
   }
   local before after
-  before="$(cd "$tmp" && find . -type f | sed 's|^\./||' | while read -r p; do _matches "$p" && printf '%s\n' "$p"; done | sort)"
+  before="$(_land_regen_list)"
   t0=$(date +%s)
   # The PRIMARY checkout, not this worktree: a lane landing from
   # .worktrees/<lane> has no server/.venv, so "$AMUX_LAND_REPO"/server/.venv
@@ -9626,14 +9632,22 @@ _land_regenerate() {
   # Every declared generator ran and exited 0: the caller resets the failure
   # streak on this marker ($$ is the land process inside this substitution).
   [ -n "$_ran" ] && : > "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
-  after="$(cd "$tmp" && find . -type f | sed 's|^\./||' | while read -r p; do _matches "$p" && printf '%s\n' "$p"; done | sort)"
+  after="$(_land_regen_list)"
   idx="$(mktemp "${TMPDIR:-/tmp}/amux-land-regen-idx.XXXXXX")"
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
-  while read -r p; do
-    [ -n "$p" ] || continue
-    local blob; blob="$(git hash-object -w "$tmp/$p")"
-    GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "$( [ -x "$tmp/$p" ] && echo 100755 || echo 100644 ),$blob,$p"
-  done <<< "$after"
+  # One hash-object and one update-index for every file, in place of two
+  # processes per file.
+  if [ -n "$after" ]; then
+    local blobs entries="" blob
+    blobs="$(while read -r p; do printf '%s\n' "$tmp/$p"; done <<< "$after" | git hash-object -w --stdin-paths)" || { rm -f -- "${idx:?}"; _land_regen_unlock; return 1; }
+    exec 3<<< "$blobs"
+    while read -r p; do
+      read -r blob <&3
+      entries+="$( [ -x "$tmp/$p" ] && echo 100755 || echo 100644 ) $blob"$'\t'"$p"$'\n'
+    done <<< "$after"
+    exec 3<&-
+    printf '%s' "$entries" | GIT_INDEX_FILE="$idx" git update-index --index-info || { rm -f -- "${idx:?}"; _land_regen_unlock; return 1; }
+  fi
   # A TRACKED FILE IS NEVER DROPPED IN SILENCE (mixpeek-dev, 2026-11-17: this
   # loop removed docs/api-reference/openapi.json, a file every generator ran
   # without deleting). A file the generators left missing is refused, with its
