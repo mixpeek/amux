@@ -455,7 +455,7 @@ pub struct WorkerUse {
 /// One root process tree that no worker pane owns.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct OtherUse {
-    /// `vm` | `detached` | `apps` | `system` | `amux_server`
+    /// `vm` | `detached` | `apps` | `system` | `amux_server` | `amux_job`
     pub kind: String,
     pub root_pid: u32,
     pub command: String,
@@ -469,6 +469,9 @@ pub struct OtherUse {
     pub top_cpu_percent: f64,
     /// That process's nice value; 10 or more is already low priority.
     pub top_nice: i32,
+    /// That process's age. ps's %cpu is CPU time over age, so a process a
+    /// second old can read 300% for a moment of real work.
+    pub top_elapsed_s: f64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -587,12 +590,14 @@ pub fn utilization(procs: &[Proc], panes: &HashMap<u32, String>, ncpu: usize, se
                     top_command: p.comm.chars().take(160).collect(),
                     top_cpu_percent: p.pcpu,
                     top_nice: p.nice,
+                    top_elapsed_s: p.elapsed_s,
                 });
                 if p.pcpu > e.top_cpu_percent {
                     e.top_pid = p.pid;
                     e.top_command = p.comm.chars().take(160).collect();
                     e.top_cpu_percent = p.pcpu;
                     e.top_nice = p.nice;
+                    e.top_elapsed_s = p.elapsed_s;
                 }
                 e.cpu_percent += p.pcpu;
                 e.rss_mb += rss;
@@ -706,9 +711,15 @@ fn check_runaways(level: Level, procs: &[Proc], panes: &HashMap<u32, String>) ->
 /// sweep can see which schedule or shell run loaded the machine.
 const HEAVY_JOB_PERCENT: f64 = 100.0;
 
+/// A job's busiest process must be at least this old to be named: on
+/// mixpeek-dev a sub-second `ps` read 300% (2026-11-29).
+const HEAVY_JOB_MIN_AGE_S: f64 = 10.0;
+
 /// Jobs over `HEAVY_JOB_PERCENT` not seen in the last tick, by root pid.
 pub fn newly_heavy_jobs(u: &Utilization, seen: &mut std::collections::HashSet<u32>) -> Vec<OtherUse> {
-    let heavy: Vec<&OtherUse> = u.top_unattributed.iter().filter(|o| o.kind == "amux_job" && o.cpu_percent >= HEAVY_JOB_PERCENT).collect();
+    let heavy: Vec<&OtherUse> = u.top_unattributed.iter()
+        .filter(|o| o.kind == "amux_job" && o.cpu_percent >= HEAVY_JOB_PERCENT && o.top_elapsed_s >= HEAVY_JOB_MIN_AGE_S)
+        .collect();
     let fresh = heavy.iter().filter(|o| !seen.contains(&o.root_pid)).map(|o| (*o).clone()).collect();
     *seen = heavy.iter().map(|o| o.root_pid).collect();
     fresh
@@ -951,17 +962,18 @@ mod tests {
   910   900   0:00.10   00:02:00  0    3000   0.0 /bin/bash
   911   910   9:00.00   00:02:00  0  900000 300.0 /usr/bin/python3
   920   900   0:00.10   00:00:01  0    3000  20.0 git
+  930   900   0:00.90   00:00:00  0    3000 300.0 ps
 ";
         let procs = parse_ps(ps);
         let u = utilization(&procs, &HashMap::new(), 16, 900);
         assert_eq!(u.by_kind["amux_server"], 40.0, "the server carries only its own CPU: {:?}", u.top_unattributed);
-        assert_eq!(u.by_kind["amux_job"], 320.0);
+        assert_eq!(u.by_kind["amux_job"], 620.0);
         let job = u.top_unattributed.iter().find(|o| o.root_pid == 910).expect("the shell run is its own row");
         assert_eq!((job.kind.as_str(), job.n_processes, job.top_pid, job.top_command.as_str()), ("amux_job", 2, 911, "/usr/bin/python3"));
         assert!(u.top_unattributed.iter().any(|o| o.root_pid == 920 && o.kind == "amux_job"), "a probe is a job too");
         let mut seen = std::collections::HashSet::new();
         let first = newly_heavy_jobs(&u, &mut seen);
-        assert_eq!(first.iter().map(|o| o.root_pid).collect::<Vec<_>>(), vec![910], "only the heavy job is named");
+        assert_eq!(first.iter().map(|o| o.root_pid).collect::<Vec<_>>(), vec![910], "only the heavy job is named, not a ps a second old");
         assert!(newly_heavy_jobs(&u, &mut seen).is_empty(), "named once, not every tick");
     }
 

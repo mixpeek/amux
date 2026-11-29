@@ -1342,7 +1342,8 @@ async fn policy_route(Query(q): Query<HashMap<String, String>>) -> Response {
     Json(json!({"lane": lane, "queue": queue, "push_refused": push_refused, "merge_queue": merge_queue, "declared": declared, "gate": policy.gate,
         "tree_read": tree.is_some(), "measured": true, "n_considered": 1,
         "how": if queue { "amux land (queues the commit on the server; you get a message when it lands)" }
-               else { "amux land (it runs the repository's merge queue)" }})).into_response()
+               else if push_refused { "amux land (it runs the repository's merge queue)" }
+               else { "amux land" }})).into_response()
 }
 
 #[cfg(test)]
