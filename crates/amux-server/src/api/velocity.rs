@@ -353,15 +353,63 @@ fn waiting_from(card_end: &str) -> Option<String> {
 /// is (launch, rules change), so it says when; `amux velocity` reads it live.
 /// Empty with too little history, so a new worker gets no noise.
 pub(crate) fn context_section(worker: &str) -> String {
-    let path = crate::config::ServerConfig::from_process_env().db_path;
-    let Ok(conn) = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let days = 30.0;
+    let Some(d) = SECTION_LOAD.get(std::time::Instant::now(), || {
+        let path = crate::config::ServerConfig::from_process_env().db_path;
+        let conn = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+        load(&conn, chrono::Utc::now().timestamp() - (days * 86400.0) as i64)
+    }) else {
         return String::new();
     };
-    let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
-    let days = 30.0;
-    let since = chrono::Utc::now().timestamp() - (days * 86400.0) as i64;
-    let Ok(d) = load(&conn, since) else { return String::new() };
     context_lines(&summarize(worker, &d.attempts, &d.tokens, days), &chrono::Local::now().format("%Y-%m-%d").to_string())
+}
+
+/// How long one fleet-wide [`load`] serves every worker's section.
+const SECTION_LOAD_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The fleet's 30 days of attempts and spend, loaded once for every worker's
+/// section. Each section used to run the whole load itself, and a restart
+/// composes every worker's context at once: about 50 workers ran the same
+/// 30-day scans of task_episodes and token_ledger in parallel, the largest
+/// single part of the server's 300%+ CPU after each deploy (stack sample,
+/// 2026-11-29). A section is at most two minutes behind the attempts that end.
+struct LoadMemo {
+    slot: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<Data>, u64)>>,
+}
+
+static SECTION_LOAD: LoadMemo = LoadMemo { slot: std::sync::Mutex::new(None) };
+
+impl LoadMemo {
+    /// The memoized data, loading it when there is none or it is older than
+    /// the TTL. The lock is held across the load, so callers that arrive
+    /// together wait for one load instead of each running their own.
+    fn get(&self, now: std::time::Instant, f: impl FnOnce() -> rusqlite::Result<Data>) -> Option<std::sync::Arc<Data>> {
+        let mut g = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, d, served)) = g.as_mut() {
+            if now.saturating_duration_since(*at) < SECTION_LOAD_TTL {
+                *served += 1;
+                return Some(d.clone());
+            }
+        }
+        let served_before = g.as_ref().map(|x| x.2).unwrap_or(0);
+        let t0 = std::time::Instant::now();
+        match f() {
+            Ok(d) => {
+                tracing::info!(verdict = "velocity_section_loaded", ms = t0.elapsed().as_millis() as u64,
+                    attempts = d.attempts.len(), previous_load_served = served_before, measured = true,
+                    n_considered = d.attempts.len(), "velocity: one fleet-wide load serves every worker's context section");
+                let d = std::sync::Arc::new(d);
+                *g = Some((now, d.clone(), 1));
+                Some(d)
+            }
+            Err(e) => {
+                tracing::warn!(verdict = "velocity_section_load_failed", error = %e, measured = false,
+                    "velocity: the context section's load failed; sections read empty");
+                None
+            }
+        }
+    }
 }
 
 /// `context` with its "# Your velocity" section removed. The section's
@@ -1197,6 +1245,24 @@ mod tests {
 
     /// AGH-5: load() splits each worker's spend into the part joined to a card
     /// (task set) and the rest, from the ledger itself.
+    /// Every worker's section in one window shares one load; a later window
+    /// loads again. Restoring a load per section fails this.
+    #[test]
+    fn one_load_serves_every_section_until_it_is_stale() {
+        let memo = LoadMemo { slot: std::sync::Mutex::new(None) };
+        let loads = std::cell::Cell::new(0);
+        let empty = || { loads.set(loads.get() + 1); Ok(Data { attempts: Vec::new(), tokens: HashMap::new(), titles: HashMap::new(), spend: HashMap::new(), on_cards: HashMap::new() }) };
+        let t0 = std::time::Instant::now();
+        for i in 0..50 {
+            assert!(memo.get(t0 + std::time::Duration::from_millis(i), empty).is_some());
+        }
+        assert_eq!(loads.get(), 1, "fifty workers' sections, one load");
+        assert!(memo.get(t0 + SECTION_LOAD_TTL + std::time::Duration::from_secs(1), empty).is_some());
+        assert_eq!(loads.get(), 2, "past the TTL it loads again");
+        let failed = LoadMemo { slot: std::sync::Mutex::new(None) };
+        assert!(failed.get(t0, || Err(rusqlite::Error::InvalidQuery)).is_none(), "a failed load is an empty section");
+    }
+
     #[test]
     fn load_splits_each_workers_spend_by_whether_a_card_holds_it() {
         // issues, token_ledger and task_episodes all come from the migrations.
