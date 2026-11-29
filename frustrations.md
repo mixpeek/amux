@@ -6369,3 +6369,82 @@ SYMPTOM: ~/.amux/tmp/mxp-presales/burst.HnLZ (103 MB: the runner, 200 fetched pa
 COST: the per-article timings for leg 2's two batches were lost unread, and about an hour went into rebuilding the runner from the transcript for a re-run.
 MECHANISM: scripts/mac-cleanup-tick.sh reap_lane_tmp (SCHED-465, hourly) removes a lane TMPDIR entry once nothing in it changed for LANE_TMP_IDLE_MIN, which ~/.amux/amux.env sets to 720. burst.HnLZ was last written 11-27 17:45Z and removed 11-28 06:58Z. Every removal was logged to ~/.amux/logs/mac-cleanup/lane-tmp-removed.log, but only entries of 500 MB or more were given notice, so a smaller entry went with no message to its lane, which did not know the ledger existed.
 FIX: an idle entry under the notice size is held in ~/.amux/tmp/.held/<lane>/<entry>.<epoch> for LANE_TMP_HOLD_H (48) hours instead of deleted, and the lane gets one message per tick naming where each held entry went and how to keep it (verdict=lane_tmp_entry_held). The ledger line carries held=<path>; past the hold it is deleted with verdict=lane_tmp_held_purged. LANE_TMP_HOLD_H=0 restores immediate deletion. scripts/test-mac-cleanup-lane-tmp.sh covers hold, message, purge and hold off.
+
+## A STOP sent to a busy gemini worker waits behind the turn it was meant to stop
+AREA: notices
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1459
+SYMPTOM: Gemini CLI shows "Queued (press ↑ to edit)" for input typed during a turn. A STOP sent before `amux land` sat behind a 29-minute turn whose next step was `amux land --detach` of two unreviewed commits, and amux send reported nothing about the queue.
+COST: the coordinator had to `amux stop` the worker to prevent an unreviewed land; a stop order arrives after the action it was sent to stop.
+FIX: a STOP or priority send reaches a gemini session mid-turn (Esc first, then delivery), or amux send reports that the message is queued behind a running turn.
+
+## A gemini worker on a new host starts with no usable key, and the wrong key trips production's billing breaker
+AREA: cli
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1465
+SYMPTOM: mixpeek-optimize-neon (VM) started "Authenticated with gemini-api-key" and stopped at "API key cannot be empty or whitespace only". Gemini CLI reads GEMINI_API_KEY; server.env carries GOOGLE_API_KEY, and the Mac worker works only because its CLI holds a key in its own store.
+COST: a hand step per host. Only the 'amux gemini' key is excluded from mixpeek production's unmetered-caller breaker, which paused production batches at 10:5xZ on 11-28 when a Gemini CLI called on its own key.
+FIX: for provider gemini, amux delivers the excluded key as GEMINI_API_KEY from the vault, and warns at launch when no key is delivered.
+
+## A detached gemini start stops at Gemini CLI's folder-trust dialog for amux's own include dirs
+AREA: cli
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1460
+SYMPTOM: the VM worker sat at "Do you trust the following folders being added to this workspace?" for ~/.amux/logs and ~/.amux/uploads until keys were sent with tmux send-keys.
+COST: an unattended start or restart hangs.
+MECHANISM: Gemini CLI 0.71.1 (useIncludeDirsTrust) asks about every --include-directories entry its trustedFolders.json has no rule for; --skip-trust does not cover that dialog. The Mac's store already had rules for both dirs from an earlier "remember", so only a fresh host hit it.
+FIX: in progress on AF-1460: seed TRUST_FOLDER for amux's own include dirs when the store has no rule for them, keeping any existing rule (verdict=gemini_include_dirs_trusted).
+
+## amux register --provider gemini stored --yolo as claude's flag
+AREA: cli
+SEVERITY: annoys
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1461
+SYMPTOM: `amux register mixpeek-optimize-neon --provider gemini --model gemini-4-neon --yolo` wrote CC_FLAGS="--model gemini-4-neon --dangerously-skip-permissions".
+COST: a hand edit of CC_FLAGS, and no way to tell whether the server maps the flag back (its launch arm does; the stored value was wrong).
+FIX: 749558e5e. register stores the provider's own spelling (verdict=register_yolo_respelled); scripts/test-register-yolo.sh in checks.
+
+## amux peek reports a starting worker as not running while the server says it started
+AREA: instruments
+SEVERITY: annoys
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1462
+SYMPTOM: `amux peek mixpeek-optimize-neon` about 20 s after `amux start --detach` answered "worker is not running"; the server had logged "worker started" and the session was up.
+COST: a wrong reading of a fresh worker's state during setup.
+FIX: peek reads the same state the server logs. Mechanism not yet traced.
+
+## Lanes in different worker groups can only coordinate through hand relays
+AREA: attribution
+SEVERITY: slows
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1463
+SYMPTOM: the worker-group boundary refuses sends between lanes that must coordinate (mvs-infra and mxp-presales, mxp-mongo-migration and mxp-gs12, backend and the canvas lanes, VM lanes and Mac lanes), so each exchange goes through mixpeek-meta-worker.
+COST: about 40 hand relays on 11-28, each a copy, a send and a log line; some answers came back hours late.
+FIX: a lane can reply on a thread the coordinator opened, or a pair named in a plan can message each other. The boundary is the owner's to change.
+
+## Gemini --yolo still stops at "Untrusted Command Flags Detected"
+AREA: cli
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1464
+SYMPTOM: mixpeek-optimize-neon in --yolo stopped at "CRITICAL SECURITY WARNING: Untrusted Command Flags Detected ... -c ... Allow execution of [Shell]?" for a read-only python3 -c script, right after its first amux-delivered message.
+COST: an orchestrated gemini lane stalls at each one until someone sends keys.
+MECHANISM: Gemini CLI 0.71.1 wraps every shell and MCP tool output in <untrusted_context> (wrapUntrusted); findUntrustedFlags flags a high-risk flag such as -c when the same token appears in that history, and the warning is raised regardless of approval mode. The amux-delivered message is plain user text and is not wrapped, so it is not the taint source. No setting in 0.71.1 turns the check off.
+FIX: open. Options are an upstream setting, or amux answering this one prompt for a worker the owner marks as such (the D2 deviation, which is limited to prompts the owner named).
