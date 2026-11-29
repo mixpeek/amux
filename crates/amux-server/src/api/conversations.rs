@@ -1741,7 +1741,17 @@ pub(crate) async fn post_inner(
     let mut workers = mentionable_workers(me, &conv, &lanes);
     workers.extend(iso.iter().cloned());
     let thread_readers = readers(&conv, &all, &lanes);
-    let mut mentions = resolve_mentions(&body, &workers, &thread_readers);
+    // An event notice quotes other people's text (a card title, an email
+    // subject), so an @name in it is data and reaches nobody. Parsed as a
+    // mention it made that worker a member of the subscription's thread, and
+    // every later fire went to it (2026-11-27: a card titled "Audit @random
+    // ..." sent `random` 437 board events).
+    let quoted_only = author_key == EVENTS_AUTHOR;
+    let mut mentions = if quoted_only { Vec::new() } else { resolve_mentions(&body, &workers, &thread_readers) };
+    if quoted_only && !mention_tokens(&body).is_empty() {
+        tracing::info!(conv = %conv.key(), tokens = ?mention_tokens(&body), measured = true, n_considered = 1,
+            verdict = "conversation_event_mentions_ignored", "an event notice quoted @names; they were not mentioned");
+    }
     // An @name that is a worker this poster cannot reach used to vanish: the
     // post landed as plain text and nobody was told. Name it in the reply and
     // the log instead.
@@ -1805,6 +1815,9 @@ pub(crate) async fn post_inner(
             let mut out = Vec::new();
             for (a, m) in rows.flatten() {
                 if let Some(w) = a.strip_prefix("worker:") { out.push(w.to_string()); }
+                // An event notice's stored mentions (from before they were
+                // ignored) are quoted text: they do not add anyone to the thread.
+                if a == EVENTS_AUTHOR { continue; }
                 for k in serde_json::from_str::<Vec<String>>(&m).unwrap_or_default() {
                     if let Some(w) = k.strip_prefix("worker:") { out.push(w.to_string()); }
                 }
@@ -2354,6 +2367,9 @@ pub(crate) async fn recorder_post(state: &AppState, group: &str, body: &str) -> 
     post_inner(state, conv, &me, "recorder:amux".into(), "Recorder".into(), body.replace('@', ""), HeaderMap::new(),
         None, None, json!([]), None, None).await.map(|_| ()).map_err(|_| format!("the post into #{group} was refused"))
 }
+
+/// The author of event-subscription notices (`event_subs::notify`).
+pub(crate) const EVENTS_AUTHOR: &str = "amux:events";
 
 /// The chat bridge posting a platform message into a conversation. It posts
 /// with the owner's reach (the owner linked the conversation); `author_key`
@@ -3781,6 +3797,53 @@ mod tests {
         let r = list(State(state.clone()), HeaderMap::new()).await;
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
         assert_eq!(v["pairs"][0]["conv"], json!("ww:pair-amy|pair-zed"), "{v}");
+    }
+
+    /// An event notice that quotes an @name (a card title) mentions nobody and
+    /// does not make that worker a member of the subscription's thread, and a
+    /// stored mention on an older notice does not either. A person's reply in
+    /// the same thread still reaches the worker it @mentions.
+    #[tokio::test]
+    async fn an_event_notice_quoting_an_at_name_reaches_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+        std::fs::write(dir.path().join("sessions/ev-rnd.env"), "CC_PAUSED=1\n").unwrap();
+        let state = test_state(dir.path());
+        let noop = || -> AlsoWrite { Box::new(|_, _| Ok(())) };
+        let root = bridge_post(&state, "g:general", EVENTS_AUTHOR, "amux events", "**sub**\n\ntitle: Audit @ev-rnd browser use", None, None, noop())
+            .await.unwrap();
+        assert_eq!(root["mentions"], json!([]), "a quoted @name is not a mention: {root}");
+        // A notice stored before this fix, carrying the mention.
+        let root_id = root["id"].as_i64().unwrap();
+        let legacy = state.store.write(move |c| {
+            c.execute("INSERT INTO conversation_posts (conv, author_key, author_name, body, mentions, ts, parent_id, attachments) \
+                VALUES ('g:general', ?1, 'amux events', 'title: Audit @ev-rnd', '[\"worker:ev-rnd\"]', 1, ?2, '[]')",
+                rusqlite::params![EVENTS_AUTHOR, root_id])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        });
+        assert!(legacy.is_ok());
+        bridge_post(&state, "g:general", EVENTS_AUTHOR, "amux events", "the next fire", None, root["id"].as_i64(), noop()).await.unwrap();
+        // The control: a person's @mention in the thread does reach it.
+        bridge_post(&state, "g:general", "person:owner", "owner", "@ev-rnd can you look?", None, root["id"].as_i64(), noop()).await.unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let first = loop {
+            let rows: Vec<String> = state.store.read().unwrap()
+                .prepare("SELECT text FROM cmd_history WHERE session='ev-rnd'").unwrap()
+                .query_map([], |r| r.get(0)).unwrap().flatten().collect();
+            if !rows.is_empty() || std::time::Instant::now() > deadline {
+                break rows;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        // Let any event delivery that was going to happen land too.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let rows: Vec<String> = state.store.read().unwrap()
+            .prepare("SELECT text FROM cmd_history WHERE session='ev-rnd'").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert!(!first.is_empty(), "the control delivery arrived, so the probe can see one");
+        assert_eq!(rows.len(), 1, "only the person's post reached the worker: {rows:?}");
+        assert!(rows[0].contains("can you look?"), "{rows:?}");
     }
 
     /// The worker channel files are imported once, every line, and renamed;

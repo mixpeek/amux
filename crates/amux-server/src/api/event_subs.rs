@@ -651,7 +651,7 @@ pub(crate) async fn notify(state: &AppState, sub_name: &str, root: Option<i64>, 
     let worker = ev["worker"].as_str().or_else(|| ev["session"].as_str()).unwrap_or("").to_string();
     let body = if root.is_some() { text.to_string() } else { format!("**{sub_name}**\n\n{text}") };
     let posted = super::conversations::bridge_post(
-        state, "g:general", "amux:events", "amux events", &body, None, root, Box::new(|_, _| Ok(())),
+        state, "g:general", super::conversations::EVENTS_AUTHOR, "amux events", &body, None, root, Box::new(|_, _| Ok(())),
     )
     .await;
     let url = if worker.is_empty() { "/#messages=g:general".to_string() } else { format!("/#peek={worker}") };
