@@ -172,14 +172,21 @@ fn locate(chome: &Path, bases: &[String], conv: &str) -> Option<PathBuf> {
 }
 
 pub(crate) struct ScanResult {
-    files: BTreeMap<String, FileRec>,
-    known: usize,
-    indexed: usize,
-    missing: usize,
-    complete: bool,
+    pub files: BTreeMap<String, FileRec>,
+    pub known: usize,
+    pub indexed: usize,
+    pub missing: usize,
+    pub complete: bool,
 }
 
 fn scan(home: &Path, name: &str, conversations: BTreeSet<String>) -> ScanResult {
+    scan_within(home, name, conversations, SCAN_BUDGET)
+}
+
+/// `scan` under a caller's budget: the Artifacts view (artifacts.rs) shares
+/// one budget across every worker, so a worker it reaches late reads only
+/// what is already indexed and says `complete: false`.
+pub(crate) fn scan_within(home: &Path, name: &str, conversations: BTreeSet<String>, budget: Duration) -> ScanResult {
     let mut idx = load_index(home, name);
     let cfg = parse_env(name);
     let meta = load_meta(name);
@@ -198,7 +205,7 @@ fn scan(home: &Path, name: &str, conversations: BTreeSet<String>) -> ScanResult 
     let now = chrono::Utc::now().timestamp();
     let mut complete = true;
     for conv in &convs {
-        if started.elapsed() > SCAN_BUDGET {
+        if started.elapsed() > budget {
             complete = false;
             break;
         }
@@ -246,24 +253,30 @@ fn scan(home: &Path, name: &str, conversations: BTreeSet<String>) -> ScanResult 
     ScanResult { files: idx.files, known: convs.len(), indexed, missing, complete }
 }
 
-pub async fn files_written(State(state): State<AppState>, AxPath(name): AxPath<String>) -> Response {
-    if name.is_empty() || name.contains('/') || name.contains("..") {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad worker name"}))).into_response();
-    }
-    let who = name.clone();
-    let convs = state
+/// The conversations the token ledger attributes to `name`.
+pub(crate) async fn worker_conversations(state: &AppState, name: &str) -> Result<BTreeSet<String>, String> {
+    let who = name.to_string();
+    state
         .store
         .read_async(move |c| {
             let mut st = c.prepare("SELECT DISTINCT conversation FROM token_ledger WHERE session=?1")?;
             let rows = st.query_map([&who], |r| r.get::<_, String>(0))?.flatten().collect::<BTreeSet<_>>();
             Ok(rows)
         })
-        .await;
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn files_written(State(state): State<AppState>, AxPath(name): AxPath<String>) -> Response {
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad worker name"}))).into_response();
+    }
+    let convs = worker_conversations(&state, &name).await;
     let convs = match convs {
         Ok(c) => c,
         Err(e) => {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"session": name, "measured": false,
-                "n_considered": 0, "why_unmeasured": e.to_string()}))).into_response()
+                "n_considered": 0, "why_unmeasured": e}))).into_response()
         }
     };
     let home = super::settings::amux_home();

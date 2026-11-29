@@ -11840,11 +11840,23 @@ let peekHiddenTabs = (function() {
   try { const v = localStorage.getItem('amux_peek_hidden_tabs'); if (v !== null) return _honourPeekBoardHide(new Set(JSON.parse(v))); } catch(e) {}
   return new Set(['dictation', 'commits', 'git']);   // sensible default
 })();
+// A saved order keeps its order; a tab it has never seen enters right after
+// its markup predecessor (Artifacts beside Files), as the top bar's tabOrder
+// does, not at the far end where nobody finds it.
+function _peekMergeTabOrder(saved, all) {
+  const kept = [...new Set(saved.filter(id => all.includes(id)))];
+  all.forEach((id, i) => {
+    if (kept.includes(id)) return;
+    const prev = all.slice(0, i).reverse().find(p => kept.includes(p));
+    kept.splice(prev ? kept.indexOf(prev) + 1 : 0, 0, id);
+  });
+  return kept;
+}
 let peekTabOrder = (function() {
   try {
     const v = localStorage.getItem('amux_peek_tab_order');
     if (v) { const saved = JSON.parse(v); const all = PEEK_TABS.map(t => t.id);
-      return [...new Set([...saved.filter(id => all.includes(id)), ...all.filter(id => !saved.includes(id))])]; }
+      return _peekMergeTabOrder(saved, all); }
   } catch(e) {}
   return PEEK_TABS.map(t => t.id);
 })();
@@ -11874,10 +11886,7 @@ async function _loadPeekTabPrefs() {
     const all = PEEK_TABS.map(t => t.id);
     if (!saved || !Array.isArray(saved.hidden) || !Array.isArray(saved.tab_order)) return;
     peekHiddenTabs = _honourPeekBoardHide(new Set(saved.hidden.filter(id => all.includes(id) || id === 'issues!')));
-    peekTabOrder = [...new Set([
-      ...saved.tab_order.filter(id => all.includes(id)),
-      ...all.filter(id => !saved.tab_order.includes(id)),
-    ])];
+    peekTabOrder = _peekMergeTabOrder(saved.tab_order, all);
     try {
       localStorage.setItem('amux_peek_hidden_tabs', JSON.stringify([...peekHiddenTabs]));
       localStorage.setItem('amux_peek_tab_order', JSON.stringify(peekTabOrder));
@@ -17531,6 +17540,12 @@ function setPeekTab(tab) {
   if (tasksP) {
     if (tab === 'tasks') { tasksP.classList.add('active'); _tasksLoad('peek', true); }
     else tasksP.classList.remove('active');
+  }
+  document.getElementById('peek-tab-artifacts')?.classList.toggle('active', tab === 'artifacts');
+  const artP = document.getElementById('peek-artifacts-panel');
+  if (artP) {
+    if (tab === 'artifacts') { artP.classList.add('active'); _art.peek.retries = 0; _artLoad('peek'); }
+    else artP.classList.remove('active');
   }
   const messages = document.getElementById('peek-messages-panel');
   if (tab === 'messages') { messages.classList.add('active'); _peekMessagesLoad(); }
@@ -25616,9 +25631,10 @@ const _PEEK_TAB_ITEMS = {
   chat: '.chat-msg', schedules: '.sx-row, .sx-fleet-run', messages: '.pm-row', logs: '.wlog-row',
   commits: '.commits-item', shell: '.peek-shell-card', issues: '.peek-issue-item', dictation: '.dict-row', intent: '.home-row',
   scope: '.worker-config-row', cost: '.cost-row, .cost-day', tasks: '.board-card, .peek-issue-item',
+  artifacts: '.art-card',
 };
 const _PEEK_TAB_LABELS = { chat: 'chat', schedules: 'schedules and runs', messages: 'messages', logs: 'logs',
-  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use' };
+  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts' };
 let _peekTabIdx = -1, _peekTabObs = null, _peekTabObsRoot = null, _peekTabApplying = false, _peekTabTimer = 0;
 function _peekTabName() { return document.getElementById('peek-overlay')?.dataset.peekTab || 'terminal'; }
 function _peekTabRoot(tab = _peekTabName()) {
@@ -47332,7 +47348,7 @@ function switchView(view) {
     ['cost', 'cost', 'flex'], ['disk', 'disk', 'flex'], ['torrents', 'torrents', 'flex'], ['terminal', 'terminal', 'flex'],
     ['browser', 'browser', 'flex'], ['graph', 'graph', 'flex'],
     ['email', 'email', 'flex'], ['connectors', 'connectors', 'flex'], ['draw', 'draw', 'flex'], ['vault', 'vault', 'flex'], ['tasks', 'tasks', 'flex'],
-    ['pages', 'pages', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
+    ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'],
   ];
@@ -47364,6 +47380,7 @@ function switchView(view) {
   if (view === 'sql') _sqlInit();
   if (view === 'pages') _pagesEnter(); else if (typeof _pagesLeave === 'function' && _pagesCur) _pagesLeave();
   if (view === 'tasks') _tasksLoad('main', true);
+  if (view === 'artifacts') { _art.main.retries = 0; _artLoad('main'); }
   if (view === 'hotkeys') _hkEnter();
   if (view === 'dictation') _dictGlobalLoad();
   // The Messages TAB is a fleet-wide view reached from the main session list —
@@ -70564,6 +70581,209 @@ let _dbTable = null;
 let _dbMode = 'data';
 let _dbLimit = 50, _dbOffset = 0, _dbSort = '', _dbDir = 'asc';
 let _sqlSchemaLoaded = false;
+
+// ── Artifacts (api/artifacts.rs, docs/design/artifacts.md) ──
+// Doron, 2026-11-28: "Like Apps, I want an Artifacts tab: one in each worker's
+// detail view, and one top-level tab for all artifacts across workers. If I
+// made a deck I can visually see the deck." Both tabs render the same grid of
+// cards; a click opens the file in the file viewer (openFilePreview). An HTML
+// thumbnail is a sandbox="" frame: no script, an opaque origin, no pointer
+// events, so an artifact's own code never runs with the owner's session.
+const _ART_KINDS = [['all', 'All'], ['deck', 'Decks'], ['pdf', 'PDFs'], ['page', 'Pages'], ['doc', 'Docs'], ['image', 'Images'], ['video', 'Video']];
+const _ART_ICONS = { deck: '\u{1F4CA}', pdf: '\u{1F4C4}', page: '\u{1F310}', doc: '\u{1F4DD}', sheet: '\u{1F4C8}', image: '\u{1F5BC}', video: '\u{1F3AC}' };
+// A spreadsheet sits under Docs: there is no Sheets chip.
+const _artChip = k => k === 'sheet' ? 'doc' : k;
+const _ART_RENDER_CAP = 400;
+const _art = {
+  main: { rows: null, resp: null, err: '', kind: 'all', q: '', worker: '', gen: 0, retries: 0 },
+  peek: { rows: null, resp: null, err: '', kind: 'all', q: '', worker: '', gen: 0, retries: 0, sess: '' },
+};
+function _artRoot(where) { return document.getElementById(where === 'main' ? 'art-main' : 'art-peek'); }
+function _artShown(where) {
+  return where === 'main' ? activeView === 'artifacts' && !peekSession : !!peekSession && _peekTab === 'artifacts';
+}
+function _artRawUrl(p) { return _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(p)); }
+function _artBarHtml(where) {
+  const chips = _ART_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === 'all'}" onclick="_artSetKind('${where}','${k}')">${l}<span class="art-n"></span></button>`).join('');
+  return `<div class="art-bar">`
+    + `<input class="input art-search" type="search" placeholder="Search artifacts" aria-label="Search artifacts" autocomplete="off" oninput="_artSearch('${where}',this.value)">`
+    + `<span class="art-seg" role="group" aria-label="Type">${chips}</span>`
+    + (where === 'main' ? `<select class="input art-worker" aria-label="Worker" onchange="_artSetWorker(this.value)"><option value="">All workers</option></select>` : '')
+    + `<span class="art-count" role="status" aria-live="polite"></span></div>`
+    + `<div class="art-scroll"><div class="art-grid"></div></div>`;
+}
+function _artThumbHtml(a) {
+  const icon = `<span class="art-ico" aria-hidden="true">${_ART_ICONS[a.kind] || _ART_ICONS.pdf}</span><span class="art-ext">${esc(String(a.ext || '').toUpperCase())}</span>`;
+  if (a.kind === 'image') return icon + `<img loading="lazy" decoding="async" alt="" src="${esc(_artRawUrl(a.path))}" onerror="this.remove()">`;
+  if (a.kind === 'video') return icon + `<video preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" src="${esc(_artRawUrl(a.path))}#t=0.1"></video>`;
+  if (a.kind === 'page') {
+    const u = _htmlPreviewUrl(a.path);
+    // sandbox="" and NO allow-same-origin / allow-scripts: a still picture of the page.
+    if (u) return icon + `<iframe class="art-frame" sandbox="" loading="lazy" tabindex="-1" aria-hidden="true" referrerpolicy="no-referrer" title="" src="${esc(_authUrl(API + u))}"></iframe>`;
+  }
+  if (a.kind === 'pdf') return icon + '<canvas class="art-pdf" hidden></canvas>';
+  return icon;
+}
+function _artCardHtml(a, showWorker) {
+  const ws = (a.workers || []).join(', ');
+  const when = timeAgo(a.modified);
+  return `<article class="art-card" data-path="${esc(a.path)}" data-kind="${esc(a.kind)}" data-size="${Number(a.size) || 0}">`
+    + `<div class="art-thumb art-k-${esc(a.kind)}">${_artThumbHtml(a)}</div>`
+    + `<div class="art-meta"><div class="art-name">${esc(a.name)}</div>`
+    + `<div class="art-sub">${showWorker && ws ? '<span class="art-w">' + esc(ws) + '</span> · ' : ''}edited ${esc(when)}</div></div>`
+    + `<button type="button" class="art-open" aria-label="Open ${esc(a.name)}" title="${esc(a.path)}" onclick="_artOpen(this)"></button>`
+    + `</article>`;
+}
+function _artOpen(btn) {
+  const p = btn.closest('.art-card')?.dataset.path;
+  if (p) openFilePreview(p);
+}
+function _artSetKind(where, k) { _art[where].kind = k; _artRender(where); }
+function _artSearch(where, q) { _art[where].q = q; _artRender(where); }
+function _artSetWorker(w) { _art.main.worker = w; _artRender('main'); }
+function _artEmptyHtml(st, where) {
+  const why = st.resp && st.resp.complete === false ? ' Still looking: ' + esc((st.resp.incomplete_because || []).join('; ')) + '.' : '';
+  return `<div class="art-empty"><b>No artifacts ${where === 'main' ? 'yet' : 'from this worker yet'}.</b>`
+    + `<p>An artifact is a deck (pptx, key), PDF, HTML page, doc or sheet, image or video that a worker wrote,`
+    + ` or that changed in a worker's folder in the last ${Number(st.resp?.days) || 90} days. Notes (.md) and code are left out.`
+    + ` Ask a worker for one, say "make a one-pager PDF", and it shows here.${why}</p></div>`;
+}
+function _artRender(where) {
+  const st = _art[where];
+  const root = _artRoot(where);
+  if (!root) return;
+  if (!root.querySelector('.art-bar')) root.innerHTML = _artBarHtml(where);
+  const grid = root.querySelector('.art-grid');
+  const count = root.querySelector('.art-count');
+  const rows = st.rows || [];
+  const byKind = {};
+  rows.forEach(a => { const k = _artChip(a.kind); byKind[k] = (byKind[k] || 0) + 1; });
+  root.querySelectorAll('.art-seg button').forEach(b => {
+    const k = b.dataset.kind;
+    b.setAttribute('aria-pressed', String(k === st.kind));
+    const n = k === 'all' ? rows.length : (byKind[k] || 0);
+    b.querySelector('.art-n').textContent = st.rows && n ? String(n) : '';
+  });
+  const sel = root.querySelector('.art-worker');
+  if (sel) {
+    const ws = [...new Set(rows.flatMap(a => a.workers || []))].sort();
+    const want = ['', ...ws].join('\n');
+    if (sel.dataset.opts !== want) {
+      sel.dataset.opts = want;
+      sel.innerHTML = '<option value="">All workers</option>' + ws.map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('');
+    }
+    if (st.worker && !ws.includes(st.worker)) st.worker = '';
+    sel.value = st.worker;
+  }
+  let key, html;
+  if (st.err) { key = 'err:' + st.err; html = `<div class="art-empty">${esc(st.err)}</div>`; count.textContent = ''; }
+  else if (!st.rows) { key = 'loading'; html = '<div class="art-empty">Looking for artifacts&hellip;</div>'; count.textContent = ''; }
+  else {
+    const q = st.q.trim().toLowerCase();
+    const shown = rows.filter(a => (st.kind === 'all' || _artChip(a.kind) === st.kind)
+      && (!st.worker || (a.workers || []).includes(st.worker))
+      && (!q || (a.name + ' ' + a.path + ' ' + (a.workers || []).join(' ')).toLowerCase().includes(q)));
+    const partial = st.resp && st.resp.complete === false;
+    count.textContent = (shown.length === rows.length ? rows.length + (rows.length === 1 ? ' artifact' : ' artifacts') : shown.length + ' of ' + rows.length)
+      + (partial ? ' · still looking' : '') + (st.resp?.truncated ? ' · newest ' + rows.length : '');
+    count.title = partial ? (st.resp.incomplete_because || []).join('; ') : '';
+    const list = shown.slice(0, _ART_RENDER_CAP);
+    key = 'rows:' + where + ':' + list.map(a => a.path + '@' + a.modified).join('|');
+    if (!rows.length) html = _artEmptyHtml(st, where);
+    else if (!shown.length) html = '<div class="art-empty">No artifacts match. Clear the search or pick All.</div>';
+    else html = list.map(a => _artCardHtml(a, where === 'main' || (a.workers || []).length > 1)).join('')
+      + (shown.length > list.length ? `<div class="art-empty">Showing the newest ${list.length} of ${shown.length}. Search to narrow.</div>` : '');
+  }
+  // A refetch with the same answer leaves the cards (and their loaded previews) alone.
+  if (grid.dataset.key === key) return;
+  grid.dataset.key = key;
+  grid.innerHTML = html;
+  _artObservePdfs(grid);
+}
+async function _artLoad(where) {
+  const st = _art[where];
+  const sess = where === 'peek' ? peekSession : '';
+  if (where === 'peek') {
+    if (!sess) return;
+    if (st.sess !== sess) {
+      Object.assign(st, { rows: null, resp: null, err: '', kind: 'all', q: '', worker: '', retries: 0, sess });
+      const root = _artRoot('peek'); if (root) root.innerHTML = '';
+    }
+  }
+  const gen = ++st.gen;
+  _artRender(where);
+  const url = where === 'main' ? API + '/api/artifacts' : API + '/api/sessions/' + encodeURIComponent(sess) + '/artifacts';
+  let r, data = {};
+  try {
+    r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    data = await r.json().catch(() => ({}));
+  } catch (e) {
+    if (gen !== st.gen) return;
+    st.err = 'Could not reach the server for artifacts (' + (e && e.message || e) + ').';
+    _artRender(where);
+    return;
+  }
+  if (gen !== st.gen || (where === 'peek' && _peekStale(sess, 'artifacts'))) return;
+  if (r.status === 403) st.err = where === 'main'
+    ? 'Your access covers some workers, not all: open one of your workers and use its Artifacts tab.'
+    : 'This worker is outside your access.';
+  else if (!r.ok || !data.measured) st.err = 'Artifacts could not be listed: ' + (data.why_unmeasured || data.error || ('HTTP ' + r.status)) + '.';
+  else { st.err = ''; st.resp = data; st.rows = data.artifacts || []; }
+  _artRender(where);
+  // A reply cut short by its budget is continued, like the Files tab's worker filter.
+  if (data.complete === false && st.retries < 5) {
+    st.retries++;
+    setTimeout(() => { if (_artShown(where) && (where === 'main' || peekSession === sess)) _artLoad(where); }, 1500);
+  } else if (data.complete !== false) st.retries = 0;
+}
+// First pages of PDFs, drawn by the pdf.js the viewer already loads, only for
+// cards on screen and two at a time. A PDF that cannot be drawn keeps its icon.
+const _ART_PDF_MAX = 25 * 1024 * 1024;
+let _artPdfObs = null, _artPdfQueue = [], _artPdfBusy = 0, _artPdfFails = 0;
+function _artObservePdfs(grid) {
+  if (!('IntersectionObserver' in window)) return;
+  if (!_artPdfObs) _artPdfObs = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      _artPdfObs.unobserve(e.target);
+      _artPdfQueue.push(e.target);
+    });
+    _artPdfPump();
+  }, { rootMargin: '200px' });
+  grid.querySelectorAll('.art-card[data-kind="pdf"]').forEach(c => {
+    if (Number(c.dataset.size) > 0 && Number(c.dataset.size) <= _ART_PDF_MAX) _artPdfObs.observe(c);
+  });
+}
+function _artPdfPump() {
+  while (_artPdfBusy < 2 && _artPdfQueue.length) {
+    const card = _artPdfQueue.shift();
+    if (!card.isConnected) continue;
+    _artPdfBusy++;
+    _artPdfThumb(card).catch(e => {
+      if (!_artPdfFails++) console.info('[artifacts] verdict=pdf_thumb_icon_kept', String(e && e.message || e));
+    }).finally(() => { _artPdfBusy--; _artPdfPump(); });
+  }
+}
+async function _artPdfThumb(card) {
+  const canvas = card.querySelector('canvas.art-pdf');
+  const box = card.querySelector('.art-thumb');
+  if (!canvas || !box) return;
+  const pdfjs = await _ensurePdfjs();
+  const doc = await pdfjs.getDocument({ url: _artRawUrl(card.dataset.path), disableAutoFetch: true }).promise;
+  try {
+    const page = await doc.getPage(1);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = box.clientWidth || 240;
+    const base = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: (w / base.width) * dpr });
+    canvas.width = Math.ceil(vp.width);
+    canvas.height = Math.ceil(vp.height);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    canvas.hidden = false;
+  } finally {
+    doc.destroy();
+  }
+}
 
 // ── Apps tab, internal id 'pages' (api/pages.rs, pages-host.js, docs/research/pages.md) ──
 // An HTML app whose backend is a worker and its own SQLite file. The page
