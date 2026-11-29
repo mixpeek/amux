@@ -959,6 +959,22 @@ cmd_register() {
   fi
 
   parse_claude_flags "$@"
+  # parse_claude_flags spells --yolo as claude's flag. Store the provider's own
+  # spelling (provider_yolo_flag in session_verbs.rs), or a gemini worker's
+  # CC_FLAGS reads --dangerously-skip-permissions, which gemini rejects.
+  local eff_prov="$prov"
+  [[ -z "$eff_prov" && -f "$CC_SESSIONS/$name.env" ]] && \
+    eff_prov=$(sed -n 's/^CC_PROVIDER="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CC_SESSIONS/$name.env" | tail -1)
+  local own_yolo=""
+  case "$eff_prov" in
+    codex|ollama) own_yolo="--dangerously-bypass-approvals-and-sandbox" ;;
+    gemini|muse) own_yolo="--yolo" ;;
+    opencode) own_yolo="--auto" ;;
+  esac
+  if [[ -n "$own_yolo" && " $CC_FLAGS_STR " == *" --dangerously-skip-permissions "* ]]; then
+    CC_FLAGS_STR=$(printf '%s' " $CC_FLAGS_STR " | sed "s/ --dangerously-skip-permissions / $own_yolo /; s/^ //; s/ \$//")
+    echo "[amux] verdict=register_yolo_respelled provider=$eff_prov flag=$own_yolo" >&2
+  fi
 
   # Always persist an absolute CC_DIR. If --dir wasn't passed, use $(pwd) which
   # is already absolute. Refuse to write a relative path because it would be

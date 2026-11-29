@@ -359,6 +359,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-cli-start-no-orphan-worktree.sh
+      - name: amux register stores each provider's own --yolo spelling
+        run: |
+          set -uo pipefail
+          ./scripts/test-register-yolo.sh
       # AMUX-4823. The pre-push refusal for an unwired harness. Its first cell
       # is the control that makes the other five mean anything: the fixture's
       # own wired-check always exits non-zero, so an ALLOWED push can only mean
