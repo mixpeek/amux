@@ -514,7 +514,12 @@ resolve_session() {
       ((i++))
     done
   fi
-  die "worker '$query' not found"
+  # Workers are resolved from THIS machine's sessions dir only; a worker on
+  # another amux server (a VM lane sending to a Mac lane) cannot be reached
+  # from here, so say which machine was searched rather than implying the
+  # worker does not exist (AF-1470).
+  echo "[amux] verdict=worker_not_on_this_host worker=$query host=$(hostname -s 2>/dev/null)" >&2
+  die "worker '$query' not found on this machine ($(hostname -s 2>/dev/null)). amux does not route to workers on another amux server; send from the machine that runs it."
 }
 
 # Load session config into env vars

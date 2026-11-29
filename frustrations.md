@@ -6448,3 +6448,15 @@ SYMPTOM: mixpeek-optimize-neon in --yolo stopped at "CRITICAL SECURITY WARNING: 
 COST: an orchestrated gemini lane stalls at each one until someone sends keys.
 MECHANISM: Gemini CLI 0.71.1 wraps every shell and MCP tool output in <untrusted_context> (wrapUntrusted); findUntrustedFlags flags a high-risk flag such as -c when the same token appears in that history, and the warning is raised regardless of approval mode. The amux-delivered message is plain user text and is not wrapped, so it is not the taint source. No setting in 0.71.1 turns the check off.
 FIX: open. Options are an upstream setting, or amux answering this one prompt for a worker the owner marks as such (the D2 deviation, which is limited to prompts the owner named).
+
+## amux send from the VM cannot reach a worker on the Mac
+AREA: cli
+SEVERITY: slows
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1470
+SYMPTOM: mixpeek's ci/tip/post_revert.py tells a reverted commit's author with amux send from mixpeek-dev (VM). The VM's amux answered "error: worker 'backend' not found" for a Mac worker, so the revert notices for backend and mixpeek-ops-server at 01:36Z 11-29 fell back to a note for the coordinator to relay.
+COST: revert notices reach their authors only through a hand relay, and the error read as if the worker did not exist.
+MECHANISM: the bash CLI's resolve_session searches only this machine's ~/.amux/sessions, and nothing in amux routes a send to another amux server.
+FIX: open for routing. Partial: the not-found error now names the machine it searched and says amux does not route across servers (verdict=worker_not_on_this_host).
