@@ -39,6 +39,12 @@ const MODEL_PRICES_DEFAULT: &[(&str, [f64; 4])] = &[
     ("sonnet", [3.0, 0.30, 3.75, 15.0]),
     ("haiku", [0.80, 0.08, 1.00, 4.0]),
     ("fable", [3.0, 0.30, 3.75, 15.0]),
+    // Google's Gemini API list price for gemini-4-neon (standard tier, as
+    // reported 2026-11): $3 input, $0.15 cached input, $15 output. Gemini has
+    // no cache-write charge, so a write is priced as input. Unpriced, one
+    // lane's ~100 USD in two hours reached no spend total (mixpeek-dev,
+    // 2026-11-29). Other Gemini models stay unmetered until someone names a rate.
+    ("gemini-4-neon", [3.0, 0.15, 3.0, 15.0]),
     // LOCAL INFERENCE IS A KNOWN RATE THAT HAPPENS TO BE ZERO, not a missing
     // one (AMUX-4806). An ollama model runs on this Mac and produces no vendor
     // bill, so $0 is a measured fact and belongs IN the table. Being in the
@@ -223,8 +229,8 @@ pub(crate) fn warn_unpriced(
             models = %models.into_iter().collect::<Vec<_>>().join(","),
             measured = true,
             n_considered = expected,
-            "{provider} turns carry the DEFAULT price: their token counts are measured, their cost is not. \
-             Set real rates for these models in ~/.amux/prices.json (config, no redeploy)."
+            "{provider} turns are UNMETERED: their token counts are measured, their cost is withheld, so no spend \
+             total counts them. Set real rates for these models in ~/.amux/prices.json (config, no redeploy)."
         );
     }
 }
@@ -1346,6 +1352,11 @@ mod tests {
                 "{m}"
             );
         }
+
+        // A Gemini model with a published rate is metered: one lane's two
+        // hours on gemini-4-neon reached no spend total while it was not.
+        assert!(model_is_priced(&t, "gemini-4-neon"));
+        assert!((turn_cost_usd(&t, "gemini-4-neon", [1_000_000, 1_000_000, 0, 1_000_000]) - 18.15).abs() < 1e-9);
 
         // LOCAL: a known rate that happens to be zero. $0 is a FACT here, so it
         // must read as PRICED, which is what separates it from the rows above.

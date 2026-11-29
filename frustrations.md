@@ -6495,3 +6495,38 @@ CARD: AF-1478
 SYMPTOM: in this lane's own detached worktree, `git commit -- session_verbs.rs` printed clippy's error from sessions_legacy.rs and "amux lint-blame: BLOCKED BY ANOTHER SESSION'S IN-FLIGHT WORK - not your commit ... The commit is refused either way". sessions_legacy.rs was this lane's own edit in a worktree nobody else uses, and the commit was created (b9dbb58d3).
 COST: the hook told me not to fix my own file, and its "refused" line nearly caused a duplicate commit.
 FIX: attribute uncommitted offenders to the committing session when it is the worktree's only writer, and print "refused" from the hook's exit code.
+
+## amux resources charges every job the server runs to the server, so a lane's watch script reads as amux-server-rs at 462%
+AREA: instruments
+SEVERITY: slows
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1482
+SYMPTOM: on mixpeek-dev, `amux resources` read amux-server-rs at 327% (16:3xZ) and 462% (18:16Z) on 11-29. Measured from /proc at 18:2xZ: the server's own threads used 12% of a core over its 6 h life and 37% in a busy 150 s window; its reaped children used about 40% of a core on average. The children are 22 enabled shell schedules, `amux-shell-run` jobs and probes (lanes' watch scripts, gh polls, python tasks), all spawned by the server.
+COST: the server was blamed for the box's load, and an owner ask went out to find a server bug that is not there.
+MECHANISM: host_guard::utilization walked every process up to its topmost ancestor, and a job the server spawns has the server as that ancestor, so kind amux_server summed them all.
+FIX: the server is a boundary like systemd: each job it runs is its own row of kind amux_job named by its busiest command, amux_server carries only the server's own CPU, and a job over 100% logs verdict=amux_job_heavy once. Still open: amux_job rows name a command, not the worker or schedule that owns it, and the runaway renice covers only worker panes.
+
+## Gemini turns are unmetered and the warning said they carried a default price
+AREA: instruments
+SEVERITY: costs-money
+STATUS: open
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1483
+SYMPTOM: the VM's amux logged verdict=gemini_rows_priced_by_default for gemini-4-neon, "their cost is not [measured]". mixpeek-optimize-neon spent roughly 100 USD of Gemini API from 16Z to 18:16Z 11-29 against a 20 USD daily budget, and nothing in amux saw it until ops-server's cap warning (240 of 300 USD at 18:02Z).
+COST: about a third of the owner's November Gemini cap in two hours, close to Google pausing the Gemini API on the project.
+MECHANISM: price_for_model returns None for a non-Claude model with no table row (AMUX-4806), so its cost is withheld as 0. The warning text still said "DEFAULT price", and amux has no per-worker token-spend budget to act on a cost even when it has one.
+FIX: gemini-4-neon is in the price table at Google's published rate ($3 input, $0.15 cached, $15 output per million) and the warning now says UNMETERED. Open: a per-worker spend budget that pauses a worker at its limit.
+
+## The global CLAUDE.md showed graft-push.sh as its example, and lanes took it as a landing path
+AREA: docs
+SEVERITY: costs-a-red-main
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1484
+SYMPTOM: the "Shared checkouts" section's READER recipe was `git show origin/main:scripts/graft-push.sh > "$GP" && bash "$GP" --from <sha> <paths>`. mxp-tubescience followed it five times in a week (96007f03311, 4ad594f286, 840c6e0b38, 8911979775, 75dcc14483), pushing straight to mixpeek's main with no merge-queue candidate.
+COST: 96007f03311 reached main with its own infra gate red, and every server and infra land stalled 81.68 min.
+FIX: the recipe now uses a generic script, and a paragraph beside it says it is for running a script, that member paths land through `amux land`, and that graft-push.sh is not a landing path. mixpeek-cicd is changing graft-push.sh itself to refuse or hand off (due 11-30 12:00Z).
