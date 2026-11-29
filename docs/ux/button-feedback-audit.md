@@ -388,6 +388,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Delete | `_fselDelete` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Download + (files && files | `_fselDownload` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Move to\u2026 | `_fselMove` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Send to workers | `_fvAnnSend` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | + Add Gmail account | `_gmailAddAccount` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + Connect Account | `_gmailConnectAccount` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Reconnect ↗ | `_gmailReconnect` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1429,6 +1430,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Make changes | `_fowChip` | onclick |
 | app.js | Summarize | `_fowChip` | onclick |
 | app.js | Clear selection | `_fselClear` | onclick |
+| app.js | Remove this comment | `_fvAnnRemove` | onclick |
+| app.js | … comment…  … | `_fvAnnToggleList` | onclick |
 | index.html | Files | `_gitDiffBack` | onclick |
 | app.js | ← Back | `_gmailCloseThread` | onclick |
 | app.js | Reply | `_gmailShowReply` | onclick |

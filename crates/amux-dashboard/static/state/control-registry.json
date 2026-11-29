@@ -2688,6 +2688,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_fvAnnSend": {
+      "kind": "command._fvAnnSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_gmailAddAccount": {
       "kind": "command._gmailAddAccount",
       "feedback_required": true,

@@ -33906,6 +33906,225 @@ async function _fileOpenInWorker() {
   if (typeof _navSoon === 'function') _navSoon();
 }
 
+// ── Comments on a file, sent to workers (owner, 2026-11-29) ─────────────────
+// Select text in a file (rendered markdown, its source, HTML, code, plain
+// text) and comment on it. Each comment goes to a worker, by default the one
+// that made the file (/api/file/creator). Once there is a comment, "Send to
+// workers" sends one message per worker with every comment addressed to it.
+// Comments are kept per file in this browser until they are sent.
+let _fvAnn = { path: '', items: [], creator: null, creatorFor: '', listOpen: false };
+const _fvAnnHl = (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function') ? new Highlight() : null;
+if (_fvAnnHl) CSS.highlights.set('fv-ann', _fvAnnHl);
+function _fvAnnStoreKey(p) { return 'amux_fv_ann:' + p; }
+function _fvAnnSave() {
+  try {
+    const k = _fvAnnStoreKey(_fvAnn.path);
+    const keep = _fvAnn.items.map(({ id, text, comment, worker, at }) => ({ id, text, comment, worker, at }));
+    if (keep.length) localStorage.setItem(k, JSON.stringify(keep)); else localStorage.removeItem(k);
+  } catch (e) { console.warn('file comments not saved', e); }
+}
+function _fvAnnOpen(path) {
+  if (_fvAnn.path === path) { _fvAnnRender(); return; }
+  if (_fvAnnHl) _fvAnnHl.clear();
+  let items = [];
+  try { items = JSON.parse(localStorage.getItem(_fvAnnStoreKey(path)) || '[]'); } catch (e) { items = []; }
+  _fvAnn = { path, items: Array.isArray(items) ? items : [], creator: null, creatorFor: '', listOpen: false };
+  _fvAnnHidePop();
+  _fvAnnRender();
+}
+async function _fvAnnCreator(path) {
+  if (_fvAnn.creatorFor === path) return _fvAnn.creator;
+  let w = null;
+  try {
+    const r = await fetch(API + '/api/file/creator?path=' + encodeURIComponent(path), { signal: AbortSignal.timeout(8000) });
+    const d = await r.json();
+    w = (d && d.worker) || null;
+    _fvBeacon('comment_creator', w ? 'file_creator_found' : 'file_creator_unknown', { source: d && d.source, measured_server: d && d.measured });
+  } catch (e) { _fvBeacon('comment_creator', 'file_creator_unread', { err: String(e).slice(0, 120) }); }
+  if (_fvAnn.path === path) { _fvAnn.creator = w; _fvAnn.creatorFor = path; }
+  return w;
+}
+function _fvAnnWorkers() {
+  return (typeof sessions !== 'undefined' ? sessions : []).map(s => s.name).filter(n => n && !String(n).endsWith('@chat'));
+}
+// What is selected in the open file, and where: the page, the markdown
+// source textarea, or an HTML file's frame.
+function _fvAnnSelection() {
+  const ov = document.getElementById('file-overlay');
+  if (!ov || !ov.classList.contains('active') || !_fileData || !_fileData.path) return null;
+  const inBody = n => { const el = n && (n.nodeType === 1 ? n : n.parentElement); return !!el && ov.contains(el) && !el.closest('.file-overlay-header, #fv-ann-bar, #md-search-row, .mdx-bar, .mdx-status'); };
+  const ae = document.activeElement;
+  if (ae && ae.tagName === 'TEXTAREA' && ov.contains(ae) && ae.selectionEnd > ae.selectionStart) {
+    const text = ae.value.slice(ae.selectionStart, ae.selectionEnd).trim();
+    const r = ae.getBoundingClientRect();
+    return text ? { text, range: null, rect: { top: r.top + 8, bottom: r.top + 8, left: r.left, width: r.width } } : null;
+  }
+  const sel = window.getSelection && window.getSelection();
+  if (sel && sel.rangeCount && !sel.isCollapsed && inBody(sel.anchorNode) && inBody(sel.focusNode)) {
+    const text = sel.toString().trim();
+    const range = sel.getRangeAt(0);
+    if (text) return { text, range: range.cloneRange(), rect: range.getBoundingClientRect() };
+  }
+  for (const f of ov.querySelectorAll('iframe')) {
+    let s2 = null;
+    try { s2 = f.contentWindow && f.contentWindow.getSelection(); } catch (e) { continue; }   // another origin
+    if (!s2 || !s2.rangeCount || s2.isCollapsed) continue;
+    const text = s2.toString().trim();
+    if (!text) continue;
+    const rr = s2.getRangeAt(0).getBoundingClientRect(), fr = f.getBoundingClientRect();
+    return { text, range: null, rect: { top: fr.top + rr.top, bottom: fr.top + rr.bottom, left: fr.left + rr.left, width: rr.width } };
+  }
+  return null;
+}
+let _fvAnnPending = null, _fvAnnTimer = 0;
+function _fvAnnCheck() {
+  clearTimeout(_fvAnnTimer);
+  _fvAnnTimer = setTimeout(() => {
+    const s = _fvAnnSelection();
+    if (!s) { _fvAnnHidePop(); return; }
+    _fvAnnPending = s;
+    let pop = document.getElementById('fv-ann-pop');
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.id = 'fv-ann-pop';
+      pop.className = 'fv-ann-pop';
+      pop.innerHTML = '<button type="button" class="btn">&#x1F4AC; Comment</button>';
+      pop.addEventListener('mousedown', e => e.preventDefault());   // keep the selection
+      pop.querySelector('button').onclick = e => { e.stopPropagation(); _fvAnnAdd(); };
+      document.body.appendChild(pop);
+    }
+    pop.style.display = 'flex';
+    const w = pop.offsetWidth || 120, h = pop.offsetHeight || 44;
+    // Below the selection: a phone's own Copy/Look up menu sits above it.
+    let top = s.rect.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, s.rect.top - h - 8);
+    const left = Math.max(8, Math.min(s.rect.left + s.rect.width / 2 - w / 2, window.innerWidth - w - 8));
+    pop.style.top = top + 'px';
+    pop.style.left = left + 'px';
+  }, 120);
+}
+function _fvAnnHidePop() { const p = document.getElementById('fv-ann-pop'); if (p) p.style.display = 'none'; }
+document.addEventListener('selectionchange', _fvAnnCheck);
+document.addEventListener('mouseup', _fvAnnCheck);
+document.addEventListener('touchend', _fvAnnCheck);
+document.addEventListener('keyup', e => { if (e.shiftKey || e.key === 'Shift') _fvAnnCheck(); });
+// An HTML file's frame: its selection changes are its own document's.
+document.getElementById('file-overlay')?.addEventListener('load', e => {
+  const f = e.target;
+  if (!f || f.tagName !== 'IFRAME') return;
+  try { const d = f.contentDocument; if (d) { d.addEventListener('selectionchange', _fvAnnCheck); d.addEventListener('mouseup', _fvAnnCheck); d.addEventListener('touchend', _fvAnnCheck); } } catch (e2) { /* another origin: nothing to read */ }
+}, true);
+
+function _fvAnnClip(t, n) { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+async function _fvAnnAdd() {
+  const s = _fvAnnPending;
+  _fvAnnHidePop();
+  if (!s || !_fileData || !_fileData.path) return;
+  const path = _fileData.path;
+  const names = _fvAnnWorkers();
+  const creator = await _fvAnnCreator(path);
+  const prev = _fvAnn.items.length ? _fvAnn.items[_fvAnn.items.length - 1].worker : '';
+  const def = creator || prev || '';
+  const html = '<blockquote class="fv-ann-quote">' + esc(_fvAnnClip(s.text, 400)) + '</blockquote>'
+    + '<label class="ui-field">Comment<textarea id="fv-ann-text" class="input" rows="3" placeholder="What should change here?"></textarea></label>'
+    + '<label class="ui-field">Send to<input id="fv-ann-worker" class="input" list="fv-ann-workers" value="' + esc(def) + '" placeholder="Pick a worker" autocomplete="off"></label>'
+    + '<datalist id="fv-ann-workers">' + names.map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>'
+    + '<div class="ui-help">' + (creator ? esc(creator) + ' made this file.' : 'amux does not know which worker made this file.') + '</div>';
+  const shown = showFormModal('Comment', html, 'Add comment');
+  setTimeout(() => document.getElementById('fv-ann-text')?.focus(), 30);
+  if (!(await shown)) return;
+  const comment = ((document.getElementById('fv-ann-text') || {}).value || '').trim();
+  const worker = ((document.getElementById('fv-ann-worker') || {}).value || '').trim();
+  if (!comment) { showToast('Write a comment first'); return; }
+  if (_fvAnn.path !== path) return;   // another file was opened meanwhile
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: s.text.slice(0, 4000), comment, worker, at: Date.now() };
+  if (s.range && _fvAnnHl) { item.range = s.range; _fvAnnHl.add(s.range); }
+  _fvAnn.items.push(item);
+  _fvAnnSave();
+  _fvAnnRender();
+  try { window.getSelection().removeAllRanges(); } catch (e) { console.warn('file comment: could not clear the selection', e); }
+  _fvBeacon('comment_add', 'file_comment_added', { n: _fvAnn.items.length, to_creator: !!creator && worker === creator });
+}
+function _fvAnnRender() {
+  const bar = document.getElementById('fv-ann-bar');
+  if (!bar) return;
+  const items = _fvAnn.items;
+  // The overlay's path is set as a file opens, before its body loads.
+  const on = !!items.length && document.getElementById('file-overlay')?.dataset.path === _fvAnn.path;
+  bar.hidden = !on;
+  if (!on) return;
+  const ws = [...new Set(items.map(i => i.worker || '?'))];
+  const to = ws.length === 1 ? (ws[0] === '?' ? 'no worker picked' : ws[0]) : ws.length + ' workers';
+  let h = '';
+  if (_fvAnn.listOpen) {
+    h += '<div class="fv-ann-list" role="list">' + items.map((it, i) =>
+      '<div class="fv-ann-item" role="listitem">'
+      + '<div class="fv-ann-item-q">' + esc(_fvAnnClip(it.text, 160)) + '</div>'
+      + '<div class="fv-ann-item-c">' + esc(it.comment) + '</div>'
+      + '<div class="fv-ann-item-row"><input class="input" list="fv-ann-workers-l" value="' + esc(it.worker || '') + '" placeholder="Pick a worker" aria-label="Send to" onchange="_fvAnnSetWorker(' + i + ',this.value)">'
+      + '<button type="button" class="btn" onclick="_fvAnnRemove(' + i + ')" aria-label="Remove this comment" title="Remove">&#x2715;</button></div>'
+      + '</div>').join('') + '</div>'
+      + '<datalist id="fv-ann-workers-l">' + _fvAnnWorkers().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>';
+  }
+  h += '<div class="fv-ann-row">'
+    + '<button type="button" class="btn" onclick="_fvAnnToggleList()" aria-expanded="' + (_fvAnn.listOpen ? 'true' : 'false') + '">&#x1F4AC; ' + items.length + ' comment' + (items.length === 1 ? '' : 's') + ' &#x2192; ' + esc(to) + '</button>'
+    + '<button type="button" class="btn primary" onclick="_fvAnnSend()">Send to workers</button>'
+    + '</div>';
+  bar.innerHTML = h;
+}
+function _fvAnnToggleList() { _fvAnn.listOpen = !_fvAnn.listOpen; _fvAnnRender(); }
+function _fvAnnSetWorker(i, w) { if (_fvAnn.items[i]) { _fvAnn.items[i].worker = String(w || '').trim(); _fvAnnSave(); _fvAnnRender(); } }
+function _fvAnnRemove(i) {
+  const it = _fvAnn.items[i];
+  if (!it) return;
+  if (it.range && _fvAnnHl) _fvAnnHl.delete(it.range);
+  _fvAnn.items.splice(i, 1);
+  _fvAnnSave();
+  _fvAnnRender();
+}
+// One message per worker, carrying every comment addressed to it.
+function _fvAnnMessage(path, items, creator) {
+  const lines = [(creator ? 'Comments on a file you made: ' : 'Comments on ') + path, ''];
+  items.forEach((it, i) => {
+    lines.push((i + 1) + '. On: "' + _fvAnnClip(it.text, 600) + '"');
+    lines.push('   ' + it.comment.replace(/\n/g, '\n   '));
+    lines.push('');
+  });
+  lines.push('Each comment quotes the text it is about.');
+  lines.push('@' + path);
+  return lines.join('\n');
+}
+async function _fvAnnSend() {
+  const path = _fvAnn.path;
+  const items = _fvAnn.items.slice();
+  if (!path || !items.length) return;
+  const names = _fvAnnWorkers();
+  const bad = items.filter(i => !i.worker || !names.includes(i.worker));
+  if (bad.length) {
+    _fvAnn.listOpen = true; _fvAnnRender();
+    showToast(bad.length === 1 ? 'One comment has no worker to send it to' : bad.length + ' comments have no worker to send them to');
+    return;
+  }
+  const groups = new Map();
+  for (const it of items) { if (!groups.has(it.worker)) groups.set(it.worker, []); groups.get(it.worker).push(it); }
+  const ok = [], failed = [];
+  for (const [w, list] of groups) {
+    const res = await doSend(w, _fvAnnMessage(path, list, _fvAnn.creatorFor === path && _fvAnn.creator === w));
+    if (res === 'sent' || res === 'queued') ok.push(w); else failed.push(w);
+  }
+  if (_fvAnn.path === path) {
+    for (const it of items) if (ok.includes(it.worker)) { if (it.range && _fvAnnHl) _fvAnnHl.delete(it.range); }
+    _fvAnn.items = _fvAnn.items.filter(it => !ok.includes(it.worker));
+    if (!_fvAnn.items.length) _fvAnn.listOpen = false;
+    _fvAnnSave();
+    _fvAnnRender();
+  }
+  _fvBeacon('comment_send', failed.length ? 'file_comments_send_partial' : 'file_comments_sent', { workers: groups.size, comments: items.length, failed: failed.length });
+  const sentN = items.filter(i => ok.includes(i.worker)).length;
+  if (ok.length) showToast('Sent ' + sentN + ' comment' + (sentN === 1 ? '' : 's') + ' to ' + ok.join(', ') + (failed.length ? '. Not sent to ' + failed.join(', ') + ': kept here' : ''));
+  else showToast('Not sent to ' + failed.join(', ') + ': the comments are kept here');
+}
+
 // ── Reading position (resume where you left off) ─────────────────────────────
 // Mirrors the video/audio resume: remember how far through a document you are so
 // reopening it restores the scroll. Stored as a FRACTION (0..1) keyed by path in
@@ -37522,6 +37741,7 @@ async function _openXlsxPreview(path) {
   const subEl = document.getElementById('file-subpath');
   if (subEl) { const dir = path.slice(0, path.lastIndexOf('/')) || '/'; subEl.textContent = dir; subEl.title = path; }
   document.getElementById('file-overlay').dataset.path = path;
+  _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);
   const body = document.getElementById('file-body');
@@ -37738,6 +37958,7 @@ async function openFilePreview(path, options = {}) {
   // The path the open file is saved under (Mac app restore, tab URLs): the
   // title can read as the markdown heading or carry a "cached" suffix.
   document.getElementById('file-overlay').dataset.path = path;
+  _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);   // the last file's label is not this one's
   document.getElementById('file-body').className = 'file-overlay-body';

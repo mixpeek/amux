@@ -88,6 +88,7 @@ pub fn routes() -> Router<AppState> {
         .route("/prepare", any(prepare))
         .route("/transcode", any(transcode))
         .route("/history", any(history))
+        .route("/creator", any(creator))
         // Previews of files a browser cannot show itself (file_viewer/preview.rs).
         .route("/preview-image", any(preview::image))
         .route("/archive", any(preview::archive))
@@ -96,6 +97,77 @@ pub fn routes() -> Router<AppState> {
         // Python has no body cap on PUT /api/file; axum's 2MB default would
         // 413 a large markdown save the python origin accepts.
         .layer(DefaultBodyLimit::disable())
+}
+
+// ---------------------------------------------------------------------------
+// Creator (who a file's comments go to by default, owner 2026-11-29)
+// ---------------------------------------------------------------------------
+
+/// The worker that made a file: the first worker whose Write or Edit of this
+/// path amux recorded (`_amux_tool_events`), else the `Amux-Session` trailer
+/// of the commit that added it. `worker` is null when neither knows, with
+/// `measured` saying whether the lookups ran.
+async fn creator(State(state): State<AppState>, req: Request) -> Response {
+    if req.method() != Method::GET {
+        return not_found().await;
+    }
+    let qs = parse_qs(req.uri().query().unwrap_or(""));
+    let p = match qpath(&qs) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    if !is_path_allowed(&p) {
+        return j(403, json!({"error": "access denied"}));
+    }
+    let path = p.to_string_lossy().to_string();
+    let (path2, store) = (path.clone(), state.store.clone());
+    let recorded: Result<Option<(String, String)>, String> = tokio::task::spawn_blocking(move || {
+        let c = store.read().map_err(|e| e.to_string())?;
+        c.query_row(
+            "SELECT worker_id, tool FROM _amux_tool_events WHERE tool IN ('Write','Edit','MultiEdit','write_file','replace') \
+             AND instr(detail, ?2) > 0 AND json_extract(detail, '$.input') = ?1 ORDER BY id LIMIT 1",
+            rusqlite::params![path2, serde_json::to_string(&path2).unwrap_or_default()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match &recorded {
+        Ok(Some((w, tool))) => {
+            return j(200, json!({"measured": true, "n_considered": 1, "worker": w, "source": "tool_events", "tool": tool}));
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(path = %path, error = %e, measured = false, verdict = "file_creator_events_unread",
+            "could not read the tool events for a file's creator"),
+    }
+    // Committed by a worker: the commit that added the file names it.
+    let mut git_ran = false;
+    if let Some((top, rel)) = abs_to_repo_rel(&p).await {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::process::Command::new("git").arg("-C").arg(&top)
+                .args(["log", "--all", "--diff-filter=A", "--format=%x1e%(trailers:key=Amux-Session,valueonly)", "--", &rel])
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success());
+        if let Some(o) = out {
+            git_ran = true;
+            // Newest first: the last record is the commit that first added it.
+            let text = String::from_utf8_lossy(&o.stdout).to_string();
+            if let Some(w) = text.trim_end().rsplit('\x1e').next()
+                .and_then(|r| r.lines().map(str::trim).find(|l| !l.is_empty())) {
+                return j(200, json!({"measured": true, "n_considered": 1, "worker": w, "source": "git"}));
+            }
+        }
+    }
+    let measured = recorded.is_ok();
+    j(200, json!({"measured": measured, "n_considered": 0, "worker": null, "source": null, "git_checked": git_ran,
+                  "why_unmeasured": if measured { Value::Null } else { json!("the tool events could not be read") }}))
 }
 
 // ---------------------------------------------------------------------------
@@ -3289,6 +3361,40 @@ pub(crate) mod tests {
             "content_base64": b64(b"hi")}))).await;
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    }
+
+    /// A file's creator is the first worker amux saw write it; a file nobody
+    /// was seen writing answers null, measured.
+    #[tokio::test]
+    async fn creator_is_the_first_worker_that_wrote_the_file() {
+        let st = state();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plan.md");
+        std::fs::write(&file, "x").unwrap();
+        let other = dir.path().join("plan.md.bak");
+        std::fs::write(&other, "x").unwrap();
+        let f = file.to_str().unwrap().to_string();
+        let o = other.to_str().unwrap().to_string();
+        st.store.write(move |c| {
+            for (w, tool, path) in [("someone-else", "Write", o.as_str()), ("maker", "Write", f.as_str()), ("editor", "Edit", f.as_str())] {
+                c.execute("INSERT INTO _amux_tool_events (worker_id, tool, detail, created_at) VALUES (?1, ?2, ?3, '2026-11-29T00:00:00Z')",
+                    rusqlite::params![w, tool, json!({"input": path, "ok": true}).to_string()])?;
+            }
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let app = Router::new().nest("/api/file", routes()).with_state(st);
+        let get = |p: &str| HttpRequest::builder().uri(format!("/api/file/creator?path={}", pct_encode_query(p))).body(Body::empty()).unwrap();
+        let (status, _, body) = send(&app, get(file.to_str().unwrap())).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["worker"], json!("maker"), "the first writer, not a later editor or a longer path: {v}");
+        assert_eq!(v["source"], json!("tool_events"));
+        let lone = dir.path().join("nobody.md");
+        std::fs::write(&lone, "x").unwrap();
+        let (_, _, body) = send(&app, get(lone.to_str().unwrap())).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["worker"], Value::Null, "{v}");
+        assert_eq!(v["measured"], json!(true), "nobody known is a measured answer: {v}");
     }
 
     #[tokio::test]

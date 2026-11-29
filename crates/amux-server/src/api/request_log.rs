@@ -2832,6 +2832,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/file/creator",
+        methods: ANY,
+    },
+    RouteEntry {
         path: "/api/file/preview-image",
         methods: ANY,
     },

@@ -1263,6 +1263,24 @@
      held above a keyboard, so the page never shows through beneath it. */
   .file-overlay.active::before { content: ''; position: fixed; inset: 0; z-index: -1; background: inherit; }
   .file-overlay.active { display: flex; }
+  /* Comments on a file, sent to workers (app.js _fvAnn*): one row below the
+     file, its list above it when opened. */
+  .fv-ann-bar { flex-shrink: 0; border-top: 1px solid var(--border); padding-top: var(--space-2); }
+  .fv-ann-bar[hidden] { display: none; }
+  .fv-ann-row { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: var(--space-2); align-items: center; }
+  .fv-ann-row > .btn { flex-shrink: 0; min-height: 44px; white-space: nowrap; }
+  .fv-ann-row > .btn:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .fv-ann-list { max-height: 40dvh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
+  .fv-ann-item { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }
+  .fv-ann-item-q { color: var(--dim); font-size: var(--fs-sm); border-left: 3px solid var(--yellow); padding-left: var(--space-2); }
+  .fv-ann-item-c { white-space: pre-wrap; }
+  .fv-ann-item-row { display: flex; gap: var(--space-2); }
+  .fv-ann-item-row > .input { flex: 1; min-width: 0; min-height: 44px; }
+  .fv-ann-item-row > .btn { min-width: 44px; min-height: 44px; }
+  .fv-ann-quote { margin: 0 0 var(--space-3); padding-left: var(--space-2); border-left: 3px solid var(--yellow); color: var(--dim); max-height: 8em; overflow: auto; }
+  .fv-ann-pop { position: fixed; z-index: 10000; display: none; }
+  .fv-ann-pop > .btn { min-height: 44px; box-shadow: var(--shadow-md); }
+  ::highlight(fv-ann) { background-color: color-mix(in srgb, var(--yellow) 35%, transparent); }
   .file-overlay-header {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: var(--space-2); flex-shrink: 0; position: relative;
