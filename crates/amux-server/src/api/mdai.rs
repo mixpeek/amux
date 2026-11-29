@@ -1098,6 +1098,29 @@ fn subscription_over_key(cmd: &mut std::process::Command) {
     }
 }
 
+/// The working directory for a helper CLI: an empty directory of its own.
+///
+/// Claude Code lists its working directory at startup (`rg --files --hidden`),
+/// and the helper used to start in the system temp dir, which every process on
+/// the machine writes to. On this Mac (2026-11-29) each helper call ran rg over
+/// that tree at 2 to 10 cores, about once a minute, logged as amux_job_heavy
+/// with top_command=rg. A missing directory falls back to the temp dir and
+/// says so.
+pub(crate) fn helper_cwd() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("amux-helper-cwd");
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => dir,
+        Err(e) => {
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(path = %dir.display(), error = %e, verdict = "helper_cwd_unavailable", measured = true, n_considered = 1,
+                    "the helper CLI starts in the whole temp dir, which it indexes at startup");
+            }
+            std::env::temp_dir()
+        }
+    }
+}
+
 fn read_only_helper_options(cmd: &mut std::process::Command) {
     subscription_over_key(cmd);
     cmd.args(["--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
@@ -1120,7 +1143,7 @@ fn read_only_helper_options(cmd: &mut std::process::Command) {
             "MAX_THINKING_TOKENS",
             std::env::var("AMUX_HELPER_THINKING_TOKENS").unwrap_or_else(|_| "0".into()),
         );
-    cmd.current_dir(std::env::temp_dir());
+    cmd.current_dir(helper_cwd());
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -1185,7 +1208,7 @@ fn synthesis_options(cmd: &mut std::process::Command) {
     if let Ok(t) = std::env::var("AMUX_MDAI_THINKING_TOKENS") {
         cmd.env("MAX_THINKING_TOKENS", t);
     }
-    cmd.current_dir(std::env::temp_dir());
+    cmd.current_dir(helper_cwd());
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -3905,7 +3928,8 @@ mod tests {
             .map(|(k, v)| (k.to_string_lossy().to_string(), v.map(|v| v.to_string_lossy().to_string())))
             .collect();
         assert_eq!(envs.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"), Some(&Some("1".to_string())));
-        assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()), "not the server's cwd (/)");
+        assert_eq!(cmd.get_current_dir(), Some(helper_cwd().as_path()), "not the server's cwd (/), and not the whole temp dir");
+        assert_ne!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()), "the CLI indexes its cwd at startup");
         assert!(!args.iter().any(|a| a == "--max-budget-usd"), "a report must not be cut by the helper's $0.10 cap");
     }
 

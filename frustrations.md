@@ -6554,3 +6554,15 @@ SYMPTOM: on mixpeek-dev, the installed boundary guard and tenant gate were rewri
 COST: every git guard fix since Nov 1 was absent on the VM with nothing saying so, including the one meant to stop the 82-minute red main.
 MECHANISM: cloud/desktop/update.sh installs the boundary guard and tenant gate itself; the other hooks come only from scripts/install-hooks.sh, which no cloud server runs.
 FIX: update.sh refreshes those three wherever a copy is already installed (it wires nothing new) and logs verdict=installed_hook_refreshed; scripts/test-update-hook-refresh.sh covers it in checks.yml.
+
+## Every helper model call indexes the whole system temp dir at startup, at 2 to 10 cores
+AREA: reliability
+SEVERITY: slows
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: amux-frustrations
+CARD: AF-1489
+SYMPTOM: after c63928593 split server jobs out of amux_server, this Mac logged verdict=amux_job_heavy with top_command=rg about once a minute, at 238% to 1052% (10 rows 19:12Z to 20:22Z 11-29). Each was a two-process tree: the server's `claude --print --input-format stream-json ... --tools ""` helper and its child `rg --no-config --files --hidden /private/var/folders/.../T`. The helper's cwd was the system temp dir, which `du` could not size in 3 minutes.
+COST: up to ten cores a minute on a machine at 99% memory and swap, charged to "the server" until today, and the same shape runs on every amux host.
+MECHANISM: read_only_helper_options (mdai.rs) and the lookup helper set current_dir(std::env::temp_dir()) so the CLI would not start in the server's cwd (/). Claude Code lists its cwd at startup, and the temp dir is shared by every process on the machine.
+FIX: helpers start in an empty directory of their own (temp_dir/amux-helper-cwd, helper_cwd()); a failure to create it falls back to the temp dir and logs verdict=helper_cwd_unavailable once. amux_job_heavy with top_command=rg is the signal that would show it returning.
