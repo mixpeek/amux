@@ -114,6 +114,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_artOpen": {
+      "kind": "command._artOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_askCardStatus": {
       "kind": "command._askCardStatus",
       "feedback_required": true,

@@ -188,6 +188,7 @@ pub mod session_verbs;
 pub mod sessions_git;
 pub mod sessions_legacy;
 pub mod worker_files;
+pub mod artifacts;
 pub mod worker_projection;
 pub mod settings;
 pub mod simple;
@@ -306,6 +307,8 @@ pub fn router_with_connector_transport(
         .route("/api/sessions/{name}/task-history", axum::routing::get(sessions_legacy::task_history))
         .route("/api/sessions/{name}/quota", axum::routing::get(agent_limit_resume::worker_quota))
         .route("/api/sessions/{name}/files-written", axum::routing::get(worker_files::files_written))
+        .route("/api/sessions/{name}/artifacts", axum::routing::get(artifacts::worker_artifacts))
+        .route("/api/artifacts", axum::routing::get(artifacts::all_artifacts))
         .route("/api/task-history", axum::routing::get(sessions_legacy::task_list))
         .route("/api/task-history/at", axum::routing::get(sessions_legacy::task_at_batch))
         .route("/api/task-history/links", axum::routing::get(sessions_legacy::task_links))
