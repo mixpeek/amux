@@ -137,6 +137,23 @@ if [[ -f "$SRC/scripts/hooks/boundary-guard.py" && -f "$SRC/boundaries.toml" ]];
     say "verdict=tenant_gate_missing path=$GATE source=$SRC/scripts/tenant-gate.sh: the guard names a gate that is not there"
   fi
 fi
+# The other hooks scripts/install-hooks.sh installs, refreshed where a copy is already installed
+# (this never wires a new hook). mixpeek-dev's git-shared-guard.py was the Nov 1 copy on 11-29
+# while its checkout was at main, so the merge-queue push refusal (1a5f07905) never reached its
+# lanes, and mixpeek's own graft-push refusal binds only the worktrees that carry it.
+for pair in "scripts/git-hooks/git-shared-guard.py:git-shared-guard.py" \
+            "scripts/hooks/large-read-guard.py:large-read-guard.py" \
+            "scripts/git-hooks/post-push-verify.py:post-push-verify.py"; do
+  src="$SRC/${pair%%:*}"; dest="$HOME_DIR/.amux/hooks/${pair##*:}"
+  [[ -f "$dest" && -f "$src" ]] || continue
+  if cmp -s "$src" "$dest"; then
+    continue
+  elif as_user install -m 755 "$src" "$dest.new" && as_user mv "$dest.new" "$dest"; then
+    say "verdict=installed_hook_refreshed path=$dest source=${pair%%:*}"
+  else
+    say "verdict=installed_hook_refresh_failed path=$dest source=${pair%%:*}: it stays on its old copy"
+  fi
+done
 if [[ -f "$HOOKS" ]]; then
   if as_user python3 "$HOOKS" --provider claude --settings "$HOME_DIR/.claude/settings.json" \
       --script "$HOME_DIR/.amux/native-status.py" "${GUARD_ARGS[@]}" >/dev/null; then

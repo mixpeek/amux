@@ -6542,3 +6542,15 @@ SYMPTOM: git-shared-guard.py matches graft-push.sh and `git push ... main` (cont
 COST: with the CLAUDE.md recipe (AF-1484), five mxp-tubescience commits skipped the merge queue this week, and one stalled every server and infra land for 82 min.
 MECHANISM: one field, queue, meant both "the server lands this lane" (read by `amux land` to hand off) and "a push to main is refused" (read by the guard). An enforced client merge queue is the second without the first.
 FIX: /api/land/policy also answers push_refused (queue, or landMergeQueue = enforce at origin/main) and merge_queue; the guard refuses on push_refused with a reason naming the merge queue, and the refusal logs verdict=worker_push_refused via=. queue is unchanged, so mixpeek's lands stay on its merge queue.
+
+## A cloud server refreshes the boundary guard on update but not the git guard, so a guard fix never reaches its lanes
+AREA: lifecycle
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-11-29
+SESSION: mixpeek-meta-worker
+CARD: AF-1488
+SYMPTOM: on mixpeek-dev, the installed boundary guard and tenant gate were rewritten at 20:13Z 11-29 while git-shared-guard.py, large-read-guard.py and post-push-verify.py were the Nov 1 copies, though the server's amux checkout was at main (1a5f07905). So the merge-queue push refusal from AF-1486 bound this Mac's lanes and none of the VM's. mixpeek's own graft-push refusal (cacb2345dc) binds only the 4 of 73 worktrees that carry it, which leaves the installed git guard as the one check every lane runs.
+COST: every git guard fix since Nov 1 was absent on the VM with nothing saying so, including the one meant to stop the 82-minute red main.
+MECHANISM: cloud/desktop/update.sh installs the boundary guard and tenant gate itself; the other hooks come only from scripts/install-hooks.sh, which no cloud server runs.
+FIX: update.sh refreshes those three wherever a copy is already installed (it wires nothing new) and logs verdict=installed_hook_refreshed; scripts/test-update-hook-refresh.sh covers it in checks.yml.
