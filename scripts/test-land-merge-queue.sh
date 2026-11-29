@@ -66,6 +66,7 @@ if [ "$1 $2" = "workflow run" ]; then
   fi
   exit 0
 fi
+if [ "$1 $2" = "run cancel" ]; then [ -f "$H/cancel-fails" ] && exit 1; exit 0; fi
 [ "$1" = api ] || exit 2
 case "$2" in
   */runs\?branch=*)
@@ -76,13 +77,21 @@ case "$2" in
     n="$(cat "$H/polls-$id" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$H/polls-$id"
     st=completed; co='"success"'; kind=green
     if git --git-dir="$O" cat-file -e "$sha:bad" 2>/dev/null; then co='"failure"'; kind=red
-    elif git --git-dir="$O" cat-file -e "$sha:lost" 2>/dev/null && [ "${b%-r}" = "$b" ]; then co='"failure"'; kind=lost; fi
-    [ "$n" -ge 2 ] || { st=in_progress; co=null; }
+    elif git --git-dir="$O" cat-file -e "$sha:lost" 2>/dev/null && [ "${b%-r}" = "$b" ]; then co='"failure"'; kind=lost
+    elif git --git-dir="$O" cat-file -e "$sha:ownred" 2>/dev/null; then co='"failure"'; kind=ownred
+    elif git --git-dir="$O" cat-file -e "$sha:ownskip" 2>/dev/null; then co='"failure"'; kind=ownskip; fi
+    # A run whose gate job fails early still runs its other jobs for a while.
+    done_at=2; case "$kind" in ownred|ownskip) done_at=4 ;; esac
+    [ "$n" -ge "$done_at" ] || { st=in_progress; co=null; }
     echo "$kind" > "$H/run-$id"
     printf '{"workflow_runs":[{"id":%s,"head_sha":"%s","status":"%s","conclusion":%s,"html_url":"https://ci/runs/%s"}]}\n' "$id" "$sha" "$st" "$co" "$id" ;;
   */jobs*)
     id="${2#*/runs/}"; id="${id%%/*}"
-    if [ "$(cat "$H/run-$id" 2>/dev/null)" = lost ]; then
+    k="$(cat "$H/run-$id" 2>/dev/null)"
+    if [ "$k" = ownred ] || [ "$k" = ownskip ]; then
+      c=success; [ "$k" = ownskip ] && c=skipped
+      printf '{"jobs":[{"name":"rust","conclusion":"failure","steps":[{"name":"build","conclusion":"failure"},{"name":"a red of this job'"'"'s own","conclusion":"%s"}]},{"name":"e2e","conclusion":null,"steps":[]}]}\n' "$c"
+    elif [ "$k" = lost ]; then
       echo '{"jobs":[{"name":"Unit shard 2 of 6 (retry after a lost runner)","conclusion":"failure"},{"name":"Lint","conclusion":"success"}]}'
     else
       echo '{"jobs":[{"name":"Unit shard 2 of 6","conclusion":"failure"}]}'
@@ -342,6 +351,35 @@ setup; queue_on; commit_file lost x
 land; rc=$?
 { [ "$rc" = 0 ] && main_has lost && [ "$(dispatches)" = 2 ] && grep -q -- '-r ' "$H/dispatched"; } \
   && ok "enforce lost runner: dispatched once more, never bisected, lands" || bad "lost runner rc=$rc dispatches=$(dispatches)"
+done_case
+
+# --- enforce, own red while the run runs: judged red at once, the run cancelled
+setup; queue_on; git config amux.landMergeQueueOwnRedStep "^a red of this job's own\$"
+base="$(git rev-parse origin/main)"; commit_file ownred x
+land; rc=$?
+rid="$(printf '%s' "$(awk '{print $1}' "$H/dispatched" | head -1)" | cksum | cut -d' ' -f1)"
+{ [ "$rc" = 6 ] && [ "$(git --git-dir="$H/origin.git" rev-parse main)" = "$base" ] && grep -q "^run cancel $rid" "$H/gh.log" \
+  && grep -q 'job "rust" failed on its own code.*verdict=mq_own_red_early' "$H/.amux/logs/land.log" && [ "$(cat "$H/polls-$rid")" = 1 ]; } \
+  && ok "enforce own red: a failed gate job is red at its first poll, the run cancelled, main unchanged" \
+  || bad "own red rc=$rc polls=$(cat "$H/polls-$rid" 2>/dev/null) cancel=$(grep -c 'run cancel' "$H/gh.log") log=$(grep -c mq_own_red_early "$H/.amux/logs/land.log")"
+done_case
+
+# --- enforce, own red and the cancel refused: still red now, and said so
+setup; queue_on; git config amux.landMergeQueueOwnRedStep "^a red of this job's own\$"; touch "$H/cancel-fails"
+commit_file ownred x
+land; rc=$?
+{ [ "$rc" = 6 ] && grep -q "verdict=mq_own_red_cancel_failed" "$H/.amux/logs/land.log"; } \
+  && ok "enforce own red, cancel refused: judged red at once, the refusal logged" || bad "own red cancel refused rc=$rc"
+done_case
+
+# --- enforce, a failed job whose own-red step did not run is waited for (a lost runner fails that way)
+setup; queue_on; git config amux.landMergeQueueOwnRedStep "^a red of this job's own\$"
+base="$(git rev-parse origin/main)"; commit_file ownskip x
+land; rc=$?
+rid="$(printf '%s' "$(awk '{print $1}' "$H/dispatched" | head -1)" | cksum | cut -d' ' -f1)"
+{ [ "$rc" = 6 ] && ! grep -q "^run cancel $rid" "$H/gh.log" && ! grep -q mq_own_red_early "$H/.amux/logs/land.log" && [ "$(cat "$H/polls-$rid")" -ge 4 ]; } \
+  && ok "enforce own-red step skipped: no early verdict, the run is judged when it completes" \
+  || bad "own skip rc=$rc polls=$(cat "$H/polls-$rid" 2>/dev/null) cancel=$(grep -c 'run cancel' "$H/gh.log")"
 done_case
 
 # --- enforce, dispatch fails

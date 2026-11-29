@@ -11971,7 +11971,11 @@ land_gate_run() {
 # landMergeQueueDeepQueue and landMergeQueueBatchMaxDeep (past that many
 # waiters, the cap becomes the deep one; defaults 12 and 13),
 # landMergeQueueLostJob (an ERE: a red run with a failed job of that name is
-# dispatched once more instead of bisected; a lost runner is not a culprit).
+# dispatched once more instead of bisected; a lost runner is not a culprit),
+# landMergeQueueOwnRedStep (an ERE naming a step a gate job runs once it has
+# failed on its own code: while the candidate runs, a failed job whose step of
+# that name succeeded is red at once, so the run is cancelled and the bisect
+# starts without waiting for the rest; the run is then polled every 10 s).
 _land_mq_cfg() { # <key suffix> [default]
   local v; v="$(_land_cfg --get "amux.landMergeQueue$1" 2>/dev/null || true)"
   printf '%s\n' "${v:-${2:-}}"
@@ -12190,9 +12194,25 @@ except Exception:
     jobs = []
 sys.exit(0 if any(j.get("conclusion") == "failure" and re.search(sys.argv[1], j.get("name") or "") for j in jobs) else 1)' "$re"
 }
+# The first failed job of a running candidate whose own-red step succeeded:
+# the job failed on its own code, which a lost runner cannot do.
+_land_mq_own_red() { # <run id> <step ERE> -> the job's name; rc 0 when there is one
+  _land_mq_gh api "repos/$(_land_mq_slug)/actions/runs/$1/jobs?per_page=100" 2>/dev/null \
+    | python3 -c 'import json, re, sys
+try:
+    jobs = json.load(sys.stdin).get("jobs") or []
+except Exception:
+    jobs = []
+for j in jobs:
+    if j.get("conclusion") == "failure" and any(s.get("conclusion") == "success" and re.search(sys.argv[1], s.get("name") or "") for s in j.get("steps") or []):
+        print(j.get("name") or "?")
+        sys.exit(0)
+sys.exit(1)' "$2"
+}
 _land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url> [why]"
-  local budget poll t0 r rid="-" st co url="-"
-  budget=$(( $(_land_mq_cfg BudgetMin 75) * 60 )); poll="${AMUX_LAND_MQ_POLL_S:-30}"; t0=$(date +%s)
+  local budget poll t0 r rid="-" st co url="-" own job
+  own="$(_land_mq_cfg OwnRedStep)"
+  budget=$(( $(_land_mq_cfg BudgetMin 75) * 60 )); poll="${AMUX_LAND_MQ_POLL_S:-$([ -n "$own" ] && echo 10 || echo 30)}"; t0=$(date +%s)
   while [ $(( $(date +%s) - t0 )) -le "$budget" ]; do
     # A candidate run is longer than --max-hold by design, so the holder keeps its
     # attempt stamp fresh while it waits; a waiter still takes over a dead holder.
@@ -12206,6 +12226,15 @@ _land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url
           failure) if _land_mq_lost "$rid"; then echo "lost $rid $url"; else echo "red $rid $url"; fi ;;
           *) echo "unmeasured $rid $url conclusion=$co" ;;
         esac
+        return 0
+      fi
+      if [ -n "$own" ] && [ "$rid" != "-" ] && job="$(_land_mq_own_red "$rid" "$own")"; then
+        if _land_mq_gh run cancel "$rid" --repo "$(_land_mq_slug)" >/dev/null 2>&1; then
+          _land_log "merge queue: run $rid is red while it runs: job \"$job\" failed on its own code; cancelled the run to judge it now (verdict=mq_own_red_early, $(( $(date +%s) - t0 ))s after dispatch)"
+        else
+          _land_log "WARN merge queue: run $rid is red on job \"$job\" but could not be cancelled (verdict=mq_own_red_cancel_failed); judged red now, the run finishes on its own"
+        fi
+        echo "red $rid $url own_red_early"
         return 0
       fi
     fi
