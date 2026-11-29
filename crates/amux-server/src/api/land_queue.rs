@@ -1323,12 +1323,26 @@ async fn policy_route(Query(q): Query<HashMap<String, String>>) -> Response {
     };
     let declared = policy.gate.is_some();
     let queue = !lane.is_empty() && (declared || queue_on(&lane));
-    if queue && q.get("push").is_some_and(|v| v == "1") {
-        tracing::info!(lane, measured = true, n_considered = 1, verdict = "worker_push_refused",
-            "a worker push to main was refused; the lane lands through the server queue");
+    // A repository whose `amux land` runs its merge queue in enforce mode
+    // lands only through it, so a direct push or graft to main skips the
+    // queue. `queue` stays false (the CLI reads it to hand a land to the
+    // server, and these lands stay with the client's merge queue); the guard
+    // reads push_refused. mixpeek, 2026-11-29: queue=false here let a lane
+    // graft-push five commits past its merge queue, one with its gate red.
+    let merge_queue = match &tree {
+        Some(t) if declarations_on() => conf_all(t, "origin/main", "amux.landMergeQueue").await.pop().unwrap_or_default().to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    let push_refused = !lane.is_empty() && (queue || merge_queue == "enforce");
+    if push_refused && q.get("push").is_some_and(|v| v == "1") {
+        let via = if queue { "the server queue" } else { "the repository's merge queue (amux land)" };
+        tracing::info!(lane, measured = true, n_considered = 1, verdict = "worker_push_refused", via,
+            "a worker push to main was refused; the lane lands through {via}");
     }
-    Json(json!({"lane": lane, "queue": queue, "declared": declared, "gate": policy.gate, "tree_read": tree.is_some(), "measured": true, "n_considered": 1,
-        "how": "amux land (queues the commit on the server; you get a message when it lands)"})).into_response()
+    Json(json!({"lane": lane, "queue": queue, "push_refused": push_refused, "merge_queue": merge_queue, "declared": declared, "gate": policy.gate,
+        "tree_read": tree.is_some(), "measured": true, "n_considered": 1,
+        "how": if queue { "amux land (queues the commit on the server; you get a message when it lands)" }
+               else { "amux land (it runs the repository's merge queue)" }})).into_response()
 }
 
 #[cfg(test)]
@@ -1957,6 +1971,31 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("the queue never finished");
+    }
+
+    /// mixpeek, 2026-11-29: a repository whose land.conf sets landMergeQueue =
+    /// enforce answered queue=false, so the guard let a lane graft-push five
+    /// commits past the merge queue. The push is refused; the land itself stays
+    /// with the client's merge queue (queue is still false).
+    #[tokio::test]
+    async fn an_enforced_merge_queue_refuses_a_push_without_moving_the_land() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        let _g = crate::api::settings::test_env::set_home(h);
+        let lane = fixture(h);
+        let state = app();
+        let tree = lane.to_string_lossy().to_string();
+        let url = format!("/api/land/policy?lane=anyone&push=1&tree={tree}");
+        let (_, p) = call(&state, "GET", &url, "", json!(null)).await;
+        assert_eq!((&p["queue"], &p["push_refused"]), (&json!(false), &json!(false)), "no declaration, no refusal: {p}");
+        seed_commit(h, &lane, &[(".amux/land.conf", "[amux]\n\tlandmergequeue = enforce\n\tlandmergequeueworkflow = ci.yml\n")]);
+        let (_, p) = call(&state, "GET", &url, "", json!(null)).await;
+        assert_eq!((&p["queue"], &p["push_refused"], &p["merge_queue"]), (&json!(false), &json!(true), &json!("enforce")), "{p}");
+        let (_, p) = call(&state, "GET", "/api/land/policy?lane=anyone&push=1", "", json!(null)).await;
+        assert_eq!(p["push_refused"], json!(false), "with no tree there is no declaration to read: {p}");
+        seed_commit(h, &lane, &[(".amux/land.conf", "[amux]\n\tlandMergeQueue = shadow\n")]);
+        let (_, p) = call(&state, "GET", &url, "", json!(null)).await;
+        assert_eq!(p["push_refused"], json!(false), "shadow lands directly, so a push is not refused: {p}");
     }
 
     /// Through the real routes and job: a repository's declaration reaches a

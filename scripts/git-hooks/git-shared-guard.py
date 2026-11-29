@@ -2197,12 +2197,19 @@ def _land_queue_push_verdict(scrubbed):
         res = json.load(urllib.request.urlopen(url, timeout=3, context=ctx))
     except Exception:
         return None
-    if not res.get("queue"):
+    if res.get("queue"):
+        reason = ("BLOCKED by contract rule 5 (AH-380): the server lands this lane's commits; "
+                  "workers do not push to main. Run `amux land` (or `amux land --sha <commit>`): "
+                  "the server composes queued commits onto origin/main, runs the land gate and the "
+                  "repository's pre-push hook, pushes, and messages you the result.")
+    elif res.get("push_refused"):
+        # The repository's land.conf sets landMergeQueue = enforce: main moves
+        # only through `amux land`'s merge queue, so a push or graft skips it.
+        reason = ("BLOCKED by contract rule 5 (AH-380): this repository lands through its merge "
+                  "queue (landMergeQueue = enforce in .amux/land.conf), and a push or graft-push.sh "
+                  "to main skips it. Run `amux land` from a detached worktree at origin/main.")
+    else:
         return None
-    reason = ("BLOCKED by contract rule 5 (AH-380): the server lands this lane's commits; "
-              "workers do not push to main. Run `amux land` (or `amux land --sha <commit>`): "
-              "the server composes queued commits onto origin/main, runs the land gate and the "
-              "repository's pre-push hook, pushes, and messages you the result.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                    "permissionDecision": "deny",
                                    "permissionDecisionReason": reason}}

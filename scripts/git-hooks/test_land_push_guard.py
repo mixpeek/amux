@@ -11,14 +11,14 @@ import sys
 import threading
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "git-shared-guard.py")
-QUEUE = {"on": True}
+QUEUE = {"on": True, "mq": False}
 ASKED = []
 
 
 class Policy(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         ASKED.append(self.path)
-        body = json.dumps({"queue": QUEUE["on"]}).encode()
+        body = json.dumps({"queue": QUEUE["on"], "push_refused": QUEUE["on"] or QUEUE["mq"]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -56,6 +56,12 @@ def main():
     check("no session", run("git push origin HEAD:main", url, session=""), False)
     QUEUE["on"] = False
     check("rule 5 off for the lane", run("git push origin HEAD:main", url), False)
+    # A repository with landMergeQueue = enforce: queue stays false, the push
+    # and the graft are still refused (mixpeek, 2026-11-29).
+    QUEUE["mq"] = True
+    for cmd in ["git push origin HEAD:main", "scripts/graft-push.sh --from abc a.txt"]:
+        check("merge queue enforce: " + cmd, run(cmd, url), True)
+    QUEUE["mq"] = False
     srv.shutdown()
     check("server down fails open", run("git push origin HEAD:main", "http://127.0.0.1:9"), False)
     for f in fails:
