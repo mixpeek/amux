@@ -4308,6 +4308,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_outcomeClearForm": {
+      "kind": "command._outcomeClearForm",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_outcomeDefaults": {
       "kind": "command._outcomeDefaults",
       "feedback_required": true,
@@ -4358,12 +4364,6 @@
     },
     "_outcomePreview": {
       "kind": "command._outcomePreview",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_outcomeReset": {
-      "kind": "command._outcomeReset",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

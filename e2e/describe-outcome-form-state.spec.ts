@@ -2,8 +2,8 @@
 // threw away the defaults and constraints. The form now remembers its last
 // state (preset, every field, the save-as-preset choice, whether the section
 // was open, the attachments) until a worker exists, and the title row has a
-// Reset button that clears the description and attachments and puts the
-// defaults back.
+// Clear button. Owner, 2026-11-29: Clear takes every value out, the preset
+// back to None and the groups emptied, including the open tab's group.
 import { test, expect, Page } from './fixtures';
 
 async function boot(page: Page, creates: any[]) {
@@ -17,7 +17,9 @@ async function boot(page: Page, creates: any[]) {
     return route.fulfill({ status: 201, contentType: 'application/json', body: '{"ok":true}' });
   });
   await page.route('**/api/outcome/plan', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no helper"}' }));
-  const store: Record<string, string> = {};
+  const store: Record<string, string> = {
+    outcome_presets: JSON.stringify([{ name: 'Team', group: 'team', dir: '/srv/team', provider: 'claude', model: '', isolated: false, constraints: 'Team rules.' }]),
+  };
   await page.route('**/api/prefs**', async route => {
     if (route.request().method() === 'POST') {
       const b = route.request().postDataJSON();
@@ -44,17 +46,17 @@ async function open(page: Page) {
   await expect(page.locator('#outcome-text')).toBeVisible();
 }
 
-test('closing Describe what you want keeps its defaults and constraints, and Reset clears them', async ({ page }) => {
+test('closing Describe what you want keeps its defaults and constraints, and Clear empties them', async ({ page }) => {
   test.setTimeout(90_000);
   const creates: any[] = [];
   await boot(page, creates);
   await open(page);
 
-  // The Reset button sits on the title row, with an icon.
-  const reset = page.locator('#outcome-reset');
-  await expect(reset).toBeVisible();
-  await expect(reset).toContainText('↺');
-  const [tb, rb] = [await page.locator('.outcome-title').boundingBox(), await reset.boundingBox()];
+  // The Clear button sits on the title row, with an icon.
+  const clear = page.locator('#outcome-clear');
+  await expect(clear).toBeVisible();
+  await expect(clear).toHaveText('✕ Clear');
+  const [tb, rb] = [await page.locator('.outcome-title').boundingBox(), await clear.boundingBox()];
   expect(rb!.y).toBeGreaterThanOrEqual(tb!.y - 1);
   expect(rb!.y + rb!.height).toBeLessThanOrEqual(tb!.y + tb!.height + 1);
 
@@ -88,8 +90,14 @@ test('closing Describe what you want keeps its defaults and constraints, and Res
   await page.screenshot({ path: test.info().outputPath('reopened.png') });
   expect(creates).toHaveLength(0);
 
-  // Reset: the description and attachments are cleared and the defaults return.
-  await reset.click();
+  // Clear, from a picked preset and with the open tab naming a group: every
+  // value goes, the preset is None, and no group is left, the tab's included.
+  await page.locator('#outcome-preset').selectOption('Team');
+  await expect(page.locator('#outcome-groups .oc-pill')).toHaveText(['team×']);
+  await page.evaluate(() => { (0, eval)("activeTag = 'tabgrp'"); });
+  await clear.click();
+  await expect(page.locator('#outcome-preset')).toHaveValue('');
+  await expect(page.locator('#outcome-preset-delete')).toBeHidden();
   await expect(page.locator('#outcome-text')).toHaveValue('');
   await expect(page.locator('#outcome-text')).toBeFocused();
   await expect(page.locator('#outcome-file-list .outcome-file')).toHaveCount(0);
@@ -100,9 +108,11 @@ test('closing Describe what you want keeps its defaults and constraints, and Res
   await expect(page.locator('#outcome-isolated')).not.toBeChecked();
   await expect(page.locator('#outcome-save-preset')).not.toBeChecked();
   await expect(page.locator('#outcome-preset-name')).toBeHidden();
-  await expect(page.locator('#modal-backdrop')).toHaveClass(/open/);   // Reset does not close the dialog
+  await expect(page.locator('#modal-backdrop')).toHaveClass(/open/);   // Clear does not close the dialog
+  await page.screenshot({ path: test.info().outputPath('cleared.png') });
   expect(await page.evaluate(() => [localStorage.getItem('amux_outcome_draft'), localStorage.getItem('amux_outcome_form')])).toEqual([null, null]);
 
+  await page.evaluate(() => { (0, eval)("activeTag = ''"); });
   // A started worker clears the remembered state: the next open is fresh.
   await page.locator('#outcome-text').fill('Write the launch post');
   await page.locator('#outcome-dir').fill('/srv/blog');

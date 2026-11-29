@@ -13592,9 +13592,8 @@ async function _outcomePresetDelete(btn) {
 // The dialog's last state (owner, 2026-11-28): closing it keeps the preset,
 // every defaults-and-constraints field, the save-as-preset choice, whether the
 // section was open, and the attachments, as the description already was. It
-// all clears when a worker exists (_outcomeClearDraft) or on Reset.
+// all clears when a worker exists (_outcomeClearDraft) or on Clear.
 const _OC_FORM_KEY = 'amux_outcome_form';
-let _outcomeOpenPreset = '';
 function _outcomeFormRead() {
   try { const f = JSON.parse(localStorage.getItem(_OC_FORM_KEY) || 'null'); return f && typeof f === 'object' ? f : null; }
   catch (e) { console.warn('[outcome] saved form state unreadable; opening on the preset', e); return null; }
@@ -13639,19 +13638,22 @@ function _outcomeClearDraft() {
   _outcomeFiles.forEach(_outcomeForget);
   _outcomeFiles = [];
 }
-// Reset: the description and attachments cleared, and every default back to
-// the preset the dialog opens on.
-function _outcomeReset() {
+// Clear (owner, 2026-11-29): every value out. The description and attachments
+// go, the preset is None, and the groups are emptied too (None alone would
+// fill in the open tab's group). The constraints field keeps None's built-in
+// rules, so a worker started from a cleared form still has them.
+function _outcomeClearForm() {
   _outcomeClearDraft();
   _outcomeRenderFiles();
   const t = document.getElementById('outcome-text'); if (t) t.value = '';
-  const sel = document.getElementById('outcome-preset'); if (sel) sel.value = _outcomeOpenPreset;
-  _outcomePresetPick(_outcomeOpenPreset);
+  const sel = document.getElementById('outcome-preset'); if (sel) sel.value = '';
+  _outcomePresetPick('');
+  _ocGroupsSet('');
   const sp = document.getElementById('outcome-save-preset'); if (sp) sp.checked = false;
   const nf = document.getElementById('outcome-preset-name-field'); if (nf) nf.hidden = true;
   _ocBrowseClose();
   t?.focus();
-  showToast('Cleared' + (_outcomeOpenPreset ? '; defaults back to "' + _outcomeOpenPreset + '"' : '; defaults restored'));
+  showToast('Cleared');
 }
 async function openOutcome() {
   // Presets first: carrying old defaults over also sets the preset to open on.
@@ -13716,12 +13718,11 @@ async function openOutcome() {
   const title = document.querySelector('#modal-msg > div');
   if (title) {
     title.classList.add('outcome-title');
-    title.insertAdjacentHTML('beforeend', '<button type="button" class="btn outcome-reset" id="outcome-reset" onclick="_outcomeReset()"'
-      + ' title="Clear the description and attachments and restore the defaults" aria-label="Reset and clear fields">'
-      + '<span aria-hidden="true">&#x21BA;</span> Reset</button>');
+    title.insertAdjacentHTML('beforeend', '<button type="button" class="btn outcome-clear" id="outcome-clear" onclick="_outcomeClearForm()"'
+      + ' title="Clear every field: description, attachments, preset (None) and groups" aria-label="Clear all fields">'
+      + '<span aria-hidden="true">&#x2715;</span> Clear</button>');
   }
   document.querySelectorAll('#modal-msg .oc-combo-list').forEach(l => l.addEventListener('mousedown', _ocComboMouse));
-  _outcomeOpenPreset = last;
   document.getElementById('outcome-preset').value = last;
   _outcomePresetPick(last);
   const saved = _outcomeFormRead();
