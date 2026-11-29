@@ -2808,6 +2808,13 @@
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) > .overlay-header > * { grid-column: 1; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-title-row {
       justify-content: flex-start !important; width: auto !important; }
+    /* When the row is short the model chip yields first, then the status,
+       and the name last. With the ask and the toolbar beside it, the badges
+       kept their width and the name went to "m." (Ethan, 2026-11-29
+       screenshot). Shrink weights, not a floor: a min-width on the name widens
+       its box past a short name and pushes the badges right. */
+    #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-session-status { flex: 0 10 auto !important; min-width: 0; overflow: hidden; }
+    #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-model-badge { flex: 0 100 auto !important; min-width: 0; }
     /* The task wraps: its full name stays readable (Ethan, 2026-10-16). */
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-task-row,
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) #peek-needs-input-row { justify-content: flex-start !important; }
@@ -2852,7 +2859,8 @@
      social-activities: "the real estate % per section is not reflective of
      where the focus should be"). */
   @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
-    #peek-overlay:not([data-head="2"]):not([data-head="3"]) > .overlay-header { grid-template-columns: minmax(0, 1fr) auto auto; }
+    /* The title column keeps 22rem; the ask beside it ellipsises first. */
+    #peek-overlay:not([data-head="2"]):not([data-head="3"]) > .overlay-header { grid-template-columns: minmax(min(22rem, 40%), 1fr) auto auto; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) > .overlay-header > #peek-needs-input-row {
       grid-column: 2; grid-row: 1 / span 3; width: auto; max-width: min(440px, 34vw); justify-content: flex-end !important; }
     #peek-overlay:not([data-head="2"]):not([data-head="3"]) > .overlay-header > .peek-toolbar { grid-column: 3; }
