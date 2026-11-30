@@ -1532,6 +1532,24 @@ pub(crate) async fn tmux_capture(name: &str, lines: i64) -> String {
     tmux_capture_within(name, lines, CAPTURE_TIMEOUT).await.unwrap_or_default()
 }
 
+/// The capture the selector checks read: the screen plus 30 lines of
+/// scrollback, cut at the newest Claude Code start banner. A dialog left above
+/// that banner belonged to a session that exited (GitHub #502), and reading it
+/// held every boot prompt and owner send as "session at a selector".
+pub(crate) async fn tmux_capture_live_frame(name: &str) -> String {
+    let raw = tmux_capture(name, 30).await;
+    let live = since_last_start_banner(&raw);
+    if live.len() < raw.len()
+        && detect_claude_status(&raw[..raw.len() - live.len()]) == "waiting"
+    {
+        tracing::info!(session = %name, measured = true, n_considered = 1,
+            dropped_chars = raw.len() - live.len(),
+            verdict = "selector_above_restart_ignored",
+            "a dialog in the scrollback sits above a newer Claude Code start banner; it belongs to an exited session and is not read as a live selector");
+    }
+    live.to_string()
+}
+
 /// [`tmux_capture`] with its own budget, and `None` when tmux did not answer
 /// within it, so a caller can tell a stalled server from an empty pane. A
 /// capture tmux answered with an error (no such pane) is still `Some("")`.
@@ -3277,11 +3295,28 @@ fn picker_footer_is_live(lines: &[&str]) -> bool {
     })
 }
 
+/// The part of a capture that belongs to the newest Claude Code session: from
+/// the line holding its last start banner on, or all of it when no banner is
+/// in view. A dialog ABOVE that banner belongs to a session that exited.
+///
+/// GitHub #502: a worker stopped at an unanswered permission dialog and a new
+/// session started in the same pane. The old "❯ 1. Yes / 2. No" sat 3 to 9
+/// lines into the scrollback the captures read, so the new idle session read
+/// as "waiting" and every boot prompt and owner send was held as "session at a
+/// selector" until someone cleared the pane's history (12 of 12 held boots).
+pub(crate) fn since_last_start_banner(clean: &str) -> &str {
+    match clean.rfind("Claude Code v") {
+        Some(i) => &clean[clean[..i].rfind('\n').map_or(0, |n| n + 1)..],
+        None => clean,
+    }
+}
+
 pub(crate) fn detect_claude_status(raw_output: &str) -> String {
     if raw_output.is_empty() {
         return String::new();
     }
     let clean = strip_ansi(raw_output);
+    let clean = since_last_start_banner(&clean).to_string();
     let lines: Vec<&str> = clean.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return String::new();
@@ -8962,6 +8997,31 @@ fn parse_task_title(raw: &str, previous: &str) -> Option<String> {
     if previous.is_empty() || t != previous { Some(t.to_string()) } else { None }
 }
 
+/// Remove queued copies of `text` for `session` that no delivery has claimed,
+/// and stamp their history rows delivered at `now_ms`: the same text just
+/// reached the worker directly (GitHub #486). Returns the retired queue ids.
+pub(crate) fn retire_queued_copies(
+    conn: &rusqlite::Connection,
+    session: &str,
+    text: &str,
+    now_ms: i64,
+) -> rusqlite::Result<Vec<String>> {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM steering_queue WHERE session=?1 AND text=?2 AND delivering_since IS NULL",
+        )?
+        .query_map(rusqlite::params![session, text], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        conn.execute("DELETE FROM steering_queue WHERE id=?1", rusqlite::params![id])?;
+        conn.execute(
+            "UPDATE cmd_history SET delivered_at=?2 WHERE queue_id=?1 AND delivered_at IS NULL",
+            rusqlite::params![id, now_ms],
+        )?;
+    }
+    Ok(ids)
+}
+
 pub(crate) async fn cmd_hist_record_with_id(
     state: &AppState,
     session: &str,
@@ -8978,6 +9038,8 @@ pub(crate) async fn cmd_hist_record_with_id(
         spawn_task_title(session, text);
     }
     let session = session.to_string();
+    // The queue holds the text as sent; the stored copy may be redacted.
+    let queued_text = text.to_string();
     let (text, redacted) = redact_secrets_counted(text);
     if redacted > 0 {
         // The worker received the message as sent; only the stored copy
@@ -9137,6 +9199,14 @@ pub(crate) async fn cmd_hist_record_with_id(
     let obo_kind = provenance.as_ref().map(|p| p.kind.to_string());
     let obo_ref = provenance.as_ref().map(|p| p.reference.clone());
     let msg_row_id_w = msg_row_id.clone();
+    // GitHub #486: the owner resent a request still queued for a busy worker,
+    // the resend went in directly at the boundary, and the queued copy was
+    // delivered nine minutes later as new work. A landed direct owner send is
+    // that request reaching the worker, so the identical queued copy is retired
+    // and its history row is stamped delivered now.
+    let retire_queued_copy = ctype == "user" && landed && meta.delivery == Some(Delivery::Direct);
+    let retired = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let retired_w = retired.clone();
     let cap_session = session.clone();
     let truth_session = cap_session.clone();
     let cap_text = text.clone();
@@ -9144,6 +9214,12 @@ pub(crate) async fn cmd_hist_record_with_id(
         .store
         .write_async(move |conn| {
             ensure_fleet_tables(conn)?;
+            if retire_queued_copy {
+                let ids = retire_queued_copies(conn, &session, &queued_text, now_ms)?;
+                if let Ok(mut r) = retired_w.lock() {
+                    *r = ids;
+                }
+            }
             // BEFORE the insert, on the writer's own connection: the prior must
             // be one that already existed, and no concurrent record can slip its
             // own insert between this read and ours (AF-483).
@@ -9209,6 +9285,14 @@ pub(crate) async fn cmd_hist_record_with_id(
     // deliberate, and silently dropping one turns a visible annoyance into an
     // invisible data-loss bug, which is strictly worse. It announces and lets a
     // human or a sweep decide.
+    let retired = retired.lock().map(|r| r.clone()).unwrap_or_default();
+    if !retired.is_empty() {
+        tracing::warn!(
+            session = %cap_session, retired = ?retired, measured = true, n_considered = retired.len(),
+            verdict = "owner_resend_joined_queue",
+            "the owner's message reached the worker directly; its identical queued copy will not be delivered again"
+        );
+    }
     let prior_id = dup_prior_id.load(std::sync::atomic::Ordering::SeqCst);
     if prior_id > 0 {
         let prior_ts = dup_prior_ts.load(std::sync::atomic::Ordering::SeqCst);
@@ -14901,7 +14985,7 @@ async fn send_text_inner_bound_body(
     // behind the same one. Live specimen: mvs-infra held two messages for 400s+
     // and pressing Enter in the dashboard only added a third.
     if waiting && !session_is_isolated(name) {
-        let pane = tmux_capture(name, 30).await;
+        let pane = tmux_capture_live_frame(name).await;
         // The resume-mode selector is amux's to answer, same as the rate-limit
         // menu below (D2; policy set once by Ethan 2026-08-19). Answering here
         // unblocks THIS send instead of parking it behind a selector the sweep
@@ -14999,7 +15083,7 @@ async fn send_text_inner_bound_body(
     // nobody approved, and the send still reported `confirmed`. Queue it and
     // say so; steering delivers it once the dialog resolves.
     if waiting && !defer_if_busy && !from_steering {
-        let pane = tmux_capture(name, 30).await;
+        let pane = tmux_capture_live_frame(name).await;
         // The owner highlighted AskUserQuestion's "Type something." row and
         // sent their answer: type it INTO the row, then Enter. Same pane lock
         // as the normal path so no other Enter lands mid-answer.
@@ -15076,7 +15160,7 @@ async fn send_text_inner_bound_body(
     // Checked here, after the rate-limit menu above has been answered and
     // before the idle branch's leading Escape, which is the auto-continue
     // banner's cancel key. See `rate_limit_delivery_hold`.
-    if let Some(hold) = rate_limit_hold_for(name, &tmux_capture(name, 30).await) {
+    if let Some(hold) = rate_limit_hold_for(name, &tmux_capture_live_frame(name).await) {
         // The OWNER's direct send is always delivered. It was only slash
         // commands (`/login`, `/extra-usage`, `/model`) until Ethan's
         // "continue" to mixpeek-frustrations sat queued five days out, behind
@@ -15134,7 +15218,7 @@ async fn send_text_inner_bound_body(
     // The Sonnet pair lifecycle reproduced rejected tool calls on callbacks
     // whose hook still said idle while the footer said "esc to interrupt".
     if hook_confirmed_idle {
-        let live = tmux_capture(name, 30).await;
+        let live = tmux_capture_live_frame(name).await;
         if idle_hook_frame(&live) == IdleHookFrame::Selector {
             tracing::warn!(session = %name, verdict = "idle_hook_live_selector_wait",
                 "idle hook became stale before a live selector — preserving the pending question");
@@ -26491,7 +26575,7 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
         if lifecycle_reconcile.contains(name) {
             let _ = reconcile_terminal_subagents(state, name).await;
         }
-        let pane = tmux_capture(name, 30).await;
+        let pane = tmux_capture_live_frame(name).await;
 
         // RESUME-MODE SELECTOR: amux's to answer (D2; policy set once by Ethan
         // 2026-08-19 — "resume from summary", fleet-wide, model-agnostic). The
@@ -29391,7 +29475,7 @@ pub(crate) async fn steer_mutate(
         let picker_answer = if session_is_isolated(name) {
             false
         } else {
-            let pane = tmux_capture(name, 30).await;
+            let pane = tmux_capture_live_frame(name).await;
             answers_visible_picker(&text, &pane)
         };
         let guard = if picker_answer { "selector-answer" } else { "" };
@@ -45275,6 +45359,31 @@ mod tests {
         assert_eq!(current_task_title("Discard Worker Issues", 100, 100 + 86_401), "");
     }
 
+    /// GitHub #486: a direct owner send retires the identical copy still
+    /// queued for that worker and marks its history row delivered; a copy
+    /// delivery has claimed, other text and another worker's queue stay.
+    #[test]
+    fn a_direct_owner_send_retires_its_identical_queued_copy() {
+        let conn = rusqlite::Connection::open_in_memory().expect("db");
+        conn.execute_batch(
+            "CREATE TABLE steering_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, text TEXT NOT NULL,
+                queued_at REAL NOT NULL, guard TEXT, delivering_since REAL);
+             CREATE TABLE cmd_history(id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,
+                session TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, delivery TEXT, queue_id TEXT, delivered_at INTEGER);
+             INSERT INTO steering_queue VALUES('q1','w','do it',1,NULL,NULL),('q2','w','do it',1,NULL,5),
+                ('q3','w','other',1,NULL,NULL),('q4','v','do it',1,NULL,NULL);
+             INSERT INTO cmd_history(text,session,ts,delivery,queue_id) VALUES('do it','w',1,'queued','q1');",
+        )
+        .expect("schema");
+        assert_eq!(retire_queued_copies(&conn, "w", "do it", 99).unwrap(), vec!["q1".to_string()]);
+        let left: Vec<String> = conn.prepare("SELECT id FROM steering_queue ORDER BY id").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(left, ["q2", "q3", "q4"], "claimed, different text and another worker's copy stay");
+        let at: Option<i64> = conn.query_row("SELECT delivered_at FROM cmd_history WHERE queue_id='q1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(at, Some(99), "the queued row reads delivered, not waiting forever");
+        assert!(retire_queued_copies(&conn, "w", "do it", 100).unwrap().is_empty());
+    }
+
     /// "make it so i can edit steering/queued messages" (Ethan, 2026-10-25).
     /// A queued message and its Messages row take the new text; a row that
     /// delivery has claimed, a system push, another lane's row and a delivered
@@ -46265,6 +46374,22 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
         let src = include_str!("session_verbs.rs");
         assert!(src.contains("std::fs::write(&tmp, staged.as_bytes())"), "paste must stage the closed text");
         assert!(src.contains("send_literal(name, &staged)"), "typed path must too");
+    }
+
+    /// GitHub #502: a dead session's dialog in the scrollback above a new
+    /// session's start banner is not a live selector; the same dialog with no
+    /// newer banner still is.
+    #[test]
+    fn a_dialog_above_a_new_sessions_banner_is_not_a_live_selector() {
+        let dialog = "Do you want to proceed?\n\u{276f} 1. Yes\n  2. No\n  \u{2191}\u{2193} to navigate \u{00b7} enter to select \u{00b7} esc to cancel";
+        assert_eq!(detect_claude_status(dialog), "waiting", "a live dialog waits");
+        let restarted = format!(
+            "{dialog}\n\n \u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259c}\u{258c}   Claude Code v2.1.330\n\
+             Sonnet 5 with xhigh effort \u{00b7} Claude Max\n\n\u{276f} \n\u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)"
+        );
+        assert_ne!(detect_claude_status(&restarted), "waiting", "the old dialog is above the new banner");
+        assert_eq!(idle_hook_frame(&restarted), IdleHookFrame::Idle);
+        assert_eq!(since_last_start_banner("no banner here"), "no banner here");
     }
 
     #[test]
