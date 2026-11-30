@@ -9208,12 +9208,12 @@ _land_precheck() {
     return 0
   fi
   t0=$(date +%s); rc=0
-  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
+  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
   full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-precheck.log"
   mkdir -p "${full%/*}"; printf '%s\n' "$out" > "$full"
   case "$(_land_precheck_verdict "$rc" "$out")" in
-    pass) printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc)" >> "$log"; return 0 ;;
+    pass) printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc, nice $(_land_work_nice), verdict=land_work_niced)" >> "$log"; return 0 ;;
     unmeasured)
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0 ;;
   esac
@@ -9326,6 +9326,17 @@ _land_precheck_verdict() {
 # _land_precheck_exec <base> <tip>: run the repository's land precheck in
 # BATCH mode (AMUX_LAND_PRECHECK_MODE=batch: judge only, write nothing) and
 # print its output. rc 0 pass, 1 refused, 2 no check or unmeasured.
+# _land_work_nice: the niceness of the repository's own work that amux land
+# runs on this machine, the land precheck and the regenerate legs, the same as
+# land_gate_run gives the gate. They ran at normal priority: a mixpeek land's
+# batch precheck ran 564 s and its enqueue precheck 239 s on 11-30, and the Mac
+# cleanup tick, which discounts only work at nice 10 or more, escalated the 15-
+# minute load at 200% of 28 cores (hog RCA 20261130-100234, "detached 497%").
+# AMUX_LAND_NICE overrides; 0 runs them at normal priority again.
+_land_work_nice() {
+  case "${AMUX_LAND_NICE:-10}" in ''|*[!0-9]*) echo 10 ;; *) echo "${AMUX_LAND_NICE:-10}" ;; esac
+}
+
 _land_precheck_exec() {
   local top chk out rc=0 budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 2
@@ -9333,7 +9344,7 @@ _land_precheck_exec() {
   _land_precheck_resolve "$1"
   chk="$_pc_chk"
   [ -n "$chk" ] || { printf 'land-precheck: none found in %s or this checkout\n' "$1"; return 2; }
-  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="batch" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$1" "$(git rev-parse "$2")" 2>&1)" || rc=$?
+  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="batch" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$1" "$(git rev-parse "$2")" 2>&1)" || rc=$?
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
   printf '%s\n' "$out"
   printf '%s\n' "$rc" > "${TMPDIR:-/tmp}/amux-precheck-rc.$$"
@@ -9649,7 +9660,7 @@ _land_regenerate() {
     while IFS= read -r line; do
       i="${line%%$'\t'*}"; line="${line#*$'\t'}"
       t1=$(date +%s)
-      (cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$line") >> "$wd/out.$c" 2>&1
+      (cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$line") >> "$wd/out.$c" 2>&1
       rc1=$?
       printf '%s\t%ss %s\n' "$i" "$(( $(date +%s) - t1 ))" "${line:0:40}" >> "$wd/times.$c"
       if [ "$rc1" != 0 ]; then printf '%s\n%s\n' "$rc1" "$line" > "$wd/fail.$c"; return "$rc1"; fi
@@ -9691,7 +9702,7 @@ _land_regenerate() {
     fi
   done
   rm -rf -- "${wd:?}"
-  [ -n "$_times" ] && _land_log "regenerate legs: $_times"
+  [ -n "$_times" ] && _land_log "regenerate legs: $_times (nice $(_land_work_nice), verdict=land_work_niced)"
   if [ "$rc" != 0 ]; then
     local log; log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}-$$-regenerate.log"
     mkdir -p "${log%/*}"; printf '%s\n' "$out" > "$log"
