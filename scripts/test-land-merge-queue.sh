@@ -28,6 +28,12 @@
 #             no member, re-tested when it names one or fails, on both carry paths
 #   shadow    candidate dispatched, main pushed directly even when it is red
 #   misconfigured (no workflow): lands directly with a WARN
+#   ahead ref  refs/amux/land-ahead/main while a candidate runs: the candidate
+#             plus the next batch, its message fields; after the land, the
+#             branch plus the waiters left; deleted when nobody waits
+#   regen store  the ahead composition's render is stored at
+#             refs/amux/land-regen/<tree>; a holder composing that tree uses
+#             the stored render instead of running its own
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
@@ -57,6 +63,10 @@ if [ "$1 $2" = "workflow run" ]; then
   echo "$ref $sha" >> "$H/dispatched"
   # A stand-in deployd: the candidates it could boot ahead while this one runs.
   git --git-dir="$O" for-each-ref --format='%(refname:short)' refs/heads/mq/ > "$H/seen-${ref##*/}"
+  if a="$(git --git-dir="$O" rev-parse -q --verify refs/amux/land-ahead/main)"; then
+    git --git-dir="$O" log -1 --format=%B "$a" > "$H/ahead-${ref##*/}"
+    git --git-dir="$O" ls-tree --name-only -r "$a" > "$H/ahead-tree-${ref##*/}"
+  fi
   # Main moves while this candidate runs, once.
   if [ -f "$H/move-main" ]; then
     f="$(cat "$H/move-main")"; rm -f "$H/move-main"
@@ -509,6 +519,79 @@ land; rc=$?
 { [ "$rc" = 0 ] && main_has g1 && [ ! -f "$H/gh.log" ] && grep -q "verdict=mq_misconfigured" "$H/.amux/logs/land.log"; } \
   && ok "misconfigured: lands directly and logs verdict=mq_misconfigured" || bad "misconfigured rc=$rc"
 done_case
+
+# --- ahead ref: the candidate plus the next batch, while the candidate runs
+setup; queue_on; git config amux.landBatchMax 1; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+plant w1 w1; plant w2 w2; plant w3 w3
+land; rc=$?
+cand="$(awk 'NR==1 {print $2}' "$H/dispatched" 2>/dev/null)"; b="$(awk 'NR==1 {print $1}' "$H/dispatched" 2>/dev/null)"
+A="$H/ahead-${b##*/}"; AT="$H/ahead-tree-${b##*/}"
+{ [ "$rc" = 0 ] && [ -s "$A" ] && head -1 "$A" | grep -qx 'amux land ahead'; } && ok "ahead ref: on origin while the candidate runs, subject 'amux land ahead'" || bad "ahead ref missing at dispatch rc=$rc; $(grep -a ahead "$H/.amux/logs/land.log" | tail -3)"
+{ grep -qx "base=$cand" "$A" && grep -qx "candidate=$b" "$A" && grep -qx "candidate_sha=$cand" "$A" && grep -qx 'lanes=w2' "$A" && grep -q '^tickets=[0-9]*-[0-9]*$' "$A" && grep -q '^composed_at=[0-9]*$' "$A" && grep -q '^host=.' "$A"; } \
+  && ok "ahead ref: base, candidate, candidate_sha, tickets, lanes, composed_at, host" || bad "ahead message: $(cat "$A" 2>/dev/null | tr '\n' '|')"
+{ grep -qx h "$AT" && grep -qx w1 "$AT" && grep -qx w2 "$AT" && ! grep -qx w3 "$AT"; } \
+  && ok "ahead ref: its tree is the candidate plus the next batch (landBatchMax 1), the rest wait" || bad "ahead tree: $(tr '\n' ' ' < "$AT" 2>/dev/null)"
+grep -q 'verdict=land_ahead_pushed' "$H/.amux/logs/land.log" && ok "ahead ref: land.log says it was pushed" || bad "no land_ahead_pushed"
+a="$(git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-ahead/main)"
+m="$(git --git-dir="$H/origin.git" rev-parse main)"
+{ [ -n "$a" ] && git --git-dir="$H/origin.git" log -1 --format=%B "$a" | grep -qx "base=$m" \
+  && git --git-dir="$H/origin.git" log -1 --format=%B "$a" | grep -qx 'candidate=' && git --git-dir="$H/origin.git" log -1 --format=%B "$a" | grep -qx 'lanes=w2'; } \
+  && ok "ahead ref: after the land, the branch plus the next waiter, with no candidate" || bad "ahead after land: $(git --git-dir="$H/origin.git" log -1 --format=%B "$a" 2>/dev/null | tr '\n' '|')"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
+# --- ahead ref: deleted when the lease goes and nobody waits
+setup; queue_on; commit_file g1 x
+land; rc=$?
+b="$(awk 'NR==1 {print $1}' "$H/dispatched" 2>/dev/null)"
+{ [ "$rc" = 0 ] && grep -qx 'tickets=' "$H/ahead-${b##*/}" 2>/dev/null; } && ok "ahead ref: a lone candidate is published with no waiters" || bad "lone ahead: rc=$rc $(cat "$H/ahead-${b##*/}" 2>/dev/null | tr '\n' '|')"
+{ ! git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-ahead/main >/dev/null && grep -q 'verdict=land_ahead_deleted' "$H/.amux/logs/land.log"; } \
+  && ok "ahead ref: deleted once the land is pushed and nobody waits" || bad "ahead ref still there: $(grep -a ahead "$H/.amux/logs/land.log" | tail -2)"
+done_case
+
+# --- regen store: the ahead composition is rendered once and stored by its tree
+setup; queue_on; git config amux.landBatchMax 1
+git config --add amux.landRegenerable 'gen/*'
+git config amux.landRegenerate 'mkdir -p gen && ls | grep -v gen | sort > gen/files'
+commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+plant w1 w1; plant w2 w2
+land; rc=$?
+b="$(awk 'NR==1 {print $1}' "$H/dispatched" 2>/dev/null)"
+st=""; for _ in $(seq 1 40); do
+  st="$(git --git-dir="$H/origin.git" for-each-ref --format='%(refname)' refs/amux/land-regen/ | head -1)"; [ -n "$st" ] && break; sleep 0.5
+done
+{ [ "$rc" = 0 ] && [ -n "$st" ] && git --git-dir="$H/origin.git" show "$st:gen/files" 2>/dev/null | grep -qx w2; } \
+  && ok "regen store: the ahead composition's render is stored at refs/amux/land-regen/<tree>" || bad "regen store: rc=$rc ref=$st; $(grep -a 'regen' "$H/.amux/logs/land.log" | tail -3)"
+{ [ -n "$st" ] && [ "${st##*/}" = "$(git --git-dir="$H/origin.git" rev-parse "$st^^{tree}")" ]; } && ok "regen store: keyed by the composed tree it renders" || bad "regen key ${st##*/} is not its parent's tree"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
+# --- regen reuse: a holder whose composed tree has a stored render uses it
+# (its own generator would fail here); the control without one pushes unrendered
+for mode in stored none; do
+  setup; git config --add amux.landRegenerable 'gen/*'; git config amux.landRegenerate 'exit 9'
+  commit_file h x
+  if [ "$mode" = stored ]; then
+    tr="$(git rev-parse 'HEAD^{tree}')"
+    W="$(mktemp -d)"; git --work-tree="$W" checkout -q HEAD -- . ; mkdir -p "$W/gen"; echo rendered > "$W/gen/out"
+    idx="$(mktemp)"; GIT_INDEX_FILE="$idx" git read-tree HEAD; GIT_INDEX_FILE="$idx" git --work-tree="$W" add gen/out
+    rt="$(GIT_INDEX_FILE="$idx" git write-tree)"; rc_="$(git commit-tree "$rt" -p HEAD -m render)"; rm -rf "$W" "$idx"
+    git push -q origin "$rc_:refs/amux/land-regen/$tr" 2>/dev/null
+  fi
+  land; rc=$?
+  if [ "$mode" = stored ]; then
+    { [ "$rc" = 0 ] && [ "$(git --git-dir="$H/origin.git" show main:gen/out 2>/dev/null)" = rendered ] && grep -q 'verdict=land_regen_reused' "$H/.amux/logs/land.log"; } \
+      && ok "regen reuse: the stored render for the composed tree is pushed, the generator not run" || bad "regen reuse rc=$rc; $(grep -a regen "$H/.amux/logs/land.log" | tail -3)"
+  else
+    { [ "$rc" = 0 ] && ! main_has gen/out && ! grep -q 'verdict=land_regen_reused' "$H/.amux/logs/land.log"; } \
+      && ok "regen reuse control: with nothing stored the failing generator leaves the tree unrendered" || bad "regen control rc=$rc"
+  fi
+  done_case
+done
 fi
 
 exit $fail
