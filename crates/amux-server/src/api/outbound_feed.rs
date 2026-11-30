@@ -10,6 +10,10 @@
 //! - social: `social_queue`, a public post (api/social_publish.rs);
 //! - browser: `outbound_requests`, a message a worker types on a site with no
 //!   API, such as an X or LinkedIn DM (api/outbound.rs).
+//! - crm: `crm_touches`, a drafted outward CRM touch (a LinkedIn connect or DM,
+//!   a cold email from a sequence), decided with the CRM's own approve and skip
+//!   (`/api/crm/touches/{id}/approve`, PATCH status skipped). Owner, 2026-11-30:
+//!   "I dont see any in the approval flow" while TCH-65..71 and TCH-110 sat drafted.
 //!
 //! The full context a hold carries (reason, the message it answers, the recent
 //! thread) is read from its approval card's link (`_amux_approval_cards.meta`),
@@ -54,6 +58,7 @@ pub fn route_of(kind: &str, channel: &str) -> (&'static str, &'static str, &'sta
         ("chat", "whatsapp") => ("api", "whatsapp", "WhatsApp Cloud API"),
         ("chat", "email") => ("api", "google-gmail", "Gmail"),
         ("chat", _) => ("mac_app", "", "the app on this Mac"),
+        ("crm", "email") => ("api", "google-gmail", "Gmail, from the campaign's mailbox pool"),
         ("social", "devto") => ("api", "devto", "DEV"),
         ("social", "youtube") => ("api", "google-youtube", "YouTube"),
         ("social", _) => ("browser", "", "the amux browser"),
@@ -335,6 +340,115 @@ fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Ve
     }
 }
 
+// ── CRM touches ───────────────────────────────────────────────────────────
+
+/// A CRM touch's state in this feed: drafted waits for the owner; planned has
+/// no text yet and is not shown.
+fn crm_state(status: &str) -> Option<&'static str> {
+    match status {
+        "drafted" => Some("needs"),
+        "approved" => Some("approved"),
+        "done" => Some("sent"),
+        "skipped" => Some("declined"),
+        "failed" => Some("failed"),
+        _ => None,
+    }
+}
+
+/// Why a drafted touch cannot be approved yet (the CRM tab's "Needs attention"):
+/// the person opted out, bounced or is do-not-contact, or the text breaks the
+/// voice with no override. Empty when it can.
+fn crm_blocked(unsub: bool, bounced: bool, status: &str, voice: &str) -> String {
+    if unsub {
+        return "they unsubscribed".into();
+    }
+    if bounced {
+        return "their email bounced".into();
+    }
+    if status == "do_not_contact" {
+        return "marked do not contact".into();
+    }
+    let v: Value = serde_json::from_str(voice).unwrap_or(Value::Null);
+    if v["ok"] == false && v["override"].as_str().is_none_or(str::is_empty) {
+        let p: Vec<&str> = v["problems"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        return format!("voice: {}", if p.is_empty() { "does not fit".to_string() } else { p.join("; ") });
+    }
+    String::new()
+}
+
+fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals) {
+    if let Ok(mut st) = conn.prepare("SELECT status, action, COUNT(*) FROM crm_touches WHERE deleted IS NULL GROUP BY status, action") {
+        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
+            for (status, action, n) in rows.flatten() {
+                if let Some(state) = crm_state(&status).filter(|_| crate::api::crm_outbound::outward(&action)) {
+                    add(totals, state, n as u64);
+                }
+            }
+        }
+    }
+    let Ok(mut st) = conn.prepare(
+        "SELECT t.id, t.assignee, t.channel, t.action, t.body, t.status, t.created, t.approved_at, t.done_at, t.result,
+                t.result_url, t.target_url, t.sequence, t.step, COALESCE(t.voice_check,''), COALESCE(c.name,''),
+                COALESCE(c.email,''), COALESCE(c.linkedin,''), c.unsubscribed_at IS NOT NULL, c.bounced_at IS NOT NULL,
+                COALESCE(c.status,''), COALESCE(a.name,'')
+         FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id
+         WHERE t.deleted IS NULL AND t.status <> 'planned'
+         ORDER BY (t.status='drafted') DESC, t.updated DESC LIMIT ?1",
+    ) else {
+        return;
+    };
+    let rows = st.query_map([HISTORY as i64 + 2000], |r| {
+        Ok((
+            (r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?),
+            (r.get::<_, i64>(6)?, r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?),
+            (r.get::<_, String>(12)?, r.get::<_, i64>(13)?, r.get::<_, String>(14)?, r.get::<_, String>(15)?, r.get::<_, String>(16)?, r.get::<_, String>(17)?),
+            (r.get::<_, bool>(18)?, r.get::<_, bool>(19)?, r.get::<_, String>(20)?, r.get::<_, String>(21)?),
+        ))
+    });
+    let Ok(rows) = rows else { return };
+    let mut decided = 0usize;
+    for ((id, worker, channel, action, body, status), (created, approved, done, result, url, target), (seq, step, voice, name, email, linkedin), (unsub, bounced, cstatus, account)) in rows.flatten() {
+        if !crate::api::crm_outbound::outward(&action) {
+            continue;
+        }
+        let Some(state) = crm_state(&status) else { continue };
+        if state != "needs" {
+            if decided >= HISTORY {
+                continue;
+            }
+            decided += 1;
+        }
+        let (subject, text) = match body.strip_prefix("Subject:").and_then(|b| b.split_once('\n')) {
+            Some((subj, rest)) if channel == "email" => (subj.trim().to_string(), rest.trim_start().to_string()),
+            _ => (String::new(), body.clone()),
+        };
+        let mut m = item("crm", &id, &channel, state, &worker, created as f64, &text, links);
+        let who = if name.is_empty() { account.clone() } else { name.clone() };
+        m.insert("action".into(), json!(action));
+        m.insert("to".into(), json!(if channel == "email" && !email.is_empty() { email.clone() } else { who.clone() }));
+        m.insert("to_name".into(), json!(who));
+        m.insert("target".into(), json!(if target.is_empty() && channel == "linkedin" { linkedin.clone() } else { target.clone() }));
+        m.insert("subject".into(), json!(subject));
+        m.insert("reason".into(), json!(if seq.is_empty() { "a one-off CRM touch".to_string() } else { format!("step {step} of sequence {seq}") }));
+        if let Some(a) = approved {
+            m.insert("decided_at".into(), json!(a));
+        }
+        if let Some(d) = done {
+            m.insert("sent_at".into(), json!(d));
+        }
+        m.insert("result_url".into(), json!(url));
+        if !result.is_empty() {
+            m.insert("result_note".into(), json!(result));
+        }
+        let blocked = if state == "needs" { crm_blocked(unsub, bounced, &cstatus, &voice) } else { String::new() };
+        m.insert("decidable".into(), json!(state == "needs" && blocked.is_empty()));
+        if !blocked.is_empty() {
+            m.insert("decision_reason".into(), json!(format!("Cannot be approved yet: {blocked}. Fix it in the CRM tab.")));
+        }
+        out.push(Value::Object(m));
+    }
+}
+
 // ── Social posts ──────────────────────────────────────────────────────────
 
 fn social_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
@@ -497,6 +611,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     email_items(home, &links, &mut items, &mut totals);
     table_totals(conn, &mut totals);
     browser_items(conn, &links, &mut items);
+    crm_items(conn, &links, &mut items, &mut totals);
     social_items(conn, &links, &mut items);
     chat_items(conn, &links, &mut items);
     // Counts are over each source's whole record; the list keeps the
@@ -530,7 +645,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     json!({
         "items": items, "counts": counts, "channels": channels, "states": STATES,
         "measured": true, "n_considered": n_considered, "listed": listed,
-        "sources": ["email", "chat", "social", "outbound"],
+        "sources": ["email", "chat", "social", "outbound", "crm"],
         "history_per_source": HISTORY,
     })
 }
@@ -594,6 +709,48 @@ mod tests {
     fn the_first_address_is_read_from_a_named_list() {
         assert_eq!(first_email("Max <Max@EGYM.com>, d@egym.com").as_deref(), Some("max@egym.com"));
         assert_eq!(first_email("@rio_longacre"), None);
+    }
+
+    // Owner, 2026-11-30: "I dont see any in the approval flow" while drafted
+    // LinkedIn connects sat in the CRM. Drafted outward touches are waiting
+    // items here; an auto action (like) is not outward; a blocked one says why.
+    #[test]
+    fn drafted_crm_touches_wait_here_and_a_blocked_one_says_why() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p1', 'Abbey Thomas', 'abbey@acme.io', 'linkedin.com/in/abbey', 1, 1);
+             INSERT INTO crm_contacts (id, name, created, updated, unsubscribed_at) VALUES ('p2', 'Opted Out', 1, 1, 5);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-110', 'p1', 'linkedin', 'connect', 'Hi Abbey, saw you on our site.', 'gtm-engine', 'drafted', 'SEQ-9', 1, 100, 100);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-111', 'p1', 'linkedin', 'like', '', 'gtm-engine', 'drafted', 100, 100);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-112', 'p2', 'linkedin', 'dm', 'Hello', 'gtm-engine', 'drafted', 101, 101);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated, approved_at, done_at)
+               VALUES ('TCH-90', 'p1', 'email', 'email', 'Subject: hi Abbey\nHello there', 'crm-sender', 'done', 50, 60, 55, 60);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-113', 'p1', 'linkedin', 'dm', '', 'gtm-engine', 'planned', 102, 102);",
+        )
+        .unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let items = v["items"].as_array().unwrap();
+        let by = |id: &str| items.iter().find(|i| i["kind"] == "crm" && i["id"] == id).cloned();
+        let connect = by("TCH-110").expect("a drafted connect waits for the owner");
+        assert_eq!((connect["state"].as_str(), connect["decidable"].as_bool(), connect["to"].as_str(), connect["ref"].as_str()),
+            (Some("needs"), Some(true), Some("Abbey Thomas"), Some("crm:TCH-110")));
+        assert_eq!(connect["target"], "linkedin.com/in/abbey", "the profile it goes to");
+        assert_eq!(connect["reason"], "step 1 of sequence SEQ-9");
+        assert!(by("TCH-111").is_none(), "a like is not outward");
+        assert!(by("TCH-113").is_none(), "a planned touch has no text to approve");
+        let blocked = by("TCH-112").unwrap();
+        assert_eq!(blocked["decidable"], false);
+        assert!(blocked["decision_reason"].as_str().unwrap().contains("unsubscribed"), "{blocked}");
+        let sent = by("TCH-90").unwrap();
+        assert_eq!((sent["state"].as_str(), sent["subject"].as_str(), sent["text"].as_str(), sent["to"].as_str()),
+            (Some("sent"), Some("hi Abbey"), Some("Hello there"), Some("abbey@acme.io")));
+        assert_eq!(v["counts"]["needs"], 2, "the connect and the blocked dm: {}", v["counts"]);
+        assert_eq!(v["channels"]["linkedin"]["needs"], 2);
     }
 
     #[test]

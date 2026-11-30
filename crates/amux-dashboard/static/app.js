@@ -83956,6 +83956,17 @@ async function _obEmailRelease(id, body) {
 
 // One decision through the item's own path. Returns '' on success, else why not.
 async function _obDecideOne(it, verb, reason) {
+  // A CRM touch is decided with the CRM's own approve and skip, the same calls
+  // the CRM tab's Outbound view makes (owner, 2026-11-30: drafted touches were
+  // missing from this flow).
+  if (it.kind === 'crm') {
+    const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
+    const r = await fetch(url, verb === 'approve'
+      ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
+      : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: reason || 'Discarded in Outbound' }) });
+    const d = await r.json().catch(() => ({}));
+    return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
+  }
   if (it.kind === 'email') {
     if (verb === 'approve') {
       const ta = _obEditing === it.ref ? document.getElementById('ob-edit-box') : null;
