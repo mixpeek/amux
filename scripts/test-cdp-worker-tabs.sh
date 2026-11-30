@@ -20,10 +20,22 @@ if [ -z "$CHROME" ]; then
   exit 0
 fi
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-"$CHROME" --headless --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >/dev/null 2>&1 &
+# --no-sandbox: Ubuntu's CI runners refuse Chromium's user-namespace sandbox,
+# and Chromium then exits before it opens the port (checks red 11-30). This
+# drives a local test page only, never the owner's Chrome.
+"$CHROME" --headless --no-sandbox --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >"$TMP/chrome.log" 2>&1 &
 CH_PID=$!
 trap 'kill "$CH_PID" 2>/dev/null; rm -rf "$TMP"' EXIT
-for _ in $(seq 1 100); do curl -s "http://127.0.0.1:$PORT/json/version" >/dev/null && break; sleep 0.1; done
+up=0
+for _ in $(seq 1 200); do curl -s "http://127.0.0.1:$PORT/json/version" >/dev/null && { up=1; break; }; sleep 0.1; done
+if [ "$up" != 1 ]; then
+  # One named failure beats nine that all say "no target": every case below
+  # needs the browser.
+  echo "FAIL: headless Chromium did not open port $PORT within 20 s"
+  sed 's/^/  chrome: /' "$TMP/chrome.log" | tail -20
+  echo "cdp worker tabs: 0 passed, 1 failed"
+  exit 1
+fi
 
 # A page whose load event fires 1.5 s after the document arrives.
 cat > "$TMP/slow.html" <<'HTML'
