@@ -250,9 +250,96 @@ never widen them, which is the same rule `decide` already states for its built-i
   Verified Permissions; the fallback is the same model written in-house, which Phase 1 is
   practice for.
 
+## Where it lives
+
+Owner, 2026-11-30: "Determine where it should live (cicd, policy/rules determination, etc.) for
+amux". Two write-ups exist: this one, and the Mixpeek repo's
+`research/formal-methods/CONSTRAINT-ENFORCEMENT.md` (2026-11-28), which proposes Dogwood for
+agent actions. This section settles placement for both in amux.
+
+The rules answer three different questions at three different times, and each has one home.
+
+| Question | When | Home | Fails how |
+|---|---|---|---|
+| Is the code allowed to be shaped this way? | Before main (land gate and CI) | `formal/`, `invariants.toml`, Rust guard tests | The change does not land |
+| May this request or action happen now? | Request time, in the server | `amux-core::policy`, one `Caller`, policy files under `~/.amux/policies/` | The request is denied or held, with a receipt |
+| Did everything that happened obey the rules? | After the fact, on a schedule | A compiled checker run as an amux schedule | A WARN, a failing invariant, a board card |
+
+### Before main: proofs and guards
+
+- **`formal/` at the repo root**, a Lean 4 Lake project beside `crates/`. It holds the models
+  and theorems for the built-in rules (Phases 1 to 3) and builds one executable, `amux-policy-ref`,
+  that reads JSON lines and prints decisions. It gets its own `CLAUDE.md` and `AGENTS.md` in the
+  rule tree. It stays in this repo, not a separate one: the differential test must compare the
+  Lean model with the Rust code at the same commit.
+- **`invariants.toml` at the repo root, beside `VISION.md`.** It maps each invariant id (A1 to
+  A11) to the checks that enforce it: a theorem in `formal/`, a test, a lint, or `procedure:` for
+  invariants no rule can decide. It restates nothing (A10); it points. A small script fails when
+  an invariant has no entry, so "which invariants are enforced and which are hoped for" has an
+  answer.
+- **Guard tests that need no Lean stay Rust tests** in `crates/amux-server/tests/`, for
+  example `board_status_writes.rs` (Phase 0). They run in `rust.yml` and the land gate like every
+  other test.
+- **The differential test** lives in `crates/amux-core/tests/policy_differential.rs`. It runs
+  when `amux-policy-ref` is built and says it skipped (with `measured: false`) when it is not.
+- **CI: a new `formal.yml` workflow**, path-filtered to `formal/**`,
+  `crates/amux-core/src/policy.rs`, `crates/amux-server/src/db/advance.rs` and the outbound hold
+  modules. It installs Lean with `elan`, builds `formal/`, and runs the differential test.
+  It is not part of `gate.yml`, the deploy gate that is kept under a minute. It does not hold
+  deploys while it is new. The land gate runs the same job locally when a change touches those
+  paths (`scripts/ci-affected.mjs` selects it), so a broken proof still stops the change before
+  main. Make it required once it has been green for two weeks.
+
+### Request time: one decision point in the server
+
+- **The decision stays in Rust.** `amux-core::policy` (pure, no IO) decides and
+  `api/policy.rs` applies it, with the one `Caller` from Phase 0. Lean is never on the request
+  path; it checks the Rust function, it does not replace it.
+- **Built-in rules are code, user rules are data.** The built-in invariants (an untrusted
+  document never grants authority, nothing external leaves without the owner) are in
+  `amux-core` and proved. Owner, group and worker policies are Cedar files:
+  `~/.amux/policies/global.cedar`, `groups/<group>.cedar`, `workers/<worker>.cedar`. They resolve
+  in the same order as every other scoped setting and are edited from the Scope tab, so they add
+  configuration and no new primitive (A1). The Cedar schema that names amux's principals,
+  actions and resources is versioned in the repo at `crates/amux-core/policy/amux.cedarschema`.
+  A user policy can narrow a built-in rule and never widen it.
+- **Policy changes are analysed when they are saved.** Saving a policy file runs Cedar's
+  analyzer in the server and shows what changed ("workers in `gtm` can now email any domain")
+  before the save takes effect.
+- **Agent tool calls move behind the same decision point.** `boundaries.toml` stays the registry
+  and the owner's to change. `boundary-guard.py` becomes a thin client that asks the server
+  (`POST /api/policy/decide`), because the server holds the history a rule like "a push only
+  within 30 minutes of its own gates passing" needs. Those history rules are where Dogwood fits:
+  it compiles to Cedar and adds rules over past events. Dogwood calls itself a reference
+  interpreter and not production software, so it runs in shadow: replay a week of recorded tool
+  calls, compare its verdicts with `boundary-guard`'s, then log-only, and enforcement only when
+  the owner decides.
+
+### After the fact: the runtime monitor
+
+- **A compiled checker over the receipts amux already writes** (the outbound hold events, the
+  email send log, `_amux_policy_receipts`). It runs as an amux schedule with `kind: shell`, so a
+  pass costs no model call.
+- **Its verdict is an invariant** in `/api/health/invariants` (for example
+  `policy.outbound_trace_holds`) with `measured` and `n_considered` (A5). A violation is a WARN
+  line and one card on the amux lane, so it surfaces where problems already surface.
+
+### Not here
+
+- **Not in prompts or `CLAUDE.md`.** A rule a model can talk itself past is the failure this work
+  exists to remove. The rule files keep explaining why; the checks enforce.
+- **Not in `gate.yml`.** Deploy speed stays under the sub-two-minute target; proofs gate changes
+  through the land gate and `formal.yml`.
+- **Not a ninth primitive.** Policies are files resolved by scope, decisions are receipts,
+  monitoring is a schedule, and violations are board cards.
+- **Not judgment.** Standing approvals, intake merges and anything a model decides by
+  similarity stay outside, as above.
+
 ## Decisions for the owner
 
 1. Start with Phase 0 and Phase 1 now? They are independent of the Cedar decision and small.
 2. Cedar for user policies, or an amux-specific policy language proved in-house?
-3. Lean in CI: add `elan` to the `rust` workflow, or a separate `formal` workflow that does not
-   hold deploys?
+3. Lean in CI: settled in "Where it lives" (2026-11-30). A separate path-filtered `formal.yml`,
+   run by the land gate for those paths, not a deploy gate until it has been green two weeks.
+4. Dogwood for the fleet's tool-call boundaries: run the shadow replay against `boundary-guard`?
+   Boundaries and the guard are the owner's to change.
