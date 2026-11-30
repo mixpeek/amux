@@ -335,6 +335,65 @@ The rules answer three different questions at three different times, and each ha
 - **Not judgment.** Standing approvals, intake merges and anything a model decides by
   similarity stay outside, as above.
 
+## Measured against use cases (2026-11-30)
+
+Owner: "come up with a bunch of different use cases for amux and use that to measure/evaluate
+the effectiveness of this approach ... then create a global tab for it called policies".
+
+The catalogue is `crates/amux-core/src/policy_cases.rs`: 34 cases, each a story in the owner's
+words, a request, and the decision it must get.
+
+- **7 guarantees** hold under every policy. Each runs against the installed policy and four
+  hostile ones: allow everything, deny everything, and a rule that hands workers, apps and
+  unverified callers the policy, each under both combining modes.
+- **27 scenarios** are policies an owner would write. They cover:
+  - who: owner, worker, app, unverified caller;
+  - every primitive: board, workers, groups, schedules, files, messages, memories,
+    environment, outbound, connectors, policy;
+  - file paths and exceptions;
+  - switching a rule off;
+  - rate and cost limits;
+  - rule order.
+
+| Measure | Before | After |
+|---|---|---|
+| Cases the rule model could express | 5 of 34 | 34 of 34 |
+| Guarantees that hold under every hostile policy | not checked | 7 of 7 |
+| Scenarios decided as the owner meant, strictest rule wins | n/a | 27 of 27 |
+| Scenarios decided as the owner meant, first rule wins | n/a | 26 of 27 |
+
+"Before" counts cases whose rules need none of the new features. The original fields
+(actions, actors, resource prefixes, trust, reversibility, limits) could not name a group,
+a primitive, a kind of caller, a file path or an exception. Every case reports which new feature
+it needs (`needs`), so the count is computed rather than written.
+
+What the cases changed in the design:
+
+1. **The policy became the owner's alone, by a built-in rule.** No rule kept a worker from
+   rewriting the policy, which matters as soon as the policy can be edited. A deny-everything
+   default would also have locked the owner out. Both are now built in
+   (`builtin-policy-owner-only`, `builtin-owner-manages-policy`) and two guarantees check them.
+2. **A guarantee rules out an outcome rather than naming one.** "A worker acting on text it read
+   never sends email without me" was first written as "it asks". Under a deny-everything policy
+   it is refused, which is correct (a rule may tighten the boundary, never loosen it). Such
+   guarantees now say what must never happen.
+3. **The strictest rule wins by default.** Under first-match, a broad allow placed above a narrow
+   deny skips the deny. A new policy starts as `deny_overrides`. A file without the field keeps
+   first-match, so an installed policy keeps its meaning.
+4. **A path rule never claims a request whose path the server cannot read.** That keeps a deny
+   from firing on unrelated file calls. An owner who wants "nowhere outside ~/Dev" writes it as
+   a deny with an exception, which does cover unknown paths.
+
+The **Policies** tab (global) is where the rules live and are edited: defaults, rules as
+sentences, an editor (who, groups, primitives, actions, paths, exceptions, limits), the always-on
+rules, "Try a request", the use-case results for the saved policy or an unsaved draft, and recent
+refusals. Saving writes `~/.amux/capability-policy.toml` atomically and keeps the previous version
+in `~/.amux/policy-history/`.
+
+Not done yet: the Lean model of Phases 1 to 3. The use-case catalogue and its hostile policies are
+the executable form of the same theorems over a finite set of inputs; Lean would prove them for
+every input.
+
 ## Decisions for the owner
 
 1. Start with Phase 0 and Phase 1 now? They are independent of the Cedar decision and small.

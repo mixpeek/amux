@@ -41,6 +41,7 @@ pub mod memory;
 pub mod message;
 pub mod orchestrator;
 pub mod policy;
+pub mod policy_cases;
 pub mod protocol;
 pub mod provider;
 pub mod provider_fleet;

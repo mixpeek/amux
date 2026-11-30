@@ -47650,7 +47650,7 @@ function switchView(view) {
     ['email', 'email', 'flex'], ['connectors', 'connectors', 'flex'], ['draw', 'draw', 'flex'], ['vault', 'vault', 'flex'], ['tasks', 'tasks', 'flex'],
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
-    ['home', 'home', 'flex'],
+    ['home', 'home', 'flex'], ['policies', 'policies', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
     const ve = document.getElementById(domId + '-view');
@@ -47703,6 +47703,7 @@ function switchView(view) {
   document.body.classList.toggle('view-outbound', view === 'outbound');
   if (view === 'crm') _crmLoad(); else if (typeof _crmClose === 'function' && _crm.open) _crmClose();
   if (view === 'connectors') _connectorsTabLoad();
+  if (view === 'policies') _polLoad();
   if (view === 'photos') _photosEnter(); else if (typeof _photosLeave === 'function') _photosLeave();
   if (view !== 'map' && typeof _mapMeStop === 'function') _mapMeStop();   // live location only while the map is open
   else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();
@@ -84027,4 +84028,256 @@ async function _obBulk(verb) {
   }
   showToast((refs.length - failed) + ' ' + (verb === 'approve' ? 'approved' : 'discarded') + (failed ? ', ' + failed + ' failed (still selected)' : ''));
   await _obLoad();
+}
+
+// ═══════ POLICIES ═══════
+// The Policies tab (owner, 2026-11-30: "create a global tab for it called
+// policies and have that be where they sit and they should be fully
+// configurable"). One editor for the capability policy every API write goes
+// through (api/policy.rs `enforce`): who (owner, workers, apps, unverified
+// callers, named workers, groups), what (primitives and actions), where
+// (resources and file paths), with exceptions, rate and cost limits. The
+// always-on rules are shown but not editable: amux-core enforces them under
+// any policy, and the use-case check proves it on every run.
+const _POL_PRINCIPALS = [['owner', 'You'], ['worker', 'Workers'], ['app', 'Published apps'], ['anonymous', 'Unverified callers']];
+const _POL_PRIMITIVES = [['board', 'Board'], ['workers', 'Workers'], ['groups', 'Groups'], ['schedules', 'Schedules'], ['files', 'Files'],
+  ['messages', 'Messages'], ['memories', 'Memories'], ['environment', 'Environment'], ['outbound', 'Outbound (email, posts, calls)'],
+  ['connectors', 'Connectors'], ['browser', 'Browser'], ['other', 'Anything else']];
+const _POL_ACTIONS = [['tool_use', 'Create or change'], ['delete', 'Delete'], ['file_write', 'Write files'], ['external_write', 'Send outside'],
+  ['connector_write', 'Change connectors'], ['git_push', 'Push code'], ['deploy', 'Deploy'], ['execute_task', 'Run a task'], ['capability_change', 'Change permissions']];
+const _POL_EFFECTS = [['deny', 'Refuse'], ['ask', 'Ask me first'], ['allow', 'Allow']];
+const _POL_BUILTINS = [
+  ['Only you change the policy', 'No worker, app or unverified caller can edit these rules, and no rule can grant it. You can always edit them, even after a rule that refuses everything.'],
+  ['Text never grants authority', 'Anything a worker read (a web page, an email, a file) cannot add a permission or approve an action.'],
+  ['Read text, then act outside: you approve', 'When a worker acts on text it read, sending, pushing, deploying or deleting waits for your approval. A rule can make that a refusal, never an allow.'],
+  ['Planners plan', 'A planning role can read and delegate but never runs work itself.'],
+  ['Running repository code needs your approval', 'Promoting a reconciliation runs code from the repository, so it always needs a one-time approval of that exact request.'],
+];
+const _pol = { policy: null, saved: '', path: '', cases: null, receipts: null, loading: false };
+function _polLabel(list, v) { const x = list.find(p => p[0] === v); return x ? x[1] : v; }
+function _polDirty() { return !!_pol.policy && JSON.stringify(_pol.policy) !== _pol.saved; }
+
+async function _polLoad() {
+  _pol.loading = true; _polRender();
+  try {
+    const r = await fetch(API + '/api/policy');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    const p = d.policy || {};
+    _pol.policy = { version: p.version || 'owner-1', default_effect: p.default_effect || 'allow',
+      combining: p.combining || 'first_match', rules: (p.rules || []).map(_polNormRule) };
+    _pol.saved = JSON.stringify(_pol.policy);
+    _pol.path = d.path || '';
+    _pol.error = '';
+  } catch (e) {
+    _pol.error = 'Could not load the policy: ' + e.message;
+  }
+  _pol.loading = false;
+  _polRender();
+  _polRunCases();
+  _polLoadReceipts();
+}
+function _polNormRule(r) {
+  const out = Object.assign({ enabled: true, actions: [], actors: [], principals: [], groups: [], primitives: [],
+    resource_prefixes: [], paths: [], except_actors: [], except_groups: [], except_paths: [], except_resource_prefixes: [] }, r);
+  if (out.enabled === undefined) out.enabled = true;
+  return out;
+}
+// A rule in one sentence: "Refuse workers in gtm: delete on the board".
+function _polSentence(r) {
+  const who = [];
+  if (r.principals.length) who.push(r.principals.map(p => _polLabel(_POL_PRINCIPALS, p).toLowerCase()).join(' or '));
+  if (r.actors.length) who.push(r.actors.join(', '));
+  if (r.groups.length) who.push((r.principals.length || r.actors.length ? '' : 'workers ') + 'in ' + r.groups.join(' or '));
+  const what = r.actions.length ? r.actions.map(a => _polLabel(_POL_ACTIONS, a).toLowerCase()).join(', ') : 'any change';
+  const on = r.primitives.length ? ' on ' + r.primitives.map(p => _polLabel(_POL_PRIMITIVES, p).replace(/ \(.*\)/, '').toLowerCase()).join(', ') : '';
+  const where = r.paths.length ? ' under ' + r.paths.join(', ') : (r.resource_prefixes.length ? ' at ' + r.resource_prefixes.join(', ') : '');
+  const ex = [].concat(r.except_actors, r.except_groups.map(g => 'group ' + g), r.except_paths, r.except_resource_prefixes);
+  const lim = [];
+  if (r.max_per_window) lim.push('at most ' + r.max_per_window + ' per ' + _polWindow(r.window_secs));
+  if (r.max_cost_microusd) lim.push('up to $' + (r.max_cost_microusd / 1e6).toFixed(2) + ' each');
+  return _polLabel(_POL_EFFECTS, r.effect) + ' ' + (who.join(' ') || 'everyone') + ': ' + what + on + where
+    + (ex.length ? ', except ' + ex.join(', ') : '') + (lim.length ? ' (' + lim.join(', ') + ')' : '');
+}
+function _polWindow(s) { return !s ? 'window' : s % 86400 === 0 ? (s / 86400 === 1 ? 'day' : s / 86400 + ' days') : s % 3600 === 0 ? (s / 3600 === 1 ? 'hour' : s / 3600 + ' hours') : s % 60 === 0 ? s / 60 + ' min' : s + ' s'; }
+
+function _polRender() {
+  const root = document.getElementById('policies-body');
+  if (!root) return;
+  const saveBtn = document.getElementById('pol-save');
+  if (saveBtn) { saveBtn.disabled = !_polDirty(); saveBtn.textContent = _polDirty() ? 'Save' : 'Saved'; }
+  if (_pol.loading && !_pol.policy) { root.innerHTML = '<div class="pol-empty">Loading policies…</div>'; return; }
+  if (_pol.error && !_pol.policy) { root.innerHTML = '<div class="pol-empty">' + esc(_pol.error) + ' <button class="btn" onclick="_polLoad()">Retry</button></div>'; return; }
+  const p = _pol.policy;
+  const rules = p.rules.map((r, i) => '<div class="pol-rule' + (r.enabled ? '' : ' off') + '" data-rule="' + esc(r.id) + '">'
+    + '<label class="pol-switch" title="' + (r.enabled ? 'On: click to switch off' : 'Off: click to switch on') + '"><input type="checkbox" ' + (r.enabled ? 'checked' : '') + ' onchange="_polToggle(' + i + ',this.checked)" aria-label="Rule on"></label>'
+    + '<span class="pol-effect pol-' + esc(r.effect) + '">' + esc(_polLabel(_POL_EFFECTS, r.effect)) + '</span>'
+    + '<div class="pol-rule-text"><div class="pol-sentence">' + esc(_polSentence(r)) + '</div>'
+    + '<div class="pol-why">' + esc(r.id) + (r.rationale ? ' · ' + esc(r.rationale) : '') + '</div></div>'
+    + '<div class="pol-rule-btns">'
+    + (p.combining === 'first_match' ? '<button class="btn pol-mini" title="Move up" aria-label="Move up" ' + (i ? '' : 'disabled') + ' onclick="_polMove(' + i + ',-1)">↑</button>'
+      + '<button class="btn pol-mini" title="Move down" aria-label="Move down" ' + (i < p.rules.length - 1 ? '' : 'disabled') + ' onclick="_polMove(' + i + ',1)">↓</button>' : '')
+    + '<button class="btn pol-mini" onclick="_polEdit(' + i + ')">Edit</button>'
+    + '<button class="btn pol-mini danger" onclick="_polDelete(' + i + ')">Delete</button></div></div>').join('');
+  const cases = _pol.cases;
+  let caseHtml = '<div class="pol-empty">Checking…</div>';
+  if (cases && cases.measured === false) caseHtml = '<div class="pol-empty">Not checked: ' + esc(cases.why_unmeasured || 'unknown') + '</div>';
+  else if (cases) {
+    const fails = cases.results.filter(r => !r.pass);
+    caseHtml = '<div class="pol-case-sum ' + (fails.length ? 'bad' : 'good') + '">' + cases.passed + ' of ' + cases.n_considered + ' checks pass'
+      + (cases.policy === 'draft' ? ' for your unsaved changes' : '') + '</div>'
+      + (fails.length ? fails : cases.results).slice(0, fails.length ? 50 : 200).map(r => '<div class="pol-case ' + (r.pass ? 'pass' : 'fail') + '">'
+        + '<span class="pol-case-mark">' + (r.pass ? '✓' : '✗') + '</span><div><div>' + esc(r.story) + '</div>'
+        + '<div class="pol-why">' + esc(r.kind === 'guarantee' ? 'Always, under ' + r.under : 'Example policy') + ' · expects ' + esc(_polLabel(_POL_EFFECTS, r.expect))
+        + (r.pass ? '' : ', got ' + esc(_polLabel(_POL_EFFECTS, r.got)) + (r.rule_id ? ' (' + esc(r.rule_id) + ')' : '')) + '</div></div></div>').join('');
+  }
+  const rec = _pol.receipts;
+  const recHtml = !rec ? '<div class="pol-empty">Loading…</div>' : !rec.length ? '<div class="pol-empty">Nothing refused or held recently.</div>'
+    : rec.map(x => '<div class="pol-rec"><span class="pol-effect pol-' + esc(x.effect === 'rate_limited' ? 'ask' : x.effect) + '">' + esc(x.effect === 'rate_limited' ? 'Rate limited' : _polLabel(_POL_EFFECTS, x.effect)) + '</span>'
+      + '<div><div>' + esc(x.actor) + ' · ' + esc(x.action.replace(/_/g, ' ')) + ' · <code>' + esc(x.resource.slice(0, 80)) + '</code></div>'
+      + '<div class="pol-why">' + esc(x.rule_id || 'default') + ' · ' + esc(x.rationale) + ' · ' + esc(timeAgo(Date.parse(x.created_at) / 1000)) + '</div></div></div>').join('');
+  root.innerHTML =
+    '<section class="pol-sec"><div class="pol-row">'
+    + '<label>When no rule matches <select class="input" id="pol-default" onchange="_polSet(\'default_effect\',this.value)">'
+    + _POL_EFFECTS.map(e => '<option value="' + e[0] + '"' + (p.default_effect === e[0] ? ' selected' : '') + '>' + e[1] + '</option>').join('') + '</select></label>'
+    + '<label>When rules disagree <select class="input" id="pol-combining" onchange="_polSet(\'combining\',this.value)">'
+    + '<option value="deny_overrides"' + (p.combining === 'deny_overrides' ? ' selected' : '') + '>The strictest rule wins</option>'
+    + '<option value="first_match"' + (p.combining === 'first_match' ? ' selected' : '') + '>The first rule in the list wins</option></select></label></div></section>'
+    + '<section class="pol-sec"><h3>Your rules <span class="pol-count">' + p.rules.length + '</span></h3>'
+    + (rules || '<div class="pol-empty">No rules yet. Everything follows the always-on rules and the default above.</div>') + '</section>'
+    + '<section class="pol-sec"><h3>Always on</h3>' + _POL_BUILTINS.map(b => '<div class="pol-builtin"><div class="pol-sentence">' + esc(b[0]) + '</div><div class="pol-why">' + esc(b[1]) + '</div></div>').join('') + '</section>'
+    + '<section class="pol-sec"><h3>Try a request</h3><div class="pol-try">'
+    + '<select class="input" id="pol-try-who">' + _POL_PRINCIPALS.map(x => '<option value="' + x[0] + '"' + (x[0] === 'worker' ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>'
+    + '<input class="input" id="pol-try-actor" placeholder="Worker name">'
+    + '<input class="input" id="pol-try-groups" placeholder="Groups (comma separated)">'
+    + '<select class="input" id="pol-try-prim">' + _POL_PRIMITIVES.map(x => '<option value="' + x[0] + '">' + x[1] + '</option>').join('') + '</select>'
+    + '<select class="input" id="pol-try-action">' + _POL_ACTIONS.map(x => '<option value="' + x[0] + '">' + x[1] + '</option>').join('') + '</select>'
+    + '<input class="input" id="pol-try-path" placeholder="Resource or file path (optional)">'
+    + '<button class="btn primary" onclick="_polTry()">Check</button></div><div id="pol-try-out" class="pol-why"></div></section>'
+    + '<section class="pol-sec"><h3>Use cases <button class="btn pol-mini" onclick="_polRunCases()">Run again</button></h3><div id="pol-cases">' + caseHtml + '</div></section>'
+    + '<section class="pol-sec"><h3>Recently refused or held <button class="btn pol-mini" onclick="_polLoadReceipts()">Refresh</button></h3>' + recHtml + '</section>'
+    + (_pol.path ? '<div class="pol-why pol-path">Saved to ' + esc(_pol.path) + '</div>' : '');
+}
+
+function _polSet(k, v) { _pol.policy[k] = v; _polRender(); _polRunCases(); }
+function _polToggle(i, on) { _pol.policy.rules[i].enabled = on; _polRender(); _polRunCases(); }
+function _polMove(i, d) { const r = _pol.policy.rules; const j = i + d; if (j < 0 || j >= r.length) return; [r[i], r[j]] = [r[j], r[i]]; _polRender(); _polRunCases(); }
+async function _polDelete(i) {
+  const r = _pol.policy.rules[i];
+  if (!(await showConfirm('Delete the rule "' + r.id + '"? It stops applying when you save.', 'Delete', true))) return;
+  _pol.policy.rules.splice(i, 1); _polRender(); _polRunCases();
+}
+function _polChecks(name, list, picked) {
+  return '<div class="pol-checks" data-field="' + name + '">' + list.map(x => '<label><input type="checkbox" value="' + x[0] + '"' + (picked.includes(x[0]) ? ' checked' : '') + '> ' + esc(x[1]) + '</label>').join('') + '</div>';
+}
+function _polField(id, label, value, hint) {
+  return '<label class="pol-field"><span>' + esc(label) + '</span><input class="input" id="' + id + '" value="' + esc(value || '') + '"' + (hint ? ' placeholder="' + esc(hint) + '"' : '') + '></label>';
+}
+async function _polEdit(i) {
+  const isNew = i < 0;
+  const r = isNew ? _polNormRule({ id: '', effect: 'deny', rationale: '' }) : _polNormRule(JSON.parse(JSON.stringify(_pol.policy.rules[i])));
+  const list = v => (v || []).join(', ');
+  const html = '<div class="pol-form">'
+    + _polField('pol-f-id', 'Name', r.id, 'e.g. gtm-no-card-delete')
+    + '<label class="pol-field"><span>Decision</span><select class="input" id="pol-f-effect">' + _POL_EFFECTS.map(e => '<option value="' + e[0] + '"' + (r.effect === e[0] ? ' selected' : '') + '>' + e[1] + '</option>').join('') + '</select></label>'
+    + _polField('pol-f-why', 'Why (shown when it applies)', r.rationale, 'e.g. gtm keeps its history')
+    + '<div class="pol-fh">Who</div>' + _polChecks('principals', _POL_PRINCIPALS, r.principals)
+    + _polField('pol-f-actors', 'Only these workers', list(r.actors), 'names, comma separated; empty = any')
+    + _polField('pol-f-groups', 'Only workers in these groups', list(r.groups), 'empty = any group')
+    + '<div class="pol-fh">What</div>' + _polChecks('primitives', _POL_PRIMITIVES, r.primitives)
+    + _polChecks('actions', _POL_ACTIONS, r.actions)
+    + '<div class="pol-fh">Where</div>'
+    + _polField('pol-f-paths', 'File paths starting with', list(r.paths), 'e.g. ~/Dev/amux/.git')
+    + _polField('pol-f-res', 'API paths starting with', list(r.resource_prefixes), 'e.g. /api/board')
+    + '<div class="pol-fh">Except</div>'
+    + _polField('pol-f-xactors', 'Not these workers', list(r.except_actors))
+    + _polField('pol-f-xgroups', 'Not these groups', list(r.except_groups))
+    + _polField('pol-f-xpaths', 'Not file paths starting with', list(r.except_paths), 'e.g. ~/Dev/')
+    + _polField('pol-f-xres', 'Not API paths starting with', list(r.except_resource_prefixes))
+    + '<div class="pol-fh">Limits</div>'
+    + _polField('pol-f-max', 'At most this many', r.max_per_window || '', 'e.g. 30')
+    + '<label class="pol-field"><span>Per</span><select class="input" id="pol-f-win">' + [[60, 'minute'], [3600, 'hour'], [86400, 'day']].map(w => '<option value="' + w[0] + '"' + ((r.window_secs || 3600) === w[0] ? ' selected' : '') + '>' + w[1] + '</option>').join('') + '</select></label>'
+    + _polField('pol-f-cost', 'Most an action may cost (USD)', r.max_cost_microusd ? (r.max_cost_microusd / 1e6) : '', 'e.g. 1.00')
+    + '<label class="pol-field pol-inline"><input type="checkbox" id="pol-f-on"' + (r.enabled ? ' checked' : '') + '> On</label>'
+    + '</div>';
+  if (!(await showFormModal(isNew ? 'New rule' : 'Edit rule', html, isNew ? 'Add rule' : 'Done'))) return;
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const split = id => val(id).split(',').map(x => x.trim()).filter(Boolean);
+  const picked = f => Array.from(document.querySelectorAll('.pol-checks[data-field="' + f + '"] input:checked')).map(x => x.value);
+  const next = _polNormRule({
+    id: val('pol-f-id') || ('rule-' + (_pol.policy.rules.length + 1)), effect: val('pol-f-effect'), rationale: val('pol-f-why') || 'set by the owner',
+    enabled: !!document.getElementById('pol-f-on')?.checked, principals: picked('principals'), primitives: picked('primitives'), actions: picked('actions'),
+    actors: split('pol-f-actors'), groups: split('pol-f-groups'), paths: split('pol-f-paths'), resource_prefixes: split('pol-f-res'),
+    except_actors: split('pol-f-xactors'), except_groups: split('pol-f-xgroups'), except_paths: split('pol-f-xpaths'), except_resource_prefixes: split('pol-f-xres'),
+  });
+  const max = parseInt(val('pol-f-max'), 10), cost = parseFloat(val('pol-f-cost'));
+  if (max > 0) { next.max_per_window = max; next.window_secs = parseInt(val('pol-f-win'), 10) || 3600; } else { delete next.max_per_window; delete next.window_secs; }
+  if (cost > 0) next.max_cost_microusd = Math.round(cost * 1e6); else delete next.max_cost_microusd;
+  const clash = _pol.policy.rules.findIndex((x, j) => x.id === next.id && j !== i);
+  if (clash >= 0) { showToast('Another rule is already named ' + next.id); return; }
+  if (isNew) _pol.policy.rules.push(next); else _pol.policy.rules[i] = next;
+  _polRender(); _polRunCases();
+}
+// The server expands ~ in a rule's paths when it saves or checks them.
+function _polForServer() { return JSON.parse(JSON.stringify(_pol.policy)); }
+async function _polSave() {
+  if (!_polDirty()) return;
+  const p = _polForServer();
+  p.version = 'owner-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+  try {
+    const r = await fetch(API + '/api/policy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    _pol.policy.version = p.version;
+    _pol.saved = JSON.stringify(_pol.policy);
+    showToast('Policies saved. They apply to the next request.');
+    _polRender(); _polRunCases();
+  } catch (e) {
+    showToast('Could not save: ' + e.message);
+  }
+}
+let _polCasesGen = 0;
+async function _polRunCases() {
+  if (!_pol.policy) return;
+  const gen = ++_polCasesGen;
+  try {
+    const r = _polDirty()
+      ? await fetch(API + '/api/policy/use-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(_polForServer()) })
+      : await fetch(API + '/api/policy/use-cases');
+    const d = await r.json();
+    if (gen !== _polCasesGen) return;
+    _pol.cases = d;
+  } catch (e) {
+    if (gen !== _polCasesGen) return;
+    _pol.cases = { measured: false, why_unmeasured: e.message };
+  }
+  const el = document.getElementById('pol-cases');
+  if (el) _polRender();
+}
+async function _polLoadReceipts() {
+  try {
+    const d = await (await fetch(API + '/api/policy/receipts?limit=300')).json();
+    _pol.receipts = (d.items || []).filter(x => x.effect !== 'allow').slice(0, 40);
+  } catch (e) { _pol.receipts = []; }
+  _polRender();
+}
+async function _polTry() {
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const who = v('pol-try-who'), prim = v('pol-try-prim'), action = v('pol-try-action'), where = v('pol-try-path');
+  const ctx = { actor: who === 'owner' || who === 'anonymous' ? 'api-anonymous' : (v('pol-try-actor') || (who === 'app' ? 'app:site' : 'worker')),
+    action, resource: where.startsWith('/api/') ? where : '/api/' + prim, trust: 'trusted',
+    reversible: !['delete', 'external_write', 'connector_write', 'git_push', 'deploy'].includes(action), cost_microusd: 0,
+    capability_expansion: action === 'capability_change', principal: who,
+    groups: v('pol-try-groups').split(',').map(x => x.trim()).filter(Boolean), primitive: prim,
+    path: where && !where.startsWith('/api/') ? where : null };
+  const out = document.getElementById('pol-try-out');
+  try {
+    const r = await fetch(API + '/api/policy/evaluate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ctx) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    const dec = d.decision;
+    out.innerHTML = '<span class="pol-effect pol-' + esc(dec.effect === 'rate_limited' ? 'ask' : dec.effect) + '">' + esc(_polLabel(_POL_EFFECTS, dec.effect)) + '</span> '
+      + esc(dec.rule_id || 'no rule matched: the default') + ' · ' + esc(dec.rationale)
+      + (_polDirty() ? ' <b>(the saved policy; save to check your changes)</b>' : '');
+  } catch (e) { out.textContent = 'Could not check: ' + e.message; }
 }

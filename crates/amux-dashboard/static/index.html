@@ -793,6 +793,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-email" onclick="switchView('email')"><span class="tab-ico">📥</span><span class="tab-lbl">Email</span></button>
   <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico">&#x260E;</span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico">🔌</span><span class="tab-lbl">Connectors</span></button>
+  <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico">&#x2696;</span><span class="tab-lbl">Policies</span></button>
   <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico">&#x1F510;</span><span class="tab-lbl">Vault</span></button>
   <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico">&#x2318;</span><span class="tab-lbl">Hotkeys</span></button>
   <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico">≡</span><span class="tab-lbl">Logs</span></button>
@@ -1575,6 +1576,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div id="calls-note" class="calls-note"></div>
   <div id="calls-list" class="calls-list"></div>
+</div>
+<div id="policies-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="pol-bar">
+    <div class="pol-title">Policies</div>
+    <button class="btn" onclick="_polEdit(-1)">+ Rule</button>
+    <button class="btn" onclick="_polRunCases()">Check</button>
+    <button class="btn primary" id="pol-save" onclick="_polSave()" disabled>Saved</button>
+  </div>
+  <div id="policies-body" class="pol-body"></div>
 </div>
 <div id="connectors-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;">
   <div class="cx-page">

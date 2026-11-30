@@ -7,7 +7,8 @@
 
 use super::AppState;
 use amux_core::policy::{
-    ActionClass, ActionContext, CapabilityDecision, CapabilityEffect, CapabilityPolicy, TrustLevel,
+    ActionClass, ActionContext, CapabilityDecision, CapabilityEffect, CapabilityPolicy, Primitive,
+    Principal, TrustLevel,
 };
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -25,8 +26,9 @@ const APPROVAL_BODY_LIMIT: usize = 64 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/", axum::routing::get(get_policy))
+        .route("/", axum::routing::get(get_policy).put(put_policy))
         .route("/evaluate", axum::routing::post(evaluate))
+        .route("/use-cases", axum::routing::get(use_cases_installed).post(use_cases_draft))
         .route("/approvals", axum::routing::post(create_approval))
         .route("/receipts", axum::routing::get(list_receipts))
 }
@@ -72,6 +74,10 @@ pub(crate) fn authorize_dispatch(
         reversible: true,
         cost_microusd: 0,
         capability_expansion: false,
+        principal: Principal::Worker,
+        groups: vec![],
+        primitive: Some(Primitive::Workers),
+        path: None,
     };
     let mut decision = policy.decide(&ctx);
     if let Some(row) = crate::db::queries::get_worker(conn, worker.as_str())? {
@@ -181,6 +187,91 @@ fn classify(method: &Method, path: &str) -> (ActionClass, bool) {
     } else {
         (ActionClass::ToolUse, true)
     }
+}
+
+/// The amux primitive a request path acts on, so a policy rule can name
+/// "schedules" or "the board" rather than routes. Checked in order: a send to
+/// a worker is a message even though it sits under `/api/sessions`.
+pub(crate) fn primitive_of(path: &str) -> Primitive {
+    let p = path.to_ascii_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|x| p.starts_with(x));
+    if starts(&["/api/policy"]) {
+        Primitive::Policy
+    } else if p.starts_with("/api/sessions/")
+        && (p.ends_with("/send") || p.contains("/send?") || p.contains("/queue") || p.contains("/messages"))
+        || starts(&["/api/messages", "/api/conversations", "/api/chat"])
+    {
+        Primitive::Messages
+    } else if starts(&["/api/board", "/api/issues", "/api/tasks"]) {
+        Primitive::Board
+    } else if starts(&["/api/schedules"]) {
+        Primitive::Schedules
+    } else if starts(&["/api/groups", "/api/tags"]) {
+        Primitive::Groups
+    } else if starts(&["/api/sessions", "/api/workers"]) {
+        Primitive::Workers
+    } else if starts(&["/api/fs", "/api/file", "/api/files", "/api/upload"]) {
+        Primitive::Files
+    } else if starts(&["/api/memor"]) {
+        Primitive::Memories
+    } else if starts(&["/api/scope", "/api/env", "/api/settings", "/api/prefs", "/api/vault"]) {
+        Primitive::Environment
+    } else if starts(&["/api/gmail", "/api/email", "/api/calendar", "/api/telegram", "/api/push",
+        "/api/alert", "/api/tunnel", "/api/outbound", "/api/social", "/api/calls", "/api/crm"]) {
+        Primitive::Outbound
+    } else if starts(&["/api/connectors"]) {
+        Primitive::Connectors
+    } else if starts(&["/api/browser", "/api/cdp"]) {
+        Primitive::Browser
+    } else {
+        Primitive::Other
+    }
+}
+
+/// Who is asking, from facts the server verified: an app's token, the
+/// owner's proof, or a worker's claimed (and, under contract rule 10, minted)
+/// identity.
+fn principal_of(headers: &HeaderMap, actor_name: &str) -> Principal {
+    if actor_name.starts_with("app:") {
+        Principal::App
+    } else if actor_name == "api-anonymous" {
+        match super::human_proof::check(headers, "policy_principal") {
+            super::human_proof::Verdict::Refused => Principal::Anonymous,
+            _ => Principal::Owner,
+        }
+    } else {
+        Principal::Worker
+    }
+}
+
+/// The file a file request names: `path` (or `dest`) in the query or a small
+/// JSON body, with `~` expanded. None when the request does not say.
+fn file_target(uri: &axum::http::Uri, body: Option<&[u8]>) -> Option<String> {
+    let from_query = uri.query().and_then(|q| {
+        q.split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .find(|(k, _)| *k == "path" || *k == "dest")
+            .map(|(_, v)| super::mdai::percent_decode(&v.replace('+', " ")))
+    });
+    let from_body = || {
+        body.and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+            .and_then(|v| {
+                ["dest", "path"]
+                    .iter()
+                    .find_map(|k| v.get(*k).and_then(|x| x.as_str()).map(str::to_owned))
+            })
+    };
+    let raw = from_query.or_else(from_body)?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    Some(match raw.strip_prefix("~/") {
+        Some(rest) => format!("{home}/{rest}"),
+        None => raw,
+    })
+}
+
+/// Requests under `/api/policy` that only compute an answer and change nothing.
+fn policy_dry_run(method: &Method, path: &str) -> bool {
+    *method == Method::POST && matches!(path, "/api/policy/evaluate" | "/api/policy/use-cases")
 }
 
 fn effect_token(effect: CapabilityEffect) -> &'static str {
@@ -440,7 +531,7 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
         return next.run(req).await;
     }
     let (action, reversible) = classify(req.method(), req.uri().path());
-    if action == ActionClass::Read {
+    if action == ActionClass::Read || policy_dry_run(req.method(), req.uri().path()) {
         return next.run(req).await;
     }
     let trust = match request_trust(&state, req.headers()).await {
@@ -458,6 +549,44 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
     // and was dropped in migration 0180 (audit step 2). That lookup was also a
     // blocking read on every write request; it is gone with the table.
     let role = None;
+    let principal = principal_of(req.headers(), &actor_name);
+    let groups: Vec<String> = if principal == Principal::Worker {
+        super::groups::caller_scope(&super::settings::amux_home(), req.headers())
+            .1
+            .into_iter()
+            .collect()
+    } else {
+        vec![]
+    };
+    let primitive = primitive_of(req.uri().path());
+    // A file rule names paths, and the file routes take theirs in a small
+    // JSON body: read it (bounded) so a path rule can see it, then put it back.
+    let mut path = None;
+    if primitive == Primitive::Files {
+        let small_json = req
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("application/json"));
+        if small_json {
+            let body = std::mem::replace(req.body_mut(), Body::empty());
+            match axum::body::to_bytes(body, 1024 * 1024).await {
+                Ok(bytes) => {
+                    path = file_target(req.uri(), Some(&bytes));
+                    *req.body_mut() = Body::from(bytes);
+                }
+                Err(error) => {
+                    return (
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        Json(json!({"error": format!("a file request's JSON body over 1 MiB cannot be checked against path rules: {error}")})),
+                    )
+                        .into_response()
+                }
+            }
+        } else {
+            path = file_target(req.uri(), None);
+        }
+    }
     let mut ctx = ActionContext {
         actor: actor_name,
         role,
@@ -472,6 +601,10 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
         reversible,
         cost_microusd: 0,
         capability_expansion: action == ActionClass::CapabilityChange,
+        principal,
+        groups,
+        primitive: Some(primitive),
+        path,
     };
     let policy = match load_policy() {
         Ok(policy) => policy,
@@ -594,6 +727,109 @@ async fn get_policy() -> Response {
         )
             .into_response(),
     }
+}
+
+fn history_dir() -> PathBuf {
+    super::settings::amux_home().join("policy-history")
+}
+
+/// `PUT /api/policy`: replace the policy. The gate already refused anyone but
+/// the owner (builtin-policy-owner-only); the handler checks again, so the
+/// rule does not rest on the middleware alone. The previous file is kept in
+/// `policy-history/` and the write is atomic.
+/// `~/` in a rule's file paths means the owner's home, as it does in the
+/// request paths `file_target` reads.
+fn expand_rule_paths(policy: &mut CapabilityPolicy) {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let fix = |v: &mut Vec<String>| {
+        for p in v.iter_mut() {
+            if let Some(rest) = p.strip_prefix("~/") {
+                *p = format!("{home}/{rest}");
+            }
+        }
+    };
+    for r in &mut policy.rules {
+        fix(&mut r.paths);
+        fix(&mut r.except_paths);
+    }
+}
+
+async fn put_policy(headers: HeaderMap, Json(mut policy): Json<CapabilityPolicy>) -> Response {
+    expand_rule_paths(&mut policy);
+    let who = actor(&headers);
+    if principal_of(&headers, &who) != Principal::Owner {
+        tracing::warn!(actor = %who, verdict = "policy_write_refused", measured = true, n_considered = 1,
+            "a non-owner tried to replace the capability policy");
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "only the owner can change the policy"}))).into_response();
+    }
+    if let Err(error) = policy.validate() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"error": error}))).into_response();
+    }
+    let text = match toml::to_string_pretty(&policy) {
+        Ok(t) => t,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+    };
+    let path = policy_path();
+    let saved = (|| -> std::io::Result<Option<PathBuf>> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut backup = None;
+        if path.exists() {
+            std::fs::create_dir_all(history_dir())?;
+            let b = history_dir().join(format!("{}.toml", Utc::now().format("%Y%m%dT%H%M%S%.3fZ")));
+            std::fs::copy(&path, &b)?;
+            backup = Some(b);
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, &text)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(backup)
+    })();
+    match saved {
+        Ok(backup) => {
+            tracing::info!(rules = policy.rules.len(), enabled = policy.rules.iter().filter(|r| r.enabled).count(),
+                default = effect_token(policy.default_effect), verdict = "policy_saved", measured = true,
+                n_considered = policy.rules.len(), "the owner saved the capability policy");
+            Json(json!({"policy": policy, "path": path, "previous": backup})).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+fn use_case_report(installed: &CapabilityPolicy, label: &str) -> Response {
+    let results = amux_core::policy_cases::run(installed, installed.combining);
+    let passed = results.iter().filter(|r| r.pass).count();
+    Json(json!({
+        "measured": true,
+        "n_considered": results.len(),
+        "passed": passed,
+        "failed": results.len() - passed,
+        "policy": label,
+        "combining": installed.combining,
+        "results": results,
+    }))
+    .into_response()
+}
+
+/// `GET /api/policy/use-cases`: the guarantees under the installed policy (and
+/// hostile ones), and every scenario under the installed combining mode.
+async fn use_cases_installed() -> Response {
+    match load_policy() {
+        Ok(p) => use_case_report(&p, "installed"),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"measured": false, "n_considered": 0,
+            "why_unmeasured": error}))).into_response(),
+    }
+}
+
+/// `POST /api/policy/use-cases` with a draft policy: the same report before saving.
+async fn use_cases_draft(Json(mut policy): Json<CapabilityPolicy>) -> Response {
+    expand_rule_paths(&mut policy);
+    if let Err(error) = policy.validate() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"measured": false, "n_considered": 0,
+            "why_unmeasured": error}))).into_response();
+    }
+    use_case_report(&policy, "draft")
 }
 
 async fn evaluate(Json(ctx): Json<ActionContext>) -> Response {
@@ -764,6 +1000,61 @@ async fn list_receipts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_primitive_is_read_from_its_routes() {
+        for (path, want) in [
+            ("/api/board/AMUX-1", Primitive::Board),
+            ("/api/schedules", Primitive::Schedules),
+            ("/api/sessions", Primitive::Workers),
+            ("/api/sessions/w1/send", Primitive::Messages),
+            ("/api/groups/gtm", Primitive::Groups),
+            ("/api/fs/delete", Primitive::Files),
+            ("/api/memories/m1", Primitive::Memories),
+            ("/api/scope", Primitive::Environment),
+            ("/api/email/send", Primitive::Outbound),
+            ("/api/connectors/github", Primitive::Connectors),
+            ("/api/browser/start", Primitive::Browser),
+            ("/api/policy", Primitive::Policy),
+            ("/api/whatever", Primitive::Other),
+        ] {
+            assert_eq!(primitive_of(path), want, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_target_comes_from_the_query_or_a_json_body_with_home_expanded() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let uri: axum::http::Uri = "/api/fs/read?path=%2Ftmp%2Fa%20b".parse().unwrap();
+        assert_eq!(file_target(&uri, None).as_deref(), Some("/tmp/a b"));
+        let uri: axum::http::Uri = "/api/fs/move".parse().unwrap();
+        let body = br#"{"path":"~/x.txt","dest":"~/Dev/y.txt"}"#;
+        assert_eq!(file_target(&uri, Some(body)), Some(format!("{home}/Dev/y.txt")), "dest is the write target");
+        assert_eq!(file_target(&uri, Some(b"not json")), None);
+    }
+
+    #[test]
+    fn evaluating_and_checking_use_cases_change_nothing_and_skip_the_gate() {
+        assert!(policy_dry_run(&Method::POST, "/api/policy/evaluate"));
+        assert!(policy_dry_run(&Method::POST, "/api/policy/use-cases"));
+        assert!(!policy_dry_run(&Method::PUT, "/api/policy"));
+    }
+
+    #[test]
+    fn saved_rule_paths_expand_home() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut p = CapabilityPolicy::default();
+        p.rules.push(amux_core::policy::CapabilityRule {
+            id: "r".into(),
+            rationale: "t".into(),
+            paths: vec!["~/Dev/.git".into()],
+            except_paths: vec!["/abs".into()],
+            ..amux_core::policy::CapabilityRule::base()
+        });
+        expand_rule_paths(&mut p);
+        assert_eq!(p.rules[0].paths, vec![format!("{home}/Dev/.git")]);
+        assert_eq!(p.rules[0].except_paths, vec!["/abs".to_string()]);
+    }
+
     use super::*;
 
     #[test]
