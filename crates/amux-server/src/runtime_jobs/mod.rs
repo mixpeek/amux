@@ -139,7 +139,10 @@ use tokio::time::MissedTickBehavior;
 const BOOT_STAGGER: &[(&str, u64)] = &[
     // The invariant monitor's section 1a route window (route-shape scoring).
     (BOOT_ROUTE_WINDOW, 120),
-    (registry::ids::STATUS_HISTORY, 180),
+    // Status history's PRUNE only: its tick is the live status heartbeat and
+    // replays native-status events, so the tick itself runs from boot (holding
+    // it reddened restart_persistence on 82ed8066d: no status for 3 minutes).
+    (BOOT_STATUS_PRUNE, 180),
     // The Codex rollout scan inside the token ledger's tick.
     (BOOT_CODEX_LEDGER, 240),
     // The storage sweep, which runs log retention and its reference scan.
@@ -147,6 +150,7 @@ const BOOT_STAGGER: &[(&str, u64)] = &[
 ];
 pub(crate) const BOOT_ROUTE_WINDOW: &str = "route-window";
 pub(crate) const BOOT_CODEX_LEDGER: &str = "codex-ledger";
+pub(crate) const BOOT_STATUS_PRUNE: &str = "status-history-prune";
 
 fn boot_instant() -> std::time::Instant {
     static BOOT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -409,8 +413,10 @@ mod tests {
         distinct.sort_unstable();
         distinct.dedup();
         assert_eq!(distinct.len(), holds.len(), "two jobs share a slot: {holds:?}");
-        assert_eq!(at(registry::ids::STATUS_HISTORY, 100), Some(Duration::from_secs(80)));
-        assert_eq!(at(registry::ids::STATUS_HISTORY, 180), None, "the hold ends on time");
+        assert_eq!(at(BOOT_STATUS_PRUNE, 100), Some(Duration::from_secs(80)));
+        assert_eq!(at(BOOT_STATUS_PRUNE, 180), None, "the hold ends on time");
+        // The status heartbeat itself is needed at boot.
+        assert_eq!(at(registry::ids::STATUS_HISTORY, 0), None);
         assert_eq!(at("storage", 10), Some(Duration::from_secs(290)));
         assert_eq!(at(BOOT_CODEX_LEDGER, 0), Some(Duration::from_secs(240)));
         assert_eq!(at(BOOT_ROUTE_WINDOW, 0), Some(Duration::from_secs(120)));

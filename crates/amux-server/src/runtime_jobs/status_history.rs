@@ -335,7 +335,8 @@ pub fn tick(state: &AppState) -> (u32, u32, u32) {
         });
     }
     let coalesced = if folds.is_empty() { 0 } else { fold(state, folds) };
-    let pruned = if due { prune(state, cutoff) } else { 0 };
+    // The prune waits out the startup stagger; the recording above does not.
+    let pruned = if due && super::boot_hold(super::BOOT_STATUS_PRUNE).is_none() { prune(state, cutoff) } else { 0 };
 
     // ALWAYS logged. A tick that only speaks when something changed makes "the
     // fleet was stable" and "the job is wedged" the same silence.
