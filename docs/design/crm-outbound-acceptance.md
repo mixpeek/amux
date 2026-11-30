@@ -71,7 +71,7 @@ Statuses:
 | **Closing the loop** (section 10) | | | | |
 | 35 | A booking moves the deal to `demo` and plans a pre-demo prep touch | a booking stops the sequences, moves the person's open deal (or a new one) to `demo` with `next_step` "prep the demo", and plans a `note` touch for whoever last worked them; `crm.contact.booked` carries the move and the prep touch | Pass | `crates/amux-server/src/api/crm_close.rs` tests; `e2e/crm-tab.spec.ts` "closing" on desktop, mobile and ios-safari |
 | 36 | A positive reply advances the deal to `qualification` | a reply opens the deal at `lead` with `next_step` "read their reply and record its intent"; an interested, book-later or objection intent moves it to `qualification` | Pass | `crates/amux-server/src/api/crm_close.rs` tests; a hand-logged reply (direction in) counts the same as a captured one |
-| 37 | After the demo: `trial` or `proposal`, with `next_step` | the owner moves it from the deal record; a worker may move a deal up to `trial` | Partial | No demo-done verb yet: the move after the call is a PATCH (worker to `trial`, owner to `proposal`) |
+| 37 | After the demo: `trial` or `proposal`, with `next_step` | `POST /api/crm/deals/{id}/demo-done` `{to, next_step, notes?}` (`amux crm demo-done DEAL-1 trial "next step"`): refused off `demo` (`crm_demo_done_not_at_demo`) and until the call's notes are logged as a `call` on the deal's person or passed as `notes` (`crm_demo_done_no_call_notes`; a `meeting` is the booking); a worker may move it to `trial`, `proposal` is the owner's (`crm_deal_owner_stage`); emits `crm.deal.stage` | Pass | `crm_close` test `a_demo_hands_off_to_the_owner_and_demo_done_moves_it_on` |
 | 38 | A signature closes the deal `won` with amount and close date | `won` refuses to save without `amount` (the contract value) and `close_date` (`crm_deal_won_incomplete`); `mrr_usd` is optional, for a deal that really is a subscription | Pass | `crates/amux-server/src/api/crm_close.rs` tests; the e2e signs a deal from the deal record only after both are in |
 | 39 | A no closes the deal `lost` with a reason | `lost` refuses to save without `lost_reason` from no_budget, no_need, timing, competitor, no_response, other (`crm_deal_lost_reason`); a select on the deal record | Pass | `crates/amux-server/src/api/crm_close.rs` tests |
 | **Reply intelligence** (section 11) | | | | |
@@ -93,7 +93,7 @@ Statuses:
 | 51 | An address is checked before the first cold send | before the first email is approved: syntax, role address, disposable domain, and the domain's MX records over the system resolver, null MX included; stored as `email_check`; `POST /api/crm/contacts/{id}/check-email` | Pass (free half) | `crates/amux-server/src/api/crm_close.rs` tests. The paid mailbox-level check waits on row 6's provider. `AMUX_CRM_MX_CHECK=0` turns the lookup off (the e2e servers) |
 | 52 | A failed check holds the send and says why | a failed check refuses the email (`crm_touch_address_unverified`) and the review shows it as the Blocked reason | Pass | `crm_touch_address_unverified` in the unit tests; found live in e2e when a made-up domain had no mail server |
 | **The human boundary** (section 16) | | | | |
-| 53 | The agent drives to booked and nurtured; the owner runs the demo, sets pricing and signs | workers are refused moving a deal to or from `proposal` or `won` (`crm_deal_owner_stage`); a booking moves the deal to `demo` and emits `crm.deal.stage` | Partial | The refusal is built and tested. The hand-off is the `crm.deal.stage` event to `demo`, which a subscription can turn into a notice; there is no Needs-you card yet |
+| 53 | The agent drives to booked and nurtured; the owner runs the demo, sets pricing and signs | workers are refused moving a deal to or from `proposal` or `won` (`crm_deal_owner_stage`); a deal reaching `demo` (a booking, a move, or a new deal opened there) files one Needs-you card for the owner, in the same write, naming who is on the call, the next step and the app; leaving `demo` closes it (`lost` discards it). `AMUX_CRM_DEMO_HANDOFF=0` files none | Pass | `crm_close` test `a_demo_hands_off_to_the_owner_and_demo_done_moves_it_on`: one card per deal across two bookings, open through every refusal, closed by demo-done |
 | 54 | Every hand-off reaches the owner with the full context | the brief, the reply thread and the app link sit on the person and the deal | Built |  |
 | **Campaigns** | | | | |
 | 55 | A campaign groups one push: goal, use case, ICP, the opportunity's app, its mailboxes, dates, status; its sequences and deals point to it | `crm_campaigns`; `campaign_id` on sequences (set at create or PATCH) and on deals opened from them; `/api/crm/campaigns`; the CRM tab's Campaigns section | Pass | `crm_campaigns.rs` test; `e2e/crm-tab.spec.ts` "a campaign is made in the tab" on desktop, mobile and ios-safari |
@@ -106,7 +106,7 @@ Statuses:
 | 61 | Call every positive reply | an `interested` intent plans a `phone` `call` touch for today, for whoever worked them; it waits for the owner like any touch | Pass | `crm_close` test |
 | 62 | Outbound that runs on signals, judged by contacts per lead and split by signal (Databricks: "1 or 2 signals will carry most of the leads, and the average hides which ones") | an enrollment carries the `signal` that put the person on the list; `GET /api/crm/funnel?group=signal`; each group's `interested` (replies read as interested) and `contacts_per_lead` (contacted per interested reply; under 500 is good, 2,000 to 3,000 means the offer or segment needs work) | Pass | `crm_close` test; `e2e/crm-tab.spec.ts` "closing" reads the signal's card |
 
-**Count, over the 62 rows: 42 Pass, 10 Built, 8 Partial, 2 Missing.** Rows 1 to 34 can all pass while a deal never moves past `lead`, so the plan is finished only when rows 35 to 54 pass too. Closing, reply intent, the funnel, suppression and the free address check landed on 2026-11-27; what is left in them is a demo-done verb (37) and a Needs-you hand-off card (53). Waiting on the owner: enrichment and verification providers (6, 7, 51), offline fulfillment (13), and the sending domains (28).
+**Count, over the 62 rows: 44 Pass, 10 Built, 6 Partial, 2 Missing.** Rows 1 to 34 can all pass while a deal never moves past `lead`, so the plan is finished only when rows 35 to 54 pass too. Closing, reply intent, the funnel, suppression and the free address check landed on 2026-11-27, and the demo-done verb (37) and the owner's demo hand-off card (53) on 2026-11-30. Waiting on the owner: enrichment and verification providers (6, 7, 51), offline fulfillment (13), and the sending domains (28).
 
 ## 2. The test companies
 
@@ -434,13 +434,12 @@ Built on 2026-11-27:
 - `{deal}`, `{next_step}` and `{asset_url}` in templates
 - campaigns (rows 55 to 58), with mailboxes recorded per campaign for the sending pool
 
+Built on 2026-11-30: the rest of closing (rows 37, 53), the demo-done verb and the owner's Needs-you card at `demo`.
+
 Still to build, with no key or decision needed (in this order):
 
-1. **The rest of closing (rows 37, 53).**
-   - A demo-done verb that a worker calls after the call notes land.
-   - A Needs-you hand-off card at `demo` for the owner.
-2. **The rest of sending (rows 30 to 32).** The pool, rotation, caps and per-mailbox rates landed on 2026-11-27. Left: warm-up traffic (a warm-up network, the owner's call), an inbox placement test, and the unsubscribe link (it needs a public address for amux: amux Cloud or a tunnel, the owner's call).
-3. **Comment targeting and press (rows 12, 25).**
+1. **The rest of sending (rows 30 to 32).** The pool, rotation, caps and per-mailbox rates landed on 2026-11-27. Left: warm-up traffic (a warm-up network, the owner's call), an inbox placement test, and the unsubscribe link (it needs a public address for amux: amux Cloud or a tunnel, the owner's call).
+2. **Comment targeting and press (rows 12, 25).**
    - A comment step picks the person's latest post from their watched channel.
    - A press feed is added beside the page watch.
 

@@ -16,6 +16,16 @@
 //!
 //!   GET  /api/crm/deals/{id}/stages   the deal's stage history, oldest first
 //!
+//! The demo (rows 37 and 53). A deal reaching `demo` files one Needs-you card
+//! for the owner, who runs the call ([`demo_handoff`]); the deal leaving
+//! `demo` closes it. After the call, with its notes logged on the deal's person
+//! as a `call` interaction (a `meeting` is a booking), or passed here as
+//! `notes`, a worker or the owner says how it went:
+//!   POST /api/crm/deals/{id}/demo-done   {to: trial|proposal, next_step, notes?}
+//! A worker may move it to `trial`; `proposal` is the owner's, like every
+//! pricing step. Refused without call notes (`crm_demo_done_no_call_notes`)
+//! or off `demo` (`crm_demo_done_not_at_demo`).
+//!
 //! Replies. A worker reads each reply and records its intent:
 //!   POST /api/crm/replies/{interaction_id}/intent
 //!        {intent, why, follow_up_date?, do_not_contact?, lost_reason?, referral?: {name, email?, linkedin?, role?}}
@@ -55,6 +65,7 @@ pub fn routes() -> Router<AppState> {
         .route("/replies/{id}/intent", post(intent_route))
         .route("/funnel", get(funnel_route))
         .route("/deals/{id}/stages", get(stages_route))
+        .route("/deals/{id}/demo-done", post(demo_done_route))
         .route("/contacts/{id}/check-email", post(check_email_route))
 }
 
@@ -118,6 +129,111 @@ pub(crate) fn first_stage(conn: &rusqlite::Connection, deal: &str, stage: &str, 
         "INSERT INTO crm_deal_stages (deal_id, from_stage, to_stage, at, by, why) VALUES (?1,'',?2,?3,?4,?5)",
         rusqlite::params![deal, stage, now_secs(), by, why],
     )?;
+    if stage == "demo" {
+        demo_handoff(conn, deal)?;
+    }
+    Ok(())
+}
+
+fn demo_card_source(deal: &str) -> String {
+    format!("crm-demo:{deal}")
+}
+
+/// The open Needs-you card for a deal's demo, if one is filed.
+fn demo_card(conn: &rusqlite::Connection, deal: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT id FROM issues WHERE source=?1 AND status NOT IN ('done','verified','discarded') ORDER BY created DESC LIMIT 1",
+        [demo_card_source(deal)],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+/// Row 53, the hand-off: a deal at `demo` is the owner's to run. One Needs-you
+/// card per deal, on the owner's board, naming who is on the call, the next
+/// step and the app, and saying what closes it. Filed in the same write as the
+/// stage move, so a booking never reaches `demo` without it.
+/// AMUX_CRM_DEMO_HANDOFF=0 files none.
+pub(crate) fn demo_handoff(conn: &rusqlite::Connection, deal: &str) -> rusqlite::Result<Option<String>> {
+    if crate::config::env_string("AMUX_CRM_DEMO_HANDOFF", "1").trim() == "0" || demo_card(conn, deal).is_some() {
+        return Ok(None);
+    }
+    let row: Option<(String, String, String, String, String)> = conn
+        .query_row(
+            "SELECT d.title, COALESCE(a.name,''), d.contact_ids, d.next_step, d.asset_url FROM crm_deals d              LEFT JOIN crm_accounts a ON a.id=d.account_id WHERE d.id=?1",
+            [deal],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    let Some((title, account, contact_ids, next_step, asset_url)) = row else { return Ok(None) };
+    let ids: Vec<String> = serde_json::from_str(&contact_ids).unwrap_or_default();
+    let mut people = Vec::new();
+    for id in &ids {
+        if let Ok((name, role)) = conn.query_row("SELECT name, role FROM crm_contacts WHERE id=?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            people.push(if role.is_empty() { format!("{name} ({id})") } else { format!("{name}, {role} ({id})") });
+        }
+    }
+    let company = if account.is_empty() { title.clone() } else { account };
+    let who = if people.is_empty() { company.clone() } else { format!("{} at {company}", people.join(", ")) };
+    let mut desc = format!("Deal {deal} ({title}) reached demo: {who} booked a call.\n\nNext step: {next_step}");
+    if !asset_url.is_empty() {
+        desc.push_str(&format!("\n\nTheir app: {asset_url}"));
+    }
+    desc.push_str(&format!(
+        "\n\nThe brief, the reply thread and the notes are on the deal and the person in the CRM tab. After the call, log the notes \
+         (amux crm log <person> \"what was said\" type=call), then amux crm demo-done {deal} trial|proposal \"next step\". \
+         That moves the deal and closes this card. proposal is yours; a worker may move it to trial."
+    ));
+    let short = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let issue = crate::db::board_store::NewIssue {
+        title: short(&format!("Run the demo with {who}"), 180),
+        desc,
+        status: "needsyou".into(),
+        session: None,
+        item_type: "decision".into(),
+        creator: "crm".into(),
+        owner_type: "human".into(),
+        due: None,
+        due_time: None,
+        reviewer: None,
+        shepherd: None,
+        gate: vec![],
+        depends_on: vec![],
+        tags: vec!["crm".into(), "crm-demo".into()],
+        ask_type: Some("decision".into()),
+        next_action: None,
+        acceptance_criteria: None,
+        ask_question: Some(short(&format!("Will you run the demo with {who}, then say whether it goes to trial or proposal?"), 300)),
+        ask_unblocks: Some("The call notes and amux crm demo-done move the deal to trial or proposal with its next step, and close this card.".into()),
+        ask_actor: Some(crate::api::turn_end::owner_name()),
+        source: Some(demo_card_source(deal)),
+        requested_by: None,
+        callback_session: None,
+        callback_prompt: None,
+    };
+    let card = crate::db::board_store::create_issue(conn, &issue, now_secs())?;
+    tracing::info!(target: "amux::crm", deal = %deal, card = %card.id, measured = true, n_considered = 1,
+        verdict = "crm_demo_handoff_filed", "a deal reached demo: the owner has a Needs-you card to run it");
+    Ok(Some(card.id))
+}
+
+/// The deal left `demo`: close its hand-off card, saying where it went. A card
+/// that will not move is logged, never left to look open in silence.
+fn close_demo_card(conn: &rusqlite::Connection, deal: &str, to: &str, by: &str) -> rusqlite::Result<()> {
+    let Some(card) = demo_card(conn, deal) else { return Ok(()) };
+    let line = format!("the deal moved from demo to {to} ({by})");
+    let opts = crate::db::advance::AdvanceOpts {
+        gate_ack: true,
+        skip_continuation: true,
+        reason: Some(line.clone()),
+        log_line: Some(format!("crm-demo:{deal} {line}")),
+        ..Default::default()
+    };
+    let dest = if to == "lost" { "discarded" } else { "done" };
+    if let Err(refusal) = crate::db::advance::advance(conn, &card, dest, "crm", &opts)? {
+        tracing::warn!(target: "amux::crm", deal = %deal, card = %card, refusal = ?refusal, measured = true, n_considered = 1,
+            verdict = "crm_demo_card_unmoved", "the deal left demo but its Needs-you card would not move");
+    }
     Ok(())
 }
 
@@ -149,6 +265,11 @@ pub(crate) fn move_stage(conn: &rusqlite::Connection, deal: &str, to: &str, by: 
     let next: String = conn.query_row("SELECT next_step FROM crm_deals WHERE id=?1", [deal], |r| r.get(0)).unwrap_or_default();
     tracing::info!(target: "amux::crm", deal = %deal, from = %from, to = %to, by = %by, measured = true, n_considered = 1,
         verdict = "crm_deal_stage_moved", "a deal moved stage: {why}");
+    if to == "demo" {
+        demo_handoff(conn, deal)?;
+    } else if from == "demo" {
+        close_demo_card(conn, deal, to, by)?;
+    }
     Ok(Some(json!({ "deal_id": deal, "title": title, "account_id": account, "account_name": account_name,
         "from": from, "to": to, "by": by, "why": why, "next_step": next })))
 }
@@ -255,6 +376,104 @@ async fn stages_route(State(state): State<AppState>, Path(id): Path<String>) -> 
         Ok(Ok(rows)) => Json(json!({ "stages": rows })).into_response(),
         Ok(Err(e)) => internal(e),
         Err(e) => internal(anyhow::anyhow!(e)),
+    }
+}
+
+// ---- the demo is done ------------------------------------------------------------------
+
+/// After-demo stages a demo-done may name.
+pub const AFTER_DEMO: &[&str] = &["trial", "proposal"];
+
+/// Row 37: after the call, with its notes logged, the deal moves to `trial` or
+/// `proposal` with its next step, and the demo card closes.
+async fn demo_done_route(State(state): State<AppState>, headers: HeaderMap, Path(deal): Path<String>, Json(body): Json<Value>) -> Response {
+    let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let (to, next_step, given_notes) = (s("to"), s("next_step"), s("notes"));
+    if !AFTER_DEMO.contains(&to.as_str()) {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": format!("to is one of {}", AFTER_DEMO.join(", ")), "code": "crm_demo_done_stage" }));
+    }
+    if next_step.is_empty() {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": "say what happens next: next_step", "code": "crm_demo_done_next_step" }));
+    }
+    let by = source_of(&json!({}), &headers);
+    let owner = super::standing_approvals::is_owner_request(&headers);
+    let out: Arc<Mutex<Option<IntentWrite>>> = Arc::new(Mutex::new(None));
+    let w = out.clone();
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let refuse = |st: StatusCode, code: &str, msg: String| {
+                *slot(&w) = Some(Err((st, json!({ "error": msg, "code": code }))));
+                Ok(WriteOutcome { applied: false, events: vec![] })
+            };
+            let row: Option<(String, String)> = conn
+                .query_row("SELECT stage, contact_ids FROM crm_deals WHERE id=?1 AND deleted IS NULL", [&deal], |r| Ok((r.get(0)?, r.get(1)?)))
+                .ok();
+            let Some((stage, contact_ids)) = row else {
+                return refuse(StatusCode::NOT_FOUND, "not_found", "no deal with that id".into());
+            };
+            if stage != "demo" {
+                return refuse(StatusCode::CONFLICT, "crm_demo_done_not_at_demo", format!("the deal is at {stage}; demo-done moves a deal on from demo"));
+            }
+            if let Err((code, msg)) = check_stage(&stage, &to, &json!({}), owner) {
+                return refuse(StatusCode::CONFLICT, code, msg);
+            }
+            // The call's notes: given here (logged now as a `call` on the
+            // deal's first person), or a `call` logged on one of the deal's
+            // people, or on the deal, since it reached demo. A `meeting` is
+            // the booking, not the notes.
+            let ids: Vec<String> = serde_json::from_str(&contact_ids).unwrap_or_default();
+            let notes: Option<String> = if !given_notes.is_empty() {
+                let Some(person) = ids.first() else {
+                    return refuse(StatusCode::CONFLICT, "crm_demo_done_no_person", "the deal names no person to log the call on".into());
+                };
+                let id = ulid::Ulid::new().to_string();
+                let now = now_secs();
+                conn.execute(
+                    "INSERT INTO crm_interactions (id,contact_id,date,type,notes,created,updated,direction,deal_id) VALUES (?1,?2,?3,'call',?4,?5,?5,'',?6)",
+                    rusqlite::params![&id, person, chrono::Local::now().format("%Y-%m-%d").to_string(), &given_notes, now, &deal],
+                )?;
+                Some(id)
+            } else {
+                let since: i64 = conn
+                    .query_row("SELECT COALESCE(MAX(at),0) FROM crm_deal_stages WHERE deal_id=?1 AND to_stage='demo'", [&deal], |r| r.get(0))
+                    .unwrap_or(0);
+                conn.query_row(
+                    "SELECT id FROM crm_interactions WHERE type='call' AND TRIM(notes)<>'' AND created>=?3 \
+                     AND (deal_id=?1 OR ?2 LIKE '%\"' || contact_id || '\"%') ORDER BY created DESC LIMIT 1",
+                    rusqlite::params![&deal, &contact_ids, since],
+                    |r| r.get(0),
+                )
+                .ok()
+            };
+            let Some(notes) = notes else {
+                return refuse(StatusCode::CONFLICT, "crm_demo_done_no_call_notes", format!(
+                    "log the call's notes first (amux crm log <person> \"what was said\" type=call, on one of {contact_ids}), or pass them as notes"));
+            };
+            let moved = move_stage(conn, &deal, &to, &by, &format!("demo done; call notes {notes}"), Some(&next_step))?;
+            *slot(&w) = Some(Ok(json!({ "deal_id": deal, "to": to, "next_step": next_step, "call_notes": notes, "deal": moved })));
+            Ok(WriteOutcome { applied: true, events: vec![ev("crm_deal", &deal, MutationKind::Updated)] })
+        })
+        .await;
+    if let Err(e) = res {
+        return internal(e);
+    }
+    let taken = slot(&out).take();
+    match taken {
+        Some(Ok(v)) => {
+            if let Some(d) = v.get("deal").filter(|d| !d.is_null()) {
+                super::crm_agent::emit(&state, "crm.deal.stage", d.clone()).await;
+            }
+            tracing::info!(target: "amux::crm", deal = %v["deal_id"].as_str().unwrap_or(""), to = %v["to"].as_str().unwrap_or(""),
+                measured = true, n_considered = 1, verdict = "crm_demo_done", "a demo was done and the deal moved on");
+            Json(v).into_response()
+        }
+        Some(Err((st, b))) => {
+            tracing::info!(target: "amux::crm", code = %b["code"].as_str().unwrap_or(""), measured = true, n_considered = 1,
+                verdict = "crm_demo_done_refused", "a demo-done was refused");
+            err(st, b)
+        }
+        None => internal(anyhow::anyhow!("demo-done wrote nothing")),
     }
 }
 
@@ -762,6 +981,72 @@ mod tests {
             Ok(WriteOutcome { applied: true, events: vec![] })
         }).await.unwrap();
         ix
+    }
+
+    fn demo_cards(state: &AppState, deal: &str) -> Vec<(String, String, String)> {
+        let conn = state.store.read().unwrap();
+        let mut q = conn.prepare("SELECT id, status, COALESCE(ask_question,'') FROM issues WHERE source=?1 ORDER BY created").unwrap();
+        q.query_map([format!("crm-demo:{deal}")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().filter_map(Result::ok).collect()
+    }
+
+    #[tokio::test]
+    async fn a_demo_hands_off_to_the_owner_and_demo_done_moves_it_on() {
+        let (app, state) = app().await;
+        let (_, a) = call(&app, "POST", "/accounts", &OWNER, Some(json!({"name": "Framewise", "domain": "framewise.io"}))).await;
+        let acct = a["id"].as_str().unwrap().to_string();
+        let (_, p) = call(&app, "POST", "/contacts", &OWNER, Some(json!({"name": "Omar Diaz", "role": "VP Content", "email": "omar@framewise.io", "account_id": acct}))).await;
+        let omar = p["id"].as_str().unwrap().to_string();
+
+        // Row 53: a booking opens the deal at demo and files one Needs-you card for the owner.
+        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked via /demo"}))).await;
+        let (_, deals) = call(&app, "GET", "/deals", &OWNER, None).await;
+        let deal = deals[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(deals[0]["stage"], "demo");
+        let cards = demo_cards(&state, &deal);
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(cards[0].1, "needsyou");
+        assert!(cards[0].2.contains("Omar Diaz") && cards[0].2.contains("Framewise"), "the ask names who is on the call: {}", cards[0].2);
+        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "rebooked"}))).await;
+        assert_eq!(demo_cards(&state, &deal).len(), 1, "a second booking files no second card");
+
+        // Row 37: the refusals.
+        let path = format!("/deals/{deal}/demo-done");
+        let (st, r) = call(&app, "POST", &path, &W, Some(json!({"to": "proposal", "next_step": "send pricing"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_deal_owner_stage")), "pricing is the owner's");
+        let (st, r) = call(&app, "POST", &path, &W, Some(json!({"to": "trial", "next_step": "set up the trial"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_demo_done_no_call_notes")), "the booking is not the call's notes: {r}");
+        let (st, r) = call(&app, "POST", &path, &W, Some(json!({"to": "trial"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("crm_demo_done_next_step")));
+        let (st, r) = call(&app, "POST", &path, &W, Some(json!({"to": "won", "next_step": "x"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("crm_demo_done_stage")));
+        assert_eq!(demo_cards(&state, &deal)[0].1, "needsyou", "a refused demo-done leaves the card open");
+
+        // The call's notes land; the worker moves it to trial with the next step, and the card closes.
+        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "call", "notes": "wants a 2-week trial on their archive"}))).await;
+        let (st, v) = call(&app, "POST", &path, &W, Some(json!({"to": "trial", "next_step": "load their archive into the trial"}))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let (_, d) = call(&app, "GET", &format!("/deals/{deal}"), &OWNER, None).await;
+        assert_eq!((d["stage"].as_str(), d["next_step"].as_str()), (Some("trial"), Some("load their archive into the trial")));
+        assert_eq!(demo_cards(&state, &deal)[0].1, "done", "leaving demo closes the hand-off");
+        let (st, r) = call(&app, "POST", &path, &W, Some(json!({"to": "trial", "next_step": "again"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_demo_done_not_at_demo")));
+        assert!(events(&state, "crm.deal.stage").iter().any(|e| e["deal_id"] == deal.as_str() && e["to"] == "trial"));
+
+        // The owner may go straight to proposal, passing the notes in the same call.
+        let (_, p2) = call(&app, "POST", "/contacts", &OWNER, Some(json!({"name": "Lea Moss", "email": "lea@cutline.tv"}))).await;
+        let lea = p2["id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/contacts/{lea}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked"}))).await;
+        let (_, deals) = call(&app, "GET", "/deals", &OWNER, None).await;
+        let deal2 = deals.as_array().unwrap().iter().find(|d| d["id"] != deal.as_str()).unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(demo_cards(&state, &deal2).len(), 1);
+        let (st, v) = call(&app, "POST", &format!("/deals/{deal2}/demo-done"), &OWNER,
+            Some(json!({"to": "proposal", "next_step": "send the pricing proposal by Friday", "notes": "two teams, wants SSO"}))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let notes_id = v["call_notes"].as_str().unwrap().to_string();
+        let (ty, deal_of): (String, String) = state.store.read().unwrap()
+            .query_row("SELECT type, deal_id FROM crm_interactions WHERE id=?1", [&notes_id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((ty.as_str(), deal_of.as_str()), ("call", deal2.as_str()), "the notes are logged as a call on the deal");
+        assert_eq!(demo_cards(&state, &deal2)[0].1, "done");
     }
 
     #[tokio::test]
