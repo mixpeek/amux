@@ -1844,7 +1844,12 @@ mod tests {
         assert_eq!(smses[0].1,
             "amux URGENT [sender-a]: disk is low https://mac.example.ts.net:8824/#peek=sender-a");
         // With no known address the alert still goes out and says why it has no link.
+        // An empty key in server.env means unset whatever the process env holds.
+        // A home with no file falls back to the process env, and in a one-process
+        // `cargo test` the config loader has exported a fixture home's
+        // AMUX_PUBLIC_URL there (rust-nightly-deep, red 53 nights).
         let dir2 = tempfile::tempdir().unwrap();
+        std::fs::write(dir2.path().join("server.env"), "AMUX_PUBLIC_URL=\n").unwrap();
         assert!(worker_link(dir2.path(), "sender-a").unwrap_err().contains("AMUX_PUBLIC_URL"));
         assert!(worker_link(dir2.path(), "").is_err());
         assert!(worker_link(dir.path(), "a b").is_err());
