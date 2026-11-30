@@ -279,6 +279,57 @@ impl opencode::structured::ConversationSink for StoreConversationSink {
     }
 }
 
+/// The niceness a server should drop to, if any: a SECONDARY instance on a
+/// machine whose primary amux serves from `~/.amux` (its endpoint.json is
+/// there) runs at nice 10, so a demo, a test home or a scratch copy never
+/// competes with the fleet at full priority. CPU RCA 20261130-100234: a lane's
+/// throwaway servers (fresh homes, restarted by a reset script) ran at 380% and
+/// 162% at normal priority, each start paying the whole boot warm-up, while the
+/// 15-minute load stood at 200% of 28 cores. The primary, and a server with no
+/// primary beside it (a cloud container), keep their priority.
+/// AMUX_SECONDARY_NICE overrides the value; 0 keeps full priority.
+fn secondary_nice(amux_home: &std::path::Path, user_home: &std::path::Path, primary_published: bool, env: Option<&str>) -> Option<i32> {
+    let n: i32 = match env.map(str::trim) {
+        Some(v) if !v.is_empty() => v.parse().ok()?,
+        _ => 10,
+    };
+    let primary = user_home.join(".amux");
+    let same = |a: &std::path::Path, b: &std::path::Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y);
+    (n > 0 && primary_published && !same(amux_home, &primary)).then_some(n)
+}
+
+fn lower_secondary_priority(amux_home: &std::path::Path) {
+    let user_home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let published = user_home.join(".amux").join("endpoint.json").is_file();
+    let Some(n) = secondary_nice(amux_home, &user_home, published, std::env::var("AMUX_SECONDARY_NICE").ok().as_deref()) else { return };
+    // SAFETY: setpriority changes this process's own scheduling priority and
+    // touches no memory of ours.
+    let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n) };
+    if rc == 0 {
+        tracing::info!(nice = n, home = %amux_home.display(), measured = true, n_considered = 1, verdict = "secondary_server_niced",
+            "a secondary amux server lowered its priority: the primary serves from ~/.amux on this machine");
+    } else {
+        tracing::warn!(nice = n, error = %std::io::Error::last_os_error(), measured = true, n_considered = 1,
+            verdict = "secondary_server_nice_failed", "a secondary amux server could not lower its priority");
+    }
+}
+
+#[cfg(test)]
+mod secondary_nice_tests {
+    use super::secondary_nice;
+    use std::path::Path;
+
+    #[test]
+    fn only_a_server_beside_a_published_primary_is_niced() {
+        let home = Path::new("/u");
+        assert_eq!(secondary_nice(Path::new("/tmp/scratch/household"), home, true, None), Some(10), "a scratch home beside the primary");
+        assert_eq!(secondary_nice(Path::new("/u/.amux"), home, true, None), None, "the primary itself");
+        assert_eq!(secondary_nice(Path::new("/data/amux"), home, false, None), None, "no primary on this machine (a cloud container)");
+        assert_eq!(secondary_nice(Path::new("/tmp/x"), home, true, Some("0")), None, "the switch keeps full priority");
+        assert_eq!(secondary_nice(Path::new("/tmp/x"), home, true, Some("5")), Some(5));
+    }
+}
+
 async fn async_main() {
     // The startup stagger counts from here (runtime_jobs::BOOT_STAGGER).
     runtime_jobs::mark_boot();
@@ -386,6 +437,7 @@ async fn async_main() {
     tracing::info!(port = cfg.port, db = %cfg.db_path.display(), pid = std::process::id(),
         commit = %activation::served().full, build_commit = env!("AMUX_BUILD_COMMIT_FULL"), build = %running_build,
         self_adopted = std::env::var("AMUX_SELF_ADOPTED").is_ok(), "starting amux-rust");
+    lower_secondary_priority(&cfg.amux_home);
     {
         let dir = crate::api::session_verbs::tmux_fleet_shim_dir();
         match crate::api::session_verbs::refresh_fleet_shims(&dir) {
