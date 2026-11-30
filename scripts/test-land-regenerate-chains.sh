@@ -33,7 +33,11 @@ if [ "${NO_CHAINS:-0}" = 1 ]; then
 else
   git config --add amux.landRegenerate "chain=x :: $A"; git config --add amux.landRegenerate "chain=x inputs=in.txt :: $B"; git config --add amux.landRegenerate "$C"
 fi
-AMUX_LAND_NOTIFY=0 AMUX_WORKER=lrc bash "$AM" land --sha "$L" >"$T/land.out" 2>&1 || echo "land rc=$?"
+# At most two at once: exactly the two chains, so a throttle that also counted
+# the land's own background jobs (the lease heartbeat) runs them one at a time
+# and fails the overlap check. That miscount hung CI's checks shard 13 for 15
+# minutes on 11-30, where enough other jobs were running to never free a slot.
+AMUX_LAND_REGEN_PARALLEL=2 AMUX_LAND_NOTIFY=0 AMUX_WORKER=lrc bash "$AM" land --sha "$L" >"$T/land.out" 2>&1 || echo "land rc=$?"
 if [ "${FAIL_LEG:-0}" = 1 ]; then
   got="$(git rev-parse origin/main)"; git fetch -q origin main
   if [ "$(git rev-parse origin/main)" = "$got" ] && grep -aq "regenerate failed (rc 3 .*FAIL_LEG\|regenerate failed (rc 3 .*sleep 1" "$T/land.out" 2>/dev/null; then

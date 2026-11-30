@@ -9662,11 +9662,22 @@ _land_regenerate() {
     if [ "${#chains[@]}" = 1 ] || [ "$par" = 1 ]; then
       for c in "${chains[@]}"; do _land_regen_chain "$c" || break; done
     else
+      # Count and wait on the chains' own pids. `jobs` and a bare `wait` also
+      # see whatever else this shell has in the background (the lease
+      # heartbeat), and CI's checks shard 13 hung 15 minutes on that twice
+      # (runs 46423097283 and 46425279597).
+      local -a pids=(); local p live
       for c in "${chains[@]}"; do
-        while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do sleep 0.2; done
+        while :; do
+          live=0
+          for p in ${pids[@]+"${pids[@]}"}; do kill -0 "$p" 2>/dev/null && live=$((live + 1)); done
+          [ "$live" -lt "$par" ] && break
+          sleep 0.2
+        done
         _land_regen_chain "$c" &
+        pids+=("$!")
       done
-      wait
+      for p in "${pids[@]}"; do wait "$p" || true; done
     fi
     [ "${#chains[@]}" -gt 1 ] && [ "$par" != 1 ] && _land_log "regenerate chains: ${#chains[@]} side by side (at most $par at once): ${chains[*]} (verdict=land_regen_chains)"
   fi
