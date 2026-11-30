@@ -754,6 +754,15 @@ pub async fn send(
             if let Some(refused) = voice_refusal(&ctx, &lane, "send", &to, &subject, &mut voice, &body_str(&body, "voice_override")) {
                 return refused;
             }
+            // What already went to these people (owner, 2026-11-30: "always
+            // check sent emails when you draft"). See email_prior.rs.
+            let resend_reason = body_str(&body, "resend_reason");
+            let prior = crate::api::email_prior::check(&home, &lane, &externals, &subject);
+            if let Some(refused) = crate::api::email_prior::refusal(&prior, &lane, "send", &subject, &resend_reason) {
+                email_log(ctx.client.home(), json!({"endpoint": "send", "blocked": "already_sent",
+                    "from": from_acct, "to": to, "subject": subject, "session": lane}));
+                return err(StatusCode::CONFLICT, refused);
+            }
             let to_all = if cc.is_empty() { to.clone() } else { format!("{to}, cc {cc}") };
             let preview = json!({
                 "endpoint": "send", "from": from_acct, "to": to, "cc": cc,
@@ -763,6 +772,8 @@ pub async fn send(
                 "conv": (conv.starts_with("o:") && conv.len() < 64).then_some(conv),
                 "links": links,
                 "voice": voice,
+                "sent_before": prior.history,
+                "resend_reason": (!resend_reason.trim().is_empty()).then_some(resend_reason.clone()),
                 "outbound": crate::api::outbound::context("email", "send", &from_acct, &to_all, "", &subject, &message, &lane,
                     &crate::api::outbound::caller_context(&body)),
             });
@@ -1092,6 +1103,14 @@ pub async fn reply_with(
                     if let Some(refused) = voice_refusal(&ctx, &lane, "reply", &r_to, &r_subject, &mut voice, &body_str(&body, "voice_override")) {
                         return refused;
                     }
+                    let resend_reason = body_str(&body, "resend_reason");
+                    let prior = crate::api::email_prior::check(&home, &lane, &externals, &r_subject);
+                    if let Some(refused) = crate::api::email_prior::refusal(&prior, &lane, "reply", &r_subject, &resend_reason) {
+                        email_log(ctx.client.home(), json!({"endpoint": "reply", "blocked": "already_sent",
+                            "from": gmail_from, "to": r_to, "cc": r_cc, "in_reply_to": message_id,
+                            "subject": r_subject, "session": lane}));
+                        return err(StatusCode::CONFLICT, refused);
+                    }
                     let mut extra = crate::api::outbound::caller_context(&body);
                     if extra.get("parent").is_none() {
                         extra["parent"] = reply_parent(&ctx, &gmail_from, &message_id).await;
@@ -1105,6 +1124,8 @@ pub async fn reply_with(
                         "external_recipients": externals,
                         "links": links,
                         "voice": voice,
+                        "sent_before": prior.history,
+                        "resend_reason": (!resend_reason.trim().is_empty()).then_some(resend_reason.clone()),
                         "outbound": crate::api::outbound::context("email", if reply_all { "reply all" } else { "reply" },
                             &gmail_from, &to_all, "", &r_subject, &reply_body, &lane, &extra),
                     });
@@ -1294,6 +1315,20 @@ fn with_links(mut ask: crate::api::approval_cards::Ask, preview: &Value) -> crat
         format!("not checked ({})", links["why_unmeasured"].as_str().unwrap_or("?"))
     };
     ask.desc.push_str(&format!("\nLinks: {line}\n{}", crate::api::crm_voice::card_line(&preview["voice"])));
+    if let Some(sent) = preview["sent_before"].as_array() {
+        if sent.is_empty() {
+            ask.desc.push_str("\nSent before: nothing to these recipients in 30 days");
+        } else {
+            ask.desc.push_str(&format!("\nSent before to these recipients ({}):", sent.len()));
+            for r in sent {
+                ask.desc.push_str(&format!("\n- {} {} ({})", r["ts"].as_str().unwrap_or("").get(..16).unwrap_or(""),
+                    r["subject"].as_str().unwrap_or("(no subject)"), r["session"].as_str().unwrap_or("?")));
+            }
+        }
+        if let Some(why) = preview["resend_reason"].as_str() {
+            ask.desc.push_str(&format!("\nSending again because: {why}"));
+        }
+    }
     if preview["outbound"].is_object() {
         ask.desc.push_str(&format!("\n\n{}", crate::api::outbound::context_desc(&preview["outbound"])));
         ask.meta["outbound"] = preview["outbound"].clone();

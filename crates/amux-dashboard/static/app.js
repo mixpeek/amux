@@ -28157,6 +28157,7 @@ async function _approvalsRefresh() {
         + esc(_bodyText) + '</div>'
         + _apprAttachHtml(p)
         + _apprLinksHtml(pv)
+        + _apprSentBeforeHtml(pv)
         + _apprVoiceHtml(pv)
         + '<div id="appr-sched-' + esc(p.id) + '" class="appr-sched-row" data-send-at="' + (_sched ? _sched.send_at : '') + '" hidden></div>'
         + (p.schedule_failed ? '<div class="appr-sched-failed">'
@@ -28199,6 +28200,22 @@ function _apprLinksHtml(pv) {
   const text = l.measured === true ? 'Links: ' + (l.summary || (l.checked + ' checked'))
     : 'Links not checked (' + (l.why_unmeasured || 'unknown') + ')';
   return '<div class="appr-links' + (warn || l.measured !== true ? ' appr-links-warn' : '') + '">' + esc(text) + '</div>';
+}
+// WHAT ALREADY WENT OUT (Ethan, 2026-11-30: "always check sent emails when
+// you draft emails thru the outbound flow"). The server read the send ledger
+// when it held the draft (api/email_prior.rs) and refused a same-thread repeat
+// inside the resend window unless the worker gave a reason; this lists the
+// last sends to these people so a repeat is seen before Approve.
+function _apprSentBeforeHtml(pv) {
+  const list = pv.sent_before;
+  if (!Array.isArray(list)) return '';
+  if (!list.length) return '<div class="appr-links">Sent before: nothing to these recipients in 30 days</div>';
+  const rows = list.map(r => {
+    const when = r.ts ? new Date(r.ts).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+    return '<li>' + esc(when) + ' · ' + esc(r.subject || '(no subject)') + (r.session ? ' · ' + esc(r.session) : '') + '</li>';
+  }).join('');
+  const why = pv.resend_reason ? '<div>Sending again because: ' + esc(pv.resend_reason) + '</div>' : '';
+  return '<div class="appr-links appr-links-warn">Sent before to these recipients (' + list.length + '):' + why + '<ul>' + rows + '</ul></div>';
 }
 // THE FILES GO OUT TOO (Ethan, 2026-11-09: "make sure amux supports
 // attachments too in the approval flow"). Each held attachment is a chip with
