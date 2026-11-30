@@ -34,6 +34,9 @@
 #   regen store  the ahead composition's render is stored at
 #             refs/amux/land-regen/<tree>; a holder composing that tree uses
 #             the stored render instead of running its own
+#   flake check  a bisect's red read as unrelated reruns that prefix: green
+#             lands with nobody ejected; red again ejects; read as related
+#             ejects at once; with no check set nothing changes
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
@@ -88,6 +91,7 @@ case "$2" in
     st=completed; co='"success"'; kind=green
     if git --git-dir="$O" cat-file -e "$sha:bad" 2>/dev/null; then co='"failure"'; kind=red
     elif git --git-dir="$O" cat-file -e "$sha:lost" 2>/dev/null && [ "${b%-r}" = "$b" ]; then co='"failure"'; kind=lost
+    elif git --git-dir="$O" cat-file -e "$sha:flaky" 2>/dev/null && [ "${b%-f}" = "$b" ]; then co='"failure"'; kind=red
     elif git --git-dir="$O" cat-file -e "$sha:ownred" 2>/dev/null; then co='"failure"'; kind=ownred
     elif git --git-dir="$O" cat-file -e "$sha:ownskip" 2>/dev/null; then co='"failure"'; kind=ownskip; fi
     # A run whose gate job fails early still runs its other jobs for a while.
@@ -592,6 +596,45 @@ for mode in stored none; do
   fi
   done_case
 done
+# --- flake check (amux.landMergeQueueFlakeCheck): holder h, waiter w1 whose
+# prefix is red on its first run only (a `flaky` file), waiter w2
+flake_case() { # <check command or empty> <w1 file>
+  setup; queue_on; commit_file h x
+  [ -n "$1" ] && git config amux.landMergeQueueFlakeCheck "$1"
+  key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+  q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+  plant w1 "$2"; plant w2 w2
+  land; rc=$?
+}
+flake_case 'env | grep ^AMUX_LAND_ >> "$FAKE_GH_HOME/flake-env"; echo -- >> "$FAKE_GH_HOME/flake-env"; exit 0' flaky
+sed '/^--$/q' "$H/flake-env" > "$H/flake-env1" 2>/dev/null
+{ [ "$rc" = 0 ] && main_has h && main_has flaky && main_has w2; } && ok "flake check 0: the red prefix reruns green and the whole batch lands, nobody ejected" || bad "flake rerun rc=$rc; $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -6)"
+{ grep -q 'verdict=mq_bisect_flake_rerun' "$H/.amux/logs/land.log" && grep -q -- '-b1-f ' "$H/dispatched"; } && ok "flake check 0: land.log says so and the prefix is dispatched once more (-f)" || bad "no flake rerun: $(cat "$H/dispatched")"
+! grep -q "refused the batch on your commit" "$H/.amux/locks/land-$key.r/"* 2>/dev/null && ok "flake check 0: no waiter is told it was refused" || bad "a waiter was refused"
+{ grep -q '^AMUX_LAND_RUN=[0-9]' "$H/flake-env1" && grep -q '^AMUX_LAND_BATCH_RUN=[0-9]' "$H/flake-env1" \
+  && grep -q "^AMUX_LAND_TIP=$(awk '/-b1 /{print $2}' "$H/dispatched" | tail -1)" "$H/flake-env1" \
+  && grep -q "^AMUX_LAND_BASE=$(awk '/-b0 /{print $2}' "$H/dispatched" | tail -1)" "$H/flake-env1"; } \
+  && ok "flake check: given the prefix run, the batch run, the longest green prefix as base and the red prefix as tip" || bad "flake env: $(tr '\n' ' ' < "$H/flake-env1" 2>/dev/null) dispatched: $(tr '\n' ' ' < "$H/dispatched")"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+
+flake_case 'exit 0' bad
+{ [ "$rc" = 0 ] && main_has h && ! main_has bad && grep -q 'verdict=mq_bisect_flake_rered' "$H/.amux/logs/land.log" \
+  && grep -q "refused the batch on your commit" "$H/.amux/locks/land-$key.r/"* 2>/dev/null; } \
+  && ok "flake check 0, red again on its rerun: the landing is ejected as before" || bad "flake rered rc=$rc; $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -5)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+
+flake_case 'exit 1' flaky
+{ [ "$rc" = 0 ] && ! main_has flaky && grep -q 'verdict=mq_bisect_flake_related rc=1' "$H/.amux/logs/land.log" && ! grep -q -- '-f ' "$H/dispatched"; } \
+  && ok "flake check 1: related, so the landing is ejected with no rerun" || bad "flake related rc=$rc; $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -4)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+
+flake_case 'exit 2' flaky
+{ ! main_has flaky && grep -q 'verdict=mq_bisect_flake_related rc=2' "$H/.amux/logs/land.log"; } && ok "flake check 2: unreadable, so the red stands" || bad "flake unreadable; $(grep -a 'flake' "$H/.amux/logs/land.log" | tail -3)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+
+flake_case '' flaky
+{ ! main_has flaky && ! grep -q 'flake' "$H/.amux/logs/land.log" && ! grep -q -- '-f ' "$H/dispatched"; } && ok "flake check unset: ejected as before, no check, no rerun" || bad "unset changed behaviour; $(grep -a 'flake' "$H/.amux/logs/land.log" | tail -3)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
 fi
 
 exit $fail

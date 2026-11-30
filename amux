@@ -12413,10 +12413,11 @@ _land_mq_abandon() { # <batch id> <tip>
 # before it the green prefix, so a batch up to that size holds the lease for one
 # run. Runs past the culprit are cancelled. 1 is the old binary search.
 _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit index> <url> <green tip|->" or "unmeasured <why>"
-  local lo=-1 hi n cap c j m k tip v url="$4" gtip="-" mids tips ids
+  local lo=-1 hi n cap c j m k tip v url="$4" gtip="-" mids tips ids rrid="" rtip="" flaked=" "
   n="$(printf '%s\n' "$stack_map" | grep -c .)"; hi="$n"
   cap="$(_land_mq_cfg BisectParallel "${AMUX_LAND_MQ_BISECT_PARALLEL:-8}")"
   case "$cap" in ''|*[!0-9]*|0) cap=1 ;; esac
+  while :; do
   while [ $(( hi - lo )) -gt 1 ]; do
     c=$(( hi - lo - 1 )); [ "$c" -le "$cap" ] || c="$cap"
     mids=(); tips=(); ids=()
@@ -12439,7 +12440,7 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
       v="$(_land_mq_finish "${ids[k]}" "$1" "${tips[k]}" "bisect: prefix of $(( mids[k] + 1 )) of $((n + 1)) landings")"
       case "${v%% *}" in
         green) lo="${mids[k]}"; gtip="${tips[k]}"; _land_mq_release_kept "$remote" "$lock" "a longer prefix ran green" last ;;
-        red) hi="${mids[k]}"; url="$(printf '%s' "$v" | cut -d' ' -f3)" ;;
+        red) hi="${mids[k]}"; url="$(printf '%s' "$v" | cut -d' ' -f3)"; rrid="$(printf '%s' "$v" | cut -d' ' -f2)"; rtip="${tips[k]}" ;;
         *) for (( j = k + 1; j < ${#mids[@]}; j++ )); do _land_mq_abandon "${ids[j]}" "${tips[j]}"; done
            echo "unmeasured prefix_$(( mids[k] + 1 )):${v#* }"; return 0 ;;
       esac
@@ -12477,8 +12478,65 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
       fi
     fi
   done
+  # FLAKE CHECK (mixpeek-cicd-p90, 11-30; run 46316473091 ejected prefix 2 on
+  # a test none of its files reach). Before the landing is named the culprit,
+  # the repository's amux.landMergeQueueFlakeCheck judges the first red
+  # prefix's red. Exit 0: unrelated to its new commits, so that prefix runs
+  # once more; green moves the bisect past it, a second red ejects as before.
+  # 1 (related, or nothing says) and 2 (unreadable) eject.
+  if [ -n "$rtip" ] && [ -n "$(_land_mq_cfg FlakeCheck "")" ]; then
+    case "$flaked" in *" $hi "*) ;; *)
+      flaked="$flaked$hi "
+      local fbase="$1" frc fv
+      [ "$lo" = $(( hi - 1 )) ] && [ "$gtip" != - ] && fbase="$gtip"
+      frc=0; _land_mq_flake_check "$rrid" "${4##*/}" "$fbase" "$rtip" || frc=$?
+      if [ "$frc" = 0 ]; then
+        _land_log "merge queue: the flake check reads the red of prefix $(( hi + 1 )) (run $rrid) as unrelated to its new commits; running that prefix once more before naming a culprit (verdict=mq_bisect_flake_rerun)"
+        fv="$(_land_mq_judge "$2-b$hi-f" "$1" "$rtip" "flake rerun: prefix of $(( hi + 1 )) of $((n + 1)) landings")"
+        case "${fv%% *}" in
+          green)
+            _land_log "merge queue: prefix $(( hi + 1 )) ran green on its rerun; the bisect goes on past it (verdict=mq_bisect_flake_green)"
+            lo="$hi"; gtip="$rtip"
+            # The whole batch was the flake: it lands, nobody is ejected.
+            if [ "$lo" = "$n" ]; then echo "partial $(( n + 1 )) $url $gtip"; return 0; fi
+            # Otherwise the full batch's own red may be the same flake: it is
+            # the next red to judge, and the bisect goes on above this prefix.
+            hi="$n"; url="$4"; rrid="${4##*/}"; rtip="$stack_tip"
+            continue ;;
+          red)
+            url="$(printf '%s' "$fv" | cut -d' ' -f3)"
+            _land_log "merge queue: prefix $(( hi + 1 )) is red again on its rerun ($url); naming its landing the culprit (verdict=mq_bisect_flake_rered)" ;;
+          *) echo "unmeasured flake_rerun:${fv#* }"; return 0 ;;
+        esac
+      else
+        _land_log "merge queue: the flake check reads the red of prefix $(( hi + 1 )) as $([ "$frc" = 1 ] && echo 'related to its commits, or nothing says' || echo "unreadable (rc $frc)"); the red stands (verdict=mq_bisect_flake_related rc=$frc)"
+      fi ;;
+    esac
+  fi
+  break
+  done
   [ "$lo" = $(( hi - 1 )) ] || gtip="-"
   echo "$hi $url $gtip"
+}
+# _land_mq_flake_check <prefix run id> <batch run id> <base> <tip>: run the
+# repository's amux.landMergeQueueFlakeCheck from the red prefix's own commit
+# (a detached worktree of <tip>, so the check reads that commit's reader map),
+# with AMUX_LAND_RUN, AMUX_LAND_BATCH_RUN, AMUX_LAND_BASE and AMUX_LAND_TIP.
+# Its exit status is the verdict; one that cannot run is 2 (unreadable), and a
+# check killed at AMUX_LAND_FLAKE_CHECK_TIMEOUT_S (default 300) is 2 too.
+_land_mq_flake_check() {
+  local chk wt rc=0 out budget="${AMUX_LAND_FLAKE_CHECK_TIMEOUT_S:-300}"
+  chk="$(_land_mq_cfg FlakeCheck "")"; [ -n "$chk" ] || return 2
+  wt="$(mktemp -d "${TMPDIR:-/tmp}/amux-flake.XXXXXX")" || return 2
+  if ! git worktree add -q --detach "$wt/t" "$4" >/dev/null 2>&1; then
+    rm -rf -- "${wt:?}"; _land_log "WARN merge queue: could not check out $(git rev-parse --short "$4") for the flake check (verdict=mq_bisect_flake_unreadable)"; return 2
+  fi
+  out="$(cd "$wt/t" && AMUX_LAND_RUN="$1" AMUX_LAND_BATCH_RUN="$2" AMUX_LAND_BASE="$(git rev-parse "$3")" AMUX_LAND_TIP="$(git rev-parse "$4")" \
+    nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$chk" 2>&1)" || rc=$?
+  git worktree remove --force "$wt/t" >/dev/null 2>&1 || true
+  rm -rf -- "${wt:?}"
+  _land_log "merge queue: flake check rc $rc: $(printf '%s\n' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"
+  case "$rc" in 0|1) return "$rc" ;; *) return 2 ;; esac
 }
 # Candidate refs land made, past twice the budget (shadow leaves its refs for the
 # run; a killed holder leaves one). Other mq/ refs (a CI self-test) are not ours.
