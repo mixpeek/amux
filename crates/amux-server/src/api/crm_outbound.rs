@@ -1026,7 +1026,7 @@ mod tests {
     // a note, and DM only the ones who accept. A day count fired the DM either way.
     #[tokio::test]
     async fn a_dm_step_after_accepted_waits_for_the_connect_to_be_accepted() {
-        let (app, _state, _) = app_with_people().await;
+        let (app, state, _) = app_with_people().await;
         let owner = [("authorization", "Bearer owner-secret")];
         let w = [("x-amux-session", "ops")];
         for (steps, why) in [
@@ -1072,6 +1072,23 @@ mod tests {
         assert_eq!(again["already"], true);
         let (_, t) = call(&app, "GET", &format!("/touches?contact_id={vi}"), &w, None).await;
         assert_eq!(t.as_array().unwrap().len(), 2, "{t}");
+
+        // The other way an accept is recorded, a LinkedIn message from the
+        // person, plans the waiting DM too and names it for the event.
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Wen Two", "linkedin": "linkedin.com/in/wen-two"}))).await;
+        let wen = p["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [wen]}))).await;
+        let c2 = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{c2}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{c2}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let got: Arc<Mutex<Vec<String>>> = Arc::default();
+        let g = got.clone();
+        let wen2 = wen.clone();
+        state.store.write_async(move |c| { *g.lock().unwrap() = crate::api::crm_agent::mark_accepted(c, &wen2)?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let planned = got.lock().unwrap().clone();
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={wen}"), &w, None).await;
+        let dm2 = t.as_array().unwrap().iter().find(|x| x["action"] == "dm").expect("the DM is planned on a message's accept").clone();
+        assert_eq!(planned, vec![dm2["id"].as_str().unwrap().to_string()]);
     }
 
     #[tokio::test]

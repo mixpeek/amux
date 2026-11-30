@@ -702,20 +702,22 @@ async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -
 
 /// A message from the person means they are connected: their sent connects
 /// read accepted, and a sequence step waiting for one is planned (the reply
-/// may then stop that sequence, as any reply does). Returns how many were marked.
-pub(crate) fn mark_accepted(conn: &rusqlite::Connection, contact: &str) -> rusqlite::Result<usize> {
+/// may then stop that sequence, as any reply does). Returns the touches it
+/// planned, so the caller can announce them.
+pub(crate) fn mark_accepted(conn: &rusqlite::Connection, contact: &str) -> rusqlite::Result<Vec<String>> {
     let ids: Vec<String> = conn
         .prepare("SELECT id FROM crm_touches WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL")?
         .query_map([contact], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let n = conn.execute(
+    conn.execute(
         "UPDATE crm_touches SET accepted_at=?2 WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL",
         rusqlite::params![contact, now_secs()],
     )?;
+    let mut planned = vec![];
     for id in &ids {
-        super::crm_outbound::on_accepted(conn, id)?;
+        planned.extend(super::crm_outbound::on_accepted(conn, id)?);
     }
-    Ok(n)
+    Ok(planned)
 }
 
 /// Mark a touch done (or failed): its activity line, and its sequence's next
@@ -901,12 +903,16 @@ async fn capture(state: &AppState) {
         .write_async(move |conn| {
             let (n_in, replied) = capture_events(conn)?;
             let n_out = capture_sent(conn, &sent_log)?;
+            // A touch a LinkedIn message's accept planned (mark_accepted) is news
+            // to every open dashboard, as it is from the accepted route.
+            let events = replied.iter().flat_map(|r| r["planned"].as_array().cloned().unwrap_or_default())
+                .filter_map(|id| id.as_str().map(|id| ev("crm_touch", id, MutationKind::Created))).collect();
             *slot(&REPLIED) = replied;
             if n_in + n_out > 0 {
                 tracing::info!(target: "amux::crm", captured_in = n_in, captured_out = n_out, measured = true, n_considered = n_in + n_out,
                     verdict = "crm_capture", "mail and messages attached to people in the CRM");
             }
-            Ok(WriteOutcome { applied: n_in + n_out > 0, events: vec![] })
+            Ok(WriteOutcome { applied: n_in + n_out > 0, events })
         })
         .await;
     if let Err(e) = res {
@@ -1006,13 +1012,11 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
         )?;
         if added > 0 {
             n += 1;
-            if channel == "linkedin" {
-                mark_accepted(conn, &contact)?;
-            }
+            let planned = if channel == "linkedin" { mark_accepted(conn, &contact)? } else { vec![] };
             // A reply stops the sequences that stop on one, and a request to stop is honoured.
             let stopped = super::crm_outbound::on_reply(conn, &contact, &format!("{subject}\n{snippet}"))?;
             let open: i64 = conn.query_row("SELECT COUNT(*) FROM crm_touches WHERE contact_id=?1 AND deleted IS NULL AND status IN ('planned','drafted','approved')", [&contact], |r| r.get(0))?;
-            replied.push(json!({ "contact_id": contact, "name": name, "interaction_id": ix, "channel": channel, "subject": subject, "snippet": snippet, "open_touches": open, "stopped_touches": stopped }));
+            replied.push(json!({ "contact_id": contact, "name": name, "interaction_id": ix, "channel": channel, "subject": subject, "snippet": snippet, "open_touches": open, "stopped_touches": stopped, "planned": planned }));
         }
     }
     state_set(conn, "events_id", &last.to_string())?;
