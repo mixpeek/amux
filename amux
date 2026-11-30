@@ -9534,7 +9534,8 @@ _land_regenerate() {
   local budget="${AMUX_LAND_REGENERATE_TIMEOUT_S:-300}"
   # Several generators may be declared (git config --add amux.landRegenerate):
   # they run in order in one extract, so a later one sees an earlier one's
-  # output (gen_plane_artifacts reads zero-base's resources.yaml).
+  # output (gen_plane_artifacts reads zero-base's resources.yaml), unless they
+  # name chains (chain=<name>, below), which run side by side.
   cmd="$(_land_cfg --at "$tip" --get-all amux.landRegenerate 2>/dev/null || true)"
   [ -n "$cmd" ] || { printf '%s\n' "$tip"; return 0; }
   # Nothing to render when no declared input changed between origin and the
@@ -9594,32 +9595,91 @@ _land_regenerate() {
   # failed with rc 127 for gs12-compute at 23:26Z on 2026-10-02. The common
   # git dir's parent is the primary checkout for a plain clone and a worktree.
   local top; top="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)" || top="$(git rev-parse --show-toplevel)"
-  local one own run_cmd _t1 _times="" _ran=""
+  # CHAINS (mixpeek-meta-worker, 2026-11-29: regenerate is most of a land's
+  # p90). A generator may name a chain: `chain=<name> [inputs=...] :: <cmd>`.
+  # Legs of one chain run in declared order, so a later leg still sees an
+  # earlier one's output (gen_plane_artifacts reads deployd's model); chains
+  # run side by side, up to AMUX_LAND_REGEN_PARALLEL at once (default 4, 1 is
+  # sequential). Once any leg names a chain, a leg that names none is a chain
+  # of its own. With no chain= anywhere every leg is one chain, the order this
+  # step always had. Legs of different chains share the extract and must not
+  # write the same files: that is what declaring them apart says.
+  local one own run_cmd chain _ran="" _times="" hdr w _declared=0
+  local wd; wd="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-regen-legs.XXXXXX")"
+  local -a chains=()
+  local n_leg=0
   out=""
+  printf '%s\n' "$cmd" | _grep_all -q '^chain=' && _declared=1
   while IFS= read -r one; do
     [ -n "$one" ] || continue
-    # A generator may name its own inputs: `inputs=<pathspec> [<pathspec>...]
-    # :: <command>`. It runs only when one of THOSE changed between origin and
-    # the stack. The union check above let one broad input (env_census's
-    # server/**/*.py) run all six Mixpeek generators on every landing, 132 s
-    # under the lock while 16 lanes waited (MO-4354, 2026-10-04); the OpenAPI
-    # render alone is 50 s and its inputs moved on 10 of the last 60 landings.
-    run_cmd="$one"; own=""
-    if [[ "$one" == inputs=*" :: "* ]]; then
-      own="${one%% :: *}"; own="${own#inputs=}"; run_cmd="${one#* :: }"
-      if [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
-        # shellcheck disable=SC2086  # pathspecs, one per word, on purpose
-        if [ -z "$(git diff --name-only "$remote/$branch" "$tip" -- $own 2>/dev/null | head -1)" ]; then
-          _times="$_times${_times:+, }skipped ${run_cmd:0:40}"
-          continue
-        fi
+    n_leg=$((n_leg + 1))
+    run_cmd="$one"; own=""; chain=""
+    if [[ "$one" == chain=*" :: "* || "$one" == inputs=*" :: "* ]]; then
+      hdr="${one%% :: *}"; run_cmd="${one#* :: }"
+      for w in $hdr; do
+        case "$w" in
+          chain=*) chain="${w#chain=}" ;;
+          inputs=*) own="$own${own:+ }${w#inputs=}" ;;
+          *) own="$own${own:+ }$w" ;;
+        esac
+      done
+    fi
+    if [ "$_declared" = 0 ]; then chain="all"
+    elif [ -z "$chain" ]; then chain="leg$n_leg"
+    fi
+    if [ -n "$own" ] && [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
+      # A generator may name its own inputs: it runs only when one of THOSE
+      # changed between origin and the stack. The union check above let one
+      # broad input (env_census's server/**/*.py) run all six Mixpeek
+      # generators on every landing, 132 s under the lock while 16 lanes
+      # waited (MO-4354, 2026-10-04).
+      # shellcheck disable=SC2086  # pathspecs, one per word, on purpose
+      if [ -z "$(git diff --name-only "$remote/$branch" "$tip" -- $own 2>/dev/null | head -1)" ]; then
+        printf '%s\tskipped %s\n' "$n_leg" "${run_cmd:0:40}" >> "$wd/times"
+        continue
       fi
     fi
-    _t1=$(date +%s); _ran=1
-    out="$out$(cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$run_cmd" 2>&1)
-" || { rc=$?; cmd="$run_cmd"; break; }
-    _times="$_times${_times:+, }$(( $(date +%s) - _t1 ))s ${run_cmd:0:40}"
+    [ -f "$wd/chain.$chain" ] || chains+=("$chain")
+    printf '%s\t%s\n' "$n_leg" "$run_cmd" >> "$wd/chain.$chain"
   done <<< "$cmd"
+  # One chain: its legs in order, stopping at the first failure. Writes its
+  # output, per-leg times and, on failure, rc and the command to $wd.
+  _land_regen_chain() {
+    local c="$1" i rc1 t1 line
+    while IFS= read -r line; do
+      i="${line%%$'\t'*}"; line="${line#*$'\t'}"
+      t1=$(date +%s)
+      (cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$line") >> "$wd/out.$c" 2>&1
+      rc1=$?
+      printf '%s\t%ss %s\n' "$i" "$(( $(date +%s) - t1 ))" "${line:0:40}" >> "$wd/times.$c"
+      if [ "$rc1" != 0 ]; then printf '%s\n%s\n' "$rc1" "$line" > "$wd/fail.$c"; return "$rc1"; fi
+    done < "$wd/chain.$c"
+  }
+  local par="${AMUX_LAND_REGEN_PARALLEL:-4}" c
+  case "$par" in ''|*[!0-9]*|0) par=4 ;; esac
+  if [ "${#chains[@]}" -gt 0 ]; then
+    _ran=1
+    if [ "${#chains[@]}" = 1 ] || [ "$par" = 1 ]; then
+      for c in "${chains[@]}"; do _land_regen_chain "$c" || break; done
+    else
+      for c in "${chains[@]}"; do
+        while [ "$(jobs -rp | wc -l)" -ge "$par" ]; do sleep 0.2; done
+        _land_regen_chain "$c" &
+      done
+      wait
+    fi
+    [ "${#chains[@]}" -gt 1 ] && [ "$par" != 1 ] && _land_log "regenerate chains: ${#chains[@]} side by side (at most $par at once): ${chains[*]} (verdict=land_regen_chains)"
+  fi
+  # Legs in declared order, whichever chain ran them, as the log always read.
+  _times="$(cat "$wd"/times "$wd"/times.* 2>/dev/null | sort -n -k1,1 | cut -f2- | paste -sd, - | sed 's/,/, /g')"
+  for c in ${chains[@]+"${chains[@]}"}; do
+    # $(...) drops the trailing newline; put it back so chains do not fuse.
+    [ -f "$wd/out.$c" ] && out="$out$(cat "$wd/out.$c")"$'\n'
+    if [ -f "$wd/fail.$c" ] && [ "$rc" = 0 ]; then
+      rc="$(sed -n 1p "$wd/fail.$c")"; cmd="$(sed -n '2,$p' "$wd/fail.$c")"
+    fi
+  done
+  rm -rf -- "${wd:?}"
   [ -n "$_times" ] && _land_log "regenerate legs: $_times"
   if [ "$rc" != 0 ]; then
     local log; log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}-$$-regenerate.log"
