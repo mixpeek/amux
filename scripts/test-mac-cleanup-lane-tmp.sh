@@ -84,7 +84,8 @@ grep -q 'AMUX_CLEANUP_LANE_TMP=0' "$ROOT/scripts/test-mac-cleanup-tick.sh" && ec
 STUB="$T/stub"; mkdir -p "$STUB"
 cat > "$STUB/find" <<'SH'
 #!/bin/bash
-case "$*" in *SLOW*) sleep "${SLOW_FIND_S:-5}" ;; esac
+# Its own stdout is not the pipe: a find killed at its alarm ends the read, as a real one does.
+case "$*" in *SLOW*) sleep "${SLOW_FIND_S:-5}" </dev/null >/dev/null 2>&1 ;; esac
 exec /usr/bin/find "$@"
 SH
 chmod +x "$STUB/find"
@@ -101,6 +102,16 @@ printf '%s' "$out7" | grep -q '2 not reached inside the 1s budget, the next tick
 mkdir -p "$R7/lane/0first"; touch -t 202609300000 "$R7/lane/0first"
 PATH="$STUB:$PATH" SLOW_FIND_S=2 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 bash -c ". '$F'; reap_lane_tmp 0" >/dev/null
 [ ! -e "$R7/lane/bSLOW" ] && [ -d "$R7/lane/0first" ] && echo "ok   the next pass resumes at the cursor, ahead of an earlier entry" || { echo "FAIL cursor: $(ls "$R7/lane" | tr '\n' ' ')"; fail=1; }
+# Mac self RCA 20261130-140620: once the budget was spent, each step of the
+# entry in progress still got a 5s floor, so one slow entry ran the arm 51-63s
+# of a 21-27s share. Its steps now share ONE floor from when the entry began.
+# dSLOW's two finds take 4s each: the old pass spent 8s+ on it, now about 5s.
+R7b="$T/root7b"; ST7b="$T/state7b"; mkdir -p "$R7b/lane/dSLOW/x"; head -c 2000000 /dev/zero > "$R7b/lane/dSLOW/x/big"
+touch -t 202609300000 "$R7b/lane/dSLOW/x/big" "$R7b/lane/dSLOW/x" "$R7b/lane/dSLOW"
+s7b=$SECONDS
+out7b="$(PATH="$STUB:$PATH" SLOW_FIND_S=4 STATE_DIR="$ST7b" LANE_TMP_ROOT="$R7b" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=5 bash -c ". '$F'; reap_lane_tmp 0")"
+e7b=$(( SECONDS - s7b ))
+[ "$e7b" -le 6 ] && echo "ok   past its budget, the entry in progress gets one step floor in all, not one per step (${e7b}s)" || { echo "FAIL step floor: ${e7b}s for one slow entry; $(printf '%s' "$out7b" | tail -1 | cut -c1-200)"; fail=1; }
 # backend, 2026-11-03: hand labels beside big embeddings were removed with only
 # a count logged. Each removal names its path, size and floor, in the output
 # and in a ledger; a .amux-keep file at an entry's top keeps the entry.

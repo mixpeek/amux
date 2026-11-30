@@ -3280,16 +3280,28 @@ reap_lane_tmp() { # <dry:0|1>
     local cursor; cursor=$(cat "$cursor_file")
     for ((j=0; j<nall; j++)); do if ! [[ "${ents[$j]}" < "$cursor" ]]; then start=$j; break; fi; done
   fi
+  # Each step of an entry waits what the budget has left, and once it is spent,
+  # what is left of ONE step floor from when the entry started: the floor used
+  # to apply to every step, so an entry begun near the end could take four or
+  # five floors and two unbounded du's past the share (Mac self RCA
+  # 20261130-140620: 51-63s of a 21-27s share, three ticks skipping arms).
+  local edl=0
+  _lt_wl() { wl=$(( budget - (SECONDS - t0) )); local x=$(( edl - SECONDS )); [ "$wl" -ge "$x" ] || wl=$x; [ "$wl" -le "$walk" ] || wl=$walk; [ "$wl" -ge 1 ] || wl=1; }
   for ((j=0; j<nall; j++)); do
     e=${ents[$(( (start + j) % nall ))]}
     [ -e "$e" ] || continue
+    edl=$(( SECONDS + step_min ))
     if [ "$n" -ge "${LANE_TMP_MAX:-300}" ]; then capped=1; stopped=$e; break; fi
-    if [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$((n_over+1)); [ -n "$stopped" ] || stopped=$e; continue; fi
+    # Spent: count what is left and stop. Visiting each remaining entry only
+    # to count it cost more than the share itself: 20,000+ entries under
+    # ~/.amux/tmp ran the arm to 51-63s of a 21-27s share, and three ticks on
+    # 11-30 skipped arms for it (Mac self RCA 20261130-140620).
+    if [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$(( nall - j )); stopped=$e; break; fi
     # Each step below waits at most what the budget has left, not a whole walk:
     # five 20s steps on one entry ran the arm to 196s of an 81s share (Mac self
     # RCA 20261127-095953). A step cut short keeps the entry, as a timeout does.
     # LANE_TMP_STEP_MIN_S is the floor, so a pass near its end still judges.
-    wl=$(( budget - (SECONDS - t0) )); [ "$wl" -ge "$step_min" ] || wl=$step_min; [ "$wl" -le "$walk" ] || wl=$walk
+    _lt_wl
     rc=0; out=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -mmin -"$LANE_TMP_IDLE_MIN" -print -quit 2>/dev/null) || rc=$?
     if [ "$rc" = 142 ]; then n_unk=$((n_unk+1)); continue; fi
     if [ -n "$out" ]; then
@@ -3306,9 +3318,9 @@ reap_lane_tmp() { # <dry:0|1>
     # that cannot answer keeps it: unsaved work must not be guessed away.
     if [ -d "$e" ] && [ ! -L "$e" ] && [ -e "$e/.git" ]; then
       local dirty ahead
-      wl=$(( budget - (SECONDS - t0) )); [ "$wl" -ge "$step_min" ] || wl=$step_min; [ "$wl" -le "$walk" ] || wl=$walk
+      _lt_wl
       dirty=$(perl -e 'alarm shift; exec @ARGV' "$wl" git -C "$e" status --porcelain --untracked-files=no 2>/dev/null) || dirty="?"
-      wl=$(( budget - (SECONDS - t0) )); [ "$wl" -ge "$step_min" ] || wl=$step_min; [ "$wl" -le "$walk" ] || wl=$walk
+      _lt_wl
       ahead=$(perl -e 'alarm shift; exec @ARGV' "$wl" git -C "$e" rev-list -n 1 HEAD --not --remotes 2>/dev/null) || ahead="?"
       if [ -n "$dirty" ] || [ -n "$ahead" ]; then
         n_unsaved=$((n_unsaved+1))
@@ -3316,19 +3328,19 @@ reap_lane_tmp() { # <dry:0|1>
         continue
       fi
     fi
-    if [ -f "$e" ] && [ ! -L "$e" ] && [ "$(du -sk "$e" 2>/dev/null | cut -f1)" -lt "$small_kb" ] 2>/dev/null; then
+    if [ -f "$e" ] && [ ! -L "$e" ] && _lt_wl && [ "$(perl -e 'alarm shift; exec @ARGV' "$wl" du -sk "$e" 2>/dev/null | cut -f1)" -lt "$small_kb" ] 2>/dev/null; then
       n_small=$((n_small+1)); continue
     fi
     if [ -d "$e" ] && [ ! -L "$e" ]; then
-      wl=$(( budget - (SECONDS - t0) )); [ "$wl" -ge "$step_min" ] || wl=$step_min; [ "$wl" -le "$walk" ] || wl=$walk
+      _lt_wl
       nf=$(perl -e 'alarm shift; exec @ARGV' "$wl" find "$e" -type f 2>/dev/null | head -n $((keep_dir_files + 1)) | grep -c . || true)
-      if [ "$nf" -ge 1 ] && [ "$nf" -le "$keep_dir_files" ] && [ "$(du -sk "$e" 2>/dev/null | cut -f1)" -lt "$keep_dir_kb" ] 2>/dev/null; then
+      if [ "$nf" -ge 1 ] && [ "$nf" -le "$keep_dir_files" ] && _lt_wl && [ "$(perl -e 'alarm shift; exec @ARGV' "$wl" du -sk "$e" 2>/dev/null | cut -f1)" -lt "$keep_dir_kb" ] 2>/dev/null; then
         n_small_dir=$((n_small_dir+1)); continue
       fi
     fi
     ce=$( (cd "$e" 2>/dev/null && pwd -P) || printf '%s' "$e"); ce=${ce#/private}
     printf '%s\n' "$inuse" | awk -v p="$ce" '$0==p || index($0, p "/")==1 {f=1} END{exit !f}' && continue
-    wl=$(( budget - (SECONDS - t0) )); [ "$wl" -ge "$step_min" ] || wl=$step_min; [ "$wl" -le "$walk" ] || wl=$walk
+    _lt_wl
     k=$(perl -e 'alarm shift; exec @ARGV' "$wl" du -sk "$e" 2>/dev/null | cut -f1)
     # An entry that could not be sized is kept: an unknown size read as 0 would
     # skip the notice a large entry is owed.
