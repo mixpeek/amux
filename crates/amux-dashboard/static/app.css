@@ -10458,6 +10458,10 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 @media (max-width: 600px) { .msg-task-link { min-height:32px; } }
 
 /* Describe what you want (openOutcome) */
+/* The title row carries Clear at its right edge (owner, 2026-11-28). */
+.outcome-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.outcome-clear { flex: none; font-size: var(--fs-base); font-weight: 400; display: inline-flex; align-items: center; gap: var(--space-1); }
+@media (max-width: 600px) { .outcome-clear { min-height: 44px; min-width: 44px; } }
 .outcome-form { display: flex; flex-direction: column; gap: var(--space-2-5); text-align: left; }
 .outcome-text { width: 100%; min-height: 96px; resize: vertical; font-size: var(--fs-2xl); box-sizing: border-box; }
 .outcome-settings { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0 var(--space-2-5); }

@@ -6,7 +6,15 @@
 // Ethan, 2026-10-29: it named a CRM worker `need-worker-behave-crm`, started it
 // in /home/amux, and "it shouldn't create a goal". The server now plans the
 // name, directory and groups from the text and attachments; no /goal.
-import { test, expect } from './fixtures';
+import { test, expect, Page } from './fixtures';
+// The dialog reopens with the settings as they were left (owner, 2026-11-28),
+// so a reopen opens them only when they are closed.
+async function openSettings(page: Page) {
+  // The last dialog's markup stays in the page until the next one renders.
+  await expect(page.locator('#modal-backdrop.open .outcome-settings')).toBeVisible();
+  if (!(await page.locator('#modal-backdrop.open .outcome-settings').evaluate((d: HTMLDetailsElement) => d.open))) await page.locator('.outcome-settings > summary').click();
+}
+
 
 test('Describe what you want starts a planned worker from one box, with saved presets and no /goal', async ({ page }) => {
   test.setTimeout(90_000);
@@ -18,6 +26,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
     localStorage.removeItem('amux_outcome_draft');
+    localStorage.removeItem('amux_outcome_form');
     localStorage.removeItem('amux_outcome_defaults');
     localStorage.removeItem('amux_outcome_presets');
   });
@@ -65,7 +74,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await expect(page.locator('.outcome-settings')).not.toHaveAttribute('open', '');
   await expect(page.locator('#outcome-constraints')).toBeHidden();
   await page.locator('#outcome-text').fill('Add a dark mode toggle to settings and ship it');
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-constraints')).toBeVisible();
   await expect(page.locator('#outcome-constraints')).toHaveValue(/Do not spend money/);
   await expect(page.locator('#outcome-goal')).toHaveCount(0);
@@ -103,7 +112,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   expect(JSON.parse(prefs[0].value)).toEqual([expect.objectContaining({ name: 'UI work', group: 'ui-work', dir: '/tmp/outcome-e2e' })]);
   expect(hist().last_preset).toBe('UI work');
   await expect(page.locator('.outcome-settings > summary')).toContainText('UI work');
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-preset')).toHaveValue('UI work');
   await expect(page.locator('#outcome-groups .oc-pill > span')).toHaveText(['ui-work']);
   await expect(page.locator('#outcome-dir')).toHaveValue('/tmp/outcome-e2e');
@@ -161,7 +170,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await open();
   await page.locator('#outcome-text').fill('I need a worker to behave like a CRM that tracks my outreach and progress towards goal');
   // A preset saved with no name is named for its folder and group; this one is only "isolated".
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-preset')).toHaveValue('UI work');
   await page.locator('#outcome-preset').selectOption('');
   await page.locator('#outcome-isolated').check();
@@ -190,7 +199,7 @@ test('Describe what you want starts a planned worker from one box, with saved pr
   await open();
   await page.locator('#outcome-text').fill('I need a worker to behave like a CRM that tracks my outreach');
   // It opens on the preset just saved; None is the built-in defaults.
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-preset')).toHaveValue('Preset');
   await expect(page.locator('#outcome-isolated')).toBeChecked();
   await page.locator('#outcome-preset').selectOption('');
@@ -252,7 +261,7 @@ test('Defaults remembered the old way come back as a preset named "My defaults"'
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
   await page.locator('#add-btn').click();
   await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-preset option')).toHaveText(['None', 'My defaults']);
   // They were what every start used, so the dialog opens on them, and so does
   // Open in worker -> New worker.
@@ -282,6 +291,7 @@ test('Pasting an image into Describe what you want attaches it to the new worker
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
     localStorage.removeItem('amux_outcome_draft');
+    localStorage.removeItem('amux_outcome_form');
   });
   await page.route('**/api/sessions', async route => {
     if (route.request().method() !== 'POST') return route.fallback();
@@ -347,6 +357,7 @@ test('Attachments in Describe what you want preview by kind: image, video first 
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
     localStorage.removeItem('amux_outcome_draft');
+    localStorage.removeItem('amux_outcome_form');
   });
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).openOutcome === 'function');
