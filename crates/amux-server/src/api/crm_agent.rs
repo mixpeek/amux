@@ -657,8 +657,9 @@ async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): Original
 /// first check of a list; "under 1 in 5 accepting ur request means the list is
 /// wrong"). The worker that checks the profile records it; a LinkedIn message
 /// from the person records it too (see [`mark_accepted`]). Emits crm.touch.accepted.
-/// The touch after an accept, and whether this call was the first to record it; or why not.
-type AcceptOutcome = Result<(Value, bool), &'static str>;
+/// The touch after an accept, whether this call was the first to record it,
+/// and the sequence step it planned (a step that waited for the accept); or why not.
+type AcceptOutcome = Result<(Value, bool, Option<String>), &'static str>;
 
 async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let out: Arc<Mutex<Option<AcceptOutcome>>> = Arc::new(Mutex::new(None));
@@ -673,9 +674,14 @@ async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -
                 _ => {}
             }
             let n = conn.execute("UPDATE crm_touches SET accepted_at=?2, updated=?2 WHERE id=?1 AND accepted_at IS NULL", rusqlite::params![&id, now_secs()])?;
+            let planned = if n > 0 { super::crm_outbound::on_accepted(conn, &id)? } else { None };
+            let mut events = if n > 0 { vec![ev("crm_touch", &id, MutationKind::Updated)] } else { vec![] };
+            if let Some(p) = &planned {
+                events.push(ev("crm_touch", p, MutationKind::Created));
+            }
             // Only the first record is news: a repeat reads back the same touch and emits nothing.
-            *slot(&w) = Some(Ok((touch_row(conn, &id)?.unwrap_or(Value::Null), n > 0)));
-            Ok(WriteOutcome { applied: n > 0, events: if n > 0 { vec![ev("crm_touch", &id, MutationKind::Updated)] } else { vec![] } })
+            *slot(&w) = Some(Ok((touch_row(conn, &id)?.unwrap_or(Value::Null), n > 0, planned)));
+            Ok(WriteOutcome { applied: n > 0, events })
         })
         .await;
     if let Err(e) = res {
@@ -683,11 +689,11 @@ async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -
     }
     let taken = slot(&out).take();
     match taken {
-        Some(Ok((t, false))) => Json(json!({ "ok": true, "already": true, "touch": t })).into_response(),
-        Some(Ok((t, true))) => {
-            emit(&state, "crm.touch.accepted", json!({ "id": t["id"], "contact_id": t["contact_id"], "contact_name": t["contact_name"], "channel": t["channel"], "by": "worker" })).await;
+        Some(Ok((t, false, _))) => Json(json!({ "ok": true, "already": true, "touch": t })).into_response(),
+        Some(Ok((t, true, planned))) => {
+            emit(&state, "crm.touch.accepted", json!({ "id": t["id"], "contact_id": t["contact_id"], "contact_name": t["contact_name"], "channel": t["channel"], "by": "worker", "planned": planned })).await;
             super::crm_close::emit_funnel_changed(&state, "accepted", t["contact_id"].as_str().unwrap_or("")).await;
-            Json(json!({ "ok": true, "touch": t })).into_response()
+            Json(json!({ "ok": true, "touch": t, "planned": planned })).into_response()
         }
         Some(Err("not_found")) => err(StatusCode::NOT_FOUND, json!({ "error": "no touch with that id", "code": "not_found" })),
         _ => err(StatusCode::CONFLICT, json!({ "error": "only a sent LinkedIn connect can be accepted: record the connect done first", "code": "crm_touch_not_a_sent_connect" })),
@@ -695,12 +701,21 @@ async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -
 }
 
 /// A message from the person means they are connected: their sent connects
-/// read accepted. Returns how many were marked.
+/// read accepted, and a sequence step waiting for one is planned (the reply
+/// may then stop that sequence, as any reply does). Returns how many were marked.
 pub(crate) fn mark_accepted(conn: &rusqlite::Connection, contact: &str) -> rusqlite::Result<usize> {
-    conn.execute(
+    let ids: Vec<String> = conn
+        .prepare("SELECT id FROM crm_touches WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL")?
+        .query_map([contact], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let n = conn.execute(
         "UPDATE crm_touches SET accepted_at=?2 WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL",
         rusqlite::params![contact, now_secs()],
-    )
+    )?;
+    for id in &ids {
+        super::crm_outbound::on_accepted(conn, id)?;
+    }
+    Ok(n)
 }
 
 /// Mark a touch done (or failed): its activity line, and its sequence's next

@@ -6958,6 +6958,13 @@ d = json.load(sys.stdin)
 if d.get("error"): print("error:", d["error"], "(" + d.get("code", "") + ")", file=sys.stderr); sys.exit(1)
 print(d.get("deal_id"), "->", d.get("to"), "| next:", d.get("next_step"), "| call notes", d.get("call_notes"))'
       ;;
+    accepted)
+      # amux crm accepted TCH-1: a sent LinkedIn connect was accepted. A sequence
+      # step that waits for it ("after": "accepted") is planned now; the reply's
+      # "planned" names it. Emits crm.touch.accepted.
+      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm accepted TCH-1"
+      _curl -sk -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/touches/$tid/accepted"; echo
+      ;;
     skip)
       # amux crm skip TCH-1 [--stdin for why]: close a touch without doing it. A
       # sequence touch whose person cannot be reached frees them to be enrolled
@@ -7053,6 +7060,7 @@ Agents (docs/design/crm.md):
   amux crm touches [--mine] [status=approved]        Open touches
   amux crm done TCH-1 [url=U] [failed] --stdin       Record a touch done (outward ones need approval first)
   amux crm skip TCH-1 --stdin                         Close a touch without doing it, with why
+  amux crm accepted TCH-1                             A sent LinkedIn connect was accepted; plans a step waiting for it
   amux crm demo-done DEAL-1 trial|proposal "next step" [notes="..."]   After the demo: move the deal on, close the owner's demo card
   amux crm brief PPL-1                      Everything known about a person, to make a touch personal
   amux crm voice [VOX-1|add --stdin]        The voice touches are written in; examples from the owner's edits
@@ -7060,7 +7068,8 @@ Agents (docs/design/crm.md):
 
 Outbound sequences (online and offline steps: email, linkedin, x, sms, whatsapp,
 slack, phone call, post letter or gift, event meet, in_person visit, ...):
-  amux crm sequence add --stdin             {name, goal, steps:[{day, channel, action, template}]};
+  amux crm sequence add --stdin             {name, goal, steps:[{day, channel, action, template, after?}]};
+                                            after:"accepted" on the step after a linkedin connect waits for the accept;
                                             a template fills {first_name} {name} {company} {role} {signal}
   amux crm sequences                        Sequences with enrolled, active and replied counts
   amux crm sequence SEQ-1                   Who is in it, per-step results and the reply rate
