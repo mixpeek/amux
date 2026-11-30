@@ -197,3 +197,41 @@ test('on a phone the toggle sits in the one toolbar row', async ({ page }, info)
     }, info);
   }
 });
+
+// Ethan, 2026-11-30: "Why can't I see all of the files from my desktop? It only
+// needs to be a basic file viewer". The toggle was remembered in localStorage,
+// so every later visit to a worker's Files showed only what that worker wrote.
+// Now each visit opens as the plain folder, and an old saved "on" is ignored.
+test('a worker Files tab always opens as the plain folder, whatever was toggled before', async ({ page }, info) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-wf-plain-')));
+  for (const f of ['one.png', 'two.pdf']) fs.writeFileSync(path.join(dir, f), f);
+  await page.addInitScript(() => { localStorage.setItem('amux_files_worker_only', '1'); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).openExplore === 'function', { timeout: 20000 });
+  const name = `e2e-wfp-${info.project.name}-${Date.now()}`;
+  const api = (p: string, method: string, body?: any) => page.evaluate(async ([u, m, b]) => {
+    const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+    return r.status; }, [p, method, body] as const);
+  expect(await api('/api/sessions', 'POST', { name, dir })).toBe(201);
+  try {
+    await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name] as const);
+    const toggle = page.locator('#files-worker-only-btn');
+    await expect(toggle).toBeVisible();
+    await expect(toggle, 'an old saved "on" is not applied').toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['one.png', 'two.pdf']));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    // Another worker's Files (here the main Files, then this worker again) starts plain.
+    await page.evaluate(d => (window as any).openExplore(d, null), dir);
+    await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name] as const);
+    await expect(toggle, 'not carried to the next visit').toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['one.png', 'two.pdf']));
+    expect(await page.evaluate(() => localStorage.getItem('amux_files_worker_only'))).toBeNull();
+  } finally {
+    await cleanup('delete the test worker and its folder', async () => {
+      await api('/api/sessions/' + encodeURIComponent(name), 'DELETE');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }, info);
+  }
+});

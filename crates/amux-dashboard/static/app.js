@@ -43478,6 +43478,9 @@ async function cacheFilesDir(rootPath, maxDepth = 2) {
 function openExplore(startPath, session) {
   const path = startPath || '/';
   _filesPath = path;
+  // Each worker's Files opens as the plain folder; "Only this worker" is a
+  // choice for this visit, never carried to the next.
+  if ((session || null) !== _exploreSession) _filesWorkerOnly = false;
   _exploreSession = session || null;
   closePeek();
   switchView('files');
@@ -43491,12 +43494,15 @@ function openExplore(startPath, session) {
 // folder scopes it: every file the worker wrote below this folder, with its
 // path relative to the folder. The Opened column shows when the worker last
 // wrote the file instead.
-let _filesWorkerOnly = localStorage.getItem('amux_files_worker_only') === '1';
+// Off by default and not remembered (Ethan, 11-30: "Why can't I see all of the
+// files from my desktop? It only needs to be a basic file viewer"): a saved
+// "on" made every later visit to a worker's Files show only what it wrote.
+let _filesWorkerOnly = false;
+try { localStorage.removeItem('amux_files_worker_only'); } catch (e) { console.warn('[files] could not clear the old worker-only setting', e); }
 let _filesWorkerCache = null;   // {session, at, data}
 function _filesWorkerOnlyOn() { return !!(_filesWorkerOnly && _exploreSession); }
 function _filesToggleWorkerOnly() {
   _filesWorkerOnly = !_filesWorkerOnly;
-  try { localStorage.setItem('amux_files_worker_only', _filesWorkerOnly ? '1' : '0'); } catch (e) { console.warn('[files] could not remember the worker-only toggle', e); }
   _filesWorkerCache = null;
   _updateFilesSessionBtn();
   loadFiles(_filesPath);
