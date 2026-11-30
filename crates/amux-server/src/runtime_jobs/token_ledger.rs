@@ -1102,12 +1102,16 @@ pub fn spawn(state: crate::api::AppState) -> Option<super::PeriodicTask> {
                 // AMUX-4583: codex lanes spend through a different file tree, and
                 // their turns were in no ledger at all. Same tick, same table,
                 // counted separately so "0 codex rows" is readable as a state.
-                match super::codex_ledger::index_once(&store, &home).await {
-                    Ok(0) => {}
-                    Ok(n) => tracing::info!(rows = n, provider = "codex", "token-ledger indexed"),
-                    Err(e) => {
-                        tracing::warn!(error = %e, provider = "codex", "token-ledger index failed")
-                    }
+                // Its rollout scan is held after a restart (startup stagger).
+                match super::boot_hold(super::BOOT_CODEX_LEDGER) {
+                    Some(_) => {}
+                    None => match super::codex_ledger::index_once(&store, &home).await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(rows = n, provider = "codex", "token-ledger indexed"),
+                        Err(e) => {
+                            tracing::warn!(error = %e, provider = "codex", "token-ledger index failed")
+                        }
+                    },
                 }
                 // AMUX-4679, the same shape a third time. The gemini ADAPTER
                 // declares it reports no usage, which is true of the provider

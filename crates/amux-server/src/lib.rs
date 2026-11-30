@@ -280,6 +280,8 @@ impl opencode::structured::ConversationSink for StoreConversationSink {
 }
 
 async fn async_main() {
+    // The startup stagger counts from here (runtime_jobs::BOOT_STAGGER).
+    runtime_jobs::mark_boot();
     // rustls refuses to guess when both ring and aws-lc-rs are in the
     // dependency graph (reqwest pulls one, axum-server the other). Pin ring
     // explicitly or the first TLS handshake panics the accept loop.

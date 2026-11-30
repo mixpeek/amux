@@ -498,7 +498,15 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
     // Grouping in SQL by `family` instead would be cheaper and would report the
     // fleet clean: `/api/workers` is 4,016/4,394 healthy at family level because
     // `/api/workers/{id}/<verb>` drowns `/api/workers/{id}`.
+    // Held for a while after a restart (startup stagger): the window's first
+    // build scores every route shape, part of the boot warm-up. Unknown while
+    // held, never a pass.
+    let held = crate::runtime_jobs::boot_hold(crate::runtime_jobs::BOOT_ROUTE_WINDOW);
     match state.store.read() {
+        _ if held.is_some() => out.push(InvariantResult::unknown(
+            "route.mounted_routes_answer",
+            format!("held {}s after the restart (startup stagger)", held.map(|d| d.as_secs()).unwrap_or(0)),
+        )),
         Err(_) => out.push(InvariantResult::unknown(
             "route.mounted_routes_answer",
             "store unreadable",
