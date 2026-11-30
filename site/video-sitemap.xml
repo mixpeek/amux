@@ -145,6 +145,17 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/intent-walkthrough/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/intent-walkthrough/poster.jpg?v=bf0d5215</video:thumbnail_loc>
+      <video:title>Intent walkthrough | amux demo</video:title>
+      <video:description>Say what you want in plain words and amux works out which agent does it. Ideas and goals come from your own email and calendar, and nothing is sent or paid for without your OK.</video:description>
+      <video:content_loc>https://amux.io/demos/intent-walkthrough/demo.mp4?v=bf0d5215</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/apps/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/apps/poster.jpg?v=e10d8306</video:thumbnail_loc>
