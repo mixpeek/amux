@@ -1906,11 +1906,16 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/policy",
-        methods: &["GET"],
+        methods: &["GET", "PUT"],
     },
     RouteEntry {
         path: "/api/policy/evaluate",
         methods: &["POST"],
+    },
+    // -- the policy use cases, for the saved policy (GET) or a draft (POST)
+    RouteEntry {
+        path: "/api/policy/use-cases",
+        methods: &["GET", "POST"],
     },
     RouteEntry {
         path: "/api/policy/approvals",

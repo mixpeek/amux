@@ -23,6 +23,10 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 const APPROVAL_BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// The largest file-request body read to find its target path, and only when
+/// a rule names paths. Larger bodies leave the path unknown: a rule listing
+/// paths does not claim them, and a rule with path exceptions does.
+const PATH_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -261,12 +265,7 @@ fn file_target(uri: &axum::http::Uri, body: Option<&[u8]>) -> Option<String> {
                     .find_map(|k| v.get(*k).and_then(|x| x.as_str()).map(str::to_owned))
             })
     };
-    let raw = from_query.or_else(from_body)?;
-    let home = std::env::var("HOME").unwrap_or_default();
-    Some(match raw.strip_prefix("~/") {
-        Some(rest) => format!("{home}/{rest}"),
-        None => raw,
-    })
+    Some(expand_home(&from_query.or_else(from_body)?))
 }
 
 /// Requests under `/api/policy` that only compute an answer and change nothing.
@@ -559,26 +558,48 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
         vec![]
     };
     let primitive = primitive_of(req.uri().path());
-    // A file rule names paths, and the file routes take theirs in a small
-    // JSON body: read it (bounded) so a path rule can see it, then put it back.
+    let policy = match load_policy() {
+        Ok(policy) => policy,
+        Err(error) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": error, "policy": "fail_closed"})),
+            )
+                .into_response()
+        }
+    };
+    // A file rule names paths, and the file routes take theirs in a JSON body.
+    // Read it only when a rule names a path and the body declares a size under
+    // PATH_BODY_LIMIT (a large saved file is never buffered or refused here),
+    // then put it back. Otherwise the path comes from the query, or is unknown.
     let mut path = None;
     if primitive == Primitive::Files {
+        let wants_path = policy
+            .rules
+            .iter()
+            .any(|r| r.enabled && (!r.paths.is_empty() || !r.except_paths.is_empty()));
         let small_json = req
             .headers()
             .get(axum::http::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("application/json"));
-        if small_json {
+            .is_some_and(|v| v.starts_with("application/json"))
+            && req
+                .headers()
+                .get(axum::http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<usize>().ok())
+                .is_some_and(|n| n <= PATH_BODY_LIMIT);
+        if wants_path && small_json {
             let body = std::mem::replace(req.body_mut(), Body::empty());
-            match axum::body::to_bytes(body, 1024 * 1024).await {
+            match axum::body::to_bytes(body, PATH_BODY_LIMIT).await {
                 Ok(bytes) => {
                     path = file_target(req.uri(), Some(&bytes));
                     *req.body_mut() = Body::from(bytes);
                 }
                 Err(error) => {
                     return (
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        Json(json!({"error": format!("a file request's JSON body over 1 MiB cannot be checked against path rules: {error}")})),
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": format!("the request body could not be read: {error}")})),
                     )
                         .into_response()
                 }
@@ -605,16 +626,6 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
         groups,
         primitive: Some(primitive),
         path,
-    };
-    let policy = match load_policy() {
-        Ok(policy) => policy,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error": error, "policy": "fail_closed"})),
-            )
-                .into_response()
-        }
     };
     let request_path = req.uri().path().to_string();
     let mut decision = policy.decide(&ctx);
@@ -737,15 +748,18 @@ fn history_dir() -> PathBuf {
 /// the owner (builtin-policy-owner-only); the handler checks again, so the
 /// rule does not rest on the middleware alone. The previous file is kept in
 /// `policy-history/` and the write is atomic.
-/// `~/` in a rule's file paths means the owner's home, as it does in the
-/// request paths `file_target` reads.
+/// `~/` means the owner's home, in a rule's paths and in a request's.
+fn expand_home(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
+        None => p.to_string(),
+    }
+}
+
 fn expand_rule_paths(policy: &mut CapabilityPolicy) {
-    let home = std::env::var("HOME").unwrap_or_default();
     let fix = |v: &mut Vec<String>| {
         for p in v.iter_mut() {
-            if let Some(rest) = p.strip_prefix("~/") {
-                *p = format!("{home}/{rest}");
-            }
+            *p = expand_home(p);
         }
     };
     for r in &mut policy.rules {
@@ -832,7 +846,9 @@ async fn use_cases_draft(Json(mut policy): Json<CapabilityPolicy>) -> Response {
     use_case_report(&policy, "draft")
 }
 
-async fn evaluate(Json(ctx): Json<ActionContext>) -> Response {
+async fn evaluate(Json(mut ctx): Json<ActionContext>) -> Response {
+    // The same request path the gate would see: `~` is the owner's home.
+    ctx.path = ctx.path.as_deref().map(expand_home);
     match load_policy() {
         Ok(policy) => Json(json!({"decision": policy.decide(&ctx)})).into_response(),
         Err(error) => (
