@@ -27,6 +27,9 @@ chmod +x "$T/precheck.sh"
 base="$(ps -o nice= -p $$ | tr -d ' ')"
 want=$(( base + 10 )); [ "$want" -gt 20 ] && want=20
 [ "${CONTROL:-0}" = 1 ] && export AMUX_LAND_NICE=0 && want="$base"
+# HOSTCFG=1: this machine's git config sets amux.landWorkNice 0, so the work
+# runs at the caller's nice with no environment override.
+[ "${HOSTCFG:-0}" = 1 ] && git config amux.landWorkNice 0 && want="$base"
 AMUX_LAND_PRECHECK="$T/precheck.sh" AMUX_LAND_NOTIFY=0 AMUX_WORKER=lwn bash "$AM" land --sha "$L" >"$T/land.out" 2>&1 || echo "land rc=$?"
 pre="$(cat "$T/precheck.nice" 2>/dev/null || echo none)"; gen="$(cat "$T/regen.nice" 2>/dev/null || echo none)"
 fail=0
@@ -37,5 +40,6 @@ if [ "${CONTROL:-0}" != 1 ]; then
 fi
 [ "$fail" = 0 ] || { sed 's/^/  | /' "$T/land.out" | tail -15; rm -rf -- "${T:?}"; exit 1; }
 rm -rf -- "${T:?}"
-if [ "${CONTROL:-0}" = 1 ]; then echo "ok   control: AMUX_LAND_NICE=0 runs the precheck and the legs at the caller's nice ($want)"
+if [ "${HOSTCFG:-0}" = 1 ]; then echo "ok   amux.landWorkNice 0 in this clone's config runs the precheck and the legs at the caller's nice ($want)"
+elif [ "${CONTROL:-0}" = 1 ]; then echo "ok   control: AMUX_LAND_NICE=0 runs the precheck and the legs at the caller's nice ($want)"
 else echo "ok   the precheck and the regenerate leg ran at nice $want"; fi

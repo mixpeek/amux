@@ -9365,8 +9365,17 @@ _land_precheck_verdict() {
 # cleanup tick, which discounts only work at nice 10 or more, escalated the 15-
 # minute load at 200% of 28 cores (hog RCA 20261130-100234, "detached 497%").
 # AMUX_LAND_NICE overrides; 0 runs them at normal priority again.
+# amux.landWorkNice sets it per MACHINE: it is read from this clone's own git
+# config (local, then global), never from the committed .amux/land.conf, which
+# every machine shares. A build box where proof work must not starve a land
+# (mixpeek-dev, 12-01: dev regenerate p90 120 s at load 30 to 118 on 16 cores)
+# sets 0 there and leaves the Mac at 10.
 _land_work_nice() {
-  case "${AMUX_LAND_NICE:-10}" in ''|*[!0-9]*) echo 10 ;; *) echo "${AMUX_LAND_NICE:-10}" ;; esac
+  local n="${AMUX_LAND_NICE:-}"
+  # Read from the land's own repository: the regenerate legs run in a scratch
+  # tree whose config is not the clone's.
+  [ -n "$n" ] || n="$(git -C "${top:-.}" config --get amux.landWorkNice 2>/dev/null || true)"
+  case "$n" in ''|*[!0-9]*) echo 10 ;; *) echo "$n" ;; esac
 }
 
 _land_precheck_exec() {
