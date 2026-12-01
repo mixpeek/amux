@@ -694,6 +694,7 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
     match link.kind.as_str() {
         "email" => {
             let ctx = std::sync::Arc::new(super::email::EmailCtx {
+                crm_store: None,
                 client: std::sync::Arc::new(crate::integrations::email::GmailClient::new_default()),
                 registry: crate::integrations::global_registry().clone(),
             });

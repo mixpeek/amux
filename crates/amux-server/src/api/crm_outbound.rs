@@ -457,6 +457,11 @@ fn enrolled(conn: &rusqlite::Connection, seq: &str, contact: &str) -> bool {
 /// on that channel). A refused step stops the sequence for them; no step left
 /// finishes the enrollment.
 fn plan_next(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize, assignee: &str) -> rusqlite::Result<Option<String>> {
+    if let Some(open) = earlier_open(conn, seq, contact, n)? {
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, waits_for = %open, measured = true, n_considered = 1,
+            verdict = "crm_sequence_step_waits_for_previous", "the next step is not planned: an earlier outward touch of this sequence is not done yet");
+        return Ok(None);
+    }
     if let Some(next) = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()) {
         let (ch, ac) = (next["channel"].as_str().unwrap_or(""), next["action"].as_str().unwrap_or(""));
         if let Some((verdict, why, existing)) = guard(conn, contact, ch, ac, seq, false) {
@@ -471,6 +476,24 @@ fn plan_next(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize, as
         conn.execute("UPDATE crm_enrollments SET status='finished', updated=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, now_secs()])?;
     }
     Ok(next)
+}
+
+/// An earlier outward step of this person's sequence that is still open
+/// (planned, drafted or approved, not yet done): step `n` waits for it, to be
+/// planned and to be announced (gtm-engine, 2026-11-30: a follow-up must not
+/// come due before the email it follows went out).
+pub(crate) fn earlier_open(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize) -> rusqlite::Result<Option<String>> {
+    if seq.is_empty() || contact.is_empty() || n <= 1 {
+        return Ok(None);
+    }
+    let mut st = conn.prepare(
+        "SELECT id, action FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step<?3 AND deleted IS NULL \
+         AND status IN ('planned','drafted','approved') ORDER BY step")?;
+    let rows: Vec<(String, String)> = st
+        .query_map(rusqlite::params![seq, contact, n as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(rows.into_iter().find(|(_, a)| outward(a)).map(|(id, _)| id))
 }
 
 /// A person wrote back: stop the sequences that stop on a reply, and honour a
@@ -957,6 +980,14 @@ pub(crate) fn take_due(conn: &rusqlite::Connection, today: &str) -> rusqlite::Re
     let mut out = Vec::new();
     for mut r in rows {
         let id = r["id"].as_str().unwrap_or("").to_string();
+        // Not announced while the step before it has not gone out; it is
+        // announced on a later tick, once that one is done.
+        let step = r["step"].as_i64().unwrap_or(0).max(0) as usize;
+        if let Some(open) = earlier_open(conn, r["sequence"].as_str().unwrap_or(""), r["contact_id"].as_str().unwrap_or(""), step)? {
+            tracing::info!(target: "amux::crm", touch = %id, step, waits_for = %open, measured = true, n_considered = 1,
+                verdict = "crm_sequence_step_waits_for_previous", "a due step is not announced: an earlier outward touch of its sequence is not done yet");
+            continue;
+        }
         conn.execute("UPDATE crm_touches SET due_announced_at=?2 WHERE id=?1", rusqlite::params![&id, now])?;
         let cid = r["contact_id"].as_str().unwrap_or("").to_string();
         // An email in a campaign with a sending pool is sent by the CRM itself
@@ -1020,6 +1051,53 @@ mod tests {
             ids.push(p["id"].as_str().unwrap().to_string());
         }
         (app, state, ids)
+    }
+
+    // gtm-engine, 2026-11-30: a person's next step is neither planned nor
+    // announced (crm.touch.due) while an earlier outward step is not done.
+    #[tokio::test]
+    async fn a_step_waits_until_the_outward_touch_before_it_is_done() {
+        let (app, state, ids) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm")];
+        let (_, sq) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "two emails", "steps": [
+            {"day": 0, "channel": "email", "action": "email"}, {"day": 0, "channel": "email", "action": "email"}]}))).await;
+        let seq = sq["id"].as_str().unwrap().to_string();
+        let ada = ids[0].clone();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ada]}))).await;
+        let first = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let (s2, a2, t2) = (seq.clone(), ada.clone(), today.clone());
+        // Step 2 already planned beside an open step 1 (planned by hand, or by
+        // an older server): it is not announced, and planning it again is refused.
+        type Seen = (Option<String>, Vec<Value>, Option<String>);
+        let out: std::sync::Arc<std::sync::Mutex<Seen>> = std::sync::Arc::new(std::sync::Mutex::new((None, vec![], None)));
+        let o = out.clone();
+        state.store.write_async(move |c| {
+            let early = plan_next(c, &s2, &a2, 2, "")?;
+            let second = plan_step(c, &s2, &a2, 2, "", "test")?;
+            let due = take_due(c, &t2)?;
+            *o.lock().unwrap() = (early, due, second);
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let (early, due, second) = std::mem::take(&mut *out.lock().unwrap());
+        assert!(early.is_none(), "step 2 is not planned while step 1 is open");
+        let second = second.expect("planned by hand for the test");
+        let announced: Vec<&str> = due.iter().filter_map(|d| d["id"].as_str()).collect();
+        assert_eq!(announced, vec![first.as_str()], "only step 1 is announced: {due:?}");
+
+        // Step 1 goes out: step 2 is announced on the next tick.
+        call(&app, "POST", &format!("/touches/{first}/approve"), &owner, None).await;
+        let (st, _) = call(&app, "POST", &format!("/touches/{first}/done"), &w, Some(json!({"result": "sent"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let o = out.clone();
+        state.store.write_async(move |c| {
+            let due = take_due(c, &today)?;
+            o.lock().unwrap().1 = due;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let due = std::mem::take(&mut out.lock().unwrap().1);
+        assert!(due.iter().any(|d| d["id"] == second.as_str()), "step 2 is announced once step 1 is done: {due:?}");
     }
 
     // Owner, 2026-11-30 (via mixpeek-ops-server): connect every RB2B visitor with

@@ -36,10 +36,23 @@ use std::sync::Arc;
 pub struct EmailCtx {
     pub client: Arc<GmailClient>,
     pub registry: Arc<IntegrationRegistry>,
+    /// Where a send that carries out a CRM touch marks it done (crm_email.rs).
+    /// None falls back to the store the router installed.
+    pub crm_store: Option<crate::db::SharedStore>,
 }
 
 pub fn routes() -> Router<AppState> {
     routes_with(Arc::new(EmailCtx {
+        crm_store: None,
+        client: Arc::new(GmailClient::new_default()),
+        registry: integrations::global_registry().clone(),
+    }))
+}
+
+/// The router's email routes, with the store a CRM-touch send marks done in.
+pub fn routes_for(store: crate::db::SharedStore) -> Router<AppState> {
+    routes_with(Arc::new(EmailCtx {
+        crm_store: Some(store),
         client: Arc::new(GmailClient::new_default()),
         registry: integrations::global_registry().clone(),
     }))
@@ -658,6 +671,12 @@ pub async fn send(
             json!({ "error": "to, subject, and body are required" }),
         );
     }
+    // A CRM touch this email carries out (crm_email.rs): checked before
+    // anything is sent or held, marked done only once the email leaves.
+    let crm_touch = crate::api::crm_email::touch_of(&body);
+    if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
+        return err(StatusCode::BAD_REQUEST, refusal);
+    }
     // to/cc may be comma-separated lists; validate each part (Python
     // parity, including the error strings).
     let bad_to = bad_addrs(&to);
@@ -786,6 +805,7 @@ pub async fn send(
                 "body": message,
                 "signature": body.get("signature").cloned().unwrap_or(Value::Null),
                 "attachments": attachments,
+                "crm_touch_id": (!crm_touch.is_empty()).then_some(crm_touch.clone()),
             });
             return match crate::api::email_approval::request_approval(
                 &home,
@@ -920,6 +940,7 @@ pub async fn send(
         return match res {
             Err(e) => email_err(&e),
             Ok(res) => {
+                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "send", &res, None).await;
                 email_log(
                     ctx.client.home(),
                     json!({
@@ -974,6 +995,10 @@ pub async fn reply_with(
 ) -> Response {
     let mut message_id = body_str(&body, "message_id");
     let reply_body = body_str(&body, "body");
+    let crm_touch = crate::api::crm_email::touch_of(&body);
+    if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
+        return err(StatusCode::BAD_REQUEST, refusal);
+    }
     let reply_all = body.get("reply_all").map(truthy).unwrap_or(false);
     let from_acct = body_str(&body, "from");
     let dry_run = body.get("dry_run").map(truthy).unwrap_or(false);
@@ -1139,6 +1164,7 @@ pub async fn reply_with(
                         "allow_self": allow_self, "cc": extra_cc,
                         "signature": body.get("signature").cloned().unwrap_or(Value::Null),
                         "attachments": frozen,
+                        "crm_touch_id": (!crm_touch.is_empty()).then_some(crm_touch.clone()),
                     });
                     return match crate::api::email_approval::request_approval(
                         &home,
@@ -1197,6 +1223,7 @@ pub async fn reply_with(
         return match res {
             Err(e) => email_err(&e),
             Ok(res) => {
+                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "reply", &res, None).await;
                 email_log(
                     ctx.client.home(),
                     json!({
@@ -1935,6 +1962,8 @@ pub async fn approve(
         }
         Ok(res) => {
             crate::api::approval_cards::resolved("email", &id, "approved", &approver, None).await;
+            // The owner's release approves the CRM touch this email carries out.
+            crate::api::crm_email::sent(ctx.crm_store.as_ref(), &p("crm_touch_id"), &endpoint, &res, Some(&approver)).await;
             // The audit answers "who approved this", not only "which worker
             // sent it" (autodesk's point 5). The approver is the dashboard
             // origin; the SESSION on the row stays the worker that authored
@@ -2904,9 +2933,9 @@ mod tests {
         home: &std::path::Path,
     ) -> (axum::Router, tempfile::TempDir, Arc<IntegrationRegistry>) {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("email-api-test.db")).unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("email-api-test.db")).unwrap());
         let state = AppState {
-            store: Arc::new(store),
+            store: store.clone(),
             started: std::time::Instant::now(),
             build_hash: "test".into(),
             auth_token: None,
@@ -2914,6 +2943,7 @@ mod tests {
         };
         let registry = Arc::new(IntegrationRegistry::new());
         let ctx = Arc::new(EmailCtx {
+            crm_store: Some(store),
             client: Arc::new(GmailClient::new(http, home.to_path_buf())),
             registry: registry.clone(),
         });
@@ -4026,6 +4056,94 @@ mod tests {
     /// verified it and a CLAIM when it did not, and the ledger says which.
     /// Enforce mode on a server with an owner credential refuses the claim,
     /// and the refusal leaves the draft pending for a person.
+    // gtm-engine, 2026-11-30: an email that carries out a CRM touch marks the
+    // touch done only once it leaves. A worker's send is held; the touch stays
+    // open while it waits, a rejected one stays open, and the owner's release
+    // approves and finishes it: done_at, an outbound interaction, the next step
+    // planned. An unknown touch is refused before anything is held.
+    #[tokio::test]
+    async fn a_crm_touch_sent_by_email_is_done_only_when_the_email_leaves() {
+        use crate::api::standing_approvals::tests::call;
+        let home = temp_home();
+        let http = MockHttp::new(vec![
+            ("GET", "/settings/sendAs", 200, json!({ "sendAs": [] })),
+            ("POST", "/messages/send", 200, json!({ "id": "g1", "threadId": "t1" })),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("crm-email.db")).unwrap());
+        let state = AppState {
+            store: store.clone(),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let ctx = Arc::new(EmailCtx {
+            crm_store: Some(store.clone()),
+            client: Arc::new(GmailClient::new(http.clone(), home.path().to_path_buf())),
+            registry: Arc::new(IntegrationRegistry::new()),
+        });
+        let app = Router::new().nest("/api/email", routes_with(ctx)).with_state(state.clone());
+        let mut crm_state = state.clone();
+        crm_state.auth_token = Some("owner-secret".into());
+        let crm = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(crate::api::crm_agent::routes())
+            .merge(crate::api::crm_outbound::routes()).with_state(crm_state);
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm")];
+        let (_, p) = call(&crm, "POST", "/contacts", &owner, Some(json!({"name": "Ada Lovelace", "email": "ada@customer.com"}))).await;
+        let ada = p["id"].as_str().unwrap().to_string();
+        let (_, sq) = call(&crm, "POST", "/sequences", &w, Some(json!({"name": "two emails", "steps": [
+            {"day": 0, "channel": "email", "action": "email"}, {"day": 3, "channel": "email", "action": "email"}]}))).await;
+        let seq = sq["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&crm, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ada]}))).await;
+        let touch = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        async fn touches(crm: &Router, ada: &str) -> Vec<Value> {
+            let (_, t) = call(crm, "GET", &format!("/touches?contact_id={ada}"), &[("x-amux-session", "gtm")], None).await;
+            t.as_array().unwrap().clone()
+        }
+        async fn send_for(app: &Router, touch: &str) -> (StatusCode, Value) {
+            send_req(app, "POST", "/api/email/send", Some(json!({"to": "ada@customer.com", "subject": "Q", "body": "draft",
+                "from": ACCT, "force_new_thread": true, "crm_touch_id": touch})), &[("x-amux-session", "gtm")]).await
+        }
+
+        // An unknown touch is refused before anything is held or sent.
+        let (st, r) = send_for(&app, "TCH-nope").await;
+        assert_eq!((st, r["code"].clone()), (StatusCode::BAD_REQUEST, json!("crm_touch_unknown")), "{r}");
+
+        // Held: the touch is still open while the email waits.
+        let (st, held) = send_for(&app, &touch).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "premise: a worker's external send is held: {held}");
+        let first = held["approval_id"].as_str().unwrap().to_string();
+        let t = touches(&crm, &ada).await;
+        assert_eq!((t.len(), t[0]["status"].as_str()), (1, Some("planned")), "{t:?}");
+
+        // Rejected: nothing is marked.
+        let (st, r) = send_req(&app, "POST", &format!("/api/email/reject/{first}"), Some(json!({"reason": "no"})), &[("x-amux-approver", "dashboard")]).await;
+        assert!(st.is_success(), "reject: {st} {r}");
+        let t = touches(&crm, &ada).await;
+        assert_eq!((t.len(), t[0]["status"].as_str()), (1, Some("planned")), "a rejected send marks nothing: {t:?}");
+
+        // Released by the owner: the touch is approved by them and done, the
+        // person has an outbound email, and step 2 is planned.
+        let (_, held) = send_for(&app, &touch).await;
+        let id = held["approval_id"].as_str().unwrap().to_string();
+        let (st, ok) = send_req(&app, "POST", &format!("/api/email/approve/{id}"), None, &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        let t = touches(&crm, &ada).await;
+        let done = t.iter().find(|x| x["id"] == touch.as_str()).unwrap();
+        assert_eq!((done["status"].as_str(), done["approved_by"].as_str()), (Some("done"), Some("dashboard")), "{done}");
+        assert!(done["done_at"].as_i64().unwrap_or(0) > 0, "{done}");
+        assert!(t.iter().any(|x| x["step"] == 2 && x["status"] == "planned"), "the next step is planned: {t:?}");
+        let out: i64 = store.read().unwrap().query_row(
+            "SELECT COUNT(*) FROM crm_interactions WHERE contact_id=?1 AND direction='out' AND message_id=?2",
+            [&ada, &format!("touch:{touch}")], |r| r.get(0)).unwrap();
+        assert_eq!(out, 1, "one outbound interaction, so the funnel counts them contacted");
+
+        // A done touch is refused before a second email goes for it.
+        let (st, r) = send_for(&app, &touch).await;
+        assert_eq!((st, r["code"].clone()), (StatusCode::BAD_REQUEST, json!("crm_touch_already_done")), "{r}");
+    }
+
     #[tokio::test]
     async fn a_proven_approver_is_recorded_as_verified_and_enforce_refuses_a_bare_name() {
         use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
@@ -4443,6 +4561,7 @@ mod tests {
         ]);
         let (app, _d, _r) = app_with(http.clone(), home.path());
         let ctx = Arc::new(EmailCtx {
+            crm_store: None,
             client: Arc::new(GmailClient::new(http.clone(), home.path().to_path_buf())),
             registry: Arc::new(IntegrationRegistry::new()),
         });
@@ -4566,6 +4685,7 @@ mod tests {
         let http = MockHttp::new(script);
         let (app, _d, _r) = app_with(http.clone(), home.path());
         let ctx = Arc::new(EmailCtx {
+            crm_store: None,
             client: Arc::new(GmailClient::new(http.clone(), home.path().to_path_buf())),
             registry: Arc::new(IntegrationRegistry::new()),
         });
@@ -4641,6 +4761,7 @@ mod tests {
         ]);
         let (app, _d, _r) = app_with(http.clone(), home.path());
         let ctx = Arc::new(EmailCtx {
+            crm_store: None,
             client: Arc::new(GmailClient::new(http.clone(), home.path().to_path_buf())),
             registry: Arc::new(IntegrationRegistry::new()),
         });

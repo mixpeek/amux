@@ -73,13 +73,17 @@ pub(crate) async fn tick_with(ctx: std::sync::Arc<crate::api::email::EmailCtx>, 
     sent
 }
 
-pub fn spawn(_state: AppState) -> super::PeriodicTask {
-    super::spawn_periodic(JOB, tick_secs(), move || async move {
+pub fn spawn(state: AppState) -> super::PeriodicTask {
+    super::spawn_periodic(JOB, tick_secs(), move || {
+        let store = state.store.clone();
+        async move {
         let ctx = std::sync::Arc::new(crate::api::email::EmailCtx {
+            crm_store: Some(store),
             client: std::sync::Arc::new(crate::integrations::email::GmailClient::new_default()),
             registry: crate::integrations::global_registry().clone(),
         });
         let home = crate::config::amux_home();
         tick_with(ctx, &home, crate::config::now_f64()).await;
+        }
     })
 }

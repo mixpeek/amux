@@ -73,6 +73,7 @@ pub mod crm_accounts;
 pub mod crm_agent;
 pub mod crm_campaigns;
 pub mod crm_mailboxes;
+pub mod crm_email;
 pub mod crm_close;
 pub mod crm_outbound;
 pub mod crm_voice;
@@ -285,6 +286,7 @@ pub fn router_with_connector_transport(
     let store_for_reqlog = state.store.clone();
     capabilities::install_store(state.store.clone());
     approval_cards::install_store(state.store.clone());
+    crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());
     let state_for_member_identity = state.clone();
     let protected = Router::new()
@@ -369,7 +371,7 @@ pub fn router_with_connector_transport(
             "/api/branding/asset/{fname}",
             axum::routing::get(branding::serve_asset),
         )
-        .nest("/api/email", email::routes())
+        .nest("/api/email", email::routes_for(state.store.clone()))
         .nest("/api/cal-events", calendar::routes())
         .nest("/api/gcal", gcal::routes())
         // Legacy SHAPE (not just path): the SPA renders this array (RR-0075).

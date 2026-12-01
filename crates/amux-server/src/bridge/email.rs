@@ -243,6 +243,7 @@ fn settles(out: &super::Outcome) -> bool {
 pub async fn send(message_id: &str, text: &str) -> Result<String, String> {
     let acct = account().ok_or("final: the owner's Gmail account is not connected")?;
     let ctx = Arc::new(crate::api::email::EmailCtx {
+        crm_store: None,
         client: Arc::new(client()),
         registry: crate::integrations::global_registry().clone(),
     });

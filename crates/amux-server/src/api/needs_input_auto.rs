@@ -1102,6 +1102,7 @@ impl Actions for RealActions {
     async fn email(&self, _state: &AppState, approval_id: &str) -> Result<String, String> {
         use crate::api::email::EmailCtx;
         let ctx = std::sync::Arc::new(EmailCtx {
+            crm_store: None,
             client: std::sync::Arc::new(crate::integrations::email::GmailClient::new_default()),
             registry: crate::integrations::global_registry().clone(),
         });
