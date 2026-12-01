@@ -483,14 +483,28 @@ def cmd_statusline():
 
 # ---------------------------------------------------------------- policy
 
-def window(w, at):
+def window(w, at, observed=None):
+    """(used, reset) for one window at `at`. A window whose reset has passed
+    counts as 0 only when its reading was taken after that reset (or has no
+    time). A reading taken BEFORE the reset says nothing about the new window,
+    which another machine may be spending (two machines share these accounts):
+    it reads as unknown (None), ranked after every known account.
+    mixpeek-dev, 2026-12-01: a 96% reading from 11-07 read as 0% and made
+    `mixpeek` the target 70 times, though the VM had no login for it."""
     w = w or {}
     reset = w.get("resets_at")
     reset = dt.datetime.fromisoformat(reset) if reset else None
     used = w.get("used_percentage")
     if used is None:
         return None, reset
-    return (0.0 if reset and reset <= at else float(used)), reset
+    if reset and reset <= at:
+        seen = _reset(observed) if isinstance(observed, str) else observed
+        if seen is not None and seen.tzinfo is None and reset.tzinfo is not None:
+            seen = seen.replace(tzinfo=reset.tzinfo)
+        if seen is not None and seen < reset:
+            return None, reset
+        return 0.0, reset
+    return float(used), reset
 
 
 def held(a, at):
@@ -520,8 +534,8 @@ def rank(at=None):
     for email, a in accounts.items():
         if a.get("disabled") or held(a, at):
             continue
-        u5, r5 = window(a.get("five_hour"), at)
-        u7, r7 = window(a.get("seven_day"), at)
+        u5, r5 = window(a.get("five_hour"), at, a.get("observed_at"))
+        u7, r7 = window(a.get("seven_day"), at, a.get("observed_at"))
         known = u5 is not None or u7 is not None
         head = min(SWITCH_AT - (u5 or 0), SWITCH_AT - (u7 or 0))
         usable = head > MIN_HEADROOM
@@ -649,7 +663,13 @@ def decide(current, rows, state, at=None, unreachable=()):
     # "no_usable_account" while hello@amux.io (76 points free) sat in a backoff
     # earned during a browser outage. With nothing else usable, a backed-off
     # account is tried again; a dead mailbox still is not.
-    if not any(r["usable"] and r["email"] != current for r in marked):
+    # Only when the current account is spent: on a routine preempt the current
+    # one still works, and retrying a target that keeps failing costs a switch
+    # attempt every tick (mixpeek-dev, 2026-12-01: 70 failed preempt_limit
+    # switches to a backed-off account while getmixpeek still had room).
+    cur_row = next((r for r in rows if r["email"] == current), None)
+    spent = cur_row is None or not cur_row["usable"]
+    if spent and not any(r["usable"] and r["email"] != current for r in marked):
         marked = [dict(r, usable=False) if r["email"] in dead else r for r in rows]
     rows = marked
     # A target already over the preempt line would be preempted on the next
@@ -1391,6 +1411,12 @@ def cmd_tick():
                 rows, state = rank(), load(STATE, {})
         except Exception as e:
             log("claude_rotate_limit_reset", measured=False, why_unmeasured=str(e)[:200])
+    no_route = no_route_accounts(current, rows, state)
+    if no_route:
+        log("claude_rotate_no_route", measured=True, n_considered=len(rows), accounts=sorted(no_route),
+            why="no unexpired stored login, and its browser sign-in is backed off on this machine",
+            fix="capture a fresh login for it on a machine that can sign in, then copy it here")
+    dead = set(dead) | no_route
     target, reason = decide(current, rows, state, unreachable=dead)
     skipped = sorted((backed_off(state) | dead) - {current})
     if not target:
@@ -2241,6 +2267,23 @@ def browser_unreachable(target, reason, upstream):
     save(STATE, state)
     log("claude_rotate_owner_alerted", measured=True, target=target, sent=sent)
     return 1
+
+
+def has_live_login(email):
+    """Whether a switch to `email` could use a saved login: one candidate whose
+    refresh token has not expired."""
+    return any(not _expired((saved.get("claudeAiOauth") or {})) for _, saved in login_candidates(email))
+
+
+def no_route_accounts(current, rows, state):
+    """Accounts a switch cannot reach from this machine: no unexpired stored
+    login, so only the browser sign-in could reach them, and that sign-in is
+    already backed off for them here. mixpeek-dev, 2026-12-01: `mixpeek` had
+    no login on the VM, its browser sign-in stopped at Cloudflare, and it was
+    still the target of 70 failed switches since 11-11. Only accounts already
+    backed off are looked up, since a login read touches the keychain."""
+    off = backed_off(state) - {current}
+    return {r["email"].lower() for r in rows if r["email"] in off and not has_live_login(r["email"])}
 
 
 def _switch_running():

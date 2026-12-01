@@ -259,6 +259,43 @@ _t7, _w7 = rot.decide("held@x", rot.rank(), {"switched_at": 0})
 expect(_t7 in ("free@x", "lapsed@x"), f"holding the current account moves off it, got {(_t7, _w7)}")
 rot.save(rot.ACCOUNTS, _saved_accounts)
 
+# mixpeek-dev, 2026-12-01: a reading taken before its window reset is unknown,
+# not 0% (another machine may be spending the new window); one taken after
+# the reset still reads as it was. Unknown ranks after every known account.
+_saved_accounts = rot.load(rot.ACCOUNTS, {"accounts": {}})
+_now = rot.now()
+_reset_past = (_now - rot.dt.timedelta(days=1)).isoformat()
+rot.save(rot.ACCOUNTS, {"accounts": {
+    "stale@x": {"seven_day": {"used_percentage": 96, "resets_at": _reset_past},
+                "observed_at": (_now - rot.dt.timedelta(days=20)).isoformat(timespec="seconds")},
+    "fresh@x": {"seven_day": {"used_percentage": 96, "resets_at": _reset_past},
+                "observed_at": (_now - rot.dt.timedelta(hours=1)).isoformat(timespec="seconds")},
+    "known@x": {"seven_day": {"used_percentage": 50}}}})
+_r = {r["email"]: r for r in rot.rank()}
+expect(_r["stale@x"]["weekly"] is None and not _r["stale@x"]["known"], f"a reading from before its reset is unknown: {_r['stale@x']}")
+expect(_r["fresh@x"]["weekly"] == 0.0, f"a reset after its reading counts as 0: {_r['fresh@x']}")
+expect([r["email"] for r in rot.rank()].index("stale@x") > [r["email"] for r in rot.rank()].index("known@x"), "unknown ranks after known")
+rot.save(rot.ACCOUNTS, _saved_accounts)
+
+# A routine preempt never retries a backed-off target (mixpeek-dev: 70 failed
+# preempt_limit switches to `mixpeek` while getmixpeek still had room); a spent
+# current account still may, so the fleet is never left with nothing.
+_t = __import__("time").time()
+_off = {"switched_at": 0, "switch_failures": {"mixpeek": [_t - 60, _t - 120, _t - 180]}}
+_rows = [row("getmixpeek", 10, 90), row("mixpeek", 0, 0)]
+t, why = rot.decide("getmixpeek", _rows, _off)
+expect(t is None, f"preempt holds rather than retrying a backed-off account, got {(t, why)}")
+_rows = [row("getmixpeek", 0, 100), row("mixpeek", 0, 0)]
+t, why = rot.decide("getmixpeek", _rows, _off)
+expect(t == "mixpeek", f"a spent current account still tries the backed-off one, got {(t, why)}")
+# no_route_accounts: backed off and no live stored login.
+_orig = rot.has_live_login
+rot.has_live_login = lambda e: e == "withlogin"
+_st = {"switch_failures": {"mixpeek": [_t] * 3, "withlogin": [_t] * 3}}
+expect(rot.no_route_accounts("cur", [row("mixpeek", 0, 0), row("withlogin", 0, 0), row("cur", 0, 50)], _st) == {"mixpeek"},
+       "no route: backed off with no live login, not one that has a login")
+rot.has_live_login = _orig
+
 # Nothing under the preempt line: the roomiest account wins over the
 # soonest-resetting nearly full one.
 rows = [row("a", 99, 26, "2026-10-17T21:00:00-04:00"), row("b", 53, 95, "2026-10-23T03:00:00-04:00"),
