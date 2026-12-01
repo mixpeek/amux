@@ -1380,6 +1380,13 @@ pub(crate) async fn raw(req: Request) -> Response {
             .body(Body::empty())
             .expect("static 304");
     }
+    // A client revalidating a copy it holds of an older version: the file
+    // changed under an open viewer. Logged so a stale-copy report can be
+    // checked against whether the browser asked at all.
+    if req.headers().contains_key("if-none-match") {
+        tracing::info!(path = %p.display(), measured = true, n_considered = 1, verdict = "file_raw_changed_since_cached",
+            "a file was revalidated by a client holding an older version; the new version was sent");
+    }
     // Render in place for anything the browser can display; force download only
     // for true binaries — or when ?download=1 is explicitly requested. Before
     // this, everything except video/audio got `attachment`, so an HTML report,
@@ -1416,10 +1423,14 @@ pub(crate) async fn raw(req: Request) -> Response {
         ("content-type", mime.to_string()),
         ("accept-ranges", "bytes".to_string()),
         ("etag", etag),
-        (
-            "cache-control",
-            "private, max-age=3600, immutable".to_string(),
-        ),
+        // REVALIDATE EVERY TIME, never `immutable`. This URL is keyed by PATH,
+        // and the file at a path changes: `max-age=3600, immutable` let the
+        // browser reuse an hour-old copy without asking, so a regenerated HTML
+        // page reopened in the file viewer kept showing its first version
+        // (owner, 2026-12-01, a design page rewritten four times in 70
+        // minutes). The ETag above makes the revalidation a 304 when nothing
+        // changed, so an unchanged video or image costs one round trip.
+        ("cache-control", "private, no-cache".to_string()),
     ];
     if force_dl || !renderable {
         common.push((
@@ -2758,6 +2769,49 @@ pub(crate) mod tests {
 
     // -- range/streaming semantics (the pinned 206 contract) ---------------
 
+    /// A regenerated HTML page reopened in the file viewer showed its first
+    /// version for over an hour (owner, 2026-12-01). The viewer frames
+    /// `/api/file/raw-path/<file>`, a URL that stays the same while the file
+    /// changes, and it was sent `max-age=3600, immutable`, so the browser
+    /// never asked again. Pinned on the route the viewer frames: a cache must
+    /// revalidate, an unchanged file answers 304, and a changed file answers
+    /// its new bytes to a client still holding the old ETag.
+    #[tokio::test]
+    async fn raw_path_html_is_revalidated_so_an_edit_shows_on_reopen() {
+        let app = app();
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("index.html");
+        std::fs::write(&p, "<p>Members only</p>").unwrap();
+        let uri = format!("/api/file/raw-path{}", p.to_str().unwrap());
+        let get = |inm: Option<String>| {
+            let mut b = HttpRequest::builder().uri(&uri);
+            if let Some(t) = inm {
+                b = b.header("if-none-match", t);
+            }
+            b.body(Body::empty()).unwrap()
+        };
+
+        let (status, h, body) = send(&app, get(None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"<p>Members only</p>");
+        let cc = h["cache-control"].to_str().unwrap();
+        assert!(cc.contains("no-cache"), "a path-keyed file must be revalidated before reuse: {cc}");
+        assert!(!cc.contains("immutable"), "a file at a path changes; `immutable` skips revalidation: {cc}");
+        let first = h["etag"].to_str().unwrap().to_string();
+
+        // Unchanged: the revalidation is cheap.
+        let (status, _, body) = send(&app, get(Some(first.clone()))).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
+        assert!(body.is_empty());
+
+        // Rewritten on disk (same length, so only the content hash tells).
+        std::fs::write(&p, "<p>Everyone ok!</p>").unwrap();
+        let (status, h, body) = send(&app, get(Some(first.clone()))).await;
+        assert_eq!(status, StatusCode::OK, "a client holding the old version must get the new one");
+        assert_eq!(body, b"<p>Everyone ok!</p>");
+        assert_ne!(h["etag"].to_str().unwrap(), first);
+    }
+
     #[tokio::test]
     async fn raw_range_206_headers_are_exact() {
         let app = app();
@@ -2787,7 +2841,7 @@ pub(crate) mod tests {
         // Chrome-over-CDP into a download; amux-gtm 2026-08-13).
         assert!(h.get("content-disposition").is_none());
         assert_eq!(h["etag"], etag.as_str());
-        assert_eq!(h["cache-control"], "private, max-age=3600, immutable");
+        assert_eq!(h["cache-control"], "private, no-cache");
         assert_eq!(body, payload[10..20].to_vec());
 
         // Open-ended range (what scrubbing players send).

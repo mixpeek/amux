@@ -22181,7 +22181,7 @@ async function _psfViewFile(filePath) {
       content.appendChild(iframe);
       // Same as the file overlay: load from the file's own URL so in-page
       // anchors and relative links stay inside the document (see _htmlPreviewUrl).
-      const _pu = _htmlPreviewUrl(data.path || filePath);
+      const _pu = _htmlPreviewUrl(data.path || filePath, data.etag);
       _htmlSiteFrame(iframe, data.path || filePath, () => { if (_pu) iframe.src = _authUrl(_pu); else iframe.srcdoc = data.content; });
     } else if (data.content != null) {
       content.className = 'file-overlay-body file-code';
@@ -23460,10 +23460,17 @@ function _peekToggleToolNow(id) {
 let _peekToolSeq = 0;
 // Path-style URL for a previewed file (api/file_viewer.rs raw_path), so the
 // frame's own document URL is the file's and its links resolve normally.
-function _htmlPreviewUrl(filePath) {
+// `ver` is the etag /api/file answered with the content: the URL then names
+// that version, so reopening a file changed on disk loads it rather than a
+// copy the browser kept under the same path (owner, 2026-12-01: a regenerated
+// page under .worktrees/, which gets no site view, showed its first version
+// for over an hour). The query never reaches the file lookup (raw_path drops
+// it), and links in the page resolve against the path alone.
+function _htmlPreviewUrl(filePath, ver) {
   const p = String(filePath || '');
   if (!p.startsWith('/')) return null;
-  return '/api/file/raw-path' + p.split('/').map(encodeURIComponent).join('/');
+  const u = '/api/file/raw-path' + p.split('/').map(encodeURIComponent).join('/');
+  return ver ? u + '?v=' + encodeURIComponent(String(ver).replace(/"/g, '')) : u;
 }
 // THE BLINKING DOT IS STILL A BLOCK (owner, 2026-11-22: "that circle icon
 // that shows at the start of the message flickers in and out as an agent is
@@ -35231,7 +35238,7 @@ function _renderFileBody(data, mode) {
     // /home/amux/mtp/index.html, 2026-10-07. From /api/file/raw-path/<file>,
     // anchors scroll in place and relative links reach sibling files. The
     // sandbox attribute above and the route's CSP keep it an opaque origin.
-    const _previewUrl = _htmlPreviewUrl(data.path);
+    const _previewUrl = _htmlPreviewUrl(data.path, data.etag);
     if (_previewUrl) iframe.src = _authUrl(_previewUrl); else iframe.srcdoc = data.content;
     return;
   }
@@ -35374,7 +35381,7 @@ function _renderFileBody(data, mode) {
     body.innerHTML = '';
     body.appendChild(iframe);
     _bindReadPosFrame(iframe, data.path);   // resume reading position
-    const _purl = _htmlPreviewUrl(data.path);   // own URL: anchors/links stay in the document
+    const _purl = _htmlPreviewUrl(data.path, data.etag);   // own URL: anchors/links stay in the document
     _htmlSiteFrame(iframe, data.path, () => { if (_purl) iframe.src = _authUrl(_purl); else iframe.srcdoc = data.content; });
     iframe.onload = function() {
       // Bind anchor links to scroll within the iframe. Cross-origin under the
