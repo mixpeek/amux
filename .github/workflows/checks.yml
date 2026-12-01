@@ -359,6 +359,10 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-cli-start-no-orphan-worktree.sh
+      - name: amux email send and reply name the worker, isolated included (AF-1521)
+        run: |
+          set -uo pipefail
+          ./scripts/test-cli-email-reply.sh
       - name: amux register stores each provider's own --yolo spelling
         run: |
           set -uo pipefail

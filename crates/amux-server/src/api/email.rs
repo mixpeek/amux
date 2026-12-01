@@ -833,7 +833,7 @@ pub async fn send(
                     );
                     crate::api::approval_cards::file(with_links(crate::api::approval_cards::email_ask(
                         &id, &lane, "send", &to, &subject, &externals), &preview)).await;
-                    approval_required_response(&req, preview)
+                    approval_required_response(&req, preview, &lane)
                 }
                 Err(e) => err(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -1193,7 +1193,7 @@ pub async fn reply_with(
                             );
                             crate::api::approval_cards::file(with_links(crate::api::approval_cards::email_ask(
                                 &id, &lane, "reply", &r_to, &r_subject, &externals), &preview)).await;
-                            approval_required_response(&req, preview)
+                            approval_required_response(&req, preview, &lane)
                         }
                         Err(e) => err(
                             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1363,14 +1363,34 @@ fn with_links(mut ask: crate::api::approval_cards::Ask, preview: &Value) -> crat
     ask
 }
 
+/// What a draft held as lane `unattributed` tells its caller. An isolated
+/// worker's shell has no AMUX_SESSION (its launch unsets it), so the
+/// `X-Amux-Session: $AMUX_SESSION` every recipe shows goes out empty and the
+/// owner's Outbound reads "unattributed" (mxp-presales, 2026-12-01). The CLI
+/// names the worker from its pane or AMUX_ISOLATED_WORKER, so the fix is at
+/// the call, in the answer the caller already reads.
+const UNATTRIBUTED_HINT: &str = "this draft names no worker: your X-Amux-Session header was \
+    empty (an isolated worker's shell has no AMUX_SESSION). It is held as `unattributed`. \
+    Send with `amux email send` or `amux email reply`, which name your worker, or pass your \
+    worker name in X-Amux-Session.";
+
 fn approval_required_response(
     req: &crate::api::email_approval::Requested,
     preview: Value,
+    lane: &str,
 ) -> Response {
     let id = req.id.as_str();
+    let unattributed = lane == UNATTRIBUTED_LANE;
+    if unattributed {
+        tracing::warn!(measured = true, n_considered = 1, approval = %id,
+            verdict = "email_unattributed_caller_told",
+            "[email] a draft with no worker header was held as `unattributed`; the caller was told how to name itself");
+    }
     (
         StatusCode::FORBIDDEN,
         Json(json!({
+            "unattributed": unattributed,
+            "attribution_hint": if unattributed { json!(UNATTRIBUTED_HINT) } else { Value::Null },
             "ok": false,
             // AF-538. This shape carried `blocked`/`code` and NO `error`, so
             // `if d.get("error")` waved a PARKED send through as a send —
@@ -3747,11 +3767,32 @@ mod tests {
                 Some(json!({ "to": "members@outside-club.com", "subject": "S", "body": "b", "from": ACCT })), &hdrs).await;
             assert_eq!(st, StatusCode::FORBIDDEN, "{hdrs:?}: {res}");
             assert_eq!(res["code"], json!("approval_required"));
+            // mxp-presales, 2026-12-01: the caller is told at the call that it
+            // named no worker, and how to name itself.
+            assert_eq!(res["unattributed"], json!(true), "{res}");
+            assert!(res["attribution_hint"].as_str().unwrap_or("").contains("amux email reply"), "{res}");
             assert!(http.calls.lock().unwrap().iter().all(|(m, u, _)| !(m == "POST" && u.contains("/send"))),
                 "nothing reached the transport");
             let (_, lst) = send_req(&app, "GET", "/api/email/approvals", None, &[]).await;
             assert_eq!(lst["pending"][0]["session"], json!(UNATTRIBUTED_LANE), "held under its true name");
         }
+    }
+
+    #[tokio::test]
+    async fn a_named_worker_held_draft_carries_no_attribution_hint() {
+        let home = temp_home();
+        let http = MockHttp::new(vec![
+            ("GET", "/messages?q=", 200, json!({ "messages": [] })),
+            ("GET", "/settings/sendAs", 200, json!({ "sendAs": [] })),
+        ]);
+        let (app, _d, _r) = app_with(http, home.path());
+        let (st, res) = send_req(&app, "POST", "/api/email/send",
+            Some(json!({ "to": "members@outside-club.com", "subject": "S", "body": "b", "from": ACCT })),
+            &[("x-amux-session", "presales")]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{res}");
+        assert_eq!(res["code"], json!("approval_required"));
+        assert_eq!(res["unattributed"], json!(false), "{res}");
+        assert!(res["attribution_hint"].is_null(), "{res}");
     }
 
     #[tokio::test]

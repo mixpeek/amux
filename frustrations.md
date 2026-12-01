@@ -6601,3 +6601,15 @@ CARD: none (this worker's board is off)
 SYMPTOM: committing a clean discover.rs change, lint-blame named only a peer's file (crm_outbound.rs:1195, already red on main), then the index re-check printed "the staged content is ALSO red (exit 137) — this is not just the peer's edit. Refusing." 137 is SIGKILL; nothing was checked. A cargo check --workspace of the same tree finished clean.
 COST: two refused commits and a wrong lead (my change) before the real cause showed; the only way through was AMUX_SKIP_RUST_GATE.
 FIX: treat 128+ exits from the re-check as unmeasured (say killed, by which budget) and fall back to lint-blame's verdict, never to "ALSO red".
+
+## An isolated worker's email replies are held as "unattributed" because its shell has no AMUX_SESSION
+AREA: attribution
+SEVERITY: slows
+STATUS: fixed
+DATE: 2026-12-01
+SESSION: mxp-presales
+CARD: AF-1521
+SYMPTOM: mxp-presales replied through /api/email/reply with `X-Amux-Session: $AMUX_SESSION`, as every recipe shows. The variable was empty in its shell, so the email log and the owner's Outbound read `unattributed` for apr_2cf76b0548db02fa and two refused replies (14:50Z to 15:07Z 12-01). The owner noticed it in Outbound. Passing the literal name fixed it (apr_8661d5d6fa866b0e).
+COST: three drafts on one outside thread with no worker named on them, which is how an owner loses track of who is writing to a customer; one owner question and a peer report.
+MECHANISM: an isolated worker's launch runs `unset AMUX_SESSION AMUX_WORKER AMUX_URL ...; export AMUX_ISOLATED_WORKER=<name>` on purpose, while the email boundary, which applies to isolated workers, tells them to pass their X-Amux-Session header. `amux send` was right only because the CLI recovers the name from the tmux pane; the CLI had `amux email send` and no `reply`, and the server held the draft without telling the caller why.
+FIX: `amux email reply` joins `send`, and both name the worker from AMUX_SESSION or AMUX_ISOLATED_WORKER. A draft held as `unattributed` answers `unattributed: true` with an `attribution_hint` and logs verdict=email_unattributed_caller_told. The boundary text in boundaries.toml still names the header (owner tier).
