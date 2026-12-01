@@ -367,6 +367,14 @@ pub(crate) fn call_refusal(method: &str, path: &str) -> Option<&'static str> {
 
 async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    // A published app is held to its own allowlist, and its token is consumed
+    // before this handler, so the loopback hop could not carry it: the call
+    // would reach the API as nobody. An app calls the API directly instead.
+    if matches!(name, "call" | "troubleshoot" | "events") && headers.contains_key(super::app_identity::ACTOR_HEADER) {
+        tracing::warn!(target: "amux::discover", tool = name, measured = true, n_considered = 1, verdict = "mcp_call_app_refused",
+            "a published app asked the MCP server to call the API for it; refused");
+        return text_result(&json!({ "error": "a published app calls the amux API directly, within its allowlist", "code": "mcp_call_app_refused" }), true);
+    }
     match name {
         "discover" => {
             let f = s("family");
@@ -545,6 +553,14 @@ mod tests {
         assert_eq!(d["result"]["structuredContent"]["family"], "schedules");
         let (_, c) = rpc(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"call","arguments":{"method":"GET","path":"/oauth/token"}}})).await;
         assert_eq!((c["result"]["isError"].as_bool(), c["result"]["structuredContent"]["code"].as_str()), (Some(true), Some("mcp_call_refused")));
+        for tool in ["call", "troubleshoot", "events"] {
+            let req = axum::http::Request::post("/api/mcp-server").header("content-type", "application/json")
+                .header(super::super::app_identity::ACTOR_HEADER, "app:x")
+                .body(axum::body::Body::from(json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":tool,"arguments":{"method":"GET","path":"/api/board"}}}).to_string())).unwrap();
+            let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
+            let v: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4 << 20).await.unwrap()).unwrap();
+            assert_eq!(v["result"]["structuredContent"]["code"], "mcp_call_app_refused", "{tool}: an app's call never takes the loopback hop");
+        }
         let (_, res) = rpc(json!({"jsonrpc":"2.0","id":5,"method":"resources/list"})).await;
         assert!(res["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == "amux://family/crm"));
         let (_, g) = rpc(json!({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"amux://guide"}})).await;
