@@ -14100,8 +14100,14 @@ p.communicate(msg.encode())
       # drained one ticket per 10-15 minute hold while the Mac's worktrees
       # batched six (mixpeek-meta-worker, 2026-11-27). Only the commit is
       # read; nothing is written to the waiter's clone.
-      if [ "$wcommon" != "$common" ] && ! git cat-file -e "$wsha^{commit}" 2>/dev/null; then
-        if [ -d "$wcommon" ] && git fetch -q --no-tags --no-write-fetch-head "$wcommon" "$wsha" 2>/dev/null; then
+      # The land-ahead dry run (_land_ahead_compose, log=/dev/null) composes
+      # the same batch first and fetches the commit into this store, so the
+      # real batch must say so whoever fetched it: main's checks went red on
+      # 11-30 for a batch that carried the waiter and logged nothing.
+      if [ "$wcommon" != "$common" ]; then
+        if git cat-file -e "$wsha^{commit}" 2>/dev/null; then
+          [ "${_LAND_STACK_DRY:-0}" = 1 ] || _land_log "batch carries $who's ${wsha:0:10} from its own clone ($wcommon), already in this object store verdict=land_batch_fetched_other_clone"
+        elif [ -d "$wcommon" ] && git fetch -q --no-tags --no-write-fetch-head "$wcommon" "$wsha" 2>/dev/null; then
           _land_log "batch fetched $who's ${wsha:0:10} from its own clone ($wcommon) verdict=land_batch_fetched_other_clone"
         else
           _sk "$tk" "another repository ($wcommon), and ${wsha:0:10} could not be fetched from it"; continue
