@@ -255,6 +255,23 @@ else
   CMD=("${_guard_cmd[@]}" -- python3 "$_budget" -- cargo "$@")
 fi
 
+# CARGO RUNS AT NICE 10 (cpu RCA 20261201-111538). Every lane's commit hook
+# runs a workspace clippy and check through this script, and lanes build and
+# test through it too, all at normal priority: the amux lane alone held 236%
+# of the Mac's CPU at full priority while the 15-minute load stood at 141% of
+# 28 cores. The deploy builder and the land gate already run at nice 10; a
+# build here now yields the same way. AMUX_CARGO_NICE sets the target
+# niceness (0 keeps the caller's); a caller already at or above it is left
+# alone, so a land gate's nice 10 is not pushed to 20.
+_want="${AMUX_CARGO_NICE:-10}"
+case "$_want" in ''|*[!0-9]*) _want=10 ;; esac
+_have="$(ps -o nice= -p $$ 2>/dev/null | tr -d ' ')"
+case "$_have" in ''|*[!0-9-]*) _have=0 ;; esac
+if [ "$_want" -gt "$_have" ]; then
+  CMD=(nice -n "$(( _want - _have ))" "${CMD[@]}")
+  echo "safe-cargo.sh: cargo runs at nice $_want (was $_have; AMUX_CARGO_NICE=0 keeps the caller's) (verdict=cargo_niced)" >&2
+fi
+
 # No more `exec` here (see the throttle comment above) -- the EXIT trap that
 # releases this invocation's concurrency slot has to actually run, and `exec`
 # would replace this process before it could.
