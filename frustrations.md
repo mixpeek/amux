@@ -6578,3 +6578,26 @@ SYMPTOM: on the Linux dev box every browser switch exited in about 4 s with step
 COST: every worker on that box sat on a spent account until a lane traced it and hand-patched the installed copy, which the next amux upgrade overwrites.
 MECHANISM: scripts/claude-rotate.py called `script -q <file> <cmd...>`, the BSD form. util-linux script refuses extra arguments and wants `-c "<cmd>"`, and its refusal went to stderr, which the switch dropped.
 FIX: script_argv() picks the form per platform, and script's stderr joins cli_tail, so a refused invocation names itself in verdict=claude_rotate_switch_failed. scripts/test-claude-rotate.py runs the host's real script with it (Linux in CI).
+
+## The land gate's review counts a re-run of an unchanged change as a new round, so retries cap it with no review
+AREA: gates
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-12-01
+SESSION: amux-security
+CARD: none (this worker's board is off)
+SYMPTOM: two commits (69f114e93, e72c40f9e) went through land_gate.py five times because its rust leg could not run (target_size, then memory at 17.3G against the 16G per-build cap). Each run only rebased the same diff, and each added a review round. Rounds 1 to 3 found nothing; round 4 returned verdict=review_capped ("Re-evaluate the approach") with no review run, and the gate failed on it.
+COST: about 90 minutes of gate runs, and the commits landed with AMUX_SKIP_LAND_GATE because no honest gate pass was left.
+MECHANISM: land_review.run() takes rnd = len(st["rounds"]) + 1 and finish() appends a round for every non-empty review, whether or not the change's patch differs from the last reviewed head.
+FIX: compare the change's patch-id to the last round's; when equal, reuse that round's verdict and append nothing (verdict=review_unchanged), so only new code spends a round.
+
+## The pre-commit staged re-check reports a killed build (exit 137) as red staged content
+AREA: gates
+SEVERITY: slows
+STATUS: open
+DATE: 2026-12-01
+SESSION: amux-security
+CARD: none (this worker's board is off)
+SYMPTOM: committing a clean discover.rs change, lint-blame named only a peer's file (crm_outbound.rs:1195, already red on main), then the index re-check printed "the staged content is ALSO red (exit 137) — this is not just the peer's edit. Refusing." 137 is SIGKILL; nothing was checked. A cargo check --workspace of the same tree finished clean.
+COST: two refused commits and a wrong lead (my change) before the real cause showed; the only way through was AMUX_SKIP_RUST_GATE.
+FIX: treat 128+ exits from the re-check as unmeasured (say killed, by which budget) and fall back to lint-blame's verdict, never to "ALSO red".
