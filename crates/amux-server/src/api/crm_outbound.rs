@@ -1192,7 +1192,8 @@ mod tests {
         // warming, so the pick names them and sends from neither.
         let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
         let touch = t[0]["id"].as_str().unwrap().to_string();
-        let got: Arc<Mutex<Option<Result<Option<String>, String>>>> = Arc::default();
+        type Picked = Option<Result<Option<String>, String>>;
+        let got: Arc<Mutex<Picked>> = Arc::default();
         let g = got.clone();
         state.store.write_async(move |c| { *g.lock().unwrap() = Some(crate::api::crm_mailboxes::pick(c, &touch)); Ok(WriteOutcome { applied: false, events: vec![] }) }).await.unwrap();
         let why = got.lock().unwrap().take().unwrap().expect_err("no inbox is ready yet");
