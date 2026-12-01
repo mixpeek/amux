@@ -410,8 +410,22 @@ pub(crate) fn not_ready(conn: &rusqlite::Connection, row: &(String, String, i64,
     None
 }
 
+/// The From addresses a sequence's email steps rotate across: its own list
+/// (owner, 2026-12-01: sequences that span the alternative emails, as Apollo
+/// does), else its campaign's. Empty when neither has any.
+pub(crate) fn sequence_pool(conn: &rusqlite::Connection, seq: &str) -> Vec<String> {
+    let list = |sql: &str| -> Vec<String> {
+        conn.query_row(sql, [seq], |r| r.get::<_, String>(0)).ok().and_then(|m| serde_json::from_str::<Vec<String>>(&m).ok()).unwrap_or_default()
+    };
+    let own = list("SELECT mailboxes FROM crm_sequences WHERE id=?1 AND deleted IS NULL");
+    if !own.is_empty() {
+        return own;
+    }
+    list("SELECT c.mailboxes FROM crm_sequences s JOIN crm_campaigns c ON c.id=s.campaign_id WHERE s.id=?1 AND c.deleted IS NULL")
+}
+
 /// The mailbox an approved cold email goes out from: the ready inbox of the
-/// campaign's pool with the fewest sends today. Ok(None) when the touch is not
+/// sequence's pool ([`sequence_pool`]) with the fewest sends today. Ok(None) when the touch is not
 /// an email in a campaign with mailboxes (it sends as before); Err(why) when
 /// the pool has no ready inbox.
 pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<String>, String> {
@@ -422,15 +436,7 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
     if channel != "email" || seq.is_empty() {
         return Ok(None);
     }
-    let pool: Vec<String> = conn
-        .query_row(
-            "SELECT c.mailboxes FROM crm_sequences s JOIN crm_campaigns c ON c.id=s.campaign_id WHERE s.id=?1 AND c.deleted IS NULL",
-            [&seq],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|m| serde_json::from_str::<Vec<String>>(&m).ok())
-        .unwrap_or_default();
+    let pool = sequence_pool(conn, &seq);
     if pool.is_empty() {
         return Ok(None);
     }
@@ -456,7 +462,7 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
     }
     match best {
         Some((_, a)) => Ok(Some(a)),
-        None => Err(format!("no mailbox in this campaign's pool can send now: {}", why.join("; "))),
+        None => Err(format!("no mailbox in this sequence's pool can send now: {}", why.join("; "))),
     }
 }
 
@@ -545,7 +551,8 @@ fn pool(conn: &rusqlite::Connection) -> rusqlite::Result<Value> {
             "rules": { "daily_cap": cap_default(), "warmup_days": warmup_default(), "per_domain": per_domain(), "reserve_pct": reserve_pct(),
                 "ramp_start": env_n("AMUX_CRM_MAILBOX_RAMP_START", 5), "ramp_step": env_n("AMUX_CRM_MAILBOX_RAMP_STEP", 2),
                 "max_bounce_pct": env_n("AMUX_CRM_MAILBOX_MAX_BOUNCE_PCT", 3), "send_hours": crate::runtime_jobs::crm_sender::hours().0.to_string() + "-" + &crate::runtime_jobs::crm_sender::hours().1.to_string(),
-                "send_gap_min": env_n("AMUX_CRM_SEND_GAP_MIN", 9) } },
+                "send_gap_min": env_n("AMUX_CRM_SEND_GAP_MIN", 9),
+                "send_weekends": std::env::var("AMUX_CRM_SEND_WEEKENDS").is_ok_and(|v| v == "1") } },
     }))
 }
 

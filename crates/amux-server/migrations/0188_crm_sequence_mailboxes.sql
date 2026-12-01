@@ -1,0 +1,12 @@
+-- 0188: a sequence's own pool of From addresses.
+--
+-- ADDITIVE ONLY (shared live DB).
+--
+-- WHY (owner, 2026-12-01, with Apollo screenshots: "We should be able to create
+-- sequences that span those emails, it rotates between them ... I want this
+-- all to be in the CRM -> Sequences"): the From addresses lived only on a
+-- campaign, so a sequence's email steps could rotate across the alternative
+-- domains only when someone also made a campaign for it. A sequence now
+-- carries its own list; crm_mailboxes::pick uses it first, then the
+-- campaign's. '[]' keeps the campaign's pool, as before.
+ALTER TABLE crm_sequences ADD COLUMN mailboxes TEXT NOT NULL DEFAULT '[]';

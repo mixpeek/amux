@@ -111,7 +111,7 @@ pub(crate) fn fill_campaign(conn: &rusqlite::Connection, template: &str, seq: &s
     t
 }
 
-fn mailboxes_of(v: Option<&Value>) -> Result<Option<String>, String> {
+pub(crate) fn mailboxes_of(v: Option<&Value>) -> Result<Option<String>, String> {
     let Some(v) = v else { return Ok(None) };
     let list: Vec<String> = match v {
         Value::Array(a) => a.iter().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),

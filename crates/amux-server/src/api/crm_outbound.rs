@@ -15,6 +15,8 @@
 //!   PATCH /api/crm/sequences/{id}, DELETE (soft)
 //!   POST /api/crm/sequences/{id}/enroll  {contact_ids} or {filter: {grade, tag, status, source, limit}}, cohort?, signal?
 //!   POST /api/crm/sequences/{id}/stop    {contact_id}
+//!   GET  /api/crm/sequences/{id}/preview?step=N&contact=PPL-N   step N's template filled for one person
+//!        (the first enrolled one when no contact is named), as the drafter's touch would start
 //!   GET  /api/crm/contacts/{id}/brief    everything a drafter needs to make a touch personal, and the voice to write it in
 //!
 //! Timely: enrolling plans step 1; a step done plans the next, due its days later;
@@ -52,6 +54,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sequences", get(list_sequences).post(create_sequence))
         .route("/sequences/{id}", get(get_sequence).patch(patch_sequence).delete(delete_sequence))
         .route("/sequences/{id}/enroll", post(enroll))
+        .route("/sequences/{id}/preview", get(preview_route))
         .route("/sequences/{id}/stop", post(stop))
         .route("/contacts/{id}/brief", get(brief_route))
 }
@@ -673,6 +676,10 @@ async fn create_sequence(State(state): State<AppState>, headers: HeaderMap, Json
     let goal = s("goal");
     let campaign = s("campaign_id");
     let stop = body.get("stop_on_reply").and_then(Value::as_bool).unwrap_or(true);
+    let mailboxes = match super::crm_campaigns::mailboxes_of(body.get("mailboxes")) {
+        Ok(m) => m.unwrap_or_else(|| "[]".into()),
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
+    };
     let out: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let w = out.clone();
     let res = state
@@ -682,9 +689,10 @@ async fn create_sequence(State(state): State<AppState>, headers: HeaderMap, Json
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
             let id = next_issue_id(conn, "SEQ")?;
+            super::crm_mailboxes::ensure(conn, &serde_json::from_str::<Vec<String>>(&mailboxes).unwrap_or_default())?;
             conn.execute(
-                "INSERT INTO crm_sequences (id,name,goal,steps,stop_on_reply,assignee,source,created,updated,campaign_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)",
-                rusqlite::params![&id, &name, &goal, &steps, stop as i64, &assignee, &source, now_secs(), &campaign],
+                "INSERT INTO crm_sequences (id,name,goal,steps,stop_on_reply,assignee,source,created,updated,campaign_id,mailboxes) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)",
+                rusqlite::params![&id, &name, &goal, &steps, stop as i64, &assignee, &source, now_secs(), &campaign, &mailboxes],
             )?;
             *slot(&w) = Some(id.clone());
             Ok(WriteOutcome { applied: true, events: vec![ev("crm_sequence", &id, MutationKind::Created)] })
@@ -727,6 +735,12 @@ fn sequence_view(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Opti
         .unwrap_or(0);
     let replied = enrollments.iter().filter(|e| e["status"] == "replied").count() as i64;
     seq["steps"] = json!(steps);
+    seq["mailboxes"] = json!(serde_json::from_str::<Vec<String>>(seq["mailboxes"].as_str().unwrap_or("[]")).unwrap_or_default());
+    // The addresses its email steps rotate across: its own, else its campaign's.
+    seq["from_pool"] = json!(super::crm_mailboxes::sequence_pool(conn, id));
+    let mut fq = std::collections::HashMap::new();
+    fq.insert("sequence".to_string(), id.to_string());
+    seq["funnel"] = super::crm_close::funnel(conn, &fq)?;
     seq["enrollments"] = json!(enrollments);
     seq["per_step"] = json!(per_step);
     // Reply rate over the people a touch actually reached; null until someone is reached.
@@ -735,6 +749,43 @@ fn sequence_view(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Opti
     seq["measured"] = json!(true);
     seq["n_considered"] = json!(enrollments.len());
     Ok(Some(seq))
+}
+
+/// Step `step`'s template filled for one person: what the planned touch would
+/// start as. `contact` empty means the first person enrolled; with nobody
+/// enrolled the placeholders stay as written.
+fn preview(conn: &rusqlite::Connection, seq: &str, step: usize, contact: &str) -> Option<Value> {
+    let (steps, _) = steps_of(conn, seq)?;
+    let st = steps.get(step.checked_sub(1)?)?.clone();
+    let who: String = if contact.is_empty() {
+        conn.query_row("SELECT contact_id FROM crm_enrollments WHERE sequence_id=?1 ORDER BY created LIMIT 1", [seq], |r| r.get(0)).unwrap_or_default()
+    } else {
+        contact.to_string()
+    };
+    let template = st["template"].as_str().unwrap_or("");
+    let body = if who.is_empty() { template.to_string() } else { fill(conn, &super::crm_campaigns::fill_campaign(conn, template, seq, &who), &who) };
+    let name: String = conn.query_row("SELECT name FROM crm_contacts WHERE id=?1", [&who], |r| r.get(0)).unwrap_or_default();
+    Some(json!({ "step": step, "channel": st["channel"], "action": st["action"], "contact_id": who, "contact_name": name, "body": body,
+        "from_pool": super::crm_mailboxes::sequence_pool(conn, seq), "drafted_by_worker": template.is_empty() }))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct PreviewQuery {
+    #[serde(default)]
+    step: Option<usize>,
+    #[serde(default)]
+    contact: Option<String>,
+}
+
+async fn preview_route(State(state): State<AppState>, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<PreviewQuery>) -> Response {
+    let store = state.store.clone();
+    let (step, contact) = (q.step.unwrap_or(1), q.contact.unwrap_or_default());
+    match tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Value>> { Ok(preview(&*store.read()?, &id, step, &contact)) }).await {
+        Ok(Ok(Some(v))) => Json(v).into_response(),
+        Ok(Ok(None)) => err(StatusCode::NOT_FOUND, json!({ "error": "no such sequence or step" })),
+        Ok(Err(e)) => internal(e),
+        Err(e) => internal(anyhow::anyhow!(e)),
+    }
 }
 
 async fn get_sequence(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -760,6 +811,10 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
     // "" takes the sequence out of its campaign; an id must be a live campaign.
     let campaign = s("campaign_id").map(|c| c.trim().to_string());
     let stop = body.get("stop_on_reply").and_then(Value::as_bool);
+    let mailboxes = match super::crm_campaigns::mailboxes_of(body.get("mailboxes")) {
+        Ok(m) => m,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({ "error": e })),
+    };
     let missing = Arc::new(Mutex::new(false));
     let mw = missing.clone();
     let res = state
@@ -771,10 +826,13 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
                     return Ok(WriteOutcome { applied: false, events: vec![] });
                 }
             }
+            if let Some(m) = &mailboxes {
+                super::crm_mailboxes::ensure(conn, &serde_json::from_str::<Vec<String>>(m).unwrap_or_default())?;
+            }
             let n = conn.execute(
                 "UPDATE crm_sequences SET name=COALESCE(?2,name), goal=COALESCE(?3,goal), steps=COALESCE(?4,steps), assignee=COALESCE(?5,assignee), \
-                 stop_on_reply=COALESCE(?6,stop_on_reply), campaign_id=COALESCE(?8,campaign_id), updated=?7 WHERE id=?1 AND deleted IS NULL",
-                rusqlite::params![&id, name, goal, steps, assignee, stop.map(|b| b as i64), now_secs(), campaign],
+                 stop_on_reply=COALESCE(?6,stop_on_reply), campaign_id=COALESCE(?8,campaign_id), mailboxes=COALESCE(?9,mailboxes), updated=?7 WHERE id=?1 AND deleted IS NULL",
+                rusqlite::params![&id, name, goal, steps, assignee, stop.map(|b| b as i64), now_secs(), campaign, mailboxes],
             )?;
             let mut events = if n > 0 { vec![ev("crm_sequence", &id, MutationKind::Updated)] } else { vec![] };
             if n > 0 && campaign.is_some() {
@@ -1098,6 +1156,53 @@ mod tests {
         }).await.unwrap();
         let due = std::mem::take(&mut out.lock().unwrap().1);
         assert!(due.iter().any(|d| d["id"] == second.as_str()), "step 2 is announced once step 1 is done: {due:?}");
+    }
+
+    // Owner, 2026-12-01 (Apollo screenshots): a sequence spans the alternative
+    // domains and rotates its email across them, with no campaign needed.
+    #[tokio::test]
+    async fn a_sequence_rotates_email_across_its_own_from_addresses_and_previews_a_step() {
+        let (app, state, ids) = app_with_people().await;
+        let w = [("x-amux-session", "amux-gtm")];
+        let (st, r) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "bad", "mailboxes": ["not-an-address"], "steps": [{"channel": "email", "action": "email"}]}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        let (st, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "Full GTM", "mailboxes": ["alex@trydemo.io", "Alex@PeakDemo.io"], "steps": [
+            {"day": 0, "channel": "email", "action": "email", "template": "Subject: hi {company}\n\nHi {first_name}, as {role}..."},
+            {"day": 2, "channel": "linkedin", "action": "comment"},
+            {"day": 3, "channel": "x", "action": "dm", "template": "Hey {first_name}"}]}))).await;
+        assert_eq!(st, StatusCode::CREATED, "{s}");
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, v) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_eq!(v["mailboxes"], json!(["alex@trydemo.io", "alex@peakdemo.io"]), "lowercased: {v}");
+        assert_eq!(v["from_pool"], v["mailboxes"], "its own list, no campaign needed");
+        assert!(v["funnel"].is_object(), "{v}");
+
+        // Before anyone is enrolled the placeholders stay; after, they fill for that person.
+        let (_, p) = call(&app, "GET", &format!("/sequences/{seq}/preview?step=1"), &w, None).await;
+        assert_eq!(p["body"], "Subject: hi {company}\n\nHi {first_name}, as {role}...");
+        call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ids[0]]}))).await;
+        let (_, p) = call(&app, "GET", &format!("/sequences/{seq}/preview?step=1"), &w, None).await;
+        assert_eq!((p["body"].as_str(), p["contact_name"].as_str()), (Some("Subject: hi Acme\n\nHi Ada, as CTO..."), Some("Ada Lovelace")));
+        let (_, p) = call(&app, "GET", &format!("/sequences/{seq}/preview?step=2"), &w, None).await;
+        assert_eq!(p["drafted_by_worker"], true, "a comment step with no template is written by the worker on a post it picks");
+        let (st, _) = call(&app, "GET", &format!("/sequences/{seq}/preview?step=9"), &w, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        // The email goes out from the sequence's own pool: both new inboxes are
+        // warming, so the pick names them and sends from neither.
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
+        let touch = t[0]["id"].as_str().unwrap().to_string();
+        let got: Arc<Mutex<Option<Result<Option<String>, String>>>> = Arc::default();
+        let g = got.clone();
+        state.store.write_async(move |c| { *g.lock().unwrap() = Some(crate::api::crm_mailboxes::pick(c, &touch)); Ok(WriteOutcome { applied: false, events: vec![] }) }).await.unwrap();
+        let why = got.lock().unwrap().take().unwrap().expect_err("no inbox is ready yet");
+        assert!(why.contains("alex@trydemo.io") && why.contains("alex@peakdemo.io") && why.contains("sequence's pool"), "{why}");
+
+        // Changing the list changes the pool.
+        let (st, _) = call(&app, "PATCH", &format!("/sequences/{seq}"), &w, Some(json!({"mailboxes": ["alex@runmixdemo.io"]}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, v) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_eq!(v["from_pool"], json!(["alex@runmixdemo.io"]));
     }
 
     // Owner, 2026-11-30 (via mixpeek-ops-server): connect every RB2B visitor with

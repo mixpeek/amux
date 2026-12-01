@@ -48252,7 +48252,7 @@ function _crmRender() {
     return;
   }
   if (!rows || !rows.length) {
-    empty(filtered ? 'Nothing matches.' : _crm.view === 'sequences' ? 'No sequences yet. A worker makes one with amux crm sequence.'
+    empty(filtered ? 'Nothing matches.' : _crm.view === 'sequences' ? 'No sequences yet. Make one with + New, or a worker makes one with amux crm sequence.'
       : _crm.view === 'campaigns' ? 'No campaigns yet. Make one with + New: its goal, ICP and app, then put its sequences in it.' : 'Nothing here yet. Add one with + New, or ask a worker to.');
     return;
   }
@@ -48291,7 +48291,7 @@ function _crmRender() {
         + '<div class="crm-meta">' + esc([d.account_name, d.next_step, d.close_date ? 'close ' + d.close_date : ''].filter(Boolean).join(' · ')) + '</div></div>')).join('')).join('');
   } else if (_crm.view === 'sequences') {
     // Outbound sequences (api/crm_outbound.rs): who is in each and how it is going.
-    list.innerHTML = rows.map(q => '<div class="crm-row crm-seq" data-id="' + esc(q.id) + '"><div class="crm-main"><div class="crm-line"><span class="crm-name crm-seq-name">' + esc(q.name) + '</span>'
+    list.innerHTML = rows.map(q => '<div class="crm-row crm-seq" role="button" tabindex="0" data-kind="sequence" data-id="' + esc(q.id) + '" onclick="_crmOpen(\'sequence\',this.dataset.id)" onkeydown="if(event.key===\'Enter\')_crmOpen(\'sequence\',this.dataset.id)"><div class="crm-main"><div class="crm-line"><span class="crm-name crm-seq-name">' + esc(q.name) + '</span>'
       + (q.active ? '<span class="cx-pill cx-warn">' + esc(q.active) + ' active</span>' : '')
       + (q.replied ? '<span class="cx-pill cx-ok">' + esc(q.replied) + ' replied</span>' : '') + '</div>'
       + (q.campaign_name ? '<div class="crm-meta">' + esc('Campaign: ' + q.campaign_name) + '</div>' : '')
@@ -48960,6 +48960,181 @@ async function _crmSeqCampaign(seqId, campaignId) {
   } catch (e) { showToast('Not changed: ' + e.message, true); }
 }
 
+// ── A sequence, opened (owner, 2026-12-01, with Apollo screenshots: "We should
+// be able to create sequences that span those emails, it rotates between them
+// ... comment on their LinkedIn public posts ... DMing on Twitter ... connecting
+// LinkedIn with DM ... I want this all to be in the CRM -> Sequences"). The
+// steps are edited as a working copy and saved in one PATCH; the server checks
+// them (valid_steps in api/crm_outbound.rs). Email steps rotate across the
+// sequence's From addresses (api/crm_mailboxes.rs pick).
+const _CRM_STEP_KINDS = [
+  ['email', 'email', 'Email', 'A cold email. Rotates across the From addresses; a later email stays in the first one\'s thread.'],
+  ['email', 'followup', 'Email follow-up', 'A follow-up email in the same thread, from the same address.'],
+  ['linkedin', 'connect', 'LinkedIn connect', 'A connection request, with the template as its note (300 characters).'],
+  ['linkedin', 'dm', 'LinkedIn DM', 'A direct message. Tick "after accept" to send it only once they accept the connect before it.'],
+  ['linkedin', 'comment', 'LinkedIn comment', 'A comment on one of their recent public posts. The worker picks a relevant post and writes it; you approve it.'],
+  ['linkedin', 'like', 'LinkedIn like', 'Like a recent post. No text, so no approval.'],
+  ['linkedin', 'follow', 'LinkedIn follow', 'Follow them. No text, so no approval.'],
+  ['x', 'follow', 'X follow', 'Follow them on X. No text, so no approval.'],
+  ['x', 'like', 'X like', 'Like a recent post on X. No text, so no approval.'],
+  ['x', 'comment', 'X reply', 'A reply to one of their recent posts. The worker picks the post and writes it; you approve it.'],
+  ['x', 'dm', 'X DM', 'A direct message on X.'],
+];
+function _crmStepKind(s) { return _CRM_STEP_KINDS.find(k => k[0] === s.channel && k[1] === s.action) || [s.channel, s.action, _crmChannelName(s.channel) + ' ' + s.action, '']; }
+const _CRM_STEP_ICON = { email: '&#9993;', linkedin: 'in', x: '&#120143;' };
+
+function _crmSeqSteps(q) {
+  if (!_crm.seqEdit || _crm.seqEdit.id !== q.id) _crm.seqEdit = { id: q.id, steps: JSON.parse(JSON.stringify(q.steps || [])), dirty: false, open: -1 };
+  return _crm.seqEdit;
+}
+
+function _crmSequenceHtml(q, pool) {
+  const ed = _crmSeqSteps(q);
+  const p = '/sequences/' + encodeURIComponent(q.id);
+  const enrolled = (q.enrollments || []).length;
+  const replied = (q.enrollments || []).filter(e => e.status === 'replied').length;
+  const active = (q.enrollments || []).filter(e => e.status === 'active').length;
+  const g = ((q.funnel && q.funnel.groups) || [])[0] || {};
+  const tile = (n, l) => '<div class="crm-stat crm-seq-stat"><div class="crm-stat-l">' + esc(l) + '</div><div class="crm-stat-n">' + esc(String(n)) + '</div></div>';
+  const rate = q.reply_rate != null ? ' (' + Math.round(q.reply_rate * 100) + '%)' : '';
+  let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(q.name) + '"><div class="cx-dhead">'
+    + '<span class="cx-pill ' + (active ? 'cx-ok' : 'cx-idle') + '">' + esc(active ? 'active' : 'idle') + '</span>'
+    + '<span class="crm-name crm-dname">' + esc(q.name) + '</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
+  h += '<div class="crm-stats crm-seq-stats">' + tile(enrolled, 'Enrolled') + tile(q.reached || 0, 'Reached') + tile(replied + rate, 'Replied') + tile(g.booked || 0, 'Booked') + '</div>';
+
+  // Steps
+  const pl = q.from_pool || [];
+  h += '<div class="cx-sec">Steps</div><ol class="crm-ssteps">' + ed.steps.map((s, i) => {
+    const k = _crmStepKind(s), open = ed.open === i;
+    const when = s.after === 'accepted' ? 'after they accept' + (s.day ? ', +' + s.day + 'd' : '') : (i ? 'day +' + (s.day || 0) : 'day ' + (s.day || 0));
+    const first = String(s.template || '').split('\n').filter(Boolean).slice(0, 2).join(' / ');
+    let r = '<li class="crm-sstep' + (open ? ' open' : '') + '"><div class="crm-sstep-row" role="button" tabindex="0" data-i="' + i + '" onclick="_crmSeqToggle(+this.dataset.i)">'
+      + '<span class="crm-sstep-n">' + (i + 1) + '</span><span class="crm-sstep-ico crm-ico-' + esc(s.channel) + '" aria-hidden="true">' + (_CRM_STEP_ICON[s.channel] || '&#8226;') + '</span>'
+      + '<div class="crm-main"><div class="crm-line"><span class="crm-name">' + esc(k[2]) + '</span><span class="cx-pill cx-idle">' + esc(when) + '</span></div>'
+      + '<div class="crm-meta crm-wrap">' + esc(first || (['like', 'follow'].includes(s.action) ? 'No text' : 'Written by ' + (s.assignee || q.assignee || 'the worker') + ' for each person')) + '</div>'
+      + (s.channel === 'email' && pl.length ? '<div class="crm-meta crm-wrap">From: rotates across ' + esc(pl.join(', ')) + '</div>' : '') + '</div></div>';
+    if (open) {
+      const kinds = _CRM_STEP_KINDS.map(x => '<option value="' + x[0] + '/' + x[1] + '"' + (x[0] === s.channel && x[1] === s.action ? ' selected' : '') + '>' + esc(x[2]) + '</option>').join('');
+      const prev = ed.steps[i - 1];
+      const canAfter = s.channel === 'linkedin' && prev && prev.channel === 'linkedin' && prev.action === 'connect';
+      r += '<div class="crm-sstep-edit crm-form">'
+        + '<label class="crm-meta">Type <select class="input" aria-label="Step type" data-i="' + i + '" onchange="_crmSeqSet(+this.dataset.i,\'kind\',this.value)">' + kinds + '</select></label>'
+        + '<div class="crm-meta crm-wrap">' + esc(k[3]) + '</div>'
+        + '<label class="crm-meta">Days after the previous step <input class="input" type="number" min="0" aria-label="Days after the previous step" value="' + esc(String(s.day || 0)) + '" data-i="' + i + '" onchange="_crmSeqSet(+this.dataset.i,\'day\',this.value)"></label>'
+        + (canAfter ? '<label class="crm-opt"><input type="checkbox" data-i="' + i + '" ' + (s.after === 'accepted' ? 'checked' : '') + ' onchange="_crmSeqSet(+this.dataset.i,\'after\',this.checked)"> Only after they accept the connect</label>' : '')
+        + (['like', 'follow'].includes(s.action) ? '' : '<textarea class="input crm-ta" rows="5" aria-label="Template" placeholder="' + esc(s.channel === 'email' ? 'Subject: ...\n\nHi {first_name}, ...' : 'Hi {first_name}, ... (empty: the worker writes it for each person)') + '" data-i="' + i + '" oninput="_crmSeqSet(+this.dataset.i,\'template\',this.value)">' + esc(s.template || '') + '</textarea>'
+          + '<div class="crm-meta crm-wrap">Fills {first_name} {name} {company} {role} {signal} {campaign} {deal} {next_step} {asset_url}.</div>')
+        + '<div class="crm-actions"><button class="btn" data-i="' + i + '" onclick="_crmSeqMove(+this.dataset.i,-1)"' + (i ? '' : ' disabled') + '>Move up</button>'
+        + '<button class="btn" data-i="' + i + '" onclick="_crmSeqMove(+this.dataset.i,1)"' + (i < ed.steps.length - 1 ? '' : ' disabled') + '>Move down</button>'
+        + '<button class="btn" data-i="' + i + '" onclick="_crmSeqRemove(+this.dataset.i)">Remove</button>'
+        + '<button class="btn" data-i="' + i + '" onclick="_crmSeqPreview(+this.dataset.i)">Preview</button></div></div>';
+    }
+    return r + '</li>';
+  }).join('') + '</ol>';
+  h += '<div class="crm-form-row crm-form"><select id="crm-seq-add" class="input" aria-label="Step to add">' + _CRM_STEP_KINDS.map(x => '<option value="' + x[0] + '/' + x[1] + '">' + esc(x[2]) + '</option>').join('') + '</select>'
+    + '<button class="btn" onclick="_crmSeqAdd(document.getElementById(\'crm-seq-add\').value)">+ Add step</button>'
+    + '<button id="crm-seq-save" class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqSaveSteps(this.dataset.id)"' + (ed.dirty ? '' : ' disabled') + '>' + (ed.dirty ? 'Save steps' : 'Steps saved') + '</button></div>';
+  h += '<div id="crm-seq-preview" class="crm-seq-preview"></div>';
+
+  // From addresses
+  const rules = (pool && pool.health && pool.health.rules) || {};
+  h += '<div class="cx-sec">From emails</div><div class="crm-from-chips">' + (q.mailboxes || []).map(a => '<span class="cx-pill cx-idle crm-chip">' + esc(a)
+      + ' <button class="crm-chip-x" aria-label="Remove ' + esc(a) + '" data-id="' + esc(q.id) + '" data-a="' + esc(a) + '" onclick="_crmSeqMailbox(this.dataset.id,this.dataset.a,false)">&#x2715;</button></span>').join('')
+    + '</div><div class="crm-form-row crm-form"><input id="crm-seq-mbox" class="input" type="email" placeholder="ethan@trymixpeek.com" aria-label="From address to add">'
+    + '<button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqMailbox(this.dataset.id,document.getElementById(\'crm-seq-mbox\').value,true)">Add</button></div>'
+    + '<div class="crm-meta crm-wrap">' + esc(((q.mailboxes || []).length ? 'Each cold email goes from the ready address with the fewest sends today, so they share the load; a follow-up stays in its thread.'
+      : pl.length ? 'None of its own: it uses its campaign\'s ' + pl.join(', ') + '.' : 'None yet: add the addresses its email goes out from (two per domain, Google inboxes). Your main domain is never used.')
+      + (rules.send_hours ? ' Sends ' + (rules.send_weekends ? 'every day' : 'on weekdays') + ', ' + rules.send_hours + 'h server time, ' + (rules.send_gap_min || 9) + '+ minutes apart per inbox.' : '')) + '</div>';
+  h += _crmMailboxesHtml(pl, pool);
+
+  // Settings
+  h += '<div class="cx-sec">Settings</div><dl class="crm-kv">' + _crmField('Name', 'name', q.name, p) + _crmField('Goal', 'goal', q.goal, p) + _crmField('Drafted by', 'assignee', q.assignee, p)
+    + '<dt>Stops on reply</dt><dd><label class="crm-opt"><input type="checkbox" ' + (q.stop_on_reply ? 'checked' : '') + ' data-path="' + esc(p) + '" onchange="_crmSeqStop(this.dataset.path,this.checked)"> A reply, a booked meeting or an unsubscribe stops it for that person</label></dd></dl>';
+
+  // Audience
+  h += '<div class="cx-sec">Audience</div><div class="crm-form-row crm-form">'
+    + ['A', 'B', 'C', 'D'].map(x => '<label class="crm-opt"><input type="checkbox" class="crm-seq-grade" value="' + x + '"' + (x === 'A' || x === 'B' ? ' checked' : '') + '> ICP ' + x + '</label>').join('')
+    + '<input id="crm-seq-limit" class="input" type="number" min="1" value="25" aria-label="How many to enroll">'
+    + '<button class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id)">Enroll</button></div>'
+    + '<div class="crm-meta crm-wrap">People start at the first step they can be reached on. Nobody gets an outward touch without your approval, and nobody who opted out, bounced or is do-not-contact is enrolled.</div>';
+
+  // People
+  h += '<div class="cx-sec">People (' + enrolled + ')</div><div class="crm-stack">' + ((q.enrollments || []).slice(0, 100).map(e => '<div class="crm-row" role="button" tabindex="0" data-kind="person" data-id="' + esc(e.contact_id) + '" onclick="_crmOpen(\'person\',this.dataset.id)"><div class="crm-main">'
+    + '<div class="crm-line"><span class="crm-name">' + esc(e.contact_name || e.contact_id) + '</span><span class="cx-pill ' + (e.status === 'replied' ? 'cx-ok' : e.status === 'active' ? 'cx-warn' : 'cx-idle') + '">' + esc(e.status) + '</span></div>'
+    + '<div class="crm-meta">' + esc(['step ' + e.step + ' of ' + ed.steps.length, e.email].filter(Boolean).join(' · ')) + '</div></div></div>').join('') || '<div class="crm-meta">Nobody yet.</div>') + '</div>';
+  if (g.enrolled) h += '<div class="cx-sec">Funnel</div>' + _crmFunnelHtml(q.funnel);
+  return h + '</div></div>';
+}
+
+function _crmSeqRerender() { _crm.shown = ''; _crmDrawerRender(); }
+function _crmSeqToggle(i) { const ed = _crm.seqEdit; if (!ed) return; ed.open = ed.open === i ? -1 : i; _crmSeqRerender(); }
+function _crmSeqSet(i, key, value) {
+  const ed = _crm.seqEdit, s = ed && ed.steps[i];
+  if (!s) return;
+  if (key === 'kind') { const [c, a] = value.split('/'); s.channel = c; s.action = a; if (!(c === 'linkedin' && a === 'dm')) delete s.after; }
+  else if (key === 'day') s.day = Math.max(0, parseInt(value, 10) || 0);
+  else if (key === 'after') { if (value) s.after = 'accepted'; else delete s.after; }
+  else s[key] = value;
+  ed.dirty = true;
+  if (key !== 'template') _crmSeqRerender();
+  else { const b = document.getElementById('crm-seq-save'); if (b) { b.disabled = false; b.textContent = 'Save steps'; } }
+}
+function _crmSeqAdd(value) {
+  const ed = _crm.seqEdit; if (!ed) return;
+  const [c, a] = value.split('/');
+  const prev = ed.steps[ed.steps.length - 1];
+  const s = { day: ed.steps.length ? 2 : 0, channel: c, action: a };
+  if (c === 'linkedin' && a === 'dm' && prev && prev.channel === 'linkedin' && prev.action === 'connect') { s.after = 'accepted'; s.day = 1; }
+  ed.steps.push(s); ed.open = ed.steps.length - 1; ed.dirty = true; _crmSeqRerender();
+}
+function _crmSeqMove(i, d) {
+  const ed = _crm.seqEdit, j = i + d; if (!ed || j < 0 || j >= ed.steps.length) return;
+  [ed.steps[i], ed.steps[j]] = [ed.steps[j], ed.steps[i]]; ed.open = j; ed.dirty = true; _crmSeqRerender();
+}
+function _crmSeqRemove(i) { const ed = _crm.seqEdit; if (!ed) return; ed.steps.splice(i, 1); ed.open = -1; ed.dirty = true; _crmSeqRerender(); }
+async function _crmSeqSaveSteps(id) {
+  const ed = _crm.seqEdit; if (!ed || ed.id !== id) return;
+  try {
+    await _crmApi('/sequences/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ steps: ed.steps }) });
+    _crm.seqEdit = null; showToast('Steps saved'); _crmSeqRerender(); _crmLoad();
+  } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+async function _crmSeqPreview(i) {
+  const ed = _crm.seqEdit, box = document.getElementById('crm-seq-preview'); if (!ed || !box) return;
+  if (ed.dirty) { box.innerHTML = '<div class="crm-meta">Save the steps to preview them.</div>'; return; }
+  try {
+    const p = await _crmApi('/sequences/' + encodeURIComponent(ed.id) + '/preview?step=' + (i + 1));
+    box.innerHTML = '<section class="crm-card"><div class="crm-card-h">Preview, step ' + (i + 1) + (p.contact_name ? ' for ' + esc(p.contact_name) : '') + '</div>'
+      + (p.channel === 'email' && (p.from_pool || []).length ? '<div class="crm-meta">From: one of ' + esc(p.from_pool.join(', ')) + '</div>' : '')
+      + (p.drafted_by_worker ? '<div class="crm-meta crm-wrap">No template: the worker writes this one for each person from their brief, and you approve it.</div>'
+        : '<div class="crm-ix-text crm-wrap" style="white-space:pre-wrap">' + esc(p.body) + '</div>') + '</section>';
+  } catch (e) { box.innerHTML = '<div class="crm-meta">No preview: ' + esc(e.message) + '</div>'; }
+}
+async function _crmSeqMailbox(id, addr, add) {
+  addr = String(addr || '').trim().toLowerCase(); if (!addr) return;
+  try {
+    const q = await _crmApi('/sequences/' + encodeURIComponent(id));
+    const list = (q.mailboxes || []).filter(a => a !== addr);
+    if (add) list.push(addr);
+    await _crmApi('/sequences/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ mailboxes: list }) });
+    showToast(add ? addr + ' added: it warms up before it sends' : addr + ' removed'); _crmSeqRerender();
+  } catch (e) { showToast('Not changed: ' + e.message, true); }
+}
+async function _crmSeqStop(path, on) {
+  try { await _crmApi(path, { method: 'PATCH', body: JSON.stringify({ stop_on_reply: on }) }); showToast('Saved'); } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+async function _crmSeqEnroll(id) {
+  const grade = [...document.querySelectorAll('#crm-drawer .crm-seq-grade:checked')].map(x => x.value).join('');
+  const limit = parseInt((document.getElementById('crm-seq-limit') || {}).value, 10) || 25;
+  if (!grade) { showToast('Pick at least one ICP grade', true); return; }
+  try {
+    const r = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify({ filter: { grade, limit } }) });
+    const n = (r.enrolled || []).length, sk = (r.skipped || []).length;
+    showToast(n + ' enrolled' + (sk ? ', ' + sk + ' skipped (already in, opted out or unreachable)' : '') + '; their first touches wait for your approval');
+    _crmSeqRerender(); _crmLoad();
+  } catch (e) { showToast('Not enrolled: ' + e.message, true); }
+}
+
 function _crmPersonBrief(x, chans, brief) {
   const reach = [x.email ? 'Email' : '', x.phone ? 'Phone' : '', x.linkedin ? 'LinkedIn' : '', x.twitter ? 'X' : '']
     .concat((chans || []).filter(c => !c.watch).map(c => _crmChannelName(c.kind))).filter(Boolean);
@@ -49006,6 +49181,17 @@ async function _crmDrawerRender() {
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
     el.innerHTML = c ? _crmCampaignHtml(c, seqs || [], pool) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
+    _crmFunnelBars();
+    return;
+  }
+  if (o.kind === 'sequence') {
+    let q = null, pool = null;
+    try { [q, pool] = await Promise.all([_crmApi('/sequences/' + encodeURIComponent(o.id)), _crmApi('/mailboxes').catch(() => null)]); } catch (e) { console.warn('[crm] sequence load failed', e); }
+    if (!_crm.open || _crm.open.id !== o.id || gen !== _crm.drawerGen) return;
+    const key = 'sequence:' + o.id;
+    if (_crm.shown === key && _crmEditing()) return;
+    _crm.shown = key;
+    el.innerHTML = q ? _crmSequenceHtml(q, pool) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
     _crmFunnelBars();
     return;
   }
@@ -49105,12 +49291,13 @@ async function _crmDrawerRender() {
 
 // + New: what kind is on screen decides the form (a person, a company or a deal).
 function _crmNew() {
-  _crmOpen('new', _crm.view === 'companies' ? 'company' : _crm.view === 'deals' ? 'deal' : _crm.view === 'campaigns' ? 'campaign' : 'person');
+  _crmOpen('new', _crm.view === 'companies' ? 'company' : _crm.view === 'deals' ? 'deal' : _crm.view === 'campaigns' ? 'campaign' : _crm.view === 'sequences' ? 'sequence' : 'person');
 }
 
 function _crmNewHtml(kind) {
   const f = (id, ph, type = 'text') => '<input id="crm-new-' + id + '" class="input" type="' + type + '" placeholder="' + esc(ph) + '" aria-label="' + esc(ph) + '">';
-  let body = kind === 'campaign' ? f('name', 'Campaign name') + f('goal', 'Goal (book IP check demos)') + f('use_case', 'Use case (ip-check, creative-dna)')
+  let body = kind === 'sequence' ? f('name', 'Sequence name') + f('goal', 'Goal (book a meeting)') + f('mailboxes', 'From emails, comma separated (ethan@trymixpeek.com, ...)')
+    : kind === 'campaign' ? f('name', 'Campaign name') + f('goal', 'Goal (book IP check demos)') + f('use_case', 'Use case (ip-check, creative-dna)')
     : kind === 'company' ? f('name', 'Company name') + f('domain', 'domain.com') + f('industry', 'Industry')
     : kind === 'deal' ? f('title', 'Deal title') + f('account', 'Company name') + f('amount', 'Amount (USD)', 'number')
     : f('name', 'Full name') + f('email', 'Email', 'email') + f('phone', 'Phone', 'tel') + f('company', 'Company') + f('role', 'Role') + f('linkedin', 'LinkedIn URL');
@@ -49132,7 +49319,12 @@ async function _crmCreate(kind) {
   const v = (id) => ((document.getElementById('crm-new-' + id) || {}).value || '').trim();
   try {
     let id;
-    if (kind === 'campaign') {
+    if (kind === 'sequence') {
+      if (!v('name')) throw new Error('name it');
+      // A first email step to edit; the builder adds the rest.
+      id = (await _crmApi('/sequences', { method: 'POST', body: JSON.stringify({ name: v('name'), goal: v('goal'), mailboxes: v('mailboxes'),
+        steps: [{ day: 0, channel: 'email', action: 'email', template: 'Subject: \n\nHi {first_name},\n\n' }] }) })).id;
+    } else if (kind === 'campaign') {
       if (!v('name')) throw new Error('name it');
       id = (await _crmApi('/campaigns', { method: 'POST', body: JSON.stringify({ name: v('name'), goal: v('goal'), use_case: v('use_case'), status: 'draft' }) })).id;
     } else if (kind === 'company') {
@@ -49147,7 +49339,7 @@ async function _crmCreate(kind) {
         role: v('role'), linkedin: v('linkedin'), account_id: await _crmAccountFor(v('company')) }) })).id;
     }
     showToast('Added');
-    _crmOpen(kind === 'company' ? 'company' : kind === 'deal' ? 'deal' : kind === 'campaign' ? 'campaign' : 'person', id);
+    _crmOpen(kind === 'company' ? 'company' : kind === 'deal' ? 'deal' : kind === 'campaign' ? 'campaign' : kind === 'sequence' ? 'sequence' : 'person', id);
     _crmLoad();
   } catch (e) {
     if (e.status === 409 && e.data && e.data.id) { showToast('Already in the CRM: opening it'); _crmOpen(kind === 'company' ? 'company' : 'person', e.data.id); return; }

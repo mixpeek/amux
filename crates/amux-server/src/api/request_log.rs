@@ -3508,6 +3508,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/crm/sequences/{id}/preview",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/crm/contacts/{id}/brief",
         methods: &["GET"],
     },

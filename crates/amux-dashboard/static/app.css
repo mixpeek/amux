@@ -11556,6 +11556,25 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 0 0 auto; }
 .crm-bar::-webkit-scrollbar { display: none; }
 .crm-q { flex: 0 0 200px; min-width: 120px; }
+/* A sequence, opened: its steps as a numbered timeline, its From chips, its stats. */
+.crm-seq-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.crm-seq-stat { cursor: default; }
+.crm-seq-stat:hover { border-color: var(--border); }
+.crm-ssteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.crm-sstep { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
+.crm-sstep.open { border-color: var(--accent); }
+.crm-sstep-row { display: flex; align-items: flex-start; gap: var(--space-2-5); padding: var(--space-2-5) var(--space-3); cursor: pointer; min-height: 44px; }
+.crm-sstep-n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-sm); font-weight: 600; }
+.crm-sstep-ico { flex: none; width: 28px; height: 28px; border-radius: var(--radius-md); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--fs-sm); }
+.crm-sstep-ico.crm-ico-linkedin { color: #0a66c2; }
+.crm-sstep-edit { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
+.crm-sstep-edit label { display: flex; flex-direction: column; gap: var(--space-1); }
+.crm-opt { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--fs-sm); min-height: 44px; }
+.crm-from-chips { display: flex; flex-wrap: wrap; gap: var(--space-1-5); margin-bottom: var(--space-2); }
+.crm-chip { display: inline-flex; align-items: center; gap: var(--space-1); }
+.crm-chip-x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 var(--space-1); min-width: 28px; min-height: 28px; }
+.crm-seq-preview { margin-top: var(--space-2); }
+@media (max-width: 600px) { .crm-seq-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .crm-chips { display: flex; flex-wrap: nowrap; gap: var(--space-1-5); flex: 1 0 auto; }
 .crm-chips .cx-filter { white-space: nowrap; flex: 0 0 auto; }
 .crm-chip-n { color: var(--dim); font-weight: 400; margin-left: var(--space-1); }

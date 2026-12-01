@@ -651,3 +651,64 @@ test('a campaign is made in the tab, gathers its sequences, fills its app into d
   await expect(page.locator('#crm-drawer .crm-brief')).toContainText('Paused');
   await page.screenshot({ path: test.info().outputPath('crm-campaign.png') });
 });
+
+// Owner, 2026-12-01 (with Apollo screenshots): "create sequences that span
+// those emails, it rotates between them ... comment on their LinkedIn public
+// posts ... DMing on Twitter ... connecting LinkedIn with DM ... I want this
+// all to be in the CRM -> Sequences". Built and run from the Sequences view.
+test('a sequence is built in the CRM across rotating From emails, LinkedIn and X, and people are enrolled into it', async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const R = info.project.name + '-' + Math.random().toString(36).slice(2, 6);
+  const phone = info.project.name !== 'desktop';
+  await openCrm(page, 'Sequences');
+
+  // + New: a name, a goal and three From addresses on alternative domains.
+  await page.locator('.crm-new').click();
+  await page.locator('#crm-new-name').fill('Full GTM ' + R);
+  await page.locator('#crm-new-goal').fill('Book a meeting');
+  await page.locator('#crm-new-mailboxes').fill(`e.${R}@try-${R}.io, e.${R}@peak-${R}.io, e.${R}@run-${R}.io`);
+  await page.locator('#crm-drawer .btn.primary', { hasText: 'Add' }).click();
+  const rec = page.locator('#crm-drawer .cx-drawer');
+  await expect(rec.locator('.cx-dhead .crm-name')).toHaveText('Full GTM ' + R);
+  await expect(rec.locator('.crm-from-chips .crm-chip')).toHaveCount(3);
+  await expect(rec.locator('.crm-mbox')).toHaveCount(3);   // each joins the pool, warming
+  await expect(rec.locator('.crm-sstep')).toHaveCount(1);
+  await expect(rec.locator('.crm-sstep').first()).toContainText('rotates across');
+
+  // The first email's text, then four more touches on other channels.
+  await rec.locator('.crm-sstep-row').first().click();
+  await rec.locator('.crm-sstep.open textarea').fill('Subject: search {company} footage\n\nHi {first_name}, as {role} you might like this.');
+  for (const kind of ['linkedin/comment', 'x/dm', 'email/followup', 'linkedin/connect', 'linkedin/dm']) {
+    await rec.locator('#crm-seq-add').selectOption(kind);
+    await rec.locator('button', { hasText: '+ Add step' }).click();
+  }
+  await expect(rec.locator('.crm-sstep')).toHaveCount(6);
+  // A DM added right after a connect waits for the accept.
+  await expect(rec.locator('.crm-sstep').nth(5)).toContainText('after they accept');
+  await rec.locator('.crm-sstep.open textarea').fill('Thanks for connecting, {first_name}.');
+  await rec.locator('#crm-seq-save').click();
+  await expect(rec.locator('#crm-seq-save')).toHaveText('Steps saved');
+  const seqs = (await api(page, 'GET', '/sequences')).body;
+  const seq = seqs.find((q: any) => q.name === 'Full GTM ' + R);
+  const full = (await api(page, 'GET', '/sequences/' + seq.id)).body;
+  expect(full.steps.map((s: any) => s.channel + '/' + s.action + (s.after ? '/' + s.after : ''))).toEqual(
+    ['email/email', 'linkedin/comment', 'x/dm', 'email/followup', 'linkedin/connect', 'linkedin/dm/accepted']);
+  expect(full.from_pool).toEqual([`e.${R}@try-${R}.io`, `e.${R}@peak-${R}.io`, `e.${R}@run-${R}.io`]);
+
+  // Enroll by ICP grade: an A with an email and LinkedIn goes in, a D does not.
+  const a = (await api(page, 'POST', '/contacts', { name: 'Ana Seq ' + R, email: `ana.${R}@acme.io`, company: 'Acme ' + R, role: 'CTO', linkedin: 'linkedin.com/in/ana-' + R, icp_grade: 'A' })).body.id;
+  await api(page, 'POST', '/contacts', { name: 'Dee Seq ' + R, email: `dee.${R}@acme.io`, icp_grade: 'D' });
+  await rec.locator('#crm-seq-limit').fill('500');
+  await rec.locator('button', { hasText: 'Enroll' }).click();
+  await expect(rec.locator('.crm-row', { hasText: 'Ana Seq ' + R })).toBeVisible();
+  await expect(rec.locator('.crm-row', { hasText: 'Dee Seq ' + R })).toHaveCount(0);
+  const t = (await api(page, 'GET', '/touches?contact_id=' + a)).body.find((x: any) => x.sequence === seq.id);
+  expect(t.body).toBe('Subject: search Acme ' + R + ' footage\n\nHi Ana, as CTO you might like this.');
+
+  // The preview fills a step for an enrolled person, From one of the pool.
+  await rec.locator('.crm-sstep-row').first().click();
+  await rec.locator('.crm-sstep.open button', { hasText: 'Preview' }).click();
+  await expect(rec.locator('#crm-seq-preview')).toContainText('From: one of');
+  await expect(rec.locator('#crm-seq-preview')).toContainText('Hi ');
+  if (!phone) await page.screenshot({ path: test.info().outputPath('crm-sequence.png') });
+});
