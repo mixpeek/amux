@@ -2269,6 +2269,20 @@ def browser_unreachable(target, reason, upstream):
     return 1
 
 
+def script_argv(out_path, cmd, platform=None):
+    """script(1) running cmd with its output logged to out_path. BSD script
+    (macOS) takes the command after the file; util-linux script refuses extra
+    arguments ("unexpected number of arguments") and wants -c with one shell
+    string. On the Linux box every browser switch exited in about 4 s with no
+    steps, three fails backed the account off, and the box sat on a spent
+    account (mxp-mongo-migration, 2026-12-01)."""
+    platform = platform or sys.platform
+    if platform.startswith("linux"):
+        import shlex
+        return ["script", "-q", "-c", shlex.join(cmd), out_path]
+    return ["script", "-q", out_path, *cmd]
+
+
 def has_live_login(email):
     """Whether a switch to `email` could use a saved login: one candidate whose
     refresh token has not expired."""
@@ -2327,8 +2341,12 @@ def _switch(target, reason):
         out_path = os.path.join(tmp, "cli.log")
         # `script` gives the CLI the terminal it expects; the old login stays
         # valid until this process completes, so killing it is a clean abort.
-        proc = subprocess.Popen(["script", "-q", out_path, CLAUDE, "auth", "login", "--email", target],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        # script's own refusal goes to stderr, which was dropped: the Linux
+        # failures logged steps [] and an empty cli_tail (2026-12-01).
+        err_path = os.path.join(tmp, "script.err")
+        err_f = open(err_path, "w")
+        proc = subprocess.Popen(script_argv(out_path, [CLAUDE, "auth", "login", "--email", target]),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err_f,
                                 env=dict(os.environ, BROWSER=opener))
         steps, tab, state, link_used, blank_since, waiting_since = [], None, None, False, None, None
         gap = LoginGapProbe()
@@ -2430,6 +2448,8 @@ def _switch(target, reason):
             if tab:  # park the reused tab so it holds no half-finished login
                 cdp("nav", tab, "https://claude.ai/", check=False)
             cli_out = open(out_path, errors="replace").read() if os.path.exists(out_path) else ""
+            err_f.close()
+            cli_out += open(err_path, errors="replace").read()
     after = cli_email()
     time.sleep(1)
     gap_info = gap.stop()

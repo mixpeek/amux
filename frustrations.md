@@ -6566,3 +6566,15 @@ SYMPTOM: after c63928593 split server jobs out of amux_server, this Mac logged v
 COST: up to ten cores a minute on a machine at 99% memory and swap, charged to "the server" until today, and the same shape runs on every amux host.
 MECHANISM: read_only_helper_options (mdai.rs) and the lookup helper set current_dir(std::env::temp_dir()) so the CLI would not start in the server's cwd (/). Claude Code lists its cwd at startup, and the temp dir is shared by every process on the machine.
 FIX: helpers start in an empty directory of their own (temp_dir/amux-helper-cwd, helper_cwd()); a failure to create it falls back to the temp dir and logs verdict=helper_cwd_unavailable once. amux_job_heavy with top_command=rg is the signal that would show it returning.
+
+## claude-rotate's browser sign-in exits at once on Linux, so a spent account is never switched off
+AREA: lifecycle
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-12-01
+SESSION: mxp-mongo-migration
+CARD: AF-1523
+SYMPTOM: on the Linux dev box every browser switch exited in about 4 s with steps [] and an empty cli_tail; three fails backed the target off, and the box stayed on an account at 100% while another had 15% left.
+COST: every worker on that box sat on a spent account until a lane traced it and hand-patched the installed copy, which the next amux upgrade overwrites.
+MECHANISM: scripts/claude-rotate.py called `script -q <file> <cmd...>`, the BSD form. util-linux script refuses extra arguments and wants `-c "<cmd>"`, and its refusal went to stderr, which the switch dropped.
+FIX: script_argv() picks the form per platform, and script's stderr joins cli_tail, so a refused invocation names itself in verdict=claude_rotate_switch_failed. scripts/test-claude-rotate.py runs the host's real script with it (Linux in CI).

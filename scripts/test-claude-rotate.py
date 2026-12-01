@@ -6,6 +6,7 @@ amux-app sat on the weekly-limit prompt while three switches failed). Loads the
 shipped script as a module; no network, no CLI."""
 import importlib.util
 import os
+import shutil
 import sys
 import tempfile
 
@@ -561,6 +562,26 @@ os.makedirs(os.path.join(rot.PROFILES_DIR, "meta-claude-x"))
 rot.maybe_reset([_r("far@x", False, _late)], "far@x", _at)
 expect(_opened == ["far@x"], f"with the profile present the grants are read, got {_opened}")
 rot.PROFILES_DIR, rot.reset_status = _real_pd, _real_rs
+
+# script(1)'s argv per platform, and a real run of THIS host's script with it
+# (CI runs on Linux, so util-linux's -c form is exercised there): the BSD form
+# on Linux exited at once with "unexpected number of arguments" (2026-12-01).
+import shutil, subprocess  # noqa: E401
+_cmd = ["printf", "%s", "it's on"]
+expect(rot.script_argv("/o", _cmd, "darwin") == ["script", "-q", "/o", "printf", "%s", "it's on"],
+       f"BSD form: {rot.script_argv('/o', _cmd, 'darwin')}")
+_lx = rot.script_argv("/o", _cmd, "linux")
+expect(_lx[:3] == ["script", "-q", "-c"] and _lx[-1] == "/o" and len(_lx) == 5,
+       f"util-linux form takes one -c string and the file last: {_lx}")
+if shutil.which("script"):
+    _d = tempfile.mkdtemp()
+    _out = os.path.join(_d, "log")
+    _p = subprocess.run(rot.script_argv(_out, _cmd), stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+    _log = open(_out, errors="replace").read() if os.path.exists(_out) else ""
+    expect(_p.returncode == 0 and "it's on" in _log,
+           f"this host's script ran the command ({sys.platform}): rc {_p.returncode}, "
+           f"stderr {_p.stderr.decode(errors='replace')[:200]!r}, log {_log[:200]!r}")
 
 print(f"test-claude-rotate: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
