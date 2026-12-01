@@ -718,6 +718,7 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
             Err(_) => bad(StatusCode::BAD_REQUEST, &format!("{id} is not a social queue id")),
         },
         "outbound" => super::outbound::decide(state, &headers, &id, approve, body.get("reason").and_then(Value::as_str).map(str::to_string)).await,
+        "crm" => super::crm_approvals::decide(state, &headers, &id, approve, body.get("reason").and_then(Value::as_str).map(str::to_string)).await,
         "grant" => {
             if approve {
                 super::grants::approve(headers, AxPath(id)).await

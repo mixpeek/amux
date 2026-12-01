@@ -72,6 +72,7 @@ pub mod criteria;
 pub mod crm;
 pub mod crm_accounts;
 pub mod crm_agent;
+pub mod crm_approvals;
 pub mod crm_campaigns;
 pub mod crm_mailboxes;
 pub mod crm_email;

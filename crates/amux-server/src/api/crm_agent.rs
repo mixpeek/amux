@@ -475,6 +475,13 @@ pub(crate) fn touch_row(conn: &rusqlite::Connection, id: &str) -> rusqlite::Resu
 }
 
 async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    patch_touch_impl(state, headers, id, body, true).await
+}
+
+/// `sync` false: a batch decision (crm_approvals::decide) syncs its card once,
+/// itself, so the card is closed as the owner's decision rather than as the
+/// CRM tab's by the last draft's own sync (land review F1, 2026-12-01).
+async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body: Value, sync: bool) -> Response {
     let mut sets: Vec<(&'static str, SqlValue)> = Vec::new();
     let owner = super::standing_approvals::is_owner_request(&headers);
     // A new text is checked against the voice before it is stored; the
@@ -553,12 +560,42 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
         })
         .await;
     match res {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Ok(_) => {
+            if sync {
+                super::crm_approvals::sync(&state).await;
+            }
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(e) => internal(e),
     }
 }
 
+/// Approve one touch as the approve route does (crm_approvals.rs, a batch card).
+pub(crate) async fn approve_one(state: &AppState, headers: &HeaderMap, id: &str) -> Result<(), String> {
+    let uri: axum::http::Uri = format!("/api/crm/touches/{id}/approve").parse().map_err(|e| format!("{e}"))?;
+    answer(approve_touch_impl(state.clone(), uri, headers.clone(), id.to_string(), false).await).await
+}
+
+/// Decline one draft with a note its worker reads, as Skip with a note does.
+pub(crate) async fn decline_one(state: &AppState, headers: &HeaderMap, id: &str, note: &str) -> Result<(), String> {
+    answer(patch_touch_impl(state.clone(), headers.clone(), id.to_string(), json!({ "status": "skipped", "result": note }), false).await).await
+}
+
+async fn answer(r: Response) -> Result<(), String> {
+    if r.status().is_success() {
+        return Ok(());
+    }
+    let code = r.status();
+    let b = axum::body::to_bytes(r.into_body(), 64 * 1024).await.unwrap_or_default();
+    let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+    Err(v["error"].as_str().map(String::from).unwrap_or_else(|| code.to_string()))
+}
+
 async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    approve_touch_impl(state, uri, headers, id, true).await
+}
+
+async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: HeaderMap, id: String, sync: bool) -> Response {
     if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "crm_touch_approve_refused", "approve an outreach touch") {
         return *r;
     }
@@ -647,6 +684,9 @@ async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): Original
     match row {
         Some(t) => {
             emit(&state, "crm.touch.approved", t.clone()).await;
+            if sync {
+                super::crm_approvals::sync(&state).await;
+            }
             Json(json!({ "ok": true, "touch": t })).into_response()
         }
         None => err(StatusCode::CONFLICT, json!({ "error": "no planned or drafted touch with that id", "code": "not_approvable" })),
@@ -887,6 +927,7 @@ pub(crate) async fn tick(state: &AppState) {
     }
     capture(state).await;
     super::crm_outbound::announce_due(state).await;
+    super::crm_approvals::sync(state).await;
     super::crm_voice::recheck_planned(state).await;
     super::crm_signups::pull(state).await;
 }
