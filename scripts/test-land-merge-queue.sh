@@ -64,6 +64,8 @@ if [ "$1 $2" = "workflow run" ]; then
   ref=""; prev=""; for a in "$@"; do [ "$prev" = --ref ] && ref="$a"; prev="$a"; done
   sha="$(git --git-dir="$O" rev-parse -q --verify "refs/heads/$ref")" || { echo "no ref $ref" >&2; exit 1; }
   echo "$ref $sha" >> "$H/dispatched"
+  # Whether main's lease was held when this candidate was dispatched.
+  if git --git-dir="$O" rev-parse -q --verify refs/amux/land-lock/main >/dev/null; then echo held; else echo free; fi > "$H/lease-${ref##*/}"
   # A stand-in deployd: the candidates it could boot ahead while this one runs.
   git --git-dir="$O" for-each-ref --format='%(refname:short)' refs/heads/mq/ > "$H/seen-${ref##*/}"
   if a="$(git --git-dir="$O" rev-parse -q --verify refs/amux/land-ahead/main)"; then
@@ -257,8 +259,8 @@ grep -q "verdict=mq_batch_deep" "$H/.amux/logs/land.log" && ok "deep queue: land
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
-# --- a red batch's bisect lets the other machine's waiter land between steps
-# while no step has run green; the first step here (h, w1) is red.
+# --- a red batch's bisect runs off the lease, so the other machine's waiter
+# lands meanwhile; the first step here (h, w1) is red.
 handovers() { grep -c 'verdict=land_remote_lease_handover' "$H/out" "$H/.amux/logs/land.log" 2>/dev/null | awk -F: '{s+=$2} END{print s+0}'; }
 other_waits() {
   local wc; wc="$(printf 'amux land wait\n\nholder=othermac:4242\nlane=other-machine\nexpires_at=%s\n' $(( $(date +%s) + 900 )) | git commit-tree "$(git mktree </dev/null)")"
@@ -273,8 +275,9 @@ other_waits
 AMUX_LAND_REMOTE_LEASE_POLL_S=1 land; rc=$?
 { [ "$rc" = 0 ] && main_has h && ! main_has bad; } \
   && ok "bisect with a waiter on the other machine: the prefix still lands" || bad "bisect handover rc=$rc; $(grep -a 'merge queue\|lease' "$H/.amux/logs/land.log" | tail -6)"
-[ "$(handovers)" -ge 1 ] \
-  && ok "bisect: the lease is handed over between steps before any step ran green" || bad "no handover during the bisect: $(grep -a 'lease' "$H/out" | tail -4)"
+{ grep -q 'verdict=mq_bisect_off_lease' "$H/.amux/logs/land.log" && grep -q 'verdict=mq_bisect_lease_retake' "$H/.amux/logs/land.log" \
+  && grep -q 'verdict=land_remote_lease_yield:' "$H/.amux/logs/land.log"; } \
+  && ok "bisect: the lease goes on the first red, and the green prefix takes it again behind the other machine's waiter" || bad "no off-lease bisect: $(grep -a 'lease\|bisect' "$H/.amux/logs/land.log" | tail -6)"
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
@@ -318,6 +321,12 @@ AMUX_LAND_REMOTE_LEASE_POLL_S=1 land; rc=$?
 { [ "$(handovers)" = 0 ] && ! grep -q "verdict=mq_bisect_prefix_early" "$H/.amux/logs/land.log"; } \
   && ok "parallel bisect: one round, so no step boundary to hand over or hold at" || bad "handovers=$(handovers)"
 [ "$(mq_refs)" = 0 ] && ok "parallel bisect: no candidate ref left" || bad "mq refs left: $(git --git-dir="$H/origin.git" for-each-ref refs/heads/mq/)"
+full="$(awk 'NR==1 {print $1}' "$H/dispatched")"
+{ [ "$(cat "$H/lease-${full##*/}")" = held ] && [ "$(cat "$H/lease-"*-b[0-9]* | sort -u)" = free ] \
+  && [ "$(grep -c 'verdict=land_remote_lease_taken' "$H/.amux/logs/land.log")" = 2 ] \
+  && ! git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-lock/main >/dev/null; } \
+  && ok "off-lease bisect: the full batch runs under the lease, every prefix off it, and the prefix lands under a lease taken again" \
+  || bad "lease states: full=$(cat "$H/lease-${full##*/}" 2>/dev/null) prefixes=$(cat "$H/lease-"*-b[0-9]* 2>/dev/null | tr '\n' ' ') takes=$(grep -c 'verdict=land_remote_lease_taken' "$H/.amux/logs/land.log")"
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
@@ -349,6 +358,23 @@ land; rc=$?
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
+# A green prefix whose carry the carry check refuses (main moved during the
+# off-lease bisect) is tested again as a new candidate, never landed on its
+# old result.
+setup; queue_on; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+plant w1 w1; plant w2 bad; plant w3 w3
+echo other.txt > "$H/move-main"
+git config amux.landMergeQueueCarryCheck 'echo engine'
+land; rc=$?
+{ [ "$rc" = 0 ] && main_has h && main_has w1 && main_has other.txt && ! main_has bad \
+  && grep -q "verdict=mq_carry_changes_members members=engine" "$H/.amux/logs/land.log" && ! grep -q "verdict=mq_prefix_carried" "$H/.amux/logs/land.log" \
+  && [ "$(dispatches)" -gt 4 ]; } \
+  && ok "off-lease bisect, carry refused: the green prefix is tested again on the moved main before it lands" || bad "carry refused rc=$rc dispatches=$(dispatches); $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -6)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
 # --- enforce, the holder's own commit is the culprit of a batch
 setup; queue_on; base="$(git rev-parse origin/main)"; commit_file bad x
 key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
@@ -357,6 +383,9 @@ plant w1 w1
 land; rc=$?
 { [ "$rc" = 6 ] && [ "$(git --git-dir="$H/origin.git" rev-parse main)" = "$base" ] && [ "$(ls "$q" | grep -c .)" = 1 ]; } \
   && ok "enforce holder culprit: rc 6, main unchanged, the waiter keeps its ticket" || bad "holder culprit rc=$rc tickets=$(ls "$q")"
+{ grep -q 'verdict=mq_bisect_off_lease' "$H/.amux/logs/land.log" && ! grep -q 'verdict=mq_bisect_lease_retake' "$H/.amux/logs/land.log" \
+  && [ "$(grep -c 'verdict=land_remote_lease_taken' "$H/.amux/logs/land.log")" = 1 ]; } \
+  && ok "enforce holder culprit: the lease went on the red and is not taken again" || bad "holder culprit lease: $(grep -a 'lease' "$H/.amux/logs/land.log" | tail -4)"
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 

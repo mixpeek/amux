@@ -14715,10 +14715,33 @@ $f"
               _land_log "merge queue: candidate red ($_mq_url); this lane's change is refused and nothing was pushed. Fix it and land again"
               return 6
             fi
-            _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
+            # THE BISECT RUNS OFF THE LEASE (mixpeek-meta-worker, 2026-12-01:
+            # lease hold p50 667 s, p90 1579 s, the tail being red batches that
+            # held main through their whole bisect). On the first red verdict
+            # the remote lease goes, so the other machine lands while the
+            # prefixes run. The local lock stays: this machine's waiters are
+            # the batch. A green prefix then takes the lease again like any
+            # waiter (the take's fairness yield included) and keeps its CI
+            # result: below, a moved main is carried onto when nothing it
+            # changed overlaps and the carry check passes, and otherwise
+            # re-tested. A bisect to this lane's own change never takes it again.
+            local _mq_traps _mq_off=0
+            if [ "${AMUX_LAND_REMOTE_LEASE:-on}" != off ] && [ -n "${_LAND_RL_DIR:-}" ] && [ -s "$_LAND_RL_DIR/rl-sha" ]; then
+              _land_log "merge queue: batch with ${lanes} red ($_mq_url); releasing the lease on $branch while the bisect runs off it (verdict=mq_bisect_off_lease)"
+              _mq_traps="$(trap -p TERM INT HUP)"
+              _land_rl_release "$remote" "$branch"
+              trap - TERM INT HUP; eval "$_mq_traps"
+              _mq_off=1
+            else
+              _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
+            fi
             _mq_b="$(_land_mq_bisect "$_mq_base" "$_mq_id" "$_mq_own" "$_mq_url")"
             local _mq_bi _mq_burl _mq_bg _mq_early=""
             read -r _mq_bi _mq_burl _mq_bg <<< "$_mq_b"
+            if [ "$_mq_off" = 1 ] && [ "$_mq_bi" != 0 ]; then
+              _land_log "merge queue: bisect finished off the lease (${_mq_b%% *}); taking the lease on $branch again (verdict=mq_bisect_lease_retake)"
+              _land_rl_take "$remote" "$branch" "$lock" || return 7
+            fi
             # A prefix that ran green before the culprit was found lands like the
             # prefix before a culprit, and nobody is ejected (mq_bisect_prefix_early).
             [ "$_mq_bi" = partial ] && { _mq_early=1; read -r _ _mq_bi _mq_burl _mq_bg <<< "$_mq_b"; }
