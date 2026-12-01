@@ -167,6 +167,17 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/sequences/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/sequences/poster.jpg?v=84db8b64</video:thumbnail_loc>
+      <video:title>Sequence builder | amux demo</video:title>
+      <video:description>Build a multichannel sequence in the amux CRM: email rotating across several sending domains, LinkedIn and X touches, and your approval before anything goes out.</video:description>
+      <video:content_loc>https://amux.io/demos/sequences/demo.mp4?v=84db8b64</video:content_loc>
+      <video:publication_date>2026-12-01</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/apps/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/apps/poster.jpg?v=e10d8306</video:thumbnail_loc>
