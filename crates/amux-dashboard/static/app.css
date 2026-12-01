@@ -11574,6 +11574,7 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-chip { display: inline-flex; align-items: center; gap: var(--space-1); }
 .crm-chip-x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 var(--space-1); min-width: 28px; min-height: 28px; }
 .crm-seq-preview { margin-top: var(--space-2); }
+.crm-seq-body { white-space: pre-wrap; }
 @media (max-width: 600px) { .crm-seq-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .crm-chips { display: flex; flex-wrap: nowrap; gap: var(--space-1-5); flex: 1 0 auto; }
 .crm-chips .cx-filter { white-space: nowrap; flex: 0 0 auto; }

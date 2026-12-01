@@ -49124,7 +49124,7 @@ async function _crmSeqPreview(i) {
     box.innerHTML = '<section class="crm-card"><div class="crm-card-h">Preview, step ' + (i + 1) + (p.contact_name ? ' for ' + esc(p.contact_name) : '') + '</div>'
       + (p.channel === 'email' && (p.from_pool || []).length ? '<div class="crm-meta">From: one of ' + esc(p.from_pool.join(', ')) + '</div>' : '')
       + (p.drafted_by_worker ? '<div class="crm-meta crm-wrap">No template: the worker writes this one for each person from their brief, and you approve it.</div>'
-        : '<div class="crm-ix-text crm-wrap" style="white-space:pre-wrap">' + esc(p.body) + '</div>') + '</section>';
+        : '<div class="crm-ix-text crm-wrap crm-seq-body">' + esc(p.body) + '</div>') + '</section>';
   } catch (e) { box.innerHTML = '<div class="crm-meta">No preview: ' + esc(e.message) + '</div>'; }
 }
 async function _crmSeqMailbox(id, addr, add) {
