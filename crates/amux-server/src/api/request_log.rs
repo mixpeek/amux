@@ -2006,6 +2006,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/clipboard",
+        methods: &["GET", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/clipboard/{id}",
+        methods: &["DELETE"],
+    },
+    RouteEntry {
+        path: "/api/clipboard/{id}/copy",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/clipboard/{id}/pin",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/prefs",
         methods: &["GET", "POST"],
     },

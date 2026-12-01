@@ -137,6 +137,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/harness", "production-harness checkpoints, handoffs, budgets, sensors, guides, compilation, ratchet, and health"),
     ("/api/policy", "capability-policy evaluation, exact approvals, and durable decision receipts"),
     ("/api/prefs", "key/value prefs"),
+    ("/api/clipboard", "the owner's clipboard history"),
     ("/api/criteria", "gate criteria"),
     ("/api/metrics", "metrics"),
     ("/api/traces", "agent trace archive: list archived transcripts and fetch one (api/traces.rs, runtime_jobs/trace_archive.rs)"),

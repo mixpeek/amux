@@ -781,6 +781,7 @@ async fn async_main() {
     drop(crate::api::tiering::spawn(state.clone()));
     crate::api::file_visits::spawn_seed(state.store.clone());
     drop(runtime_jobs::host_metrics::spawn(state.clone()));
+    drop(runtime_jobs::clipboard::spawn(state.clone()));
     drop(runtime_jobs::trace_archive::spawn(state.clone()));
     drop(runtime_jobs::ledger_checkpoint::spawn(state.clone()));
     // Encryption at rest (governance PR 18): seal any plain connector grant

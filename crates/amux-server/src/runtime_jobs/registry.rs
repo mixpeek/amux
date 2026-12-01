@@ -93,6 +93,7 @@ pub mod ids {
     pub const INVARIANTS: &str = "invariants-monitor";
     pub const SCHEDULER: &str = "scheduler";
     pub const HOST_METRICS: &str = "host-metrics";
+    pub const CLIPBOARD: &str = "clipboard";
     pub const TRACE_ARCHIVE: &str = "trace-archive";
     pub const HOST_GUARD: &str = "host-guard";
     pub const GOAL_KEEPER: &str = "goal-keeper";
@@ -210,6 +211,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::DISK_WATCH,
     ids::LEDGER_CHECKPOINT,
     ids::HOST_METRICS,
+    ids::CLIPBOARD,
     ids::TRACE_ARCHIVE,
     ids::HOST_GUARD,
     ids::GOAL_KEEPER,
@@ -846,6 +848,17 @@ pub const CATALOG: &[Doc] = &[
         }],
         pref: None,
         detail: Some("/api/metrics/host/history"),
+    },
+    Doc {
+        id: ids::CLIPBOARD,
+        name: "Clipboard history",
+        purpose: "Keeps a history of what the owner copies on this Mac (MSG-122477): one osascript watcher reads the pasteboard's change count every 0.5 s, and each new text goes into clipboard_history, the same text again moving to the top. Items a password manager marks concealed or transient, non-text items and text over 200,000 characters are counted, never stored. The tick restarts the watcher if it exits.",
+        env: &[
+            EnvControl { var: "AMUX_CLIPBOARD", effect: "0 stops watching the clipboard", off: Some("0") },
+            EnvControl { var: "AMUX_CLIPBOARD_KEEP", effect: "unpinned items kept, newest first (default 1000)", off: None },
+        ],
+        pref: None,
+        detail: Some("/api/clipboard"),
     },
     Doc {
         id: ids::WORKER_RESOURCES,

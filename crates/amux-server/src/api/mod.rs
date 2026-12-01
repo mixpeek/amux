@@ -9,6 +9,7 @@ pub mod alerts;
 pub mod aliases;
 pub mod auth;
 pub mod avatars;
+pub mod clipboard;
 pub mod whereabouts;
 pub mod board;
 pub mod boundaries;
@@ -346,6 +347,7 @@ pub fn router_with_connector_transport(
         )
         .nest("/api/policy", policy::routes())
         .nest("/api/prefs", prefs::routes())
+        .nest("/api/clipboard", clipboard::routes())
         .nest("/api/brex", brex::routes())
         .nest("/api/criteria", criteria::routes())
         .nest("/api/metrics", metrics::routes())

@@ -1430,6 +1430,9 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("guard_verdicts", "ts", false),
     // 28cdee7b added the table; `record` stamps chrono::Utc::now().timestamp(), which is seconds.
     ("host_metrics", "ts", false),
+    // 0189: the clipboard history (runtime_jobs/clipboard.rs) writes epoch seconds.
+    ("clipboard_history", "first_copied_at", false),
+    ("clipboard_history", "last_copied_at", false),
     ("issue_files", "added_at", false),
     ("issue_tags", "added_at", false),
     // SECONDS, like every other `issues` timestamp. Set from `row.updated`,

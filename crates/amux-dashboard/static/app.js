@@ -82759,9 +82759,66 @@ function _cmdkActions() {
     { title: 'New card', sub: 'Add a card to the board', run: () => { switchView('board'); openBoardAdd(); } },
     { title: 'New schedule', sub: 'Run a prompt or command on a timer', run: () => { switchView('scheduler'); openSchedModal(); } },
     { title: 'New scratchpad note', sub: 'Scratchpad', run: () => { switchView('scratchpad'); _scratchpadNewNote(); } },
+    { title: 'Clipboard history', sub: 'What you copied on this Mac; copy any of it again', run: () => openClipboardHistory() },
     { title: 'Settings', sub: 'Dashboard settings', run: () => toggleSettings() },
     { title: 'Toggle light / dark mode', sub: 'Theme', run: () => toggleTheme() },
   ].map((a, i) => ({ kind: 'action', id: 'action-' + i, body: a.sub, ...a }));
+}
+
+// CLIPBOARD HISTORY (MSG-122477): what the owner copied on the Mac, newest
+// first, served by /api/clipboard. Copy puts an item back on the Mac's
+// clipboard and, where the browser allows it, on this device's too.
+const _clip = { q: '', items: [], watcher: null, timer: 0 };
+async function openClipboardHistory() {
+  _clip.q = '';
+  const done = showAlertHtml('Clipboard history',
+    '<input id="clip-q" class="input" type="search" placeholder="Search what you copied" autocomplete="off" oninput="_clip.q=this.value;_clipLoad()">' +
+    '<div id="clip-status" class="clip-status"></div><div id="clip-list" class="clip-list"></div>');
+  await _clipLoad();
+  clearInterval(_clip.timer);
+  _clip.timer = setInterval(() => { if (document.getElementById('clip-list')) _clipLoad(); else clearInterval(_clip.timer); }, 3000);
+  await done;
+  clearInterval(_clip.timer);
+}
+async function _clipLoad() {
+  let d = null;
+  try { const r = await fetch('/api/clipboard?limit=200&q=' + encodeURIComponent(_clip.q)); d = r.ok ? await r.json() : null; } catch (e) { d = null; }
+  const st = document.getElementById('clip-status'), list = document.getElementById('clip-list');
+  if (!list) return;
+  if (!d) { st.textContent = 'Could not load the clipboard history.'; return; }
+  _clip.items = d.items || []; _clip.watcher = d.watcher || null;
+  const w = _clip.watcher;
+  st.textContent = !w ? '' : w.watching
+    ? (d.total + ' item' + (d.total === 1 ? '' : 's') + (w.skipped_concealed ? ' · ' + w.skipped_concealed + ' password copies not kept' : ''))
+    : 'Not watching: ' + (w.why_not_watching || 'unknown');
+  if (!_clip.items.length) { list.innerHTML = '<div class="clip-empty">' + (_clip.q ? 'Nothing copied matches.' : 'Nothing copied yet. Copy something on the Mac and it shows here.') + '</div>'; return; }
+  list.innerHTML = _clip.items.map(it => {
+    const one = it.text.length > 400 ? it.text.slice(0, 400) + '…' : it.text;
+    const meta = [timeAgo(it.last_copied_at), it.source_app, it.copies > 1 ? it.copies + '×' : '', it.chars > 400 ? it.chars + ' chars' : ''].filter(Boolean).join(' · ');
+    return '<div class="clip-row' + (it.pinned ? ' pinned' : '') + '" data-id="' + it.id + '">' +
+      '<pre class="clip-text">' + esc(one) + '</pre>' +
+      '<div class="clip-foot"><span class="clip-meta">' + esc(meta) + '</span>' +
+      '<button class="btn primary" onclick="_clipCopy(' + it.id + ')">Copy</button>' +
+      '<button class="btn" onclick="_clipPin(' + it.id + ',' + (!it.pinned) + ')">' + (it.pinned ? 'Unpin' : 'Pin') + '</button>' +
+      '<button class="btn" aria-label="Forget this item" onclick="_clipForget(' + it.id + ')">Forget</button></div></div>';
+  }).join('');
+}
+async function _clipCopy(id) {
+  const it = _clip.items.find(x => x.id === id);
+  let mac = false, here = false;
+  try { const r = await fetch('/api/clipboard/' + id + '/copy', { method: 'POST' }); mac = r.ok; } catch (e) { console.warn('clipboard: the Mac copy failed', id, e); }
+  // A browser refuses writeText without a secure context or focus; the Mac copy still stands.
+  try { if (it && navigator.clipboard) { await navigator.clipboard.writeText(it.text); here = true; } } catch (e) { console.warn('clipboard: this device refused the copy', e); }
+  showToast(mac ? 'Copied on the Mac' + (here ? ' and here' : '') : here ? 'Copied here (the Mac clipboard did not answer)' : 'Could not copy');
+  _clipLoad();
+}
+async function _clipPin(id, pinned) {
+  await fetch('/api/clipboard/' + id + '/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned }) }).catch(() => {});
+  _clipLoad();
+}
+async function _clipForget(id) {
+  await fetch('/api/clipboard/' + id, { method: 'DELETE' }).catch(() => {});
+  _clipLoad();
 }
 
 function _cmdkViews() {

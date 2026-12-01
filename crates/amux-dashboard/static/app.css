@@ -12099,3 +12099,14 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .pol-bar .btn, .pol-mini { min-height:44px; }
   .pol-switch input { width:24px; height:24px; }
 }
+
+/* Clipboard history (MSG-122477): one list in the shared modal chrome. */
+.clip-status { color: var(--dim); font-size: var(--fs-sm); margin: var(--space-2) 0; }
+.clip-list { display: flex; flex-direction: column; gap: var(--space-2); max-height: min(60vh, 640px); overflow-y: auto; }
+.clip-row { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2); }
+.clip-row.pinned { border-color: var(--accent); }
+.clip-text { margin: 0 0 var(--space-2); white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); max-height: 8.5em; overflow: hidden; }
+.clip-foot { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; overflow-x: auto; }
+.clip-meta { flex: 1; min-width: 0; color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-empty { color: var(--dim); padding: var(--space-3) 0; }
+@media (max-width: 600px) { .clip-foot .btn { min-height: 44px; } }

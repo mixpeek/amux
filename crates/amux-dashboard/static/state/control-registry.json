@@ -936,6 +936,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_clipCopy": {
+      "kind": "command._clipCopy",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_clipForget": {
+      "kind": "command._clipForget",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_clipPin": {
+      "kind": "command._clipPin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cloudBillingPortal": {
       "kind": "command._cloudBillingPortal",
       "feedback_required": true,

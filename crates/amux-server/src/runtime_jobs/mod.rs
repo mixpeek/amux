@@ -86,6 +86,7 @@ pub mod crm_sender;
 pub mod crm_watch;
 pub mod event_dispatch;
 pub mod host_guard;
+pub mod clipboard;
 pub mod host_metrics;
 mod log_retention;
 pub mod mac_health;
