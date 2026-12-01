@@ -68,6 +68,42 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # `_TC_RECEIPT` is set by test-contended.sh, which writes its own receipt at the
 # end of its run. Two identical receipts would be harmless and confusing.
 
+# --- LIB TESTS FIRST (family RCA 20261201-142110) ----------------------------
+# A workspace test build (`test --workspace`, and `nextest run --workspace`,
+# which runs `cargo test --no-run --workspace`) compiles amux-server's library
+# and its library test harness side by side, each near 9 GB: 17.3 GB in one
+# process family on the Mac, over the cleanup tick's 15% share, twice in a
+# week (20261127-110050, 20261201-142110). No job count separates them. So a
+# workspace test build first runs `cargo test --no-run --workspace --lib`,
+# which builds the library test harnesses alone; the full build then reuses
+# them and compiles the plain library, so at most one heavy compile runs at a
+# time (measured 2026-12-01: step 2 compiled lib and bins, and lib --test was
+# fresh). Its own call through this script holds and releases its own slot.
+# On by default when two ~10 GB compiles would pass 15% of this host's RAM
+# (under 133 GB); AMUX_CARGO_SPLIT_LIB_TESTS=1 forces it, 0 turns it off.
+_split="${AMUX_CARGO_SPLIT_LIB_TESTS:-auto}"
+if [ "$_split" != 0 ]; then
+  _sub=""; _ws=0; _lib=0
+  for _a in "$@"; do
+    case "$_a" in
+      --workspace|--all) _ws=1 ;;
+      --lib|--no-run=lib) _lib=1 ;;
+    esac
+  done
+  case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
+  if [ "$_split" = auto ]; then
+    _hm="${AMUX_CARGO_HOST_MB:-$(( $(sysctl -n hw.memsize 2>/dev/null || awk '/^MemTotal:/ {print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
+    case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
+    [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
+  fi
+  if [ -n "$_sub" ] && [ "$_ws" = 1 ] && [ "$_lib" = 0 ]; then
+    _t0=$(date +%s)
+    _src=0
+    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" test --no-run --workspace --lib --quiet >/dev/null 2>&1 || _src=$?
+    echo "safe-cargo.sh: built the library test harnesses first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_tests_first)" >&2
+  fi
+fi
+
 # --- CONCURRENCY THROTTLE (AMUX-4288, 2026-09-09) ---------------------------
 # Confirmed live: enough lanes invoking this wrapper AT ONCE (each a full
 # workspace check/clippy/test) pinned every core on this 4-thread box and ran
