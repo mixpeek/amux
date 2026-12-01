@@ -49066,8 +49066,24 @@ function _crmSequenceHtml(q, pool) {
   return h + '</div></div>';
 }
 
-function _crmSeqRerender() { _crm.shown = ''; _crmDrawerRender(); }
-function _crmSeqToggle(i) { const ed = _crm.seqEdit; if (!ed) return; ed.open = ed.open === i ? -1 : i; _crmSeqRerender(); }
+// "After they accept" only stands right after a LinkedIn connect (valid_steps
+// refuses it anywhere else). A move, a removal or a changed type can strand it,
+// so every edit clears the flag where it no longer fits.
+function _crmSeqNormalize(ed) {
+  ed.steps.forEach((s, i) => { const p = ed.steps[i - 1]; if (s.after && !(s.channel === 'linkedin' && s.action === 'dm' && p && p.channel === 'linkedin' && p.action === 'connect')) delete s.after; });
+}
+function _crmSeqRerender() { if (_crm.seqEdit) _crmSeqNormalize(_crm.seqEdit); _crm.shown = ''; _crmDrawerRender(); }
+// An edit to the working copy redraws at once from the sequence already
+// loaded. Refetching first let a slow reply land after the next pick and
+// reset it (the "+ Add step" type read back as Email).
+function _crmSeqLocal() {
+  const v = _crm.seqView, o = _crm.open;
+  if (!v || !o || o.kind !== 'sequence' || v.q.id !== o.id) { _crmSeqRerender(); return; }
+  if (_crm.seqEdit) _crmSeqNormalize(_crm.seqEdit);
+  _crmDrawerEl().innerHTML = _crmSequenceHtml(v.q, v.pool);
+  _crmFunnelBars();
+}
+function _crmSeqToggle(i) { const ed = _crm.seqEdit; if (!ed) return; ed.open = ed.open === i ? -1 : i; _crmSeqLocal(); }
 function _crmSeqSet(i, key, value) {
   const ed = _crm.seqEdit, s = ed && ed.steps[i];
   if (!s) return;
@@ -49076,7 +49092,7 @@ function _crmSeqSet(i, key, value) {
   else if (key === 'after') { if (value) s.after = 'accepted'; else delete s.after; }
   else s[key] = value;
   ed.dirty = true;
-  if (key !== 'template') _crmSeqRerender();
+  if (key !== 'template') _crmSeqLocal();
   else { const b = document.getElementById('crm-seq-save'); if (b) { b.disabled = false; b.textContent = 'Save steps'; } }
 }
 function _crmSeqAdd(value) {
@@ -49085,15 +49101,16 @@ function _crmSeqAdd(value) {
   const prev = ed.steps[ed.steps.length - 1];
   const s = { day: ed.steps.length ? 2 : 0, channel: c, action: a };
   if (c === 'linkedin' && a === 'dm' && prev && prev.channel === 'linkedin' && prev.action === 'connect') { s.after = 'accepted'; s.day = 1; }
-  ed.steps.push(s); ed.open = ed.steps.length - 1; ed.dirty = true; _crmSeqRerender();
+  ed.steps.push(s); ed.open = ed.steps.length - 1; ed.dirty = true; _crmSeqLocal();
 }
 function _crmSeqMove(i, d) {
   const ed = _crm.seqEdit, j = i + d; if (!ed || j < 0 || j >= ed.steps.length) return;
-  [ed.steps[i], ed.steps[j]] = [ed.steps[j], ed.steps[i]]; ed.open = j; ed.dirty = true; _crmSeqRerender();
+  [ed.steps[i], ed.steps[j]] = [ed.steps[j], ed.steps[i]]; ed.open = j; ed.dirty = true; _crmSeqLocal();
 }
-function _crmSeqRemove(i) { const ed = _crm.seqEdit; if (!ed) return; ed.steps.splice(i, 1); ed.open = -1; ed.dirty = true; _crmSeqRerender(); }
+function _crmSeqRemove(i) { const ed = _crm.seqEdit; if (!ed) return; ed.steps.splice(i, 1); ed.open = -1; ed.dirty = true; _crmSeqLocal(); }
 async function _crmSeqSaveSteps(id) {
   const ed = _crm.seqEdit; if (!ed || ed.id !== id) return;
+  _crmSeqNormalize(ed);
   try {
     await _crmApi('/sequences/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ steps: ed.steps }) });
     _crm.seqEdit = null; showToast('Steps saved'); _crmSeqRerender(); _crmLoad();
@@ -49191,6 +49208,7 @@ async function _crmDrawerRender() {
     const key = 'sequence:' + o.id;
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
+    _crm.seqView = q ? { q, pool } : null;
     el.innerHTML = q ? _crmSequenceHtml(q, pool) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
     _crmFunnelBars();
     return;
