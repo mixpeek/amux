@@ -12533,6 +12533,7 @@ _land_mq_flake_check() {
   fi
   out="$(cd "$wt/t" && AMUX_LAND_RUN="$1" AMUX_LAND_BATCH_RUN="$2" AMUX_LAND_BASE="$(git rev-parse "$3")" AMUX_LAND_TIP="$(git rev-parse "$4")" \
     nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$chk" 2>&1)" || rc=$?
+  warn_if_worktree_dirty "$wt/t"
   git worktree remove --force "$wt/t" >/dev/null 2>&1 || true
   rm -rf -- "${wt:?}"
   _land_log "merge queue: flake check rc $rc: $(printf '%s\n' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"
