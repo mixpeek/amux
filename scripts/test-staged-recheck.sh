@@ -121,6 +121,28 @@ rc=$( AMUX_STAGED_RECHECK=0 run_cell "error: x
 [ "$rc" != "0" ] && ok "5: AMUX_STAGED_RECHECK=0 falls back to refusing" \
                  || bad "5: the opt-out allowed the commit (rc=$rc)"
 
+# --- CELL 7: a build past the watchdog is stopped WITH everything under it
+# (cpu RCA 20261201-111538: the watchdog killed only the subshell, and the
+# cargo it started ran on, orphaned, in a deleted worktree). The stub build
+# starts a child that would outlive a subshell-only kill.
+PIDF="$TMP/child.pid"; rm -f "$PIDF"
+rc=$( AMUX_STAGED_RECHECK_TIMEOUT_S=2 run_cell "error: x
+  --> peer.txt:1:1" "sleep 60 & echo \$! > '$PIDF'; wait" )
+sleep 1
+child=$(cat "$PIDF" 2>/dev/null || echo "")
+[ "$rc" != "0" ] && [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null \
+  && ok "7: a timed-out re-check refuses and leaves no process behind" \
+  || { bad "7: rc=$rc, child ${child:-never started} still running"; [ -n "$child" ] && kill "$child" 2>/dev/null; }
+
+# --- CELL 8: the build runs at nice 10, like the builder and the land gate.
+NICEF="$TMP/nice"; rm -f "$NICEF"
+base=$(ps -o nice= -p $$ | tr -d ' ')
+run_cell "error: x
+  --> peer.txt:1:1" "ps -o nice= -p \$\$ | tr -d ' ' > '$NICEF'" >/dev/null
+want=$(( base + 10 > 19 ? 19 : base + 10 ))
+[ "$(cat "$NICEF" 2>/dev/null)" = "$want" ] && ok "8: the re-check builds at nice $want" \
+  || bad "8: the re-check built at nice $(cat "$NICEF" 2>/dev/null || echo none), want $want"
+
 # --- CELL 6: no worktree is left behind after a cell that DID build.
 git -C "$REPO" worktree prune >/dev/null 2>&1
 n=$(git -C "$REPO" worktree list | wc -l | tr -d ' ')
