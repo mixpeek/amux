@@ -443,6 +443,25 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
     if !current.is_empty() && pool.contains(&current) {
         return Ok(Some(current));
     }
+    // A PERSON KEEPS ONE MAILBOX (owner, 11-30, MSG-121582): the one that last
+    // wrote to them, or the one an RB2B ledger row named (Instantly already
+    // sent from it). It is used when it is in this pool and can send now; when
+    // it cannot, the touch waits rather than switching inbox on them.
+    if let Some(kept) = kept_mailbox(conn, touch).filter(|k| pool.contains(k)) {
+        let r: Option<(String, String, i64, String, i64)> = conn
+            .query_row("SELECT address, status, daily_cap, warmup_started, warmup_days FROM crm_mailboxes WHERE address=?1", [&kept],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .ok();
+        return match r.as_ref().and_then(|r| not_ready(conn, r)) {
+            None if r.is_some() => {
+                tracing::info!(target: "amux::crm", touch = %touch, mailbox = %kept, measured = true, n_considered = 1,
+                    verdict = "crm_mailbox_kept_for_person", "the person keeps the mailbox that already wrote to them");
+                Ok(Some(kept))
+            }
+            Some(why) => Err(format!("this person keeps {kept}, which cannot send now ({why}); the touch waits for it rather than switching inbox")),
+            None => Err(format!("this person keeps {kept}, which is in this sequence's list but has no mailbox registration (crm_mailboxes); register it or the touch waits")),
+        };
+    }
     let mut why = Vec::new();
     let mut best: Option<(i64, String)> = None;
     for addr in &pool {
@@ -464,6 +483,22 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
         Some((_, a)) => Ok(Some(a)),
         None => Err(format!("no mailbox in this sequence's pool can send now: {}", why.join("; "))),
     }
+}
+
+/// The mailbox a touch's person keeps: the last one that sent them a touch, or
+/// the one their RB2B ledger row named (`external.mailbox`).
+fn kept_mailbox(conn: &rusqlite::Connection, touch: &str) -> Option<String> {
+    let contact: String = conn.query_row("SELECT contact_id FROM crm_touches WHERE id=?1", [touch], |r| r.get(0)).ok()?;
+    if contact.is_empty() {
+        return None;
+    }
+    if let Ok(m) = conn.query_row(
+        "SELECT mailbox FROM crm_touches WHERE contact_id=?1 AND id<>?2 AND mailbox<>'' AND status IN ('approved','done') AND deleted IS NULL ORDER BY updated DESC LIMIT 1",
+        [&contact, touch], |r| r.get::<_, String>(0)) {
+        return Some(m.to_lowercase());
+    }
+    let ext: String = conn.query_row("SELECT external FROM crm_contacts WHERE id=?1", [&contact], |r| r.get(0)).ok()?;
+    serde_json::from_str::<Value>(&ext).ok()?["mailbox"].as_str().map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty())
 }
 
 /// Register a campaign's mailboxes that are not in the pool yet: warming from

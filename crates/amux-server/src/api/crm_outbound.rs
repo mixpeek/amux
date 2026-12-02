@@ -358,7 +358,12 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     let Some(step) = steps.get(n - 1) else { return Ok(None) };
     let day = day.unwrap_or_else(|| step.get("day").and_then(Value::as_i64).unwrap_or(0));
     let s = |k: &str| step.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let body = fill(conn, &super::crm_campaigns::fill_campaign(conn, &s("template"), seq, contact), contact);
+    let mut body = fill(conn, &super::crm_campaigns::fill_campaign(conn, &s("template"), seq, contact), contact);
+    // A draft carried on the person (an RB2B ledger row: crm_rb2b.rs) is used
+    // once, by the step it fits: the first email, the connect note, the DM.
+    if let Some(d) = take_carried_draft(conn, contact, seq, &s("channel"), &s("action"))? {
+        body = d;
+    }
     let assignee = [s("assignee"), seq_assignee, fallback_assignee.to_string()].into_iter().find(|a| !a.is_empty()).unwrap_or_default();
     let id = next_issue_id(conn, "TCH")?;
     let now = now_secs();
@@ -371,6 +376,33 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     )?;
     conn.execute("UPDATE crm_enrollments SET step=?3, updated=?4 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, n as i64, now])?;
     Ok(Some(id))
+}
+
+/// The person's carried draft for this step, removed once taken. `email` only
+/// for their first email in the sequence; `connect` and `dm` for LinkedIn.
+fn take_carried_draft(conn: &rusqlite::Connection, contact: &str, seq: &str, channel: &str, action: &str) -> rusqlite::Result<Option<String>> {
+    let key = match (channel, action) {
+        ("email", _) => {
+            let earlier: bool = conn
+                .query_row("SELECT 1 FROM crm_touches WHERE contact_id=?1 AND sequence=?2 AND channel='email' AND deleted IS NULL LIMIT 1", [contact, seq], |_| Ok(true))
+                .unwrap_or(false);
+            if earlier { return Ok(None) }
+            "email"
+        }
+        ("linkedin", "connect") => "connect",
+        ("linkedin", "dm") => "dm",
+        _ => return Ok(None),
+    };
+    let ext: String = conn.query_row("SELECT external FROM crm_contacts WHERE id=?1", [contact], |r| r.get(0)).unwrap_or_else(|_| "{}".into());
+    let mut v: Value = serde_json::from_str(&ext).unwrap_or_else(|_| json!({}));
+    let Some(text) = v["drafts"][key].as_str().map(str::to_string).filter(|t| !t.trim().is_empty()) else { return Ok(None) };
+    if let Some(d) = v.get_mut("drafts").and_then(Value::as_object_mut) {
+        d.remove(key);
+    }
+    conn.execute("UPDATE crm_contacts SET external=?2 WHERE id=?1", rusqlite::params![contact, v.to_string()])?;
+    tracing::info!(target: "amux::crm", contact = %contact, sequence = %seq, step = key, measured = true, n_considered = 1,
+        verdict = "crm_carried_draft_used", "a draft carried on the person was used for this step");
+    Ok(Some(text))
 }
 
 /// After the assignee skips a sequence touch: when the person has no step they
@@ -870,6 +902,37 @@ async fn delete_sequence(State(state): State<AppState>, Path(id): Path<String>) 
 /// Enrolls people and plans step 1 for each. Who cannot be reached, or is
 /// already in it, is listed with the reason rather than enrolled.
 pub(crate) fn enroll_people(conn: &rusqlite::Connection, seq: &str, ids: &[String], by: &str, cohort: &str, signal: &str) -> rusqlite::Result<Option<Value>> {
+    enroll_people_skipping(conn, seq, ids, by, cohort, signal, &[])
+}
+
+/// Why a person may never be enrolled again (owner, 11-30, MSG-121582: "exhausted,
+/// replied, bounced or unsubscribed never enrolled again, including from a later
+/// RB2B visit"): a finished (exhausted) or replied enrollment in any sequence,
+/// a bounce, or an unsubscribe. (verdict, why)
+pub(crate) fn done_with(conn: &rusqlite::Connection, contact: &str) -> Option<(&'static str, String)> {
+    let (unsub, bounced): (Option<i64>, Option<i64>) = conn
+        .query_row("SELECT unsubscribed_at, bounced_at FROM crm_contacts WHERE id=?1", [contact], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap_or((None, None));
+    if unsub.is_some() {
+        return Some(("crm_enroll_refused_unsubscribed", "they unsubscribed".into()));
+    }
+    if bounced.is_some() {
+        return Some(("crm_enroll_refused_bounced", "their email bounced".into()));
+    }
+    let prior: Option<(String, String)> = conn
+        .query_row("SELECT status, sequence_id FROM crm_enrollments WHERE contact_id=?1 AND status IN ('replied','finished') ORDER BY CASE status WHEN 'replied' THEN 0 ELSE 1 END LIMIT 1",
+            [contact], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok();
+    match prior {
+        Some((st, s)) if st == "replied" => Some(("crm_enroll_refused_replied", format!("they replied to {s}"))),
+        Some((_, s)) => Some(("crm_enroll_refused_exhausted", format!("they finished {s} with no reply (exhausted)"))),
+        None => None,
+    }
+}
+
+/// [`enroll_people`], where `skip` names channels a person does not enter on
+/// (an RB2B visitor Instantly already emailed starts at LinkedIn).
+pub(crate) fn enroll_people_skipping(conn: &rusqlite::Connection, seq: &str, ids: &[String], by: &str, cohort: &str, signal: &str, skip: &[String]) -> rusqlite::Result<Option<Value>> {
     let Some((steps, _)) = steps_of(conn, seq) else { return Ok(None) };
     let first_day = steps.first().and_then(|s| s.get("day")).and_then(Value::as_i64).unwrap_or(0);
     let channels = entry_channels(&steps);
@@ -889,11 +952,17 @@ pub(crate) fn enroll_people(conn: &rusqlite::Connection, seq: &str, ids: &[Strin
             skipped.push(json!({ "contact_id": cid, "verdict": "already_enrolled", "status": st }));
             continue;
         }
+        if let Some((verdict, why)) = done_with(conn, cid) {
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %cid, measured = true, n_considered = 1, verdict, "not enrolled: {why}");
+            skipped.push(json!({ "contact_id": cid, "verdict": verdict, "why": why }));
+            continue;
+        }
         // gtm-engine, 2026-11-25: SEQ-5 refused three people with no LinkedIn
         // whose next steps were an email and a letter. A person starts at the
         // first step they can be reached on, due on step 1's day; a later
         // offline step never counts (entry_step).
-        let Some(k) = entry_step(conn, cid, &channels) else {
+        let entry: Vec<String> = channels.iter().map(|c| if skip.contains(c) { String::new() } else { c.clone() }).collect();
+        let Some(k) = entry_step(conn, cid, &entry) else {
             let mut uniq: Vec<String> = channels.iter().enumerate().filter(|(i, ch)| *i == 0 || !offline(ch)).map(|(_, ch)| ch.clone()).collect();
             uniq.dedup();
             let why = format!("no address or channel for a step they could start at ({}); a later post or event step is never a first contact. Enroll them again once one is found", uniq.join(", "));
