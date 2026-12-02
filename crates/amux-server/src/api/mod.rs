@@ -83,6 +83,7 @@ pub mod crm_signups;
 pub mod deleted_substrate;
 pub mod dependency_audit;
 pub mod dictation;
+pub mod edit_feedback;
 pub mod email;
 pub mod email_approval;
 pub mod email_links;

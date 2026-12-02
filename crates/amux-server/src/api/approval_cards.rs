@@ -700,7 +700,9 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
             });
             let b = (!body.is_null() && body.as_object().is_some_and(|o| !o.is_empty())).then_some(Json(body));
             if approve {
-                super::email::approve(axum::Extension(ctx), headers, AxPath(id), b).await
+                let r = super::email::approve(axum::Extension(ctx), headers, AxPath(id), b).await;
+                super::edit_feedback::deliver(state).await;
+                r
             } else {
                 super::email::reject(axum::Extension(ctx), headers, AxPath(id), b).await
             }

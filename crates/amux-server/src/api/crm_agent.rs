@@ -534,12 +534,14 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
         .store
         .write_async(move |conn| {
             if let (true, Some(after)) = (owner, &new_text) {
-                let prev: Option<(String, String, String, i64)> = conn
-                    .query_row("SELECT body, status, channel, action, step FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
-                        |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?))).ok();
-                if let Some((before, _, key, step)) = prev.filter(|p| matches!(p.1.as_str(), "drafted" | "approved") && !p.0.trim().is_empty()) {
+                let prev: Option<(String, String, String, i64, String)> = conn
+                    .query_row("SELECT body, status, channel, action, step, assignee FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?, r.get(5)?))).ok();
+                if let Some((before, _, key, step, assignee)) = prev.filter(|p| matches!(p.1.as_str(), "drafted" | "approved") && !p.0.trim().is_empty()) {
                     let (ch, ac) = key.split_once('/').unwrap_or((&key, ""));
                     super::crm_voice::keep_example(conn, &voice_id, &super::crm_voice::key_of(ch, ac, step.max(1)), "owner_edit", &before, after, &id)?;
+                    // The worker that drafted it hears the change too, not only the voice's examples.
+                    super::edit_feedback::note(&assignee, &format!("CRM touch ({ch} {ac})"), &id, &before, after);
                 }
             }
             let mut params: Vec<SqlValue> = sets.iter().map(|(_, v)| v.clone()).collect();
@@ -564,6 +566,7 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
             if sync {
                 super::crm_approvals::sync(&state).await;
             }
+            super::edit_feedback::deliver(&state).await;
             Json(json!({ "ok": true })).into_response()
         }
         Err(e) => internal(e),
@@ -1209,6 +1212,37 @@ mod tests {
         assert_eq!((ev["owner_name"].as_str(), ev["summary"].as_str(), ev["kind"].as_str()), (Some("Acme"), Some("Head of Search"), Some("careers")));
         let (st, _) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "x", "handle": "@acme", "watch": true}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "a watched channel needs a url");
+    }
+
+    // Owner, 2026-12-02: an edit in the approval flow goes back to the worker
+    // that drafted it, as feedback, with its draft and what the owner saved.
+    #[tokio::test]
+    async fn the_owners_edit_of_a_draft_is_sent_to_the_worker_that_wrote_it() {
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm-engine")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io"}))).await;
+        let ada = p["id"].as_str().unwrap().to_string();
+        let (_, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada, circling back"}))).await;
+        let id = t["id"].as_str().unwrap().to_string();
+        let queued = |state: &AppState| -> Vec<String> {
+            let c = state.store.read().unwrap();
+            let mut st = c.prepare("SELECT text FROM steering_queue WHERE session='gtm-engine' AND text LIKE '%edited your%'").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
+        };
+        // A worker rewriting its own draft is not owner feedback.
+        call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"body": "Hi Ada, a second try"}))).await;
+        assert!(queued(&state).is_empty());
+        let (st, _) = call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let q = queued(&state);
+        assert_eq!(q.len(), 1, "{q:?}");
+        assert!(q[0].contains(&id) && q[0].contains("<<<\nHi Ada, a second try\n>>>") && q[0].contains("<<<\nHi Ada, saw your post on search. Worth a look?\n>>>"), "{}", q[0]);
+        // The same text saved again is not told twice.
+        call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
+        assert_eq!(queued(&state).len(), 1);
     }
 
     #[tokio::test]

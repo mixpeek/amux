@@ -21,7 +21,7 @@
 use super::AppState;
 use crate::integrations::email::{email_log, read_email_log, Attachment, GmailClient, OUR_DOMAINS};
 use crate::integrations::{self, IntegrationRegistry, IntegrationState};
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -77,7 +77,7 @@ pub fn routes_with(ctx: Arc<EmailCtx>) -> Router<AppState> {
         .route_layer(axum::middleware::from_fn(super::computer_mac::note_email_read))
         .route("/log", get(send_log))
         // AMUX-3510: the human approval half of the external-send gate.
-        .route("/approve/{id}", post(approve))
+        .route("/approve/{id}", post(approve_route))
         .route("/reject/{id}", post(reject))
         .route("/approvals", get(list_approvals))
         // One held draft's attachment, for the approver's preview: the list
@@ -1577,6 +1577,21 @@ pub async fn reject(
 /// POST /api/email/approve/{id} — the human release (AMUX-3510). Refuses any
 /// request carrying a worker origin: a worker approving its own held send is
 /// the exact loop the gate exists to break.
+/// The approve route: [`approve`], then the owner's edit (if any) told to the
+/// worker that drafted the email (edit_feedback.rs). In-process callers that
+/// release without a new edit call [`approve`] directly.
+async fn approve_route(
+    State(state): State<AppState>,
+    ext: Extension<Arc<EmailCtx>>,
+    headers: HeaderMap,
+    path: Path<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let r = approve(ext, headers, path, body).await;
+    crate::api::edit_feedback::deliver(&state).await;
+    r
+}
+
 pub async fn approve(
     Extension(ctx): Extension<Arc<EmailCtx>>,
     headers: HeaderMap,
@@ -1801,6 +1816,10 @@ pub async fn approve(
             .filter(|b| !b.trim().is_empty());
         return match crate::api::email_approval::schedule(&home, &id, send_at, &approver, edit) {
             Ok(doc) => {
+                if let Some(e) = edit {
+                    let before = doc.get("payload").and_then(|p| p.get("body")).and_then(Value::as_str).unwrap_or("");
+                    crate::api::edit_feedback::note(doc.get("session").and_then(Value::as_str).unwrap_or(""), "email", &id, before, e);
+                }
                 crate::api::approval_cards::resolved("email", &id, "approved", &approver,
                     Some(format!("scheduled to send at {send_at}"))).await;
                 email_log(
@@ -1865,6 +1884,8 @@ pub async fn approve(
             .to_string();
         if edited != before {
             approver_edited = true;
+            let worker = doc.get("session").and_then(Value::as_str).unwrap_or("");
+            crate::api::edit_feedback::note(worker, "email", &id, &before, &edited);
             tracing::warn!(
                 approval = %id, approver = %approver,
                 before_bytes = before.len(), after_bytes = edited.len(),

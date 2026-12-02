@@ -496,7 +496,7 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bo
     } else {
         format!("[amux outbound] {id} rejected by {by}: do not send it.{}", note.as_deref().map(|n| format!(" Owner's note: {n}")).unwrap_or_default())
     };
-    let told = super::session_verbs::steer_enqueue_idempotent(state, &worker, &text, "", "outbound", &format!("outbound-{decision}-{id}")).await;
+    let told = super::session_verbs::steer_enqueue_idempotent(state, &worker, &text, "", "harness:outbound", &format!("outbound-{decision}-{id}")).await;
     if let Err(e) = &told {
         tracing::warn!(worker = %worker, id = %id, error = %e, measured = true, n_considered = 1, verdict = "outbound_decision_undelivered",
             "outbound: the decision is recorded but the worker could not be told");
@@ -743,6 +743,10 @@ mod tests {
         let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, Some("fine".into())).await).await;
         assert_eq!(code, StatusCode::OK, "{v}");
         assert_eq!(v["state"], "approved");
+        // The worker is told to send it. Sent as a plain "outbound" origin, the
+        // group gate read it as a worker in no group and refused it, so an
+        // approval never reached the worker that asked.
+        assert_eq!(v["worker_told"], true, "{v}");
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_none(), "approved: it may type on x.com");
         assert!(browser_gate(&st, "ops", "https://x.com/jane/status/9", "type", &typing).is_some(), "another worker may not");
         assert!(browser_gate(&st, "gtm", "https://www.linkedin.com/feed/", "type", &typing).is_some(), "nor on another site");
