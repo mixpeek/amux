@@ -39,7 +39,7 @@ pub const MAX_ATTEMPTS: i64 = 3;
 
 /// Every platform with a publisher, in the order `GET /api/social` lists them.
 /// The metrics windows are read for exactly these.
-pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin"];
+pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram"];
 
 /// What to post: the request, with the account already resolved.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -49,6 +49,9 @@ pub struct Draft {
     pub account: String,
     #[serde(default)]
     pub file: String,
+    /// More media for one post (an Instagram carousel, several X images).
+    #[serde(default)]
+    pub files: Vec<String>,
     #[serde(default)]
     pub caption: String,
     #[serde(default)]
@@ -142,10 +145,11 @@ pub fn publisher(platform: &str) -> Option<&'static dyn Publisher> {
     match platform {
         "youtube" => Some(&social::YouTube),
         "devto" => Some(&super::social_devto::DevTo),
-        "linkedin" => Some(&super::social_browser::LinkedIn),
-        // Not in PUBLISHERS yet: it reads no metrics, and the windows job would
-        // retry a read that cannot succeed on every pass.
-        "x" => Some(&super::social_browser::X),
+        // The native API when the connector credential is set, the amux
+        // browser otherwise (social_native::backend_for).
+        "linkedin" => Some(&super::social_native::LinkedInPublisher),
+        "x" => Some(&super::social_native::XPublisher),
+        "instagram" => Some(&super::social_native::Instagram),
         _ => None,
     }
 }

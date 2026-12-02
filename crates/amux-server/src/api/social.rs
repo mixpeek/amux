@@ -58,10 +58,10 @@ const MAX_UPLOAD_BYTES: u64 = 1 << 30;
 const PLATFORMS: &[(&str, &str, &str)] = &[
     ("youtube", "built", "google-youtube connector. Uploads stay private until Google's YouTube API audit passes."),
     ("devto", "built", "devto connector (DEVTO_API_KEY). Articles are saved as drafts until AMUX_SOCIAL_PUBLIC=1."),
-    ("instagram", "not_built", "Graph API content publishing: @amux_io as a Business account linked to a Facebook Page, and a Meta app with publishing approved."),
+    ("instagram", "built", "native API only (Instagram API with Instagram Login): needs the instagram connector's INSTAGRAM_ACCESS_TOKEN, AMUX_SOCIAL_MEDIA_BUCKET (a gs:// bucket the media is served from by signed URL) and AMUX_SOCIAL_PUBLIC=1. One JPEG is an image post, one video a Reel, several files (`files`) a carousel. Metrics from the media insights (reach, likes, comments, shares, saved, total_interactions, views for Reels)."),
     ("tiktok", "not_built", "Content Posting API: posts are visible only to the account until TikTok audits the app."),
-    ("x", "built", "browser publisher: account \"ethan\" posts as @ethansteininger from the `ethan` profile; account \"amux\" posts as the company account from the `amux-x` profile (AMUX_X_AMUX_PROFILE) once AMUX_X_AMUX_HANDLE names its handle. A worker's post waits for the owner; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics are not built."),
-    ("linkedin", "built", "browser publisher on the `ethan` profile: account \"amux\" posts as the amux company page, \"ethan\" on Ethan Steininger's own profile; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics come from the amux page's analytics table (page posts only, last 14 days)."),
+    ("x", "built", "native X API v2 when the x connector's X_ACCESS_TOKEN (or X_ACCESS_TOKEN_<ACCOUNT>) is set: text, up to 4 images or one video by chunked upload, metrics from public and owner-only tweet metrics. Otherwise the browser publisher: account \"ethan\" posts as @ethansteininger from the `ethan` profile; account \"amux\" posts as the company account from the `amux-x` profile (AMUX_X_AMUX_PROFILE) once AMUX_X_AMUX_HANDLE names its handle. A worker's post waits for the owner; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Browser posts have no metrics."),
+    ("linkedin", "built", "native Posts API when the linkedin connector's LINKEDIN_ACCESS_TOKEN (or LINKEDIN_ACCESS_TOKEN_<ACCOUNT>) is set: account \"amux\" posts as the company page (AMUX_SOCIAL_LINKEDIN_ORG, or AMUX_SOCIAL_LINKEDIN_ORG_<ACCOUNT> for another page), any other as the token's member; one image or video; likes and comments from socialActions. Otherwise the browser publisher on the `ethan` profile: account \"amux\" posts as the amux company page, \"ethan\" on Ethan Steininger's own profile; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics come from the amux page's analytics table (page posts only, last 14 days)."),
 ];
 
 /// Every platform call names amux. dev.to answers 403 to a request with no
@@ -86,6 +86,16 @@ pub struct SocialCtx {
     pub devto_api: String,
     pub youtube_upload: String,
     pub youtube_analytics: String,
+    /// X API v2, and its media upload endpoint.
+    pub x_api: String,
+    pub x_upload: String,
+    /// LinkedIn's API root (`/rest/...`, `/v2/userinfo`).
+    pub linkedin_api: String,
+    /// The Instagram API with Instagram Login (graph.instagram.com).
+    pub instagram_api: String,
+    /// How long a publisher waits between checks on media a platform is
+    /// still processing.
+    pub poll_interval: std::time::Duration,
     pub token: TokenSource,
     /// The token for reading a post's numbers, with no upload scope.
     pub read_token: TokenSource,
@@ -101,6 +111,11 @@ impl SocialCtx {
             devto_api: "https://dev.to/api".into(),
             youtube_upload: "https://www.googleapis.com/upload/youtube/v3".into(),
             youtube_analytics: "https://youtubeanalytics.googleapis.com/v2".into(),
+            x_api: "https://api.x.com/2".into(),
+            x_upload: "https://api.x.com/2/media/upload".into(),
+            linkedin_api: "https://api.linkedin.com".into(),
+            instagram_api: "https://graph.instagram.com/v21.0".into(),
+            poll_interval: std::time::Duration::from_secs(5),
             token: Arc::new(|state, headers, account| {
                 Box::pin(async move {
                     super::connectors::bearer_for(state, headers, "google-youtube", &account).await
@@ -134,6 +149,11 @@ impl SocialCtx {
             devto_api: format!("{origin}/devto/api"),
             youtube_upload: format!("{origin}/upload/youtube/v3"),
             youtube_analytics: format!("{origin}/v2"),
+            x_api: format!("{origin}/x/2"),
+            x_upload: format!("{origin}/x/2/media/upload"),
+            linkedin_api: format!("{origin}/linkedin"),
+            instagram_api: format!("{origin}/instagram"),
+            poll_interval: std::time::Duration::from_millis(5),
             token: Arc::new(move |_, _, _| {
                 let b = bearer.clone();
                 Box::pin(async move { Ok(b) })
@@ -249,6 +269,9 @@ struct PublishBody {
     account: Option<String>,
     #[serde(default)]
     file: String,
+    /// More media for one post: an Instagram carousel, X's up to four images.
+    #[serde(default)]
+    files: Vec<String>,
     #[serde(default)]
     caption: String,
     #[serde(default)]
@@ -301,6 +324,7 @@ async fn publish(
             platform: p.clone(),
             account: account_for(&ctx, p, body.account.as_deref()).unwrap_or_default(),
             file: body.file.clone(),
+            files: body.files.clone(),
             caption: body.caption.clone(),
             title: body.title.clone(),
             privacy: body.privacy.clone(),
