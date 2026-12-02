@@ -38,7 +38,7 @@
     "author":{"@type":"Organization","name":"amux","url":"https://amux.io"},
     "publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},
     "datePublished":"2026-05-13",
-    "dateModified":"2026-10-20",
+    "dateModified":"2026-12-02",
     "mainEntityOfPage":"https://amux.io/guides/ai-agent-sandboxing/"
   }</script>
   <script type="application/ld+json">{
@@ -176,7 +176,7 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>AI Agent Sandboxing</span></div>
 
     <h1>AI Agent Sandboxing in 2026: How to Run Coding Agents Without Risking Your System</h1>
-    <p class="subtitle">AI coding agents execute arbitrary code on your machine &mdash; shell commands, package installs, file modifications, network requests. Without isolation, a prompt injection or hallucinated <code>rm -rf</code> can compromise your entire system. This guide compares 8 sandboxing technologies and the built-in safety models of <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, and <a href="https://cursor.com" target="_blank" rel="noopener">Cursor</a> &mdash; so you can run agents autonomously without staying up all night watching them. <em style="font-size:.85rem;color:var(--muted);">Updated October 2026.</em></p>
+    <p class="subtitle">AI coding agents execute arbitrary code on your machine &mdash; shell commands, package installs, file modifications, network requests. Without isolation, a prompt injection or hallucinated <code>rm -rf</code> can compromise your entire system. This guide compares 8 sandboxing technologies and the built-in safety models of <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, and <a href="https://cursor.com" target="_blank" rel="noopener">Cursor</a> &mdash; so you can run agents autonomously without staying up all night watching them. <em style="font-size:.85rem;color:var(--muted);">Updated December 2026.</em></p>
 
     <!-- EXP-049: sandboxing top-of-page CTA — updated Aug 2026 -->
 
@@ -196,11 +196,12 @@
     </div>
 
     <div class="cta-box" data-cta-loc="cloud-inline-top">
-      <p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, and you steer them from your phone. You get your own server at <code>yourname.amux.io</code>, from $39/mo.</p>
+      <p style="margin:0;"><strong>Want the agents off your laptop entirely?</strong> amux Cloud gives you a separate server, dedicated to you, at <code>yourname.amux.io</code>. An agent running there with permission prompts skipped has no path to your laptop's files, SSH keys or browser sessions, keeps running when your laptop sleeps, and answers to you from your phone. From $39/mo.</p>
       <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
         <a class="btn btn-primary" href="/start/?source=ai-agent-sandboxing">Start amux Cloud</a>
         <a class="btn" href="/pricing/">See pricing</a>
       </div>
+      <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Running agents on client code? <a href="/start/?plan=team&amp;source=ai-agent-sandboxing" style="color:var(--accent);">Cloud Team</a> is $69/mo: one shared server for your agents and teammates, kept apart from everyone's laptop.</p>
     </div>
 
     <nav class="toc" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.6rem;margin:2rem 0;">
