@@ -11951,6 +11951,12 @@ details.ob-section > summary { cursor: pointer; }
 .ob-card-btn { align-self: flex-start; }
 body.view-outbound #email-approvals-banner { display: none !important; }
 .appr-open-outbound { margin-left: auto; }
+.appr-dismiss {
+  background: transparent; color: var(--on-solid); border: 0; border-radius: var(--radius-md);
+  min-width: 44px; min-height: 44px; font-size: var(--fs-lg); cursor: pointer; opacity: 0.8;
+}
+.appr-dismiss:hover, .appr-dismiss:focus-visible { opacity: 1; background: color-mix(in srgb, var(--on-solid) 15%, transparent); }
+.appr-dismiss-solo { margin-left: auto; }
 .ob-tab-count { margin-left: var(--space-1); font-size: var(--fs-xs); font-weight: 700; padding: 0 var(--space-1-5); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--yellow) 25%, transparent); color: var(--yellow); }
 @media (max-width: 1100px) {
   .ob-panes { grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); }

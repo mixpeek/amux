@@ -28027,6 +28027,12 @@ async function _approvalsRefresh() {
       if (gr.ok) { const gd = await gr.json(); grants = Array.isArray(gd.pending) ? gd.pending : []; }
     } catch (e) { /* the email queue still renders if grants are unreachable */ }
     if (!pending.length && !grants.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    // DISMISSED WITH ITS X (Ethan, 2026-12-02: "Add an X ... saved in the client
+    // so it stays hidden"). Saved per device as the ids it was showing, so it
+    // stays hidden across reloads for those, and comes back when something new
+    // is held: a hidden banner must not hide a send it never showed. The
+    // Outbound tab still counts and lists every one.
+    if (_apprDismissedCovers(_apprIds(pending, grants))) { el.style.display = 'none'; el.innerHTML = ''; return; }
     // COLLAPSIBLE (Ethan, 2026-08-25: "i should be able to collapse this").
     //
     // This is a full-width block at the top of a mobile-first dashboard, and it
@@ -28064,7 +28070,10 @@ async function _approvalsRefresh() {
       + '<span>' + _apprHeadline(pending.length, grants.length) + '</span>'
       // Every channel's held messages, emails among them, in one tab.
       + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" onclick="event.stopPropagation();switchView(\'outbound\')">Open in Outbound</button>' : '')
+      + '<button class="appr-dismiss' + (pending.length ? '' : ' appr-dismiss-solo') + '" onclick="event.stopPropagation();_apprDismiss()" '
+      + 'aria-label="Hide this banner" title="Hide until something new is held">&#x2715;</button>'
       + '</div>';
+    _apprShownIds = _apprIds(pending, grants);
     if (collapsed) {
       el.innerHTML = html + '</div>';
       el.style.display = 'block';
@@ -28296,6 +28305,23 @@ async function _grantReject(id, btn) {
     showToast('Denied');
   } catch (e) { showToast('deny failed: ' + String(e)); }
   _approvalsRefresh();
+}
+
+// What the banner is showing, as the ids its X hides (see _approvalsRefresh).
+let _apprShownIds = [];
+function _apprIds(pending, grants) {
+  return [...pending, ...grants].map(x => String(x.id || x.approval_id || '')).filter(Boolean);
+}
+function _apprDismissedCovers(ids) {
+  let hidden = [];
+  try { hidden = JSON.parse(localStorage.getItem('amuxApprDismissed') || '[]'); } catch (e) { hidden = []; }
+  return ids.length > 0 && ids.every(id => hidden.includes(id));
+}
+function _apprDismiss() {
+  try { localStorage.setItem('amuxApprDismissed', JSON.stringify(_apprShownIds)); } catch (e) { /* private mode: hidden for this page only */ }
+  const el = document.getElementById('email-approvals-banner');
+  if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+  showToast('Hidden until something new is held. Outbound still lists them.');
 }
 
 function _apprToggle() {
