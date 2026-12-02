@@ -266,6 +266,17 @@ def owner_leg(repo, base, head, tiers, request=True):
 
 # ---------- revert trailers ----------
 
+def revert_blocks_first(legs):
+    """The reason to skip the slow legs, or None. A missing `Revert:` trailer
+    blocks the land whatever the tests say, and it was reported only after
+    them: AF-1521's sixth attempt ran 1145 s of Rust, e2e and review before
+    `blocked_by: revert` (12-01, AF-1537). An owner approval still pending is
+    not a reason: the tests are done by the time the owner approves."""
+    if (legs.get("revert") or {}).get("verdict") == "revert_missing":
+        return "skipped: a missing Revert: trailer blocks this land whatever the tests say; add it and run again"
+    return None
+
+
 def revert_leg(repo, base, head, tiers):
     missing = []
     for c in git(repo, "rev-list", "--no-merges", "%s..%s" % (base, head)).split():
@@ -707,6 +718,10 @@ def gate(a):
     legs = {}
     legs["owner"] = owner_leg(repo, base, head, tiers)
     legs["revert"] = revert_leg(repo, base, head, tiers)
+    skip = revert_blocks_first(legs)
+    if skip:
+        a.no_rust = a.no_e2e = a.no_review = skip
+        log("verdict=land_gate_revert_first head=%s lane=%s: %s" % (head[:12], lane() or "human", skip))
     tree = gate_tree(lane())
     composed = compose(repo, tree, base, head, main)
     base_cache = {}
@@ -718,7 +733,7 @@ def gate(a):
             base_cache["t"] = bt
         return base_cache["t"]
 
-    legs["load"] = wait_for_load()
+    legs["load"] = {"verdict": "load_skipped", "why": skip} if skip else wait_for_load()
     import threading
     review_out = {}
 
