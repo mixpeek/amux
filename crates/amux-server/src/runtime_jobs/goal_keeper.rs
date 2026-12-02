@@ -560,6 +560,11 @@ struct Keep {
     loop_strikes: u32,
     loop_paused_until: f64,
     loop_paused_at: f64,
+    /// Resumes of a goal-loop pause that failed in a row. backend, 2026-12-02:
+    /// the resume's relaunch outran its 55 s receipt on a loaded host, the
+    /// resume answered 502, and the keeper had already cleared its pause, so
+    /// nothing tried again and the lane sat paused for 38 minutes.
+    loop_resume_failures: u32,
 }
 
 // ---- goal-loop backoff (mixpeek-meta-worker, 2026-12-02) ---------------------
@@ -640,6 +645,21 @@ fn loop_decide(k: &mut Keep, new_evals: &[f64], committed: bool, checker_on: boo
     k.loop_paused_at = now;
     k.loop_evals.clear();
     LoopAction::Pause(wait)
+}
+
+/// After the keeper's own resume of a goal-loop pause: a success clears the
+/// failure count; a failure keeps the lane under the keeper's pause and tries
+/// again after a doubling wait (2 min, 4, 8 ... capped at 30), returning the
+/// failures so far and the wait.
+fn resume_outcome(k: &mut Keep, ok: bool, now: f64) -> Option<(u32, f64)> {
+    if ok {
+        k.loop_resume_failures = 0;
+        return None;
+    }
+    k.loop_resume_failures += 1;
+    let wait = (120.0 * 2f64.powi(k.loop_resume_failures as i32 - 1)).min(1800.0);
+    k.loop_paused_until = now + wait;
+    Some((k.loop_resume_failures, wait))
 }
 
 /// Read the lines a transcript gained since the last tick.
@@ -726,9 +746,21 @@ async fn loop_tick(app: &crate::api::AppState, name: &str, running: bool, now: f
         }
         LoopAction::Resume => {
             let r = crate::api::workers::resume_worker(axum::extract::State(app.clone()), None, axum::extract::Path(name.to_string())).await;
-            tracing::info!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_resumed", strikes,
-                resumed = r.status().is_success(), measured = true, n_considered = 1,
-                "the goal-loop pause ran out; the lane is resumed");
+            let ok = r.status().is_success();
+            let status = r.status().as_u16();
+            let retry = {
+                let Ok(mut map) = state().lock() else { return };
+                let k = map.entry(name.to_string()).or_default();
+                resume_outcome(k, ok, now)
+            };
+            match retry {
+                None => tracing::info!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_resumed", strikes,
+                    resumed = true, measured = true, n_considered = 1,
+                    "the goal-loop pause ran out; the lane is resumed"),
+                Some((fails, wait)) => tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_resume_failed",
+                    status, failures = fails, retry_in_s = wait as i64, measured = true, n_considered = 1,
+                    "the goal-loop pause ran out but the resume failed; the pause is kept and the resume is tried again after the wait"),
+            }
         }
     }
 }
@@ -1248,6 +1280,25 @@ mod loop_tests {
     }
 
     // mixpeek-meta-worker, 2026-12-02: 943 evaluations in an hour, checker flat.
+    #[test]
+    fn a_failed_resume_keeps_the_pause_and_tries_again_after_a_doubling_wait() {
+        // backend, 2026-12-02: the resume failed (its relaunch outran the
+        // receipt) and the keeper, having cleared its pause, never tried again.
+        let mut k = Keep::default();
+        let now = 1_000_000.0;
+        assert_eq!(resume_outcome(&mut k, false, now), Some((1, 120.0)));
+        assert_eq!(k.loop_paused_until, now + 120.0, "the pause is kept, so the next due tick resumes again");
+        assert_eq!(loop_decide(&mut k, &[], false, true, 0.0, now + 60.0), LoopAction::None, "not before the wait");
+        assert_eq!(loop_decide(&mut k, &[], false, true, 0.0, now + 121.0), LoopAction::Resume, "after it");
+        assert_eq!(resume_outcome(&mut k, false, now + 121.0), Some((2, 240.0)));
+        for _ in 0..10 {
+            resume_outcome(&mut k, false, now);
+        }
+        assert_eq!(resume_outcome(&mut k, false, now).map(|x| x.1), Some(1800.0), "capped at 30 minutes");
+        assert_eq!(resume_outcome(&mut k, true, now), None);
+        assert_eq!(k.loop_resume_failures, 0, "a success clears the count");
+    }
+
     #[test]
     fn a_looping_goal_with_a_flat_checker_is_paused_for_a_doubling_wait() {
         let mut k = Keep::default();
