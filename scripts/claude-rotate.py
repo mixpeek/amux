@@ -1008,10 +1008,15 @@ def parse_api_usage(d):
 
 def api_usage(email):
     """(reading or None, why_unmeasured)."""
-    import urllib.request
     token = api_token(email)
     if not token:
         return None, "no unexpired access token saved"
+    return api_usage_with(token)
+
+
+def api_usage_with(token):
+    """(reading or None, why_unmeasured) for one access token."""
+    import urllib.request
     req = urllib.request.Request(USAGE_API, headers={"Authorization": "Bearer " + token,
                                                      "anthropic-beta": "oauth-2025-04-20",
                                                      "User-Agent": "amux-claude-rotate"})
@@ -1485,6 +1490,12 @@ def stranded(sessions):
 # 1pm / Continuing shortly · esc to cancel"; the rotator logged eight workers
 # not_on_prompt_or_recent at 13:00 because only the "at <time>" form matched.
 AUTO_WAIT = re.compile(r"Continuing (?:automatically at|shortly)[^\n]{0,40}esc to cancel")
+# Claude Code 2026-12 opens /rate-limit-options instead: "Adjust monthly spend
+# limit: unavailable / Wait for limit to reset ... Enter to confirm, Esc to
+# cancel". On 12-02 seven mixpeek-dev workers sat on it after a switch, logged
+# not_on_prompt_or_recent, until a lane sent Escape and "continue" by hand.
+# Escape cancels; it can never pick the spend option.
+LIMIT_OPTIONS = re.compile(r"Wait for limit to reset[\s\S]{0,400}Enter to confirm[\s\S]{0,40}Esc to cancel", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -1494,7 +1505,7 @@ def resume_action(screen):
     plain = ANSI.sub("", screen or "")
     if LIMIT_PROMPT in plain:
         return "1"
-    if AUTO_WAIT.search(plain):
+    if AUTO_WAIT.search(plain) or LIMIT_OPTIONS.search(plain):
         return "Escape"
     return None
 
@@ -1789,7 +1800,14 @@ def profile_tab():
             return tab
     before = {l.split()[0] for l in listed.splitlines() if l.strip()}
     marker = "https://claude.ai/?amux-rotate=%d" % int(time.time())
-    subprocess.run(["open", "-na", "Google Chrome", "--args", "--profile-directory=" + CHROME_PROFILE, marker])
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-na", "Google Chrome", "--args", "--profile-directory=" + CHROME_PROFILE, marker])
+    else:
+        # No local Chrome here: `open` is xdg-open, which refused -na and ended
+        # the switch (mixpeek-dev, 12-02). The tab opens through amux's CDP
+        # relay in the Chrome it reaches.
+        log("claude_rotate_tab_via_cdp", measured=True, n_considered=1, platform=sys.platform)
+        cdp("open", marker, check=False)
     for _ in range(20):
         time.sleep(1.5)
         new = [l.split()[0] for l in cdp("list", check=False).splitlines()
@@ -2121,6 +2139,28 @@ def capture_login():
     return None
 
 
+def trial_api_proof(target, oauth):
+    """The usage API's reading for a saved login, using its own unexpired
+    access token, or None to fall back to the /usage screen. A good answer
+    proves the login as well as the screen does, needs no CLI, and cannot be
+    covered by a startup dialog: on 12-02 a new Claude Code modal (the
+    /autocompact threshold choice) covered /usage, every trial failed with
+    "no /usage screen parsed", and every VM worker sat on the weekly limit for
+    about 4 hours while targets existed (mixpeek-meta-worker). The dialog is
+    not answered: amux answers only the prompts the owner has set a policy for."""
+    token = oauth.get("accessToken")
+    if not token or float(oauth.get("expiresAt") or 0) <= time.time() * 1000 + 60000:
+        return None
+    reading, why = api_usage_with(token)
+    if reading is None:
+        log("claude_rotate_trial_api_unproven", measured=False, n_considered=1, target=target, why_unmeasured=why,
+            note="falling back to the /usage screen")
+        return None
+    log("claude_rotate_trial_api_proved", measured=True, n_considered=1, target=target,
+        weekly=(reading.get("seven_day") or {}).get("used_percentage"))
+    return reading
+
+
 def trial_login(target, saved):
     """Prove a saved login in a scratch config folder before it goes near the
     credential every running session reads. Returns the login as the trial
@@ -2143,7 +2183,9 @@ def trial_login(target, saved):
         if not (_kc_write(svc, CRED_ACCT, cred) if USE_KEYCHAIN else _file_write(_cli_cred_file(folder), cred)):
             log("claude_rotate_trial_failed", measured=False, target=target, why_unmeasured="scratch credential write failed")
             return None
-        windows = probe(config_dir=folder)
+        windows = trial_api_proof(target, oauth)
+        if windows is None:
+            windows = probe(config_dir=folder)
         if windows == {"rate_limited": True} and prompt_check(folder) == "refused":
             mark_refused(target, "trial")
             windows = None

@@ -596,5 +596,34 @@ if shutil.which("script"):
            f"this host's script ran the command ({sys.platform}): rc {_p.returncode}, "
            f"stderr {_p.stderr.decode(errors='replace')[:200]!r}, log {_log[:200]!r}")
 
+# 12-02 mixpeek-dev: today's limit dialog, and a trial whose /usage screen is
+# covered by a startup modal (mixpeek-meta-worker; every VM worker stopped ~4 h).
+_opts = ("/rate-limit-options\n  You've hit your limit\n\n  ❯ 1. Adjust monthly spend limit: unavailable\n"
+         "    2. Wait for limit to reset · resets 3pm\n\n  Enter to confirm · Esc to cancel")
+expect(rot.resume_action(_opts) == "Escape", f"the /rate-limit-options dialog resumes with Escape, got {rot.resume_action(_opts)!r}")
+expect(rot.resume_action("❯ can you Wait for limit to reset first") is None,
+       "the words alone in a composer get no keys")
+import time
+_real_api, _real_probe = rot.api_usage_with, rot.probe
+_probed = []
+rot.probe = lambda config_dir=None: _probed.append(config_dir) or None   # the modal covers /usage
+rot.api_usage_with = lambda tok: ({"seven_day": {"used_percentage": 12.0, "resets_at": None}}, None)
+_fresh = {"accessToken": "t", "expiresAt": (time.time() + 3600) * 1000}
+_got = rot.trial_api_proof("vec@x", _fresh)
+expect(_got and _got["seven_day"]["used_percentage"] == 12.0 and _probed == [],
+       f"a stored login with a live token is proven by the usage API, no screen read: {_got} {_probed}")
+expect(rot.trial_api_proof("vec@x", {"accessToken": "t", "expiresAt": 1}) is None,
+       "an expired token falls back to the screen")
+rot.api_usage_with = lambda tok: (None, "http 401")
+expect(rot.trial_api_proof("vec@x", _fresh) is None, "a refused token falls back to the screen")
+rot.api_usage_with, rot.probe = _real_api, _real_probe
+import inspect as _insp
+_tl = _insp.getsource(rot.trial_login)
+expect(_tl.find("trial_api_proof(") >= 0 and _tl.find("trial_api_proof(") < _tl.find("probe(config_dir=folder)"),
+       "trial_login asks the API before the screen")
+_pt = _insp.getsource(rot.profile_tab)
+expect('sys.platform == "darwin"' in _pt and 'cdp("open", marker' in _pt,
+       "off macOS the tab opens through amux cdp, not open -na")
+
 print(f"test-claude-rotate: {PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

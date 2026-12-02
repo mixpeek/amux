@@ -6613,3 +6613,15 @@ SYMPTOM: mxp-presales replied through /api/email/reply with `X-Amux-Session: $AM
 COST: three drafts on one outside thread with no worker named on them, which is how an owner loses track of who is writing to a customer; one owner question and a peer report.
 MECHANISM: an isolated worker's launch runs `unset AMUX_SESSION AMUX_WORKER AMUX_URL ...; export AMUX_ISOLATED_WORKER=<name>` on purpose, while the email boundary, which applies to isolated workers, tells them to pass their X-Amux-Session header. `amux send` was right only because the CLI recovers the name from the tmux pane; the CLI had `amux email send` and no `reply`, and the server held the draft without telling the caller why.
 FIX: `amux email reply` joins `send`, and both name the worker from AMUX_SESSION or AMUX_ISOLATED_WORKER. A draft held as `unattributed` answers `unattributed: true` with an `attribution_hint` and logs verdict=email_unattributed_caller_told. The boundary text in boundaries.toml still names the header (owner tier).
+
+## claude-rotate on the Linux VM cannot prove, open or resume once Claude Code's screens change
+AREA: lifecycle
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-12-02
+SESSION: mixpeek-meta-worker
+CARD: AF-1539
+SYMPTOM: every mixpeek-dev worker stopped on the weekly limit from about 10:0xZ to 14:28Z 12-02 while switch targets existed. Trials logged "no /usage screen parsed" with a startup modal (the /autocompact threshold choice) in screen_tail, the browser fallback died on "xdg-open: unexpected option '-na'", and after a hand switch seven workers sat on the new /rate-limit-options dialog, skipped as not_on_prompt_or_recent.
+COST: about 4 hours of the VM's CI/CD, GS-13 and Mongo lanes; the owner asked twice; a lane switched the account and resumed seven workers by hand.
+MECHANISM: the rotator read Claude Code's screens as its proof and its prompt list. Proof came only from the /usage screen, which any new modal can cover; the browser opener was macOS-only; resume_action knew two older wordings of the limit prompt.
+FIX: a stored login is proven by the usage API with its own token first (verdict claude_rotate_trial_api_proved); off macOS the tab opens through amux cdp (claude_rotate_tab_via_cdp); the /rate-limit-options dialog, matched with its Enter/Esc footer, is answered with Escape. scripts/test-claude-rotate.py plants each screen.
