@@ -275,9 +275,14 @@ struct SubRow {
 /// every 15s (`_pushPresenceBeat` in app.js), so two missed beats expire it.
 pub const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_secs(35);
 
-/// Tags that always reach every device: the fire alarm, and the push test
-/// the owner runs from inside the app (which is, by definition, in front).
-const ALWAYS_DELIVER_TAGS: &[&str] = &["urgent", "amux-push-test"];
+/// The only pushes held back from a device in front: those whose event the
+/// open page already raises as an in-app pop-up. A goal met arrives on the
+/// page as the worker's `goal` transition (app.js `_checkSessionTransitions`).
+/// Everything else (urgent, Messages, connector re-auth, goal-stall, digests,
+/// approvals, the in-app push test) has no in-app pop-up, so it is delivered
+/// even in front: holding it back would tell no one while `send_all` reports
+/// the device as reached (land gate review, 2026-12-01).
+const SHOWN_IN_APP_TAG_PREFIXES: &[&str] = &["goal-met:"];
 
 #[derive(Clone, Debug)]
 struct Presence {
@@ -305,7 +310,7 @@ fn foreground_skip(
     tag: &str,
     now: std::time::Instant,
 ) -> Option<String> {
-    if ALWAYS_DELIVER_TAGS.contains(&tag) {
+    if !SHOWN_IN_APP_TAG_PREFIXES.iter().any(|p| tag.starts_with(p)) {
         return None;
     }
     let p = map.get(endpoint)?;
@@ -884,26 +889,29 @@ mod tests {
         let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
         let mut map = std::collections::HashMap::new();
         map.insert("https://push/a".to_string(), present(true, true, 5, now));
-        let why = foreground_skip(&map, "https://push/a", "goal-met", now);
+        let why = foreground_skip(&map, "https://push/a", "goal-met:w1", now);
         assert_eq!(why.as_deref(), Some("device_in_foreground viewing=w1"));
         // Another device, with no report, still gets it.
-        assert_eq!(foreground_skip(&map, "https://push/b", "goal-met", now), None);
+        assert_eq!(foreground_skip(&map, "https://push/b", "goal-met:w1", now), None);
         // A report older than the TTL no longer counts: a killed page notifies again.
         map.insert("https://push/a".to_string(), present(true, true, PRESENCE_TTL.as_secs() + 1, now));
-        assert_eq!(foreground_skip(&map, "https://push/a", "goal-met", now), None);
+        assert_eq!(foreground_skip(&map, "https://push/a", "goal-met:w1", now), None);
     }
 
     #[test]
-    fn background_pages_the_off_switch_and_urgent_tags_always_send() {
+    fn background_pages_the_off_switch_and_pushes_with_no_in_app_pop_up_always_send() {
         let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
         let mut map = std::collections::HashMap::new();
         map.insert("e".to_string(), present(false, true, 1, now));
-        assert_eq!(foreground_skip(&map, "e", "x", now), None, "a page in the background gets pushes");
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "a page in the background gets pushes");
         map.insert("e".to_string(), present(true, false, 1, now));
-        assert_eq!(foreground_skip(&map, "e", "x", now), None, "background-only switched off");
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "background-only switched off");
         map.insert("e".to_string(), present(true, true, 1, now));
-        assert_eq!(foreground_skip(&map, "e", "urgent", now), None, "the fire alarm always sends");
-        assert_eq!(foreground_skip(&map, "e", "amux-push-test", now), None, "the in-app test always sends");
-        assert!(foreground_skip(&map, "e", "conv-x", now).is_some());
+        // In front, only a push the page already shows in-app is held back.
+        assert!(foreground_skip(&map, "e", "goal-met:w", now).is_some());
+        for tag in ["urgent", "amux-push-test", "conv-x", "connector-reauth", "goal-stall", "decision-digest",
+                    "email-approvals-digest", "standing-approval-fyi", "needs-input-auto", ""] {
+            assert_eq!(foreground_skip(&map, "e", tag, now), None, "{tag}: no in-app pop-up, so it is delivered");
+        }
     }
 }
