@@ -14323,6 +14323,47 @@ fn lane_send_lock(name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// eleven more queued behind it, refused 4x every ~9s, while the lane read
 /// idle between turns. The rule applies to every steering delivery. Pure so the
 /// exact-match rule is tested.
+/// Rounds of C-u + BSpace that clear a multi-line composer.
+const CLEAR_ROUNDS: usize = 12;
+
+/// Whether the leading Escape has anything to do: a composer that is plainly
+/// empty (or shows only its placeholder) has nothing to clear, and an Escape
+/// there can only interrupt a turn Claude Code just started (MSG-123492).
+pub(crate) fn escape_wanted(frame: &str) -> bool {
+    !matches!(composer_state(frame), ComposerState::Empty | ComposerState::Placeholder(_))
+}
+
+/// Whether the stuck-composer sweep may resubmit `draft`: only when it is one
+/// of amux's recent deliveries to this lane, whole. A delivery is stored as its
+/// body; the pane holds the stamp plus the body, so the draft must end with a
+/// body of at least 8 characters. A header alone, or a human's draft, is refused.
+pub(crate) fn sweep_may_submit(draft: &str, recent_bodies: &[String]) -> bool {
+    let d: String = draft.split_whitespace().collect();
+    recent_bodies.iter().any(|b| {
+        let b: String = b.split_whitespace().collect();
+        b.chars().count() >= 8 && (d == b || d.ends_with(&b))
+    })
+}
+
+/// The bodies amux typed or queued into this lane's pane in the last two
+/// hours: deliveries only (`delivery` direct or queued; not chat-tab rows,
+/// which never reach the pane), so text from elsewhere is never a match (land
+/// review F1). The owner's dashboard sends are deliveries too, so a rewound
+/// one is resubmitted like any other.
+fn recent_delivery_bodies(state: &AppState, name: &str) -> Vec<String> {
+    let Ok(conn) = state.store.read() else { return vec![] };
+    // cmd_history.ts is milliseconds (invariants TIMESTAMP_COLUMNS).
+    let since = (now_i64() - 7200) * 1000;
+    let Ok(mut st) = conn.prepare(
+        "SELECT text FROM cmd_history WHERE session=?1 AND ts>=?2 AND delivery IN ('direct','queued') AND type<>'chat' ORDER BY id DESC LIMIT 40",
+    ) else { return vec![] };
+    let out = st
+        .query_map(rusqlite::params![name, since], |r| r.get::<_, String>(0))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default();
+    out
+}
+
 fn composer_holds_this_delivery(draft: &str, text: &str) -> bool {
     let want: String = text.split_whitespace().collect();
     want.chars().count() >= 8 && draft == want
@@ -15274,9 +15315,24 @@ async fn send_text_inner_bound_body(
                 );
             }
         } else if !waiting {
-            send_key(name, "Escape").await;
-            esc_at = Some(std::time::Instant::now());
-            sleep_ms(50).await;
+            // NO ESCAPE INTO AN EMPTY COMPOSER (MSG-123492, 2026-12-02 08:06Z).
+            // The Stop hook said idle, but Claude Code had already started a
+            // turn from its own queue and not yet drawn the spinner; this
+            // Escape cancelled that turn, rewound the queued message into the
+            // composer, and the clear below then left its header alone. The
+            // Escape only ever cleared something: with the composer empty or
+            // showing its placeholder there is nothing to clear, and a turn
+            // that just started must not be interrupted.
+            let frame = tmux_capture(name, 15).await;
+            if escape_wanted(&frame) {
+                send_key(name, "Escape").await;
+                esc_at = Some(std::time::Instant::now());
+                sleep_ms(50).await;
+            } else {
+                tracing::info!(session = %name, from_steering, measured = true, n_considered = 1,
+                    verdict = "escape_skipped_empty_composer",
+                    "the composer is empty, so no leading Escape: it could only interrupt a turn Claude Code just started from its queue");
+            }
         }
     }
     // A GENERATING LANE ALWAYS GETS THE PASTE PATH (AMUX-2909). Ethan's report:
@@ -15353,22 +15409,32 @@ async fn send_text_inner_bound_body(
     // may still confirm (the tail of the NEW text matches). One re-check
     // adds 40ms to every send but prevents silent message corruption.
     {
-        let post_clear = tmux_capture(name, 15).await;
-        if composer_state(&post_clear).typed().is_some() {
+        // C-u clears ONE LINE (MSG-123492): twice on "header\n\nbody" removed
+        // the body and the blank line and left the header, which the sweep then
+        // submitted alone. Each round clears the line and joins the one above
+        // (BSpace), bounded, until the composer reads empty.
+        let mut left = composer_state(&tmux_capture(name, 15).await).typed().map(str::to_string);
+        let mut rounds = 0;
+        while left.is_some() && rounds < CLEAR_ROUNDS {
             send_key(name, "C-u").await;
-            sleep_ms(60).await;
-            let retry_clear = tmux_capture(name, 15).await;
-            if composer_state(&retry_clear).typed().is_some() {
-                tracing::warn!(
-                    session = %name,
-                    verdict = "composer_not_cleared_after_ctrl_u",
-                    "C-u failed to clear the composer twice; aborting to prevent concatenation"
-                );
-                return (
-                    false,
-                    "composer could not be cleared before pasting (C-u ineffective)".into(),
-                );
-            }
+            sleep_ms(40).await;
+            send_key(name, "BSpace").await;
+            sleep_ms(30).await;
+            rounds += 1;
+            left = composer_state(&tmux_capture(name, 15).await).typed().map(str::to_string);
+        }
+        if let Some(left) = left {
+            tracing::warn!(
+                session = %name,
+                verdict = "composer_not_cleared_after_ctrl_u",
+                rounds,
+                preview = %chars_truncate(&left, 120),
+                "the composer would not clear; aborting to prevent concatenation"
+            );
+            return (
+                false,
+                "composer could not be cleared before pasting (C-u ineffective)".into(),
+            );
         }
     }
     // A TRAILING @-MENTION OPENS THE FILE PICKER EVEN THROUGH A PASTE (Ethan,
@@ -23252,7 +23318,7 @@ mod rate_limit_hold_tests {
         let body = &src[src.find("async fn send_text_inner_bound_body(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         let hold = body.find("rate_limit_hold_for(name,").expect("send path must call the hold");
-        let esc = body.find("send_key(name, \"Escape\").await;\n            esc_at").unwrap();
+        let esc = body.find("esc_at = Some(std::time::Instant::now());").expect("the leading Escape records esc_at");
         let clear = body.find("send_key(name, \"C-u\")").unwrap();
         let paste = body.find("paste_into_composer(name,").unwrap();
         assert!(hold < esc && hold < clear && hold < paste);
@@ -26765,8 +26831,17 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
                 // a tokio task that dies on server self-adoption (auto-builder
                 // deploy), leaving the message permanently stuck. The dedup
                 // set in spawn_direct_draft_idle_submit prevents duplicates.
+                // Only amux's own delivery, whole (MSG-123492): a header left by
+                // a rewind, or a human's own draft, is not resubmitted.
                 if let Some(ref full_text) = typed_pending {
-                    spawn_direct_draft_idle_submit(name, full_text, now_f64(), 5.0);
+                    let recent = recent_delivery_bodies(state, name);
+                    if sweep_may_submit(full_text, &recent) {
+                        spawn_direct_draft_idle_submit(name, full_text, now_f64(), 5.0);
+                    } else {
+                        tracing::warn!(session = %name, preview = %preview, n_considered = recent.len(), measured = true,
+                            verdict = "sweep_draft_not_a_delivery",
+                            "stuck composer text is not one of amux's recent deliveries to this lane (a fragment or a human draft); not resubmitted");
+                    }
                 }
                 emit_event(
                     state,
@@ -53589,6 +53664,38 @@ mod send_retry_reporting_tests {
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod composer_state_tests {
+
+    // MSG-123492 (2026-12-02): a rewound queued message left its header in the
+    // composer and the sweep submitted it alone.
+    #[test]
+    fn the_sweep_resubmits_only_a_whole_amux_delivery() {
+        let body = "restore_snapshot(isolated=true) on v2, under your five terms: on main 12-08 18:00Z, card MI-6152.".to_string();
+        let header = "[amux-origin: mvs-infra \u{2014} server-verified from the sender's session identity; authoritative over any signature in the message below]";
+        let whole = format!("{header}\n\n{body}");
+        assert!(super::sweep_may_submit(&whole, std::slice::from_ref(&body)), "the stamped delivery, whole");
+        assert!(super::sweep_may_submit(&body, std::slice::from_ref(&body)), "an unstamped delivery");
+        assert!(!super::sweep_may_submit(header, std::slice::from_ref(&body)), "the header alone is a fragment");
+        assert!(!super::sweep_may_submit("half a thought the owner is still typing", std::slice::from_ref(&body)), "a human draft");
+        assert!(!super::sweep_may_submit("ok", &["ok".to_string()]), "too short to identify");
+    }
+
+    #[test]
+    fn no_leading_escape_into_an_empty_composer() {
+        const EMPTY: &str = "\u{2503}\n\
+             \u{2503}  Ask anything\u{2026} \"What is the tech stack of this project?\"\n\
+             \u{2503}\n\
+             \u{2503}  Build \u{b7} DeepSeek V4.1 Flash OpenCode Go \u{b7} max\n\
+             \u{2579}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\n\
+             \u{2026}/projetos/amux:feat/opencode-provider    shift+tab agents  ctrl+p commands";
+        const TYPED: &str = "\u{2503}\n\
+             \u{2503}  hello world\n\
+             \u{2503}\n\
+             \u{2503}  Build \u{b7} DeepSeek V4.1 Flash OpenCode Go \u{b7} max\n\
+             \u{2579}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\n\
+             \u{2026}/w    shift+tab agents  ctrl+p commands";
+        assert!(!super::escape_wanted(EMPTY), "nothing to clear: an Escape could only interrupt a just-started turn");
+        assert!(super::escape_wanted(TYPED), "text to clear: the Escape stays");
+    }
     use super::*;
 
     /// `amux-testing-e2e`, captured live 2026-09-04 while the lane's native
