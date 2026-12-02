@@ -12318,17 +12318,33 @@ _land_mq_dispatch() { # <batch id> <base sha>; the error on stderr
   [ -z "$input" ] || args=(-f "$input=$2")
   _land_mq_gh workflow run "$(_land_mq_cfg Workflow)" --repo "$(_land_mq_slug)" --ref "mq/$1" ${args[@]+"${args[@]}"} >/dev/null
 }
-_land_mq_run() { # <batch id> <sha> -> "<run id> <status> <conclusion> <url>" of the newest run of that sha
-  _land_mq_gh api "repos/$(_land_mq_slug)/actions/workflows/$(_land_mq_cfg Workflow)/runs?branch=mq/$1&event=workflow_dispatch&per_page=10" 2>/dev/null \
-    | python3 -c 'import json, sys
+_land_mq_run_pick() { # <sha> [branch] on stdin a runs list -> the newest run of that sha (and branch)
+  python3 -c 'import json, sys
 try:
     runs = json.load(sys.stdin).get("workflow_runs") or []
 except Exception:
     runs = []
+want_b = sys.argv[2] if len(sys.argv) > 2 else ""
 for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True):
-    if r.get("head_sha") == sys.argv[1]:
+    if r.get("head_sha") == sys.argv[1] and (not want_b or r.get("head_branch") == want_b):
         print(r.get("id"), r.get("status") or "-", r.get("conclusion") or "-", r.get("html_url") or "-")
-        break' "$2"
+        break' "$@"
+}
+_land_mq_run() { # <batch id> <sha> -> "<run id> <status> <conclusion> <url>" of the newest run of that sha
+  local wf out
+  wf="repos/$(_land_mq_slug)/actions/workflows/$(_land_mq_cfg Workflow)/runs"
+  out="$(_land_mq_gh api "$wf?branch=mq/$1&event=workflow_dispatch&per_page=10" 2>/dev/null | _land_mq_run_pick "$2")"
+  # GITHUB'S FILTERED RUN LISTING LAGS (mixpeek-meta-worker, 2026-12-02): from
+  # 18:25 to 18:46Z the branch-, sha- and created-filtered lists returned no
+  # run while the unfiltered list showed it and /runs/{id} read success, so
+  # the holder sat on main's lease waiting for a run that had passed. When the
+  # filtered list finds nothing, the newest unfiltered dispatches are matched
+  # on branch and sha (verdict=mq_run_found_unfiltered).
+  if [ -z "$out" ]; then
+    out="$(_land_mq_gh api "$wf?event=workflow_dispatch&per_page=50" 2>/dev/null | _land_mq_run_pick "$2" "mq/$1")"
+    [ -z "$out" ] || _land_log "merge queue: GitHub's filtered run list missed mq/$1; found run ${out%% *} in the unfiltered list (verdict=mq_run_found_unfiltered)" >/dev/null 2>&1
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 _land_mq_lost() { # <run id>: rc 0 when a failed job's name matches landMergeQueueLostJob
   local re; re="$(_land_mq_cfg LostJob)"

@@ -84,7 +84,22 @@ fi
 if [ "$1 $2" = "run cancel" ]; then [ -f "$H/cancel-fails" ] && exit 1; exit 0; fi
 [ "$1" = api ] || exit 2
 case "$2" in
+  */runs\?event=workflow_dispatch*)
+    # The unfiltered list: every dispatched candidate, newest first, with its
+    # branch, as GitHub returns it when its filtered listing lags.
+    printf '{"workflow_runs":['; sep=""
+    tac "$H/dispatched" 2>/dev/null | while read -r b sha; do
+      id="$(printf '%s' "$b" | cksum | cut -d' ' -f1)"
+      n="$(cat "$H/polls-$id" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$H/polls-$id"
+      co='"success"'; st=completed; [ "$n" -ge 2 ] || { st=in_progress; co=null; }
+      git --git-dir="$O" cat-file -e "$sha:bad" 2>/dev/null && co='"failure"'
+      printf '%s{"id":%s,"head_sha":"%s","head_branch":"%s","status":"%s","conclusion":%s,"html_url":"https://ci/runs/%s"}' "$sep" "$id" "$sha" "$b" "$st" "$co" "$id"
+      sep=","
+    done
+    printf ']}\n' ;;
   */runs\?branch=*)
+    # GitHub's filtered listing lagging: nothing found by branch.
+    [ -f "$H/filtered-lag" ] && { echo '{"workflow_runs":[]}'; exit 0; }
     b="${2#*branch=}"; b="${b%%&*}"
     sha="$(awk -v b="$b" '$1==b {print $2}' "$H/dispatched" 2>/dev/null | tail -1)"
     [ -n "$sha" ] || { echo '{"workflow_runs":[]}'; exit 0; }
@@ -157,6 +172,15 @@ cand="$(awk '{print $2}' "$H/dispatched" 2>/dev/null | tail -1)"
 grep -q "workflow run fast.yml --repo o/r --ref mq/[0-9]*-[0-9]*-a1 -f base_sha=$base" "$H/gh.log" && ok "enforce green: dispatched on mq/<batch> with the base sha as the input" || bad "dispatch args: $(grep 'workflow run' "$H/gh.log")"
 [ "$(mq_refs)" = 0 ] && ok "enforce green: the candidate ref is deleted" || bad "mq refs left: $(mq_refs)"
 grep -q '"phase": "landed"' "$H/.amux/logs/land-mq.jsonl" && ok "enforce green: the ledger records the landing" || bad "no landed ledger line"
+done_case
+
+# --- enforce, green, while GitHub's filtered run listing lags (2026-12-02
+# 18:25-18:46Z): the run is found in the unfiltered list by branch and sha.
+setup; queue_on; commit_file g x
+touch "$H/filtered-lag"
+land; rc=$?
+{ [ "$rc" = 0 ] && main_has g && grep -q 'verdict=mq_run_found_unfiltered' "$H/.amux/logs/land.log"; } \
+  && ok "filtered listing lags: the run is found unfiltered and the land goes through" || bad "lag rc=$rc; $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -4)"
 done_case
 
 # --- enforce, green, while another land's young mq ref is on origin
