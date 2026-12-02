@@ -12758,6 +12758,20 @@ cmd_land() {
   local remote=origin branch=main tries=8 max_hold=3600 batch=1 priority=0 batch_max="${AMUX_LAND_BATCH_MAX:-}" detach=0 land_sha="" prio_reason="" land_gate=1
   local fwd_args=()
   local orig_args=(${1+"$@"})
+  # FROM THE TOP LEVEL (mixpeek-cicd, 2026-12-02): every step reads
+  # repo-relative pathspecs (the regenerate's declared inputs, the carry
+  # check's git archive), so a land started in a subdirectory matched none of
+  # them: mixpeek-seo's land from homepage/ logged "regenerate skipped: no
+  # declared input changed" for bisect prefixes that changed
+  # server/openapi.json, and its carry check failed on "pathspec
+  # 'ci/__init__.py' did not match any files". The precheck already did cd
+  # "$top"; now the whole land does.
+  local _land_top
+  _land_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$_land_top" ] && [ "$(pwd -P)" != "$(cd "$_land_top" && pwd -P)" ]; then
+    echo "amux land: running from the checkout's top level ($_land_top), not $(pwd) (verdict=land_cd_toplevel)" >&2
+    cd "$_land_top" || die "amux land: cannot cd to $_land_top"
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
       --remote) remote="${2:?}"; fwd_args+=("$1" "$2"); shift 2 ;;
