@@ -296,9 +296,38 @@ def main():
     static_readers(tmp)
     review_convergence(tmp)
     deleted_scratch_checkout(tmp)
+    e2e_serves_the_composed_tree(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
+
+
+def e2e_serves_the_composed_tree(tmp):
+    """The e2e leg never hands the server an inherited AMUX_DASHBOARD_DIR.
+    Worker panes carry one (server.env, the shared tmux env), and
+    e2e/serve-head.sh serves it, so the gate tested the live dashboard instead
+    of the commit under test (2026-11-23)."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate
+    tree = os.path.join(tmp, "pw-tree")
+    os.makedirs(os.path.join(tree, "node_modules"))
+    seen = {}
+
+    def fake_sh(cmd, cwd=None, env=None, timeout=600, check=False):
+        seen.update(env or {})
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    real_sh, real_log, logged = land_gate.sh, land_gate.log, []
+    land_gate.sh, land_gate.log = fake_sh, logged.append
+    os.environ["AMUX_DASHBOARD_DIR"] = "/somewhere/live/static"
+    try:
+        land_gate.playwright(tree, ["e2e/x.spec.ts"])
+    finally:
+        land_gate.sh, land_gate.log = real_sh, real_log
+        os.environ.pop("AMUX_DASHBOARD_DIR", None)
+    check("the e2e server gets no inherited AMUX_DASHBOARD_DIR", "AMUX_DASHBOARD_DIR" in seen, False)
+    check("the e2e server still gets its specs", "AMUX_E2E_SPECS" in seen, True)
+    check("dropping it is logged", any("e2e_dashboard_dir_dropped" in l for l in logged), True)
 
 
 def static_readers(tmp):

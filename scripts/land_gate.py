@@ -540,6 +540,14 @@ def playwright(tree, specs, timeout=E2E_TIMEOUT_S):
                AMUX_E2E_PORT_OFFSET=str(random.randrange(30, 90) * 10))
     for k in ("AMUX_SESSION", "AMUX_WORKER", "TMUX", "TMUX_PANE"):
         env.pop(k, None)
+    # A worker pane inherits AMUX_DASHBOARD_DIR from server.env and the shared
+    # tmux environment (the live or trial dashboard). e2e/serve-head.sh honours
+    # it, so the gate served THAT dashboard instead of the commit under test:
+    # a new spec failed on missing functions and a regression passed unseen
+    # (frustrations, 2026-11-23). The composed tree's own copy is the truth.
+    leaked = env.pop("AMUX_DASHBOARD_DIR", None)
+    if leaked:
+        log("verdict=e2e_dashboard_dir_dropped inherited=%s served=composed_tree" % leaked)
     t0 = time.time()
     try:
         r = sh(["npx", "playwright", "test", "-c", "e2e/playwright.config.ts", "--project=desktop",
