@@ -28102,6 +28102,7 @@ async function _approvalsRefresh() {
     }
     for (const p of pending) {
       const pv = p.preview || {};
+      _apprRevs.set(p.id, p.rev || 0);
       // THE FULL DRAFT, NOT THE PREVIEW (Ethan, 2026-10-12: "did this get cut
       // off"). preview.body is capped at 2000 characters server-side, so a
       // 4510-character reply showed its first half and the pricing never
@@ -28167,6 +28168,7 @@ async function _approvalsRefresh() {
         // only "(reply)", while the server already records the resolved thread
         // recipients and subject.
         + _apprHeaders(pv)
+        + _apprWorkerEditHtml(p)
         + '<div id="appr-body-' + esc(p.id) + '" '
         + 'style="white-space:pre-wrap;word-break:break-word;background:color-mix(in srgb, var(--shade) 25%, transparent);'
         + 'border-radius:var(--radius-md);padding:var(--space-2) var(--space-2-5);margin:var(--space-1-5) 0;font-size:var(--fs-md);max-height:320px;overflow:auto;">'
@@ -28197,6 +28199,18 @@ async function _approvalsRefresh() {
 // use my founder voice and be run thru anti slop skill"): what the voice check
 // found when the draft was held, the worker's reason if it broke a rule, and
 // whether the drafter attested the /slop pass.
+// The worker that queued the draft changed it after parking it (Ethan,
+// 2026-12-02): say so above the body, which already shows the new words.
+function _apprWorkerEditHtml(p) {
+  const n = Array.isArray(p.edits) ? p.edits.length : 0;
+  if (!n) return '';
+  const last = p.edits[n - 1] || {};
+  const ago = last.at ? Math.max(1, Math.round((Date.now() / 1000 - last.at) / 60)) : 0;
+  return '<div class="appr-worker-edited">'
+    + esc(last.by || p.session || 'The worker') + ' edited this draft'
+    + (n > 1 ? ' ' + n + ' times' : '') + (ago ? ', last ' + (ago < 120 ? ago + 'm' : Math.round(ago / 60) + 'h') + ' ago' : '')
+    + '</div>';
+}
 function _apprVoiceHtml(pv) {
   const v = pv.voice;
   if (!v) return '';
@@ -28393,6 +28407,8 @@ function _apprEditCancel(id) {
 /// Ids currently under edit. `_approvalsRefresh` refuses to repaint while this
 /// is non-empty, so a poll cannot discard what someone is typing.
 const _apprEditing = new Set();
+/// Revision of each held draft as last painted, sent back with Approve.
+const _apprRevs = new Map();
 
 async function _apprApprove(id, btn, opts) {
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
@@ -28408,9 +28424,14 @@ async function _apprApprove(id, btn, opts) {
     const init = {
       method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard' },
     };
-    if (ta) {
+    // The revision on screen goes too: a draft its worker edited after this
+    // paint is refused (409) instead of sent unseen.
+    const send = {};
+    if (ta) send.body = ta.value;
+    if (_apprRevs.has(id)) send.rev = _apprRevs.get(id);
+    if (Object.keys(send).length) {
       init.headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify({ body: ta.value });
+      init.body = JSON.stringify(send);
     }
     const r = await fetch(API + '/api/email/approve/' + encodeURIComponent(id), init);
     _apprEditing.delete(id);
@@ -28472,6 +28493,7 @@ async function _apprScheduleConfirm(id, btn) {
     const body = { send_at: when.getTime() / 1000 };
     const ta = document.getElementById('appr-edit-' + id);
     if (ta) body.body = ta.value;
+    if (_apprRevs.has(id)) body.rev = _apprRevs.get(id);
     const r = await fetch(API + '/api/email/approve/' + encodeURIComponent(id), {
       method: 'POST', headers: { ..._authHeaders(), 'X-Amux-Approver': 'dashboard', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

@@ -415,10 +415,31 @@ pub fn consume(home: &Path, id: &str) -> Consume {
         let _ = std::fs::rename(&live, dir.join(format!("{id}.expired.json")));
         return Consume::Expired;
     }
-    if std::fs::rename(&live, dir.join(format!("{id}.approved.json"))).is_err() {
+    let claimed = dir.join(format!("{id}.approved.json"));
+    if std::fs::rename(&live, &claimed).is_err() {
         return Consume::Gone; // raced: the other approver's rename won
     }
-    Consume::Ready(doc)
+    // Return the bytes the rename claimed, not the ones read above: an edit
+    // that replaced the live file in between is what the caller now holds.
+    match std::fs::read_to_string(&claimed).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+        Some(now) => Consume::Ready(now),
+        None => Consume::Ready(doc),
+    }
+}
+
+/// Put a just-consumed draft back to pending, untouched: the release was
+/// refused after the claim (the worker edited it after the approver opened it).
+pub fn unconsume(home: &Path, id: &str) -> bool {
+    if !valid_id(id) {
+        return false;
+    }
+    let dir = approvals_dir(home);
+    let ok = std::fs::rename(dir.join(format!("{id}.approved.json")), dir.join(format!("{id}.json"))).is_ok();
+    if !ok {
+        tracing::warn!(approval = %id, measured = true, n_considered = 1, verdict = "email_approval_unconsume_failed",
+            "[email] a refused release could not be put back to pending");
+    }
+    ok
 }
 
 /// A consumed approval whose send did not happen goes back to pending, with
@@ -573,6 +594,99 @@ pub fn discard(home: &Path, id: &str, by: &str) -> Option<Value> {
     Some(doc)
 }
 
+/// The draft's revision: 0 as parked, +1 for every edit by the lane that queued
+/// it. The dashboard sends the revision it is showing with Approve, so a draft
+/// the worker changed after the owner opened it is refused rather than released
+/// unseen (see `approve`).
+pub fn revision(doc: &Value) -> u64 {
+    doc.get("rev").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Result of [`edit_body`].
+#[derive(Debug, PartialEq)]
+pub enum Edit {
+    /// Applied, or nothing to apply when `unchanged`. `rev` is the revision now.
+    Done { rev: u64, unchanged: bool, before_bytes: usize, after_bytes: usize },
+    /// The owner already scheduled this draft: they decided on its words, so
+    /// the lane may not change them under that decision.
+    Scheduled,
+    /// No pending draft with that id (released, discarded, or never existed).
+    Gone(String),
+}
+
+/// The lane that queued a held email rewrites its body before anyone approves
+/// it (Ethan, 2026-12-02: "the worker responsible for an outbound message can
+/// edit something before it's approved").
+///
+/// Before this the frozen draft could only be discarded, and asking again for
+/// the same recipient and subject returned the old draft with
+/// `draft_changed: true`. So a worker that spotted a wrong link in its own
+/// parked reply had to withdraw it and park a new one.
+///
+/// Only the body changes, as with the owner's own edit on Approve: recipients,
+/// subject and attachments are what the gate protects, so a change there is a
+/// different message. The edit bumps `rev`, keeps the previous body in `edits`
+/// for the audit, and updates `preview.body` so the banner shows the new words.
+///
+/// The doc is claimed by a rename first, the same as `schedule`: a racing
+/// Approve finds no live file and loses cleanly instead of sending the old body
+/// while this one writes the new one back as pending (a double send).
+pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
+    if !valid_id(id) {
+        return Edit::Gone(fate(home, id));
+    }
+    let dir = approvals_dir(home);
+    let live = dir.join(format!("{id}.json"));
+    let claim = dir.join(format!("{id}.editing.json"));
+    if std::fs::rename(&live, &claim).is_err() {
+        return Edit::Gone(fate(home, id));
+    }
+    let restore = || fs_logged("restore_edit_claim", id, std::fs::rename(&claim, &live));
+    let Some(mut doc) = std::fs::read_to_string(&claim).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        restore();
+        return Edit::Gone(fate(home, id));
+    };
+    if is_scheduled(&doc) {
+        restore();
+        return Edit::Scheduled;
+    }
+    let before = doc.pointer("/payload/body").and_then(Value::as_str).unwrap_or("").to_string();
+    let rev = revision(&doc);
+    if before == new_body {
+        restore();
+        return Edit::Done { rev, unchanged: true, before_bytes: before.len(), after_bytes: before.len() };
+    }
+    let now = now_f64();
+    if let Some(o) = doc.as_object_mut() {
+        if let Some(p) = o.get_mut("payload").and_then(Value::as_object_mut) {
+            p.insert("body".into(), json!(new_body));
+        }
+        if let Some(p) = o.get_mut("preview").and_then(Value::as_object_mut) {
+            p.insert("body".into(), json!(new_body.chars().take(2000).collect::<String>()));
+        }
+        o.insert("rev".into(), json!(rev + 1));
+        let entry = json!({ "at": now, "by": by, "rev": rev + 1, "before": before });
+        match o.get_mut("edits").and_then(Value::as_array_mut) {
+            Some(a) => a.push(entry),
+            None => {
+                o.insert("edits".into(), json!([entry]));
+            }
+        }
+    }
+    let tmp = dir.join(format!(".{id}.edit.tmp"));
+    if let Err(e) = std::fs::write(&tmp, doc.to_string()).and_then(|_| std::fs::rename(&tmp, &live)) {
+        fs_logged("remove_edit_tmp", id, std::fs::remove_file(&tmp));
+        restore();
+        return Edit::Gone(format!("the edit could not be written ({e}); the draft is unchanged"));
+    }
+    fs_logged("remove_edit_claim", id, std::fs::remove_file(&claim));
+    tracing::info!(approval = %id, by = %by, rev = rev + 1, before_bytes = before.len(),
+        after_bytes = new_body.len(), measured = true, n_considered = 1,
+        verdict = "email_approval_edited_by_worker",
+        "[email] the lane that queued a held email edited it before approval");
+    Edit::Done { rev: rev + 1, unchanged: false, before_bytes: before.len(), after_bytes: new_body.len() }
+}
+
 /// The latest send time a schedule may name: a year out. Further than that is
 /// a typo, not a plan.
 pub const SCHEDULE_MAX_AHEAD_S: f64 = 366.0 * 86400.0;
@@ -595,6 +709,7 @@ pub fn schedule(
     send_at: f64,
     approver: &str,
     body: Option<&str>,
+    expect_rev: Option<u64>,
 ) -> Result<Value, String> {
     let now = now_f64();
     if !send_at.is_finite() || send_at <= now {
@@ -625,6 +740,13 @@ pub fn schedule(
     };
     let raw = std::fs::read_to_string(&claim).map_err(|e| restore(e.to_string()))?;
     let mut doc: Value = serde_json::from_str(&raw).map_err(|e| restore(e.to_string()))?;
+    if let Some(r) = expect_rev.filter(|r| *r != revision(&doc)) {
+        return Err(restore(format!(
+            "the worker edited this draft after you opened it (you saw revision {r}, it is now {}); \
+             reload it and decide on the new words",
+            revision(&doc)
+        )));
+    }
     let mut sched = json!({ "send_at": send_at, "approver": approver, "at": now });
     if let Some(b) = body {
         sched["body"] = json!(b);
@@ -652,7 +774,7 @@ fn fs_logged(op: &'static str, id: &str, r: std::io::Result<()>) {
     }
 }
 
-/// Put back a draft whose schedule claim a crash left behind: the claim holds
+/// Put back a draft whose schedule (or edit) claim a crash left behind: the claim holds
 /// the pending doc, and with no live file the draft would vanish from the
 /// queue. A claim beside a live file is the leftover of a finished schedule.
 pub fn recover_schedule_claims(home: &Path) {
@@ -660,7 +782,12 @@ pub fn recover_schedule_claims(home: &Path) {
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".scheduling.json") else { continue };
+        let Some(id) = name
+            .strip_suffix(".scheduling.json")
+            .or_else(|| name.strip_suffix(".editing.json"))
+        else {
+            continue;
+        };
         if !valid_id(id) {
             continue;
         }
@@ -779,6 +906,15 @@ pub fn list_pending(home: &Path) -> Vec<Value> {
                     }
                 }
                 obj.remove("payload");
+                // The banner needs who edited and when; the earlier bodies stay
+                // in the file for the audit.
+                if let Some(edits) = obj.get_mut("edits").and_then(Value::as_array_mut) {
+                    for e in edits.iter_mut().filter_map(Value::as_object_mut) {
+                        e.remove("before");
+                    }
+                }
+                let rev = obj.get("rev").and_then(Value::as_u64).unwrap_or(0);
+                obj.insert("rev".into(), json!(rev));
                 // A scheduled draft shows the words that will go out: the
                 // approver's edit when they made one. The edit itself stays
                 // out of `scheduled`, which says only whether there was one.
@@ -816,14 +952,14 @@ mod tests {
         let later = now_f64() + 600.0;
         let id = create_approval(home.path(), "lane", "send", json!({ "body": "b" }), json!({})).unwrap();
         assert!(matches!(consume(home.path(), &id), Consume::Ready(_)));
-        assert!(schedule(home.path(), &id, later, "dashboard", None).is_err());
+        assert!(schedule(home.path(), &id, later, "dashboard", None, None).is_err());
         assert!(!approvals_dir(home.path()).join(format!("{id}.json")).exists(), "the released draft stays released");
 
         let id2 = create_approval(home.path(), "lane", "send", json!({ "body": "b2" }), json!({})).unwrap();
         let dir = approvals_dir(home.path());
         std::fs::rename(dir.join(format!("{id2}.json")), dir.join(format!("{id2}.scheduling.json"))).unwrap();
         assert!(list_pending(home.path()).iter().any(|d| d["id"] == json!(id2)), "a crashed claim is put back");
-        assert!(schedule(home.path(), &id2, later, "dashboard", None).is_ok());
+        assert!(schedule(home.path(), &id2, later, "dashboard", None, None).is_ok());
         assert!(!dir.join(format!("{id2}.scheduling.json")).exists());
         assert_eq!(due_scheduled(home.path(), later + 1.0).len(), 1);
     }

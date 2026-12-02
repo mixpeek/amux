@@ -80,6 +80,8 @@ pub fn routes_with(ctx: Arc<EmailCtx>) -> Router<AppState> {
         .route("/approve/{id}", post(approve_route))
         .route("/reject/{id}", post(reject))
         .route("/approvals", get(list_approvals))
+        // The lane that queued a held draft fixes its body before approval.
+        .route("/approvals/{id}/edit", post(edit_approval))
         // One held draft's attachment, for the approver's preview: the list
         // names each file and never carries its bytes.
         .route("/approvals/{id}/attachments/{index}", get(approval_attachment))
@@ -1418,7 +1420,9 @@ fn approval_required_response(
                            POST /api/email/approve/<approval_id> (no X-Amux-Session header). \
                            The approval stays pending until a human approves or discards it, \
                            and releases exactly the frozen draft. Asking again for the same \
-                           recipient and subject returns this same id (AMUX-5240).",
+                           recipient and subject returns this same id (AMUX-5240). To fix \
+                           the body before it is approved: POST \
+                           /api/email/approvals/<approval_id>/edit {\"body\": ...}.",
             // AMUX-5240: email approvals no longer expire. null rather than a
             // number, so no caller schedules a re-request against a deadline
             // that does not exist.
@@ -1428,7 +1432,8 @@ fn approval_required_response(
             "draft_changed": req.draft_changed,
             "draft_changed_note": if req.draft_changed {
                 json!("your new body differs from the draft already waiting; the WAITING draft \
-                       is what a human will approve. Discard it first if the new one should replace it.")
+                       is what a human will approve. To put your new body on it, POST \
+                       /api/email/approvals/<approval_id>/edit with {\"body\": ...}.")
             } else {
                 Value::Null
             },
@@ -1803,6 +1808,18 @@ pub async fn approve(
             );
         }
     }
+    // THE WORDS THE APPROVER SAW. The worker that queued a draft may edit it
+    // until it is approved (edit_approval), so an Approve that names the
+    // revision it was looking at is refused when the draft has moved on, and
+    // the draft stays pending. Without `rev` (a curl, the scheduled-send job)
+    // the current draft is released as before.
+    let expect_rev = body.as_ref().and_then(|Json(v)| v.get("rev").and_then(Value::as_u64));
+    if let (Some(want), Some(pending)) = (expect_rev, crate::api::email_approval::peek(&home, &id)) {
+        let now = crate::api::email_approval::revision(&pending);
+        if now != want {
+            return stale_approval(&home, &id, want, now, &approver);
+        }
+    }
     // SCHEDULE INSTEAD OF SEND (Ethan, 2026-11-08: "when i approve outbound
     // email there should be another button to schedule for a date/time"). The
     // same checks above apply; the draft stays pending with the human's
@@ -1814,7 +1831,7 @@ pub async fn approve(
             .as_ref()
             .and_then(|Json(v)| v.get("body").and_then(Value::as_str))
             .filter(|b| !b.trim().is_empty());
-        return match crate::api::email_approval::schedule(&home, &id, send_at, &approver, edit) {
+        return match crate::api::email_approval::schedule(&home, &id, send_at, &approver, edit, expect_rev) {
             Ok(doc) => {
                 if let Some(e) = edit {
                     let before = doc.get("payload").and_then(|p| p.get("body")).and_then(Value::as_str).unwrap_or("");
@@ -1844,6 +1861,14 @@ pub async fn approve(
     let scheduled_for = crate::api::email_approval::peek(&home, &id)
         .and_then(|d| d.get("scheduled").and_then(|s| s.get("send_at")).and_then(Value::as_f64));
     let doc = match crate::api::email_approval::consume(&home, &id) {
+        // An edit can land between the check above and this claim.
+        crate::api::email_approval::Consume::Ready(d)
+            if expect_rev.is_some_and(|w| w != crate::api::email_approval::revision(&d)) =>
+        {
+            crate::api::email_approval::unconsume(&home, &id);
+            return stale_approval(&home, &id, expect_rev.unwrap_or(0),
+                crate::api::email_approval::revision(&d), &approver);
+        }
         crate::api::email_approval::Consume::Ready(d) => d,
         crate::api::email_approval::Consume::Expired => {
             return err(
@@ -2055,6 +2080,99 @@ pub async fn approve(
             }))
             .into_response()
         }
+    }
+}
+
+/// 409 for an Approve that named a revision the draft no longer has. The draft
+/// stays pending; the approver reloads and decides on the current words.
+fn stale_approval(home: &std::path::Path, id: &str, saw: u64, now: u64, approver: &str) -> Response {
+    tracing::warn!(approval = %id, saw, now, approver = %approver, measured = true, n_considered = 1,
+        verdict = "email_approve_stale_revision",
+        "[email] approve refused: the worker edited the draft after the approver opened it");
+    email_log(home, json!({ "endpoint": "approve", "blocked": "draft_edited_since_viewed",
+        "approval_id": id, "rev_seen": saw, "rev_now": now, "approver_claimed": approver }));
+    err(
+        StatusCode::CONFLICT,
+        json!({
+            "error": "the worker edited this draft after you opened it. Nothing was sent; reload to see the new words.",
+            "code": "draft_edited_since_viewed",
+            "rev_seen": saw,
+            "rev": now,
+            "approval_id": id,
+        }),
+    )
+}
+
+/// POST /api/email/approvals/{id}/edit — the lane that queued a held email
+/// rewrites its body before it is approved (Ethan, 2026-12-02). Body:
+/// `{"body": "<the whole new body>"}`.
+///
+/// Only that lane may: another worker's draft is not its to change, a
+/// published app never decides held mail, and the owner edits as part of
+/// Approve. The draft stays pending, and an Approve made on the earlier words
+/// is refused (`draft_edited_since_viewed`), so nothing the owner has not seen
+/// goes out under their approval.
+pub async fn edit_approval(
+    Extension(ctx): Extension<Arc<EmailCtx>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let home = ctx.client.home().to_path_buf();
+    let new_body = body
+        .as_ref()
+        .and_then(|Json(v)| v.get("body").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    if new_body.trim().is_empty() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "send {\"body\": \"<the whole new body>\"}. To drop the draft instead, POST /api/email/reject/<id>.",
+                    "code": "body_required" }),
+        );
+    }
+    let creator = crate::api::email_approval::peek(&home, &id)
+        .and_then(|d| d.get("session").and_then(Value::as_str).map(str::to_string));
+    let Some(creator) = creator else {
+        return err(StatusCode::NOT_FOUND, json!({ "error": crate::api::email_approval::fate(&home, &id) }));
+    };
+    let caller = crate::api::email_scope::resolve(&headers);
+    let by = match &caller {
+        crate::api::email_scope::Caller::Worker(lane) if lane.eq_ignore_ascii_case(&creator) => lane.clone(),
+        _ => {
+            email_log(&home, json!({ "endpoint": "edit", "blocked": "not_the_drafting_worker",
+                "approval_id": id, "session": creator, "caller": caller.actor() }));
+            return err(
+                StatusCode::FORBIDDEN,
+                json!({
+                    "error": format!("only '{creator}', the worker that queued this draft, can edit it here"),
+                    "code": "not_the_drafting_worker",
+                    "how_to_fix": "the owner edits a held draft from the approval banner (Edit, then Approve); \
+                                   a worker edits only drafts it queued, sending its own X-Amux-Session",
+                }),
+            );
+        }
+    };
+    match crate::api::email_approval::edit_body(&home, &id, &by, &new_body) {
+        crate::api::email_approval::Edit::Done { rev, unchanged, before_bytes, after_bytes } => {
+            if !unchanged {
+                email_log(&home, json!({ "endpoint": "edit", "approval_id": id, "session": creator,
+                    "edited_by": by, "rev": rev, "before_bytes": before_bytes, "after_bytes": after_bytes }));
+            }
+            Json(json!({
+                "ok": true, "approval_id": id, "rev": rev, "unchanged": unchanged,
+                "delivered": false, "delivered_reason": "parked",
+                "note": "the draft is still waiting for approval; the owner now sees the new body",
+            }))
+            .into_response()
+        }
+        crate::api::email_approval::Edit::Scheduled => err(
+            StatusCode::CONFLICT,
+            json!({ "error": "the owner already approved this draft for a scheduled send, so its words are decided. \
+                              Ask the owner, or discard it and queue a new one.",
+                    "code": "already_scheduled" }),
+        ),
+        crate::api::email_approval::Edit::Gone(fate) => err(StatusCode::NOT_FOUND, json!({ "error": fate })),
     }
 }
 
@@ -4616,6 +4734,97 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "a member's own send is not held for approval: {res}");
+    }
+
+    /// The worker that queued a held email edits it before approval
+    /// (Ethan, 2026-12-02). Only that worker may; an Approve made on the
+    /// earlier words is refused and leaves the draft pending; the release
+    /// sends the edited words; a scheduled draft can no longer be edited.
+    #[tokio::test]
+    async fn the_drafting_worker_edits_its_held_email_and_a_stale_approve_is_refused() {
+        let home = temp_home();
+        let http = MockHttp::new(vec![
+            ("GET", "/settings/sendAs", 200, json!({ "sendAs": [] })),
+            ("POST", "/messages/send", 200, json!({ "id": "ed1", "threadId": "te1" })),
+        ]);
+        let (app, _d, _r) = app_with(http.clone(), home.path());
+        let (st, res) = send_req(&app, "POST", "/api/email/send",
+            Some(json!({ "to": "cto@customer.com", "subject": "Pilot", "body": "Thursday works",
+                         "from": ACCT, "force_new_thread": true })),
+            &[("x-amux-session", "autodesk")]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let apr = res["approval_id"].as_str().unwrap().to_string();
+        let edit = format!("/api/email/approvals/{apr}/edit");
+        let (_, lst) = send_req(&app, "GET", "/api/email/approvals", None, &[]).await;
+        assert_eq!(lst["pending"][0]["rev"], json!(0), "{lst}");
+
+        // Another worker, an unidentified caller and an empty body are refused.
+        let (st, e) = send_req(&app, "POST", &edit, Some(json!({ "body": "hijack" })),
+            &[("x-amux-session", "other-lane")]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(e["code"], json!("not_the_drafting_worker"));
+        let (st, _) = send_req(&app, "POST", &edit, Some(json!({ "body": "hijack" })), &[]).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = send_req(&app, "POST", &edit, Some(json!({ "body": "  " })),
+            &[("x-amux-session", "autodesk")]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+
+        // The drafting worker's edit lands, bumps the revision, sends nothing.
+        let (st, ok) = send_req(&app, "POST", &edit, Some(json!({ "body": "Friday works" })),
+            &[("x-amux-session", "autodesk")]).await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        assert_eq!(ok["rev"], json!(1));
+        assert_eq!(ok["unchanged"], json!(false));
+        let sends = |h: &MockHttp| h.calls.lock().unwrap().iter().filter(|c| c.1.contains("/messages/send")).count();
+        assert_eq!(sends(&http), 0);
+        let (_, lst) = send_req(&app, "GET", "/api/email/approvals", None, &[]).await;
+        let row = &lst["pending"][0];
+        assert_eq!(row["rev"], json!(1));
+        assert_eq!(row["review"]["body"], json!("Friday works"));
+        assert_eq!(row["preview"]["body"], json!("Friday works"));
+        assert_eq!(row["edits"][0]["by"], json!("autodesk"));
+        assert!(row["edits"][0].get("before").is_none(), "earlier bodies stay out of the list");
+        let doc = crate::api::email_approval::peek(home.path(), &apr).unwrap();
+        assert_eq!(doc["edits"][0]["before"], json!("Thursday works"), "kept for the audit");
+
+        // Approve and Schedule made on revision 0 are refused; the draft stays pending.
+        let path = format!("/api/email/approve/{apr}");
+        let (st, e) = send_req(&app, "POST", &path, Some(json!({ "rev": 0 })),
+            &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{e}");
+        assert_eq!(e["code"], json!("draft_edited_since_viewed"));
+        assert_eq!(e["rev"], json!(1));
+        let later = crate::config::now_f64() + 3600.0;
+        let (st, _) = send_req(&app, "POST", &path, Some(json!({ "rev": 0, "send_at": later })),
+            &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(sends(&http), 0);
+        assert!(crate::api::email_approval::peek(home.path(), &apr).is_some(), "still pending");
+
+        // Schedule on the current revision; the worker can no longer edit it.
+        let (st, ok) = send_req(&app, "POST", &path, Some(json!({ "rev": 1, "send_at": later })),
+            &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        let (st, e) = send_req(&app, "POST", &edit, Some(json!({ "body": "after the decision" })),
+            &[("x-amux-session", "autodesk")]).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(e["code"], json!("already_scheduled"));
+
+        // Approve now on the current revision sends the worker's edited words.
+        let (st, ok) = send_req(&app, "POST", &path, Some(json!({ "rev": 1 })),
+            &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        assert_eq!(sends(&http), 1);
+        let log = crate::integrations::email::read_email_log(home.path(), 1, 50, "");
+        let rows = log["log"].as_array().unwrap();
+        let sent = rows.iter().find(|x| x.get("approved") == Some(&json!(true))).expect("a send row");
+        assert_eq!(sent["body_preview"], json!("Friday works"));
+        assert!(rows.iter().any(|x| x["endpoint"] == json!("edit") && x["edited_by"] == json!("autodesk")));
+        assert!(rows.iter().any(|x| x["blocked"] == json!("draft_edited_since_viewed")));
+        // Released: an edit now finds nothing pending.
+        let (st, _) = send_req(&app, "POST", &edit, Some(json!({ "body": "too late" })),
+            &[("x-amux-session", "autodesk")]).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
     /// Schedule instead of send (Ethan, 2026-11-08). The human's Schedule keeps
