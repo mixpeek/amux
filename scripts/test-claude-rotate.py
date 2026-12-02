@@ -419,6 +419,14 @@ _old["heal_tried"] = {e: t - rot.HEAL_EVERY_S - 5 for e, t in _old["heal_tried"]
 rot.save(rot.STATE, _old)
 rot.heal_stale("me@x")
 expect(len(_trials) == 3, f"and is tried again after it, got {_trials}")
+# An account with no saved login does not hold the one slot (2026-12-02: every tick
+# since 04:58Z went to usemixpeek, which has none, and nothing else was healed).
+rot.save(rot.STATE, {})
+_trials.clear()
+rot.login_candidates = lambda e: [] if e == "full@x" else [("stored_login", {"claudeAiOauth": {"refreshToken": e}})]
+rot.heal_stale("me@x")
+expect(_trials == ["ended@x"], f"the dead account is passed over and the next stale one is healed, got {_trials}")
+expect("full@x" not in (rot.load(rot.STATE, {}).get("heal_tried") or {}), "a passed-over account is not marked tried")
 rot.trial_login, rot.login_candidates = _real_trial, _real_candidates
 rot.save(rot.ACCOUNTS, _saved_accounts)
 rot.save(rot.STATE, _saved_state)
@@ -479,6 +487,11 @@ _api = rot.parse_api_usage({"five_hour": None,
     "weekly_scoped_shares": [{"limit_index": 1, "used_percent_of_weekly": 50, "allowance_percent_of_weekly": 50}]})
 expect(_api == {"seven_day": {"used_percentage": 99.0, "resets_at": "2026-11-16T01:59:59+00:00"}, "fable_share": 50.0},
        f"the usage API answer parses to the weekly window and Fable's share, got {_api}")
+# utilization_precise wins over the rounded utilization (2026-12-02 14:07Z: 100.0 vs 99.1).
+_api = rot.parse_api_usage({"seven_day": {"utilization": 100.0, "utilization_precise": 99.1, "resets_at": "2026-12-02T14:59:00+00:00"},
+                            "five_hour": {"utilization": 3.0}})
+expect(_api["seven_day"]["used_percentage"] == 99.1 and _api["five_hour"]["used_percentage"] == 3.0,
+       f"utilization_precise is read when present, utilization otherwise, got {_api}")
 # The API reads the account itself, so it outranks a higher status-line number in the same window.
 _m, _why = rot.merge_window({"used_percentage": 99, "resets_at": "2026-11-13T07:00:00-05:00"}, 0.0,
                             "2026-11-13T07:00:00-05:00", "usage-api", at=_dt.datetime.fromisoformat("2026-11-11T10:00:00-05:00"))

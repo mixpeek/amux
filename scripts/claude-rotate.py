@@ -925,15 +925,21 @@ def heal_stale(current, limit=1):
     and the usage endpoint under its rate limit."""
     state = load(STATE, {})
     healed = []
-    for email, why in stale_accounts(current, state)[:limit]:
-        state = load(STATE, {})
-        state.setdefault("heal_tried", {})[email] = time.time()
-        save(STATE, state)
+    # The slot goes to an account that CAN be re-read (owner, 12-02): from 04:58Z
+    # every tick spent its one slot on usemixpeek, which has no saved login, so no
+    # stale account was ever healed. One with no saved, unexpired login is passed
+    # over (logged) and the next stale one takes the slot.
+    for email, why in stale_accounts(current, state):
+        if len(healed) >= limit:
+            break
         saved = next((s for _via, s in login_candidates(email) if not _expired(s.get("claudeAiOauth") or {})), None)
         if saved is None:
             log("claude_rotate_heal_skipped", measured=False, account=email, why=why,
-                why_unmeasured="no saved login that has not expired")
+                why_unmeasured="no saved login that has not expired; the next stale account takes the slot")
             continue
+        state = load(STATE, {})
+        state.setdefault("heal_tried", {})[email] = time.time()
+        save(STATE, state)
         ok = trial_login(email, saved) is not None
         log("claude_rotate_heal", measured=ok, n_considered=1, account=email, why=why, read=ok)
         healed.append(email)
@@ -982,8 +988,17 @@ def parse_api_usage(d):
     out = {}
     for key in ("five_hour", "seven_day"):
         w = d.get(key)
-        if isinstance(w, dict) and w.get("utilization") is not None:
-            out[key] = {"used_percentage": float(w["utilization"]), "resets_at": _iso_s(w.get("resets_at"))}
+        # utilization_precise first (owner, 12-02 09:04 ET, "figure out why it
+        # didnt auto rotate"): at 14:07Z five accounts read 100.0 rounded and
+        # 99.1 precise, so the last-few-percent rule (a spare account under
+        # SWITCH_AT and below the current one) never fired and the last 0.9%
+        # of five weeks sat unused while the current account stopped every worker.
+        if isinstance(w, dict):
+            u = w.get("utilization_precise")
+            if u is None:
+                u = w.get("utilization")
+            if u is not None:
+                out[key] = {"used_percentage": float(u), "resets_at": _iso_s(w.get("resets_at"))}
     shares = [s.get("used_percent_of_weekly") for s in d.get("weekly_scoped_shares") or []
               if isinstance(s, dict) and s.get("used_percent_of_weekly") is not None]
     if shares:
