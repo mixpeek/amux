@@ -6613,3 +6613,25 @@ SYMPTOM: mxp-presales replied through /api/email/reply with `X-Amux-Session: $AM
 COST: three drafts on one outside thread with no worker named on them, which is how an owner loses track of who is writing to a customer; one owner question and a peer report.
 MECHANISM: an isolated worker's launch runs `unset AMUX_SESSION AMUX_WORKER AMUX_URL ...; export AMUX_ISOLATED_WORKER=<name>` on purpose, while the email boundary, which applies to isolated workers, tells them to pass their X-Amux-Session header. `amux send` was right only because the CLI recovers the name from the tmux pane; the CLI had `amux email send` and no `reply`, and the server held the draft without telling the caller why.
 FIX: `amux email reply` joins `send`, and both name the worker from AMUX_SESSION or AMUX_ISOLATED_WORKER. A draft held as `unattributed` answers `unattributed: true` with an `attribution_hint` and logs verdict=email_unattributed_caller_told. The boundary text in boundaries.toml still names the header (owner tier).
+
+## The land gate's e2e leg serves the live local dashboard, not the change under test, on a machine whose server.env sets AMUX_DASHBOARD_DIR
+AREA: gates
+SEVERITY: blocks
+STATUS: open
+DATE: 2026-11-22
+SESSION: pwa-push-prefs
+CARD: none (board off for this worker; file one on amux-frustrations)
+SYMPTOM: `scripts/land_gate.py` failed 8 of 8 tests in a new dashboard spec (e2e/notif-background-only.spec.ts) that passed 12/12 run by hand. The webServer log read "DASHBOARD: served from AMUX_DASHBOARD_DIR=/Users/javan/.amux/dashboard-local/crates/amux-dashboard/static, NOT the binary's embedded copy". `~/.amux/server.env` sets AMUX_DASHBOARD_DIR and lists it in AMUX_ENV_FROM_FILE, so every worker's shell inherits it from the tmux environment, `playwright()` in land_gate.py copies os.environ, and e2e/serve-head.sh passes the variable through.
+COST: about 25 minutes reading the gate and serve-head.sh. Worse for others: on this Mac every lane's gate tests the LIVE dashboard, so a new spec can only fail, and a dashboard regression in an existing spec passes the gate unseen.
+FIX: on branch contrib/land-gate-dashboard-dir (JavanPoirier fork, approved by the owner 2026-12-02, waiting on the [owner]-tier diff approval): `playwright()` drops the inherited variable and logs verdict=e2e_dashboard_dir_dropped; test_land_gate.py pins it. Until it merges: `env -u AMUX_DASHBOARD_DIR python3 scripts/land_gate.py`.
+
+## The pre-push SPA gate blames a rebased push for tests that already fail on origin/main
+AREA: gates
+SEVERITY: costs-time
+STATUS: open
+DATE: 2026-11-26
+SESSION: pwa-push-prefs
+CARD: none (board off for this worker; file one on amux-frustrations)
+SYMPTOM: re-pushing contrib/pwa-push-prefs after a rebase onto origin/main eb2d4e75f was refused with "2 failing from this push, 0 already failing on the remote": e2e/design-tokens.test.mjs "no visual literal outside the token system" (app.css .pcu-chip 999px / 2px, .mac-set-label gap 2px) and "the lint finds each kind of literal it exists to stop". Neither line is in the branch's diff; a clean origin/main worktree fails the same 2 tests. The hook's baseline is the remote BRANCH's old tip (based on an older main), so anything main gained between the two bases reads as "from this push".
+COST: about 10 minutes proving the failures were inherited; the honest path ends at AMUX_SKIP_SPA_GATES=1, the same override a deliberately red push uses, so the record cannot tell the two apart.
+FIX: baseline the pre-push SPA gates on merge-base(HEAD, origin/main) (or origin/main itself) rather than the remote ref being overwritten, and print "already failing on origin/main" for these.
