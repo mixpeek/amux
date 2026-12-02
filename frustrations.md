@@ -6637,3 +6637,15 @@ SYMPTOM: POST /api/email/reply answered 409 email_already_sent ("already sent on
 COST: three live prospect replies held back on 12-02, found by the owner rather than by the lane.
 MECHANISM: the guard (b8017d633) counted any same-thread send to the recipient inside the window as a repeat, without reading whether the counterparty had written since.
 FIX: a reply that would be refused looks up the message it answers; our sends before that inbound were answered and are not repeats (verdict email_reply_answers_new_inbound). A reply to the message already answered is still refused.
+
+## The WhatsApp bridge relaunches WhatsApp mid-quit, and the owner gets a -50 dialog
+AREA: bridge
+SEVERITY: annoys
+STATUS: fixed
+DATE: 2026-12-02
+SESSION: amux-frustrations
+CARD: AF-1542
+SYMPTOM: macOS showed the owner "The application can't be opened. -50" over the dashboard at 09:58 local. The launch was amux's: the bridge logged verdict=bridge_whatsapp_app_launched ok=true at 14:57:42Z, 1.8 s after WhatsApp quit.
+COST: an unexplained system dialog in the owner's face, which they had to screenshot and send; three bridge launches that day.
+MECHANISM: bridge::whatsapp_app polls every 3 s and ran `open -gja WhatsApp` the first time pgrep found no process, which raced LaunchServices still tearing the app down (it came back by itself a second later).
+FIX: the app is opened only after it has stayed closed for 60 s, still at most every ten minutes (launch_due, test whatsapp_is_opened_only_after_it_has_stayed_closed).

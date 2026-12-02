@@ -148,23 +148,40 @@ pub async fn poll_once(state: &crate::api::AppState) -> Result<usize, String> {
 }
 
 /// The database is current only while the app runs: open it, hidden, at most
-/// every ten minutes.
+/// every ten minutes, and only once it has stayed closed for [`DOWN_FOR`].
 async fn ensure_running() {
+    static DOWN_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let running = tokio::process::Command::new("/usr/bin/pgrep").args(["-xq", "WhatsApp"]).status().await.map(|s| s.success()).unwrap_or(true);
-    if running {
-        return;
-    }
     {
-        let Ok(mut g) = LAST.lock() else { return };
-        if g.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+        let (Ok(mut down), Ok(mut last)) = (DOWN_SINCE.lock(), LAST.lock()) else { return };
+        if running {
+            *down = None;
             return;
         }
-        *g = Some(Instant::now());
+        let now = Instant::now();
+        let since = *down.get_or_insert(now);
+        if !launch_due(since, *last, now) {
+            return;
+        }
+        *last = Some(now);
     }
     let ok = tokio::process::Command::new("/usr/bin/open").args(["-gja", "WhatsApp"]).status().await.map(|s| s.success()).unwrap_or(false);
     tracing::info!(ok, measured = true, n_considered = 1, verdict = "bridge_whatsapp_app_launched",
         "bridge: WhatsApp was not running, so its database was stale; it was opened in the background");
+}
+
+/// How long WhatsApp must stay closed before the bridge opens it. The poll
+/// runs every 3 s, and on 12-02 it saw the app 1.8 s into a quit (it came
+/// back by itself a second later): `open` raced LaunchServices tearing it
+/// down, and the owner got macOS's "The application can't be opened. -50".
+const DOWN_FOR: Duration = Duration::from_secs(60);
+
+/// Open WhatsApp now? Only after it has been closed for [`DOWN_FOR`], and
+/// at most once every ten minutes.
+fn launch_due(down_since: Instant, last_launch: Option<Instant>, now: Instant) -> bool {
+    now.saturating_duration_since(down_since) >= DOWN_FOR
+        && last_launch.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(600))
 }
 
 pub async fn run(state: crate::api::AppState) {
@@ -306,5 +323,18 @@ mod tests {
     fn the_loop_declares_the_wait_it_keeps() {
         assert_eq!(wait_for(true), Duration::from_secs(3));
         assert_eq!(wait_for(false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn whatsapp_is_opened_only_after_it_has_stayed_closed() {
+        // 12-02 09:57:40 the app quit, 1.8 s later the bridge ran `open` and
+        // the owner got "The application can't be opened. -50".
+        let t0 = Instant::now();
+        assert!(!launch_due(t0, None, t0 + Duration::from_millis(1800)), "not while it is quitting");
+        assert!(!launch_due(t0, None, t0 + Duration::from_secs(59)), "not inside a minute");
+        assert!(launch_due(t0, None, t0 + Duration::from_secs(60)), "closed a minute: open it");
+        let opened = t0 + Duration::from_secs(60);
+        assert!(!launch_due(t0, Some(opened), opened + Duration::from_secs(300)), "at most every ten minutes");
+        assert!(launch_due(t0, Some(opened), opened + Duration::from_secs(600)));
     }
 }
