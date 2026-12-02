@@ -552,6 +552,192 @@ struct Keep {
     /// paused"; mixpeek-cicd-lag, 49 in 400 lines, 2026-11-06), while a reply
     /// that ran any tool reset the two-strike stop.
     cleared_told: f64,
+    /// Goal-loop backoff (see [`loop_decide`]): the transcript read so far, the
+    /// goal evaluations seen in the window, the strikes, and a pause in force.
+    loop_path: String,
+    loop_offset: u64,
+    loop_evals: Vec<f64>,
+    loop_strikes: u32,
+    loop_paused_until: f64,
+    loop_paused_at: f64,
+}
+
+// ---- goal-loop backoff (mixpeek-meta-worker, 2026-12-02) ---------------------
+//
+// Claude Code's own `/goal` evaluator runs at every stop and sends the agent back
+// while the goal is unmet. On mixpeek-dev mongo-migrate's transcript logged 943
+// `goal_status met:false` records from 01:10 to 02:11Z, each a model call on the
+// shared Claude week (95% at 02:08Z), while its checker sat at 50/342, which no
+// turn that night could move. This keeper sent it 4 continues; the loop was the
+// CLI's. When a lane evaluates its goal more than AMUX_GOAL_LOOP_MAX_EVALS (20)
+// times in AMUX_GOAL_LOOP_WINDOW_S (600 s), its checker has not moved in that
+// window and it made no commit or land, the keeper pauses it and resumes it
+// after a doubling wait (10 min, 20, 40 ... capped at 4 h). The strikes reset
+// when the checker moves or a commit lands. AMUX_GOAL_LOOP_BACKOFF=0 opts out.
+
+/// What the backoff does for one lane this tick.
+#[derive(Debug, PartialEq)]
+pub enum LoopAction {
+    None,
+    /// Pause for this many seconds.
+    Pause(f64),
+    /// The pause ran out: resume.
+    Resume,
+}
+
+/// Goal evaluations (`goal_status`, not met) and whether a commit or land ran,
+/// in transcript lines.
+pub fn loop_scan(lines: &[&str]) -> (Vec<f64>, bool) {
+    let mut evals = Vec::new();
+    let mut committed = false;
+    for l in lines {
+        if l.contains("\"goal_status\"") {
+            if let Ok(r) = serde_json::from_str::<Value>(l) {
+                let a = &r["attachment"];
+                if a["type"] == "goal_status" && a["met"] != true {
+                    evals.push(ts_of(&r));
+                }
+            }
+        } else if l.contains("\"tool_use\"") && (l.contains("git commit") || l.contains("amux land") || l.contains("git push")) {
+            committed = true;
+        }
+    }
+    (evals, committed)
+}
+
+/// Pure decision. `checker_moved_at` is the checker's progress_changed_at (0
+/// when it has none), `checker_on` whether a checker is configured.
+fn loop_decide(k: &mut Keep, new_evals: &[f64], committed: bool, checker_on: bool, checker_moved_at: f64, now: f64) -> LoopAction {
+    if k.loop_paused_until > 0.0 {
+        // The wait ran out, or the checker moved since the pause: the reason
+        // for it is gone, so resume now (land review F2).
+        let moved = checker_moved_at > k.loop_paused_at;
+        if now >= k.loop_paused_until || moved {
+            k.loop_paused_until = 0.0;
+            k.loop_evals.clear();
+            if moved {
+                k.loop_strikes = 0;
+            }
+            return LoopAction::Resume;
+        }
+        return LoopAction::None;
+    }
+    let window = env_f64("AMUX_GOAL_LOOP_WINDOW_S", 600.0);
+    let max = env_f64("AMUX_GOAL_LOOP_MAX_EVALS", 20.0) as usize;
+    if committed || (checker_moved_at > 0.0 && now - checker_moved_at < window) {
+        k.loop_strikes = 0;
+        k.loop_evals.clear();
+        return LoopAction::None;
+    }
+    k.loop_evals.extend(new_evals.iter().copied().filter(|t| *t > 0.0));
+    k.loop_evals.retain(|t| now - t < window);
+    if !checker_on || k.loop_evals.len() <= max {
+        return LoopAction::None;
+    }
+    k.loop_strikes += 1;
+    let wait = (600.0 * 2f64.powi(k.loop_strikes as i32 - 1)).min(14_400.0);
+    k.loop_paused_until = now + wait;
+    k.loop_paused_at = now;
+    k.loop_evals.clear();
+    LoopAction::Pause(wait)
+}
+
+/// Read the lines a transcript gained since the last tick.
+fn loop_read_new(k: &mut Keep, path: &std::path::Path) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let p = path.display().to_string();
+    let Ok(mut f) = std::fs::File::open(path) else { return vec![] };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if k.loop_path != p || len < k.loop_offset {
+        // A new transcript (a resume) or a rewritten one: start at its end.
+        k.loop_path = p;
+        k.loop_offset = len;
+        return vec![];
+    }
+    let from = k.loop_offset.max(len.saturating_sub(8_000_000));
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return vec![];
+    }
+    let mut buf = String::new();
+    if f.take(len - from).read_to_string(&mut buf).is_err() {
+        // Not UTF-8 or unreadable this tick: skip it and read from the end next time.
+        k.loop_offset = len;
+        return vec![];
+    }
+    // Keep a partial last line for the next tick.
+    let whole = buf.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    k.loop_offset = from + whole as u64;
+    buf[..whole].lines().map(str::to_string).collect()
+}
+
+async fn loop_tick(app: &crate::api::AppState, name: &str, running: bool, now: f64) {
+    if !enabled_loop(name) {
+        // Turned off while a lane is paused by it: resume that lane, or nothing
+        // ever would (land review F1).
+        let held = state().lock().ok().and_then(|mut m| {
+            m.get_mut(name).filter(|k| k.loop_paused_until > 0.0).map(|k| {
+                k.loop_paused_until = 0.0;
+                k.loop_evals.clear();
+            })
+        });
+        if held.is_some() {
+            let r = crate::api::workers::resume_worker(axum::extract::State(app.clone()), None, axum::extract::Path(name.to_string())).await;
+            tracing::info!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_resumed", reason = "backoff_turned_off",
+                resumed = r.status().is_success(), measured = true, n_considered = 1,
+                "AMUX_GOAL_LOOP_BACKOFF was turned off while this lane was paused by it; the lane is resumed");
+        }
+        return;
+    }
+    let checker = super::goal_check::view(&crate::api::session_verbs::home(), name, now);
+    let checker_on = checker["configured"] == true;
+    let moved_at = checker["progress_changed_at"].as_f64().unwrap_or(0.0);
+    let lines = if running {
+        match crate::api::session_verbs::session_jsonl_path(name) {
+            Some(path) => {
+                let Ok(mut map) = state().lock() else { return };
+                let k = map.entry(name.to_string()).or_default();
+                loop_read_new(k, &path)
+            }
+            None => vec![],
+        }
+    } else {
+        vec![]
+    };
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (evals, committed) = loop_scan(&refs);
+    let (action, strikes, seen) = {
+        let Ok(mut map) = state().lock() else { return };
+        let k = map.entry(name.to_string()).or_default();
+        // A lane paused by someone else is not resumed by the keeper.
+        if !running && k.loop_paused_until == 0.0 {
+            return;
+        }
+        let seen = k.loop_evals.len() + evals.len();
+        (loop_decide(k, &evals, committed, checker_on, moved_at, now), k.loop_strikes, seen)
+    };
+    match action {
+        LoopAction::None => {}
+        LoopAction::Pause(wait) => {
+            let r = crate::api::workers::pause_worker(axum::extract::State(app.clone()), axum::extract::Path(name.to_string())).await;
+            tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_backed_off", evals = seen,
+                strikes, wait_s = wait as i64, checker_summary = %checker["summary"].as_str().unwrap_or(""), paused = r.status().is_success(),
+                measured = true, n_considered = 1,
+                "the /goal evaluator looped with the checker unchanged and no commit; the lane is paused and resumes after the wait");
+        }
+        LoopAction::Resume => {
+            let r = crate::api::workers::resume_worker(axum::extract::State(app.clone()), None, axum::extract::Path(name.to_string())).await;
+            tracing::info!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_resumed", strikes,
+                resumed = r.status().is_success(), measured = true, n_considered = 1,
+                "the goal-loop pause ran out; the lane is resumed");
+        }
+    }
+}
+
+fn enabled_loop(name: &str) -> bool {
+    let off = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no");
+    crate::environment::resolve(crate::environment::Scope::Lane(name), "AMUX_GOAL_LOOP_BACKOFF")
+        .map(|v| !off(&v))
+        .unwrap_or(true)
 }
 
 /// Kept on disk, so a server restart does not hand every stuck goal a fresh
@@ -859,6 +1045,9 @@ async fn tick(app: crate::api::AppState) {
     super::goal_check::sync(&app, &sessions, now).await;
     for s in &sessions {
         let name = s["name"].as_str().unwrap_or("").to_string();
+        if !name.is_empty() && s["archived"] != true && s["provider"] == "claude" {
+            loop_tick(&app, &name, s["running"] == true, now).await;
+        }
         if name.is_empty() || s["running"] != true || s["archived"] == true || s["provider"] != "claude" {
             continue;
         }
@@ -1048,6 +1237,65 @@ pub fn spawn(app: crate::api::AppState) -> super::PeriodicTask {
         let app = app.clone();
         async move { tick(app).await }
     })
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+
+    fn evals(n: usize, now: f64) -> Vec<f64> {
+        (0..n).map(|i| now - 300.0 + i as f64).collect()
+    }
+
+    // mixpeek-meta-worker, 2026-12-02: 943 evaluations in an hour, checker flat.
+    #[test]
+    fn a_looping_goal_with_a_flat_checker_is_paused_for_a_doubling_wait() {
+        let mut k = Keep::default();
+        let now = 10_000.0;
+        assert_eq!(loop_decide(&mut k, &evals(20, now), false, true, 0.0, now), LoopAction::None, "20 is not over the bound");
+        assert_eq!(loop_decide(&mut k, &evals(5, now), false, true, 0.0, now), LoopAction::Pause(600.0));
+        assert_eq!(loop_decide(&mut k, &[], false, true, 0.0, now + 300.0), LoopAction::None, "still paused");
+        assert_eq!(loop_decide(&mut k, &[], false, true, 0.0, now + 600.0), LoopAction::Resume);
+        let later = now + 1_000.0;
+        assert_eq!(loop_decide(&mut k, &evals(30, later), false, true, 0.0, later), LoopAction::Pause(1_200.0), "the second strike doubles");
+        k.loop_strikes = 20;
+        k.loop_paused_until = 0.0;
+        assert_eq!(loop_decide(&mut k, &evals(30, later), false, true, 0.0, later), LoopAction::Pause(14_400.0), "capped at 4 h");
+    }
+
+    #[test]
+    fn a_checker_that_moves_during_the_pause_resumes_the_lane_early() {
+        let now = 10_000.0;
+        let mut k = Keep::default();
+        assert_eq!(loop_decide(&mut k, &evals(30, now), false, true, 0.0, now), LoopAction::Pause(600.0));
+        assert_eq!(loop_decide(&mut k, &[], false, true, 0.0, now + 30.0), LoopAction::None);
+        assert_eq!(loop_decide(&mut k, &[], false, true, now + 40.0, now + 60.0), LoopAction::Resume, "the checker moved after the pause");
+        assert_eq!(k.loop_strikes, 0);
+    }
+
+    #[test]
+    fn a_commit_or_a_moving_checker_resets_and_no_checker_never_pauses() {
+        let now = 10_000.0;
+        let mut k = Keep { loop_strikes: 3, ..Default::default() };
+        assert_eq!(loop_decide(&mut k, &evals(40, now), true, true, 0.0, now), LoopAction::None);
+        assert_eq!(k.loop_strikes, 0, "a commit clears the strikes");
+        let mut k = Keep::default();
+        assert_eq!(loop_decide(&mut k, &evals(40, now), false, true, now - 60.0, now), LoopAction::None, "the checker moved in the window");
+        let mut k = Keep::default();
+        assert_eq!(loop_decide(&mut k, &evals(40, now), false, false, 0.0, now), LoopAction::None, "no checker: nothing to say it is stuck");
+    }
+
+    #[test]
+    fn the_scan_counts_unmet_evaluations_and_sees_a_commit() {
+        let unmet = r#"{"timestamp":"2026-12-02T01:10:00.765Z","attachment":{"type":"goal_status","met":false,"reason":"not yet"}}"#;
+        let met = r#"{"timestamp":"2026-12-02T01:11:00Z","attachment":{"type":"goal_status","met":true,"reason":"done"}}"#;
+        let commit = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git commit -m x"}}]}}"#;
+        let (e, c) = loop_scan(&[unmet, unmet, met]);
+        assert_eq!((e.len(), c), (2, false));
+        assert!(e[0] > 1.7e9);
+        let (_, c) = loop_scan(&[unmet, commit]);
+        assert!(c);
+    }
 }
 
 #[cfg(test)]
