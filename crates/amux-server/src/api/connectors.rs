@@ -309,6 +309,81 @@ const REGISTRY: &[Provider] = &[
         // bearer Test would report a working key as broken.
         test_url: "",
     },
+    // Social platforms (MSG-121175, api/social_api.rs): each has an API guide at
+    // GET /api/connectors/{id}/guide and the `api` pass-through at POST
+    // /api/connectors/{id}/api, which attaches this credential server-side.
+    Provider {
+        id: "instagram",
+        label: "Instagram",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "INSTAGRAM_ACCESS_TOKEN" },
+        setup_note: "A Meta developer app with Instagram Login, @amux_io as a Business or Creator account, and a long-lived Instagram user access token. Messaging and insights need app review. API guide: GET /api/connectors/instagram/guide.",
+        docs: "https://developers.facebook.com/docs/instagram-platform",
+        test_url: "https://graph.instagram.com/v21.0/me?fields=id,username",
+    },
+    Provider {
+        id: "facebook",
+        label: "Facebook Page",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "FACEBOOK_PAGE_TOKEN" },
+        setup_note: "The same Meta app, and a Page access token for the Mixpeek page (pages_manage_posts, pages_read_engagement, read_insights). API guide: GET /api/connectors/facebook/guide.",
+        docs: "https://developers.facebook.com/docs/pages-api",
+        test_url: "https://graph.facebook.com/v21.0/me?fields=id,name",
+    },
+    Provider {
+        id: "threads",
+        label: "Threads",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "THREADS_ACCESS_TOKEN" },
+        setup_note: "The same Meta app with the Threads use case, and a long-lived Threads user token. API guide: GET /api/connectors/threads/guide.",
+        docs: "https://developers.facebook.com/docs/threads",
+        test_url: "https://graph.threads.net/v1.0/me?fields=id,username",
+    },
+    Provider {
+        id: "tiktok",
+        label: "TikTok",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "TIKTOK_ACCESS_TOKEN" },
+        setup_note: "A TikTok developer app (Login Kit, Display API, Content Posting API) and a user access token. Posts stay private until TikTok audits the app; comments and DMs have no public API and go through the browser. API guide: GET /api/connectors/tiktok/guide.",
+        docs: "https://developers.tiktok.com/doc",
+        test_url: "https://open.tiktokapis.com/v2/user/info/?fields=open_id",
+    },
+    Provider {
+        id: "x",
+        label: "X",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "X_ACCESS_TOKEN" },
+        setup_note: "Paid X API access (Basic or above) and a user-context OAuth 2.0 access token with tweet.write, dm.write, like.write and follows.write. API guide: GET /api/connectors/x/guide.",
+        docs: "https://developer.x.com/en/portal/dashboard",
+        test_url: "https://api.x.com/2/users/me",
+    },
+    Provider {
+        id: "linkedin",
+        label: "LinkedIn",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "LINKEDIN_ACCESS_TOKEN" },
+        setup_note: "A LinkedIn app with Sign In with LinkedIn and Share on LinkedIn (w_member_social). Page posts, comments and page analytics need the Community Management API, which LinkedIn approves. No DM API: DMs go through the browser. API guide: GET /api/connectors/linkedin/guide.",
+        docs: "https://www.linkedin.com/developers/apps",
+        test_url: "https://api.linkedin.com/v2/userinfo",
+    },
+    Provider {
+        id: "bluesky",
+        label: "Bluesky",
+        category: "Social",
+        auth: Auth::ApiKeys { keys: &["BLUESKY_HANDLE", "BLUESKY_APP_PASSWORD"] },
+        setup_note: "Bluesky -> Settings -> Privacy and security -> App passwords: create one, and paste it with the account's handle. Free, covers posts, replies, likes, follows, DMs and stats. API guide: GET /api/connectors/bluesky/guide.",
+        docs: "https://docs.bsky.app",
+        test_url: "",
+    },
+    Provider {
+        id: "reddit",
+        label: "Reddit",
+        category: "Social",
+        auth: Auth::ApiKeys { keys: &["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USERNAME", "REDDIT_PASSWORD"] },
+        setup_note: "reddit.com/prefs/apps -> create a script app; paste its client id and secret with the account's username and password. Free tier, 100 queries per minute. API guide: GET /api/connectors/reddit/guide.",
+        docs: "https://www.reddit.com/dev/api",
+        test_url: "",
+    },
     // Outbound phone calls (api/calls.rs, docs/design/phone-calls.md). The
     // Twilio and xAI keys are read by the call bridge; amux itself only needs
     // AMUX_CALL_BRIDGE_URL to place a call.

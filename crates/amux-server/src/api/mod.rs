@@ -127,6 +127,7 @@ pub mod launch_context;
 pub mod layout_presets;
 pub mod social;
 pub mod social_browser;
+pub mod social_api;
 pub mod social_devto;
 pub mod social_publish;
 pub mod governance;
@@ -509,6 +510,7 @@ pub fn router_with_connector_transport(
             axum::routing::post(crate::runtime_jobs::registry::run_system_job),
         )
         .merge(connectors::routes_with(connector_ctx.clone()))
+        .merge(social_api::routes())
         .nest("/api/telegram", telegram::routes_with(http))
         .merge(grants::routes())
         // AMUX-5270: the owner's standing answers to escalations.
