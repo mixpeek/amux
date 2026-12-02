@@ -33,6 +33,9 @@ test('an email edited in the Outbound tab goes out edited, and its worker is tol
   await page.goto('/');
   const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const uiToken = await page.evaluate(() => (window as any)._AMUX_UI_TOKEN as string);
+  // A real worker (not started): a queue only takes messages for a worker that exists.
+  expect((await request.post('/api/sessions', { headers: auth, data: { name: worker, dir: '/tmp', start: false } })).status()).toBe(201);
   const draft = `Max, just circling back on the assets ${run}.`;
   const edited = `Max, the metadata for all 96 files is below ${run}. Thursday at 2 works.`;
 
@@ -65,7 +68,7 @@ test('an email edited in the Outbound tab goes out edited, and its worker is tol
 
     // What goes out is the edit.
     const pending = await (await request.get('/api/email/approvals', { headers: auth })).json();
-    const rows: any[] = Array.isArray(pending) ? pending : (pending.approvals || pending.pending || []);
+    const rows: any[] = [...(pending.scheduled || []), ...(pending.pending || [])];
     const mine = rows.find((r) => r.id === id);
     expect(mine, 'the scheduled release is on record').toBeTruthy();
     expect(mine.scheduled?.edited, 'recorded as edited').toBe(true);
@@ -92,6 +95,8 @@ test('an email edited in the Outbound tab goes out edited, and its worker is tol
       const q = await (await request.get(`/api/sessions/${worker}/steer`, { headers: auth })).json().catch(() => []);
       for (const m of Array.isArray(q) ? q : []) await request.delete(`/api/sessions/${worker}/steer/${m.id}`, { headers: auth }).catch(() => {});
     }, info);
+    await cleanup('delete the fixture worker', () => request.post(`/api/sessions/${encodeURIComponent(worker)}/delete`,
+      { headers: { ...auth, 'X-Amux-UI-Token': uiToken }, data: {} }), info);
     await cleanup('remove the fixture mailbox', async () => fs.rmSync(box, { force: true }), info);
   }
 });

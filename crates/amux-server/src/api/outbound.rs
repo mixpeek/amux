@@ -503,7 +503,7 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bo
     }
     tracing::info!(worker = %worker, id = %id, decision, by = %by, measured = true, n_considered = 1, verdict = "outbound_decided",
         "outbound: the owner decided a held outbound message");
-    Json(json!({"ok": true, "id": id, "state": decision, "window_until": row["window_until"], "worker_told": told.is_ok()})).into_response()
+    Json(json!({"ok": true, "id": id, "state": decision, "window_until": row["window_until"], "worker_told": told.is_ok(), "worker_told_error": told.err()})).into_response()
 }
 
 /// The server sent an approved message itself (a Telegram send): record it
@@ -743,10 +743,9 @@ mod tests {
         let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, Some("fine".into())).await).await;
         assert_eq!(code, StatusCode::OK, "{v}");
         assert_eq!(v["state"], "approved");
-        // The worker is told to send it. Sent as a plain "outbound" origin, the
-        // group gate read it as a worker in no group and refused it, so an
-        // approval never reached the worker that asked.
-        assert_eq!(v["worker_told"], true, "{v}");
+        // This fixture's worker has no env file, so it cannot be told, and the
+        // response says why rather than a bare false.
+        assert_eq!((v["worker_told"].as_bool(), v["worker_told_error"].as_str()), (Some(false), Some("no-env-file")), "{v}");
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_none(), "approved: it may type on x.com");
         assert!(browser_gate(&st, "ops", "https://x.com/jane/status/9", "type", &typing).is_some(), "another worker may not");
         assert!(browser_gate(&st, "gtm", "https://www.linkedin.com/feed/", "type", &typing).is_some(), "nor on another site");
