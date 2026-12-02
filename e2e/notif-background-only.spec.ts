@@ -181,3 +181,50 @@ test('a server without the presence route is asked once, then left alone', async
   await page.evaluate(async () => { for (let i = 0; i < 3; i++) await (window as any)._pushPresenceBeat(true); });
   expect(hits).toBe(after);
 });
+
+// The native iOS app (ios/AmuxApp) is a WKWebView around this page. WKWebView
+// has no Notification API and no web push, so worker events there were only
+// ever in-app pop-ups, and the amuxNotify bridge carries Messages alone
+// (NotifyBridge.swift). Inside it: the per-kind switches and the
+// viewing-worker rule apply to the pop-ups, the page reports no presence, and
+// nothing new crosses the bridge.
+test('inside the iOS app: the switches shape the pop-ups, and no presence or bridge traffic is added', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w._bridge = [];
+    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_notifs', '1');
+    delete w.Notification;
+    // A subscription the page could report, so only the iOS-app check keeps
+    // the presence beat quiet (not a missing PushManager).
+    if (!('PushManager' in window)) w.PushManager = function PushManager() {};
+    const reg = { pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/ios-app', toJSON: () => ({}) }) } };
+    Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { configurable: true, get: () => Promise.resolve(reg) });
+    Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: {
+      amuxNotify: { postMessage: (m: any) => w._bridge.push(m) },
+    } } });
+  });
+  let presence = 0;
+  // Counted, not stubbed: zero is the expected answer.
+  page.on('request', r => { if (r.url().includes('/api/push/presence')) presence++; });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._fireSessionNotif === 'function');
+  expect(await page.evaluate(() => (window as any)._notifInOlderApp()), 'the page sees the iOS app').toBe(true);
+  await page.evaluate(() => document.body.classList.remove('intent-simple'));
+
+  await openNotifSettings(page);
+  await expect(page.locator('#notif-kinds-list input')).toHaveCount(7);
+  await page.evaluate(() => (window as any).toggleSettings());
+
+  await fire(page, 'w-a', 'started');          // muted by default
+  await page.evaluate('peekSession = "w-view"');
+  await fire(page, 'w-view', 'stopped');       // the worker on screen
+  await page.waitForTimeout(400);
+  await expect(banners(page)).toHaveCount(0);
+  await fire(page, 'w-b', 'finished');
+  await expect(banners(page)).toHaveCount(1);
+
+  await page.evaluate(async () => { for (let i = 0; i < 2; i++) await (window as any)._pushPresenceBeat(true); });
+  expect(presence, 'no presence reports from the iOS app').toBe(0);
+  expect(await page.evaluate(() => (window as any)._bridge), 'worker events do not cross the Messages bridge').toEqual([]);
+});
