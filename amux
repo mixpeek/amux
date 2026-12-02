@@ -11489,8 +11489,8 @@ cmd_email() {
   else
     [[ -n "$mid" && "$have" == 1 && -n "$body" ]] || die "amux email reply: --message-id and a body (--stdin or --file) are required"
   fi
-  local who="${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-}}"
-  [[ -n "$who" ]] || echo "amux email: no worker name (AMUX_SESSION and AMUX_ISOLATED_WORKER are empty); the draft will be held as unattributed" >&2
+  local sender="${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-}}"
+  [[ -n "$sender" ]] || echo "amux email: no worker name (AMUX_SESSION and AMUX_ISOLATED_WORKER are empty); the draft will be held as unattributed" >&2
   local payload out code
   payload=$(python3 -c 'import json,sys
 a=sys.argv; d={"body":sys.stdin.read()}
@@ -11503,7 +11503,7 @@ if a[9]: d["slop"]=True
 print(json.dumps(d))' "$verb" "$to" "$subject" "$mid" "$all" "$cc" "$from" "$conv" "$slop" "$vwhy" "$rwhy" <<<"$body") || die "amux email $verb: could not build the request"
   out="$(mktemp "${TMPDIR:-/tmp}/amux-email.XXXXXX")" || die "amux email $verb: mktemp failed"
   code=$(_curl -sk -m 60 -o "$out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-    -H "X-Amux-Session: $who" -d "$payload" "$AMUX_API/api/email/$verb" 2>/dev/null || echo 000)
+    -H "X-Amux-Session: $sender" -d "$payload" "$AMUX_API/api/email/$verb" 2>/dev/null || echo 000)
   code="${code:0:3}"
   python3 - "$out" "$code" <<'EOF'
 import json, sys
@@ -12768,7 +12768,10 @@ cmd_land() {
   # "$top"; now the whole land does.
   local _land_top
   _land_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  if [ -n "$_land_top" ] && [ "$(pwd -P)" != "$(cd "$_land_top" && pwd -P)" ]; then
+  # Only a top level that exists: a core.worktree naming a missing directory
+  # is the shared-config guard's to refuse (rc 2, naming the value), and this
+  # cd died first with rc 1 (main's checks, 12-02).
+  if [ -n "$_land_top" ] && [ -d "$_land_top" ] && [ "$(pwd -P)" != "$(cd "$_land_top" && pwd -P)" ]; then
     echo "amux land: running from the checkout's top level ($_land_top), not $(pwd) (verdict=land_cd_toplevel)" >&2
     cd "$_land_top" || die "amux land: cannot cd to $_land_top"
   fi
