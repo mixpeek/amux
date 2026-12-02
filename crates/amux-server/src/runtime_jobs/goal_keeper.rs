@@ -603,11 +603,22 @@ pub fn loop_scan(lines: &[&str]) -> (Vec<f64>, bool) {
                     evals.push(ts_of(&r));
                 }
             }
-        } else if l.contains("\"tool_use\"") && (l.contains("git commit") || l.contains("amux land") || l.contains("git push")) {
+        } else if l.contains("\"tool_use\"") && did_work(l) {
             committed = true;
         }
     }
     (evals, committed)
+}
+
+/// A tool call that changes something: an edit or a write, or a shell command
+/// that commits, lands, pushes, sends a message or writes to an API. Reads do
+/// not count, so a lane that only re-reads its order each turn still loops
+/// (mongo-migrate, 12-02 01:10Z); a lane landing fixes and answering pages does
+/// not (backend, paused at 22:19Z with four commits and an S1 fix that day).
+pub fn did_work(line: &str) -> bool {
+    const EDITS: [&str; 4] = ["\"name\":\"Edit\"", "\"name\":\"Write\"", "\"name\":\"MultiEdit\"", "\"name\":\"NotebookEdit\""];
+    const SHELL: [&str; 10] = ["git commit", "amux land", "git push", "amux send", "amux post", "amux crm", "-X POST", "-X PATCH", "-X PUT", "-X DELETE"];
+    EDITS.iter().any(|e| line.contains(e)) || (line.contains("\"name\":\"Bash\"") && SHELL.iter().any(|c| line.contains(c)))
 }
 
 /// Pure decision. `checker_moved_at` is the checker's progress_changed_at (0
@@ -738,9 +749,27 @@ async fn loop_tick(app: &crate::api::AppState, name: &str, running: bool, now: f
     match action {
         LoopAction::None => {}
         LoopAction::Pause(wait) => {
+            // SAID, NOT SILENT (mixpeek-meta-worker, 12-02: mongo-harness and
+            // backend both went quiet with nobody told). One line to the lane,
+            // before the pause so it is in its history, and to every session
+            // in AMUX_GOAL_LOOP_NOTIFY (comma separated, scoped).
+            let note = format!(
+                "[amux goal keeper] Pausing {name} for {} min: its /goal was evaluated {seen} times in 10 min with the checker unchanged ({}) and no edit, commit, land or message. It resumes on its own after the wait, or as soon as the checker moves. AMUX_GOAL_LOOP_BACKOFF=0 exempts this lane.",
+                (wait / 60.0).round() as i64, checker["summary"].as_str().unwrap_or("no summary"));
+            let mut told = vec![];
+            let mut targets = vec![name.to_string()];
+            if let Some(list) = crate::environment::resolve(crate::environment::Scope::Lane(name), "AMUX_GOAL_LOOP_NOTIFY") {
+                targets.extend(list.split(',').map(str::trim).filter(|t| !t.is_empty() && *t != name).map(str::to_string));
+            }
+            for t in &targets {
+                let out = crate::api::session_verbs::deliver_automated(app, t, &note, &format!("goal:{name}")).await;
+                if !out.refused {
+                    told.push(t.clone());
+                }
+            }
             let r = crate::api::workers::pause_worker(axum::extract::State(app.clone()), axum::extract::Path(name.to_string())).await;
             tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_loop_backed_off", evals = seen,
-                strikes, wait_s = wait as i64, checker_summary = %checker["summary"].as_str().unwrap_or(""), paused = r.status().is_success(),
+                strikes, wait_s = wait as i64, told = %told.join(","), checker_summary = %checker["summary"].as_str().unwrap_or(""), paused = r.status().is_success(),
                 measured = true, n_considered = 1,
                 "the /goal evaluator looped with the checker unchanged and no commit; the lane is paused and resumes after the wait");
         }
@@ -1334,6 +1363,18 @@ mod loop_tests {
         assert_eq!(loop_decide(&mut k, &evals(40, now), false, true, now - 60.0, now), LoopAction::None, "the checker moved in the window");
         let mut k = Keep::default();
         assert_eq!(loop_decide(&mut k, &evals(40, now), false, false, 0.0, now), LoopAction::None, "no checker: nothing to say it is stuck");
+    }
+
+    #[test]
+    fn work_is_an_edit_or_a_write_and_a_read_is_not() {
+        let tool = |name: &str, input: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"{name}","input":{{"command":"{input}"}}}}]}}}}"#);
+        assert!(did_work(&tool("Edit", "")));
+        assert!(did_work(&tool("Bash", "amux send backend hi")));
+        assert!(did_work(&tool("Bash", "curl -sk -X POST https://x")));
+        assert!(!did_work(&tool("Read", "")));
+        assert!(!did_work(&tool("Bash", "cat ORDER.md")), "re-reading an order is not work");
+        let (_, c) = loop_scan(&[&tool("Bash", "amux send backend hi")]);
+        assert!(c, "a lane sending messages is working");
     }
 
     #[test]
