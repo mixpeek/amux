@@ -78,7 +78,7 @@
     <p><strong>What it is:</strong> Terminal-based AI coding agent from Anthropic. Operates as a CLI, reads entire codebases, executes multi-step tasks autonomously, writing code, running tests, making commits. The most capable agent for complex, long-horizon coding tasks in 2026. Default model is Claude Sonnet 5 as of August 2026.</p>
     <p><strong>Pricing:</strong> Pay-per-token via Anthropic API. Sonnet 5 ~$3/MTok input, $15/MTok output. Most coding sessions cost $0.50 to $5. Or use a Claude Pro or Max subscription instead of an API key.</p>
     <p><strong>Best for:</strong> Complex, autonomous coding tasks where you want state-of-the-art model quality and full filesystem access.</p>
-    <p><strong>Limitation:</strong> Built around one session at a time. Subagents and agent teams help inside a task, but there is no shared board, schedule or crash recovery across a fleet. → Use <a href="/lists/best-claude-code-tools-2026/">amux</a> to fix this.</p>
+    <p><strong>Limitation:</strong> Built around one session at a time. Subagents and agent teams help inside a task, but there is no shared board, schedule or usage-limit resume across a fleet. → Use <a href="/lists/best-claude-code-tools-2026/">amux</a> to fix this.</p>
 
     <h2>#2. amux (Mixpeek)</h2>
     <p><strong>What it is:</strong> Self-hosted control plane for running an AI engineering team of Claude Code, Codex, Gemini CLI, OpenCode or Ollama agents in parallel. It is the layer around the agents: a shared task board with atomic claiming, agent-to-agent messages, schedules, usage-limit resume and stall alerts, a web dashboard and a free iOS app. One Rust binary plus SQLite. <a href="/compare/">See comparisons</a>.</p>
