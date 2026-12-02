@@ -1129,7 +1129,14 @@ pub async fn reply_with(
                         return refused;
                     }
                     let resend_reason = body_str(&body, "resend_reason");
-                    let prior = crate::api::email_prior::check(&home, &lane, &externals, &r_subject);
+                    let mut prior = crate::api::email_prior::check(&home, &lane, &externals, &r_subject);
+                    // Only when it would refuse: a reply to a message the
+                    // counterparty sent after our last send is not a repeat.
+                    if !prior.repeats.is_empty() && resend_reason.trim().is_empty() {
+                        if let Some(t) = ctx.client.answered_inbound_epoch(&gmail_from, &message_id).await {
+                            crate::api::email_prior::answered_since(&mut prior, t, &lane);
+                        }
+                    }
                     if let Some(refused) = crate::api::email_prior::refusal(&prior, &lane, "reply", &r_subject, &resend_reason) {
                         email_log(ctx.client.home(), json!({"endpoint": "reply", "blocked": "already_sent",
                             "from": gmail_from, "to": r_to, "cc": r_cc, "in_reply_to": message_id,
@@ -4986,6 +4993,53 @@ mod tests {
                 .all(|(m, u, _)| !(m == "POST" && u.contains("/send"))),
             "the reply must be held, not sent"
         );
+    }
+
+    // gtm-engine, 2026-12-02: the sent-mail guard refused a reply to a prospect
+    // who had written back after our last send. Driven through the reply route.
+    async fn reply_after(inbound_h_ago: f64) -> (StatusCode, Value) {
+        let home = temp_home();
+        let ts = (chrono::Utc::now() - chrono::Duration::hours(5)).to_rfc3339();
+        let p = crate::integrations::email::email_log_path(home.path());
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, format!("{}\n", json!({"ts": ts, "endpoint": "reply", "via": "gmail",
+            "to": "ann@prospect.com", "subject": "Re: Pilot", "session": "gtm"}))).unwrap();
+        let inbound_ms = chrono::Utc::now().timestamp_millis() - (inbound_h_ago * 3_600_000.0) as i64;
+        let orig = json!({
+            "id": "g1", "threadId": "T1", "internalDate": inbound_ms.to_string(),
+            "payload": { "headers": [
+                { "name": "Message-ID", "value": "<ann@prospect>" },
+                { "name": "Subject", "value": "Re: Pilot" },
+                { "name": "From", "value": "Ann <ann@prospect.com>" },
+                { "name": "To", "value": ACCT },
+            ]},
+        });
+        // Each scripted answer is used once: the fan-out lookup, then the
+        // guard's lookup of the message being answered.
+        let http = MockHttp::new(vec![
+            ("GET", "q=rfc822msgid", 200, json!({ "messages": [{ "id": "g1" }] })),
+            ("GET", "/messages/g1", 200, orig.clone()),
+            ("GET", "q=rfc822msgid", 200, json!({ "messages": [{ "id": "g1" }] })),
+            ("GET", "/messages/g1", 200, orig),
+            ("POST", "/messages/send", 200, json!({ "id": "leak", "threadId": "T1" })),
+        ]);
+        let (app, _d, _r) = app_with(http, home.path());
+        send_req(&app, "POST", "/api/email/reply",
+            Some(json!({ "message_id": "<ann@prospect>", "body": "Happy to, Thursday works.", "from": ACCT })),
+            &[("x-amux-worker", "gtm")]).await
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_newer_inbound_is_held_for_approval_not_refused() {
+        let (st, res) = reply_after(2.0).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{res}");
+        assert_eq!(res["code"], json!("approval_required"), "she wrote after our send: {res}");
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_the_inbound_we_already_answered_is_still_refused() {
+        let (st, res) = reply_after(9.0).await;
+        assert_eq!(res["code"], json!("email_already_sent"), "{st} {res}");
     }
 }
 

@@ -6625,3 +6625,15 @@ SYMPTOM: every mixpeek-dev worker stopped on the weekly limit from about 10:0xZ 
 COST: about 4 hours of the VM's CI/CD, GS-13 and Mongo lanes; the owner asked twice; a lane switched the account and resumed seven workers by hand.
 MECHANISM: the rotator read Claude Code's screens as its proof and its prompt list. Proof came only from the /usage screen, which any new modal can cover; the browser opener was macOS-only; resume_action knew two older wordings of the limit prompt.
 FIX: a stored login is proven by the usage API with its own token first (verdict claude_rotate_trial_api_proved); off macOS the tab opens through amux cdp (claude_rotate_tab_via_cdp); the /rate-limit-options dialog, matched with its Enter/Esc footer, is answered with Escape. scripts/test-claude-rotate.py plants each screen.
+
+## The sent-mail guard refuses a reply to a prospect who wrote back after our last send
+AREA: email
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-12-02
+SESSION: gtm-engine
+CARD: AF-1540
+SYMPTOM: POST /api/email/reply answered 409 email_already_sent ("already sent on this thread in the last 72 hours") for three prospects who had replied after our last send on the thread. The drafts never reached Outbound, and the owner noticed they were missing.
+COST: three live prospect replies held back on 12-02, found by the owner rather than by the lane.
+MECHANISM: the guard (b8017d633) counted any same-thread send to the recipient inside the window as a repeat, without reading whether the counterparty had written since.
+FIX: a reply that would be refused looks up the message it answers; our sends before that inbound were answered and are not repeats (verdict email_reply_answers_new_inbound). A reply to the message already answered is still refused.

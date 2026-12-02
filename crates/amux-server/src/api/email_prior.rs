@@ -136,6 +136,21 @@ pub fn check(home: &Path, lane: &str, recipients: &[String], subject: &str) -> P
     Prior { history, repeats, window_h }
 }
 
+/// A reply answers a message the counterparty sent at `inbound_epoch`: our
+/// sends before it were answered, so only sends at or after it still count
+/// as repeats. gtm-engine, 2026-12-02: three prospects replied after our last
+/// send and each response was refused as already sent.
+pub fn answered_since(prior: &mut Prior, inbound_epoch: f64, lane: &str) {
+    let before = prior.repeats.len();
+    prior.repeats.retain(|r| row_epoch(r).is_none_or(|t| t >= inbound_epoch));
+    let dropped = before - prior.repeats.len();
+    if dropped > 0 {
+        tracing::info!(session = %lane, n_considered = before, measured = true, answered = dropped,
+            still_repeats = prior.repeats.len(), verdict = "email_reply_answers_new_inbound",
+            "a reply answers an inbound newer than our earlier sends on the thread; those sends are not repeats");
+    }
+}
+
 /// The refusal for a draft that repeats a recent send, or `None` to hold it.
 pub fn refusal(prior: &Prior, lane: &str, endpoint: &str, subject: &str, resend_reason: &str) -> Option<Value> {
     if prior.repeats.is_empty() || !resend_reason.trim().is_empty() {
@@ -208,6 +223,29 @@ mod tests {
         assert_eq!(refused["already_sent"][0]["subject"], "Re: Pilot");
         assert!(refusal(&prior, "gtm", "reply", "RE: Pilot", "they asked for the deck").is_none(),
             "a stated reason holds it for the owner instead");
+    }
+
+    #[test]
+    fn a_reply_to_an_inbound_newer_than_our_send_is_not_a_repeat() {
+        // gtm-engine, 2026-12-02: we sent, the prospect replied, and our
+        // answer to that reply was refused as already sent.
+        let dir = tempfile::tempdir().unwrap();
+        ledger(dir.path(), &[json!({"ts": ago(5.0), "endpoint": "reply", "via": "gmail",
+            "to": "ann@example.org", "subject": "Re: Pilot", "session": "gtm"})]);
+        let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+
+        let mut prior = check(dir.path(), "gtm", &["ann@example.org".into()], "Re: Pilot");
+        assert_eq!(prior.repeats.len(), 1);
+        answered_since(&mut prior, now - 2.0 * 3600.0, "gtm");   // Ann replied 2 h ago
+        assert!(prior.repeats.is_empty(), "our send 5 h ago was answered");
+        assert!(refusal(&prior, "gtm", "reply", "Re: Pilot", "").is_none());
+        assert_eq!(prior.history.len(), 1, "the earlier send still shows beside the draft");
+
+        // Answering an OLDER inbound (her message from before our send) is still a repeat.
+        let mut prior = check(dir.path(), "gtm", &["ann@example.org".into()], "Re: Pilot");
+        answered_since(&mut prior, now - 9.0 * 3600.0, "gtm");
+        assert_eq!(prior.repeats.len(), 1, "a reply to the message we already answered repeats our send");
+        assert!(refusal(&prior, "gtm", "reply", "Re: Pilot", "").is_some());
     }
 
     #[test]

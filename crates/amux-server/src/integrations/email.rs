@@ -1941,6 +1941,34 @@ impl GmailClient {
         Ok((plan.to, cc, plan.subject))
     }
 
+    /// When the message a reply answers was written by someone outside the
+    /// connected accounts: its Gmail receive time in epoch seconds. `None`
+    /// when it is ours, not found, or carries no time. The sent-mail guard
+    /// (api/email_prior.rs) uses it so a reply to a NEW inbound is not read
+    /// as a repeat of our own earlier send (gtm-engine, 2026-12-02: three
+    /// prospect replies refused as `email_already_sent`).
+    pub async fn answered_inbound_epoch(&self, account: &str, rfc822_message_id: &str) -> Option<f64> {
+        let mut orig = self.find_message_by_rfc822(account, rfc822_message_id).await;
+        if orig.is_none() {
+            for acct in self.connected_accounts() {
+                if acct == account {
+                    continue;
+                }
+                if let Some(found) = self.find_message_by_rfc822(&acct, rfc822_message_id).await {
+                    orig = Some(found);
+                    break;
+                }
+            }
+        }
+        let orig = orig?;
+        let from = crate::api::email_prior::address(header_map(&orig).get("from").map(String::as_str).unwrap_or(""));
+        if from.is_empty() || self.connected_accounts().iter().any(|a| a.eq_ignore_ascii_case(&from)) {
+            return None;
+        }
+        let ms = internal_date(&orig);
+        (ms > 0).then_some(ms as f64 / 1000.0)
+    }
+
     /// Python `_gmail_reply_send`: reply in-thread (clean body + signature,
     /// correct In-Reply-To/References/threadId) to the message identified by
     /// its RFC822 Message-ID. Cross-account: a thread living on another
