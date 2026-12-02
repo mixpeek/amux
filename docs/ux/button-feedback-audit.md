@@ -1351,6 +1351,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | localhost | `_addConnPreset` | onclick |
 | index.html | Add | `_addConnectionSave` | onclick |
 | index.html | amux Cloud account | `_appBridge` | onclick |
+| app.js | Hide this banner | `_apprDismiss` | onclick |
 | app.js | ${l} | `_artSetKind` | onclick |
 | index.html | New | `_askNewThread` | onclick |
 | index.html | New | `_askNewThread` | onclick |
