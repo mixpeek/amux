@@ -34485,7 +34485,13 @@ async function _renderPdf(data, body) {
   // natively in a frame (search, zoom, selectable text) straight from the
   // Range-capable raw stream, at any size. Touch devices keep pdf.js: iOS shows
   // only a first-page snapshot of a framed PDF.
-  const rawSrc = data.raw_url ? _authUrl(API + data.raw_url) : (data.path ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(data.path)) : '');
+  // The frame loads from /api/file/raw-path/, not /api/file/raw?path=. Behind a
+  // sign-in door (sandbox.amux.io) only that path carries the door's preview
+  // cookie (SameSite=None); a PDF frame sent with the Lax session cookie alone
+  // showed the door's sign-in form instead of the PDF (Doron, 2026-12-02).
+  const _pdfPathUrl = _htmlPreviewUrl(data.path, data.etag);
+  const rawSrc = _pdfPathUrl ? _authUrl(API + _pdfPathUrl)
+    : data.raw_url ? _authUrl(API + data.raw_url) : (data.path ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(data.path)) : '');
   // localStorage amux_pdf_viewer = 'pdfjs' keeps the in-page renderer on desktop
   // too (page-by-page canvases, the 30-page preview cap and its notice).
   let forcePdfjs = false;

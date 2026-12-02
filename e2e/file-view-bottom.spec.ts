@@ -405,7 +405,8 @@ test('desktop opens a PDF in the native viewer from the raw stream by default', 
     await page.evaluate(p => (window as any).openFilePreview(p), join(dir, 'native.pdf'));
     const frame = page.locator('#file-body iframe.pdf-native');
     await expect(frame).toHaveCount(1, {timeout: 30000});
-    expect(await frame.getAttribute('src')).toContain('/api/file/raw?path=');
+    // The path-style route: the only one a sign-in door's preview cookie reaches.
+    expect(await frame.getAttribute('src')).toContain('/api/file/raw-path/');
     await expect(page.locator('#file-body .pdf-page')).toHaveCount(0);
   } finally { await cleanup('remove temp folder', () => rm(dir, {recursive: true, force: true})); }
 });
