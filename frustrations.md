@@ -6649,3 +6649,25 @@ SYMPTOM: macOS showed the owner "The application can't be opened. -50" over the 
 COST: an unexplained system dialog in the owner's face, which they had to screenshot and send; three bridge launches that day.
 MECHANISM: bridge::whatsapp_app polls every 3 s and ran `open -gja WhatsApp` the first time pgrep found no process, which raced LaunchServices still tearing the app down (it came back by itself a second later).
 FIX: the app is opened only after it has stayed closed for 60 s, still at most every ten minutes (launch_due, test whatsapp_is_opened_only_after_it_has_stayed_closed).
+
+## The land gate's e2e leg serves the live local dashboard, not the change under test, on a machine whose server.env sets AMUX_DASHBOARD_DIR
+AREA: gates
+SEVERITY: blocks
+STATUS: fixed
+DATE: 2026-11-22
+SESSION: pwa-push-prefs
+CARD: AF-1550
+SYMPTOM: `scripts/land_gate.py` failed 8 of 8 tests in a new dashboard spec (e2e/notif-background-only.spec.ts) that passed 12/12 run by hand. The webServer log read "DASHBOARD: served from AMUX_DASHBOARD_DIR=~/.amux/dashboard-local/crates/amux-dashboard/static, NOT the binary's embedded copy". `~/.amux/server.env` sets AMUX_DASHBOARD_DIR and lists it in AMUX_ENV_FROM_FILE, so every worker's shell inherits it from the tmux environment, `playwright()` in land_gate.py copies os.environ, and e2e/serve-head.sh passes the variable through.
+COST: about 25 minutes reading the gate and serve-head.sh. Worse for others: on this Mac every lane's gate tests the LIVE dashboard, so a new spec can only fail, and a dashboard regression in an existing spec passes the gate unseen.
+FIX: ee1b58f53 (PR #514): `playwright()` drops the inherited variable and logs verdict=e2e_dashboard_dir_dropped; test_land_gate.py pins it.
+
+## The pre-push SPA gate blames a rebased push for tests that already fail on origin/main
+AREA: gates
+SEVERITY: costs-time
+STATUS: open
+DATE: 2026-11-26
+SESSION: pwa-push-prefs
+CARD: AF-1551
+SYMPTOM: re-pushing contrib/pwa-push-prefs after a rebase onto origin/main eb2d4e75f was refused with "2 failing from this push, 0 already failing on the remote": e2e/design-tokens.test.mjs "no visual literal outside the token system" (app.css .pcu-chip 999px / 2px, .mac-set-label gap 2px) and "the lint finds each kind of literal it exists to stop". Neither line is in the branch's diff; a clean origin/main worktree fails the same 2 tests. The hook's baseline is the remote BRANCH's old tip (based on an older main), so anything main gained between the two bases reads as "from this push".
+COST: about 10 minutes proving the failures were inherited; the honest path ends at AMUX_SKIP_SPA_GATES=1, the same override a deliberately red push uses, so the record cannot tell the two apart.
+FIX: baseline the pre-push SPA gates on merge-base(HEAD, origin/main) (or origin/main itself) rather than the remote ref being overwritten, and print "already failing on origin/main" for these.
