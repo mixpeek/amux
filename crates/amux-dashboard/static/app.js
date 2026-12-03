@@ -48468,6 +48468,7 @@ function _crmTouchCard(t, withWho) {
       ? '<textarea class="input crm-ta" aria-label="Touch text" data-id="' + esc(t.id) + '" onchange="_crmTouchText(this.dataset.id,this.value)">' + esc(t.body || '') + '</textarea>'
       : (t.body ? '<span class="crm-ix-text">' + esc(t.body) + '</span>' : ''))
     + _crmVoiceLine(t)
+    + (t.later_copy && t.later_copy.length && open ? '<span class="crm-meta">Approving it approves ' + t.later_copy.length + ' later step' + (t.later_copy.length === 1 ? '' : 's') + ' written for them</span>' : '')
     // A worker writes result_url: only an http(s) link becomes a link (never javascript:).
     + (t.result || t.result_url ? '<span class="crm-meta">' + esc(t.result || '') + (/^https?:\/\//i.test(t.result_url || '') ? ' · <a class="crm-link" target="_blank" rel="noopener" href="' + esc(t.result_url) + '">link</a>' : '') + '</span>' : '')
     + (open ? '<div class="crm-actions">'
@@ -48533,6 +48534,16 @@ async function _crmTouchSkip(id) {
 const _CRM_SETTLE_MS = 700;
 function _crmTouchById(id) { return (_crm.data.outbound || []).find(t => t.id === id) || ((_crm.data.followups || {}).touches || []).find(t => t.id === id); }
 
+// The later steps written for this person (crm_outbound `copy`): approving
+// this touch approves them as written, each sent on its own day.
+function _crmLaterCopyHtml(t) {
+  const later = t.later_copy || [];
+  if (!later.length) return '';
+  return '<section class="crm-card crm-later"><div class="crm-card-h">Approving this also approves ' + later.length + ' later step' + (later.length === 1 ? '' : 's') + ', as written</div>'
+    + later.map(x => '<div class="crm-meta">Step ' + esc(String(x.step)) + '</div><div class="crm-ix-text crm-msg">' + esc(x.body || '') + '</div>').join('')
+    + '<div class="crm-meta crm-wrap">Each goes out on its own day, from the same inbox, and stops if they reply.</div></section>';
+}
+
 async function _crmTouchHtml(t) {
   let brief = null;
   if (t.contact_id) { try { brief = await _crmApi('/contacts/' + encodeURIComponent(t.contact_id) + '/brief'); } catch (e) { console.warn('[crm] brief failed', e); } }
@@ -48560,6 +48571,7 @@ async function _crmTouchHtml(t) {
     + (t.target_url ? '<div class="crm-meta">Goes to <a class="crm-link" target="_blank" rel="noopener" href="' + esc(/^https?:\/\//i.test(t.target_url) ? t.target_url : '#') + '">' + esc(t.target_url) + '</a></div>' : '')
     + (t.result ? '<div class="crm-meta">' + esc(t.result) + '</div>' : '')
     + (t.mailbox ? '<div class="crm-meta crm-wrap">Goes out from ' + esc(t.mailbox) + '</div>' : '') + '</section>';
+  h += _crmLaterCopyHtml(t);
   // Who it is for.
   const tags = [person.icp_grade ? 'ICP ' + person.icp_grade : (company.icp_grade ? 'ICP ' + company.icp_grade : ''), person.status ? _crmLabel(person.status) : '', person.role, person.source ? 'from ' + person.source : ''].filter(Boolean);
   const last = brief && brief.last_inbound && brief.last_inbound.date ? brief.last_inbound : null;
@@ -48962,6 +48974,8 @@ function _crmCampaignHtml(c, allSeqs, pool) {
     + _crmField('ICP', 'icp', c.icp, p) + _crmField('App link', 'asset_url', c.asset_url, p, 'url')
     + _crmField('Mailboxes', 'mailboxes', (c.mailboxes || []).join(', '), p)
     + _crmField('Starts', 'starts', c.starts, p, 'date') + _crmField('Ends', 'ends', c.ends, p, 'date') + _crmField('Owner', 'owner', c.owner, p)
+    + _crmScheduleFields(c, p)
+    + _crmField('Emails a day', 'daily_limit', c.daily_limit || '', p, 'number')
     + '<dt><label for="crmf-cstatus">Status</label></dt><dd><select id="crmf-cstatus" class="input" data-path="' + esc(p) + '" onchange="_crmSave(this.dataset.path,\'status\',this.value)">'
     + ['draft', 'active', 'paused', 'done'].map(st => '<option' + (c.status === st ? ' selected' : '') + '>' + st + '</option>').join('') + '</select></dd></dl>';
   h += '<div class="crm-meta crm-wrap">Its drafts fill {campaign} with its name and {asset_url} with its app when the deal has none. Its cold email goes out from its mailboxes, the ready one with the fewest sends today.</div>';
@@ -48976,6 +48990,41 @@ function _crmCampaignHtml(c, allSeqs, pool) {
     + '<span class="crm-name">' + esc(d.title) + '</span><span class="crm-meta">' + esc([d.stage, d.account_name, d.next_step].filter(Boolean).join(' · ')) + '</span></div></div>').join('') + '</div>';
   h += '<div class="cx-sec">Notes</div><textarea class="input crm-ta" aria-label="Campaign notes" data-path="' + esc(p) + '" onchange="_crmSave(this.dataset.path,\'notes\',this.value)">' + esc(c.notes || '') + '</textarea>';
   return h + '</div></div>';
+}
+
+// When a campaign's email goes out (api/crm_campaigns.rs `schedule`): hours,
+// days (0 Sunday to 6 Saturday) and a time zone, like an Instantly schedule.
+// Empty uses the server's send window.
+function _crmScheduleFields(c, p) {
+  const sc = c.schedule || {};
+  const f = (label, part, val, ph) => '<dt><label for="crmf-sched-' + part + '">' + esc(label) + '</label></dt><dd><input id="crmf-sched-' + part + '" class="input" type="text" value="'
+    + esc(val || '') + '" placeholder="' + esc(ph) + '" data-path="' + esc(p) + '" data-part="' + part + '" onchange="_crmSaveSchedule(this.dataset.path,this.dataset.part,this.value)"></dd>';
+  return f('Send hours', 'hours', sc.hours, '9-16 (server window when empty)') + f('Send days', 'days', sc.days, '1-5 (0 is Sunday)')
+    + f('Time zone', 'tz', sc.tz, 'America/New_York');
+}
+
+async function _crmSaveSchedule(path, part, value) {
+  const ids = ['hours', 'days', 'tz'];
+  const sc = {};
+  ids.forEach(k => { const el = document.getElementById('crmf-sched-' + k); sc[k] = (k === part ? value : (el ? el.value : '')).trim(); });
+  const empty = ids.every(k => !sc[k]);
+  try {
+    await _crmApi(path, { method: 'PATCH', body: JSON.stringify({ schedule: empty ? {} : sc }) });
+    showToast(empty ? 'Sends in the server window' : 'Schedule saved');
+    _crmLoad();
+  } catch (e) { showToast('Not saved: ' + e.message, true); }
+}
+
+// An inbox in the pool that is not a connected Google account cannot send:
+// Connect opens Google's sign-in for that address; amux keeps the grant.
+async function _crmMailboxConnect(address) {
+  try {
+    const r = await fetch(API + '/api/gmail/auth?account=' + encodeURIComponent(address));
+    const d = await r.json();
+    if (!r.ok || !d.url) throw new Error(d.error || 'no sign-in link');
+    window.open(d.url, '_blank', 'noopener');
+    showToast('Sign in as ' + address + ' in the new tab. It reads connected once Google sends you back.');
+  } catch (e) { showToast('Could not start the sign-in: ' + e.message, true); }
 }
 
 // A campaign's sending inboxes from the pool (api/crm_mailboxes.rs): each
@@ -48997,6 +49046,7 @@ function _crmMailboxesHtml(addrs, pool) {
         m.dns ? (m.dns.ok ? 'DNS ok' : (m.dns.measured ? 'DNS: ' + (m.dns.problems || []).join('; ') : 'DNS not checked')) : ''].filter(Boolean).join(' · ')) + '</div>'
       + (m.why_not_ready ? '<div class="crm-meta crm-wrap">Not sending: ' + esc(m.why_not_ready) + '</div>' : '')
       + (m.paused_reason ? '<div class="crm-meta crm-wrap">Paused: ' + esc(m.paused_reason) + '</div>' : '') + '</div>'
+      + (m.connected === false ? '<button class="btn" data-address="' + esc(a) + '" onclick="_crmMailboxConnect(this.dataset.address)">Connect</button>' : '')
       + '<select class="input crm-mbox-status" aria-label="Status of ' + esc(a) + '" data-address="' + esc(a) + '" onchange="_crmMailboxStatus(this.dataset.address,this.value)">'
       + ['warming', 'active', 'reserve', 'paused'].map(st => '<option' + (m.status === st ? ' selected' : '') + '>' + st + '</option>').join('') + '</select></div>';
   }).join('') + '</div>'

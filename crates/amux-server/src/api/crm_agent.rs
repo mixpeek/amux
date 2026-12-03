@@ -395,7 +395,27 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
             sql.push_str(&format!(" LIMIT {}", n.min(2000)));
         }
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a as &dyn rusqlite::ToSql).collect();
-        Ok(query_rows_json(&conn, &sql, &refs)?)
+        let mut rows = query_rows_json(&conn, &sql, &refs)?;
+        // A touch planned from a person's own copy shows the later steps an
+        // approval of it approves with it (crm_outbound::approve_copy), so the
+        // owner reads every email before one click sends the sequence.
+        for t in rows.iter_mut().filter(|t| matches!(t["status"].as_str(), Some("planned" | "drafted"))) {
+            let (seq, contact, step) = (t["sequence"].as_str().unwrap_or(""), t["contact_id"].as_str().unwrap_or(""), t["step"].as_i64().unwrap_or(0));
+            if seq.is_empty() {
+                continue;
+            }
+            let copy: Option<String> = conn
+                .query_row("SELECT copy FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND copy_approved_at IS NULL AND copy<>''", [seq, contact], |r| r.get(0))
+                .ok();
+            let v: Value = copy.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+            let Some(o) = v.as_object().filter(|o| o.contains_key(&step.to_string())) else { continue };
+            let mut later: Vec<(i64, String)> = o.iter().filter_map(|(k, x)| Some((k.parse::<i64>().ok()?, x.as_str()?.to_string()))).filter(|(k, _)| *k > step).collect();
+            later.sort();
+            if !later.is_empty() {
+                t["later_copy"] = json!(later.into_iter().map(|(k, x)| json!({ "step": k, "body": x })).collect::<Vec<_>>());
+            }
+        }
+        Ok(rows)
     })
     .await;
     match joined {
@@ -594,6 +614,50 @@ async fn answer(r: Response) -> Result<(), String> {
     Err(v["error"].as_str().map(String::from).unwrap_or_else(|| code.to_string()))
 }
 
+/// Approve one planned or drafted touch: its campaign is not paused, a cold
+/// email gets its inbox from the pool (and has a subject or a thread), and
+/// the person may still be reached. Ok(rows changed) or the refusal. Shared by
+/// the owner's approve and a step planned from copy the owner already approved.
+pub(crate) fn approve_in(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Result<usize, super::crm_outbound::Refusal>> {
+    // A paused or finished campaign holds its touches until it is active again.
+    if let Some(why) = super::crm_campaigns::hold_refusal(conn, id) {
+        return Ok(Err(("crm_campaign_paused", why, String::new())));
+    }
+    // A cold email in a campaign with mailboxes goes out from the
+    // ready inbox with the fewest sends today (crm_mailboxes.rs).
+    match super::crm_mailboxes::pick(conn, id) {
+        Ok(Some(m)) => {
+            // The CRM sends this one itself (runtime_jobs/crm_sender.rs),
+            // exactly as approved, so its subject has to be in it: a
+            // first email starts with a `Subject:` line; a follow-up
+            // without one goes in the same thread as "Re:".
+            conn.execute("UPDATE crm_touches SET mailbox=?2 WHERE id=?1", rusqlite::params![id, &m])?;
+            if let Some(why) = super::crm_mailboxes::subject_refusal(conn, id) {
+                conn.execute("UPDATE crm_touches SET mailbox='' WHERE id=?1", [id])?;
+                return Ok(Err(("crm_email_no_subject", why, String::new())));
+            }
+        }
+        Ok(None) => {}
+        Err(why) => {
+            return Ok(Err(("crm_mailbox_cap", why, String::new())));
+        }
+    }
+    // The person may have opted out since the draft was written.
+    let who: Option<(String, String, String)> = conn
+        .query_row("SELECT contact_id, channel, action FROM crm_touches WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok();
+    if let Some((c, ch, ac)) = who {
+        if let Some(g) = super::crm_outbound::guard(conn, &c, &ch, &ac, "", true) {
+            return Ok(Err(g));
+        }
+    }
+    let n = conn.execute(
+        "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
+        rusqlite::params![now_secs(), id],
+    )?;
+    Ok(Ok(n))
+}
+
 async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Path(id): Path<String>) -> Response {
     approve_touch_impl(state, uri, headers, id, true).await
 }
@@ -623,47 +687,17 @@ async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: Head
     let res = state
         .store
         .write_async(move |conn| {
-            // A paused or finished campaign holds its touches until it is active again.
-            if let Some(why) = super::crm_campaigns::hold_refusal(conn, &id) {
-                *slot(&wr) = Some(("crm_campaign_paused", why, String::new()));
-                return Ok(WriteOutcome { applied: false, events: vec![] });
-            }
-            // A cold email in a campaign with mailboxes goes out from the
-            // ready inbox with the fewest sends today (crm_mailboxes.rs).
-            match super::crm_mailboxes::pick(conn, &id) {
-                Ok(Some(m)) => {
-                    // The CRM sends this one itself (runtime_jobs/crm_sender.rs),
-                    // exactly as approved, so its subject has to be in it: a
-                    // first email starts with a `Subject:` line; a follow-up
-                    // without one goes in the same thread as "Re:".
-                    conn.execute("UPDATE crm_touches SET mailbox=?2 WHERE id=?1", rusqlite::params![&id, &m])?;
-                    if let Some(why) = super::crm_mailboxes::subject_refusal(conn, &id) {
-                        conn.execute("UPDATE crm_touches SET mailbox='' WHERE id=?1", [&id])?;
-                        *slot(&wr) = Some(("crm_email_no_subject", why, String::new()));
-                        return Ok(WriteOutcome { applied: false, events: vec![] });
-                    }
-                }
-                Ok(None) => {}
-                Err(why) => {
-                    *slot(&wr) = Some(("crm_mailbox_cap", why, String::new()));
+            let n = match approve_in(conn, &id)? {
+                Ok(n) => n,
+                Err(r) => {
+                    *slot(&wr) = Some(r);
                     return Ok(WriteOutcome { applied: false, events: vec![] });
                 }
-            }
-            // The person may have opted out since the draft was written.
-            let who: Option<(String, String, String)> = conn
-                .query_row("SELECT contact_id, channel, action FROM crm_touches WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .ok();
-            if let Some((c, ch, ac)) = who {
-                if let Some(g) = super::crm_outbound::guard(conn, &c, &ch, &ac, "", true) {
-                    *slot(&wr) = Some(g);
-                    return Ok(WriteOutcome { applied: false, events: vec![] });
-                }
-            }
-            let n = conn.execute(
-                "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
-                rusqlite::params![now_secs(), &id],
-            )?;
-            *slot(&w) = if n > 0 { touch_row(conn, &id)? } else { None };
+            };
+            // The rest of this person's own copy is approved with it, as written
+            // (an Instantly campaign's one activation; crm_outbound::plan_step_due).
+            let later = if n > 0 { super::crm_outbound::approve_copy(conn, &id)? } else { 0 };
+            *slot(&w) = if n > 0 { touch_row(conn, &id)?.map(|mut t| { t["later_steps_approved"] = json!(later); t }) } else { None };
             // What the owner approves is the voice too.
             if let Some(t) = slot(&w).as_ref() {
                 let s = |k: &str| t[k].as_str().unwrap_or("").to_string();
@@ -1218,23 +1252,31 @@ mod tests {
     // that drafted it, as feedback, with its draft and what the owner saved.
     #[tokio::test]
     async fn the_owners_edit_of_a_draft_is_sent_to_the_worker_that_wrote_it() {
+        // Its own home: the worker exists (a queue takes messages only for a
+        // worker with an env file) and no live group makes it an admin.
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::fs::write(crate::api::session_verbs::env_path("crm-edit-drafter-t"), "CC_DIR=\"/tmp\"\n").unwrap();
         let mut state = test_state();
         state.auth_token = Some("owner-secret".into());
         let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
         let owner = [("authorization", "Bearer owner-secret")];
-        let w = [("x-amux-session", "gtm-engine")];
+        // A drafter no group lists: an admin-group worker passes owner gates (admin_origin),
+        // and the live fleet config is read here, so a real lane name can be one.
+        let w = [("x-amux-session", "crm-edit-drafter-t")];
         let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io"}))).await;
         let ada = p["id"].as_str().unwrap().to_string();
         let (_, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada, circling back"}))).await;
         let id = t["id"].as_str().unwrap().to_string();
         let queued = |state: &AppState| -> Vec<String> {
             let c = state.store.read().unwrap();
-            let mut st = c.prepare("SELECT text FROM steering_queue WHERE session='gtm-engine' AND text LIKE '%edited your%'").unwrap();
+            let mut st = c.prepare("SELECT text FROM steering_queue WHERE session='crm-edit-drafter-t' AND text LIKE '%edited your%'").unwrap();
             st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
         };
         // A worker rewriting its own draft is not owner feedback.
         call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"body": "Hi Ada, a second try"}))).await;
-        assert!(queued(&state).is_empty());
+        assert!(queued(&state).is_empty(), "{:?}", queued(&state));
         let (st, _) = call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
         assert_eq!(st, StatusCode::OK);
         let q = queued(&state);

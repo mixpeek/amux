@@ -449,3 +449,40 @@ Waiting on the owner (a paid key, money, or a call only the owner makes):
 - **Offline fulfillment (row 13):** which print-and-mail and gift services, and the card rules for them under `amux order`.
 - **The sending domains themselves (row 28):** buying trymixpeek.com and getmixpeek.com style domains and their Google Workspace seats.
 - **Confirmations:** the auto-run list (`like`, `follow`, `watch`), and that `proposal` and `won` are owner-only. (Revenue is the contract value, `won_amount_usd`: owner, 2026-11-27, "it's not a subscription".)
+
+## 18. Replacing Instantly: gtm-campaigns' use is the bar
+
+Owner, 2026-12-02: "fully replace instantly, get rid of it entirely ... look at how
+gtm-campaigns uses instantly as success criteria and build that into amux". The bar is
+what gtm-campaigns does with Instantly today (`gtm/engine/campaigns/tools/instantly_build.py`
+in mixpeek, and its pane): build a campaign paused with no inboxes, a weekday 09:00-16:00
+schedule in one time zone, three emails seven days apart with the follow-ups threaded
+under the first, stop on reply, a daily limit, and each lead loaded with the copy written
+for that person for every step (`subject1`, `email1`, `email2`, `email3`); a lead already in
+the workspace is skipped; activating the campaign is the owner's one approval. Instantly
+also holds the warmed inboxes, verifies addresses, and knows who it already wrote to.
+
+| Instantly, as gtm-campaigns uses it | amux | Status | Evidence |
+|---|---|---|---|
+| Campaign built paused, nothing sends until the owner says so | a campaign in `draft` or `paused` takes no approvals; every outward touch waits for the owner's approve | Pass | `crm_campaigns` test; `crm_agent` approve tests |
+| Pause stops sending at once | a paused or done campaign holds even an email already approved (`crm_sender_held`) | Pass | `crm_sender` test `a_campaign_pause_schedule_and_limit_hold_its_email_...` |
+| Schedule: hours, weekdays, time zone | `schedule {hours, days, tz}` on the campaign (IANA zones, daylight saving included); unset uses `AMUX_CRM_SEND_HOURS` | Pass | same test (09:30 Monday in Detroit opens, 08:30 does not) |
+| Daily limit per campaign | `daily_limit`, counted across the campaign's inboxes; each inbox's own cap still holds | Pass | same test |
+| Steps with delays; follow-ups thread under email 1 | sequence steps `{day}`; a step with no `Subject:` goes in the first email's Gmail thread as `Re:`; an approved step waits for its due day | Pass | `crm_sender` tests |
+| Per-lead copy for every step | enroll `people: [{email, first_name, last_name, company, copy: [step 1, step 2, ...]}]`; a step with copy uses it in place of its template | Pass | `crm_outbound` test `people_load_by_email_with_their_own_copy_...` |
+| Activation approves the whole sequence | approving the first touch planned from a person's copy approves their later steps as written (`crm_copy_approved`); each later step is planned approved on its day, through the same checks (`crm_touch_preapproved`); the review shows every later email before the click | Pass | same test |
+| Lead upload creates the person; skip if already in the workspace | a person is matched by email or LinkedIn, else made; anyone who replied, bounced, unsubscribed or finished a sequence is never enrolled again | Pass | same test; `crm_rb2b` test |
+| Stop on reply | a reply skips every open touch of the person's sequences, approved ones included, and opens a deal | Pass | `crm_outbound` tests |
+| Inbox rotation and per-inbox daily limit | the sending pool (`crm_mailboxes`): ready inbox with the fewest sends, caps that ramp after warm-up, two per domain, a person keeps the inbox that wrote to them | Pass | `crm_mailboxes` tests |
+| Warm-up | the pool's inboxes mail each other, rescue from spam, reply in thread; placement per inbox (`placement_7d`) | Built | `crm_sender` warm-up; runs once the inboxes are connected |
+| Unsubscribe | `List-Unsubscribe` on every cold email; a reply asking to stop unsubscribes them | Built | `crm_sender` |
+| Email verification | the free check plus a mailbox probe: the recipient's mail server is asked for the mailbox over SMTP (`RCPT TO`, no message), a made-up address marks a catch-all domain; a refused mailbox holds the send | Pass (rules), Built (live probe) | `crm_close` tests (`smtp_probe` is stubbed in tests) |
+| Analytics: sent, replies, bounces per campaign and inbox | the campaign's funnel, `sent_today`, and per inbox sends, bounce rate, reply rate | Pass | `crm_close` and `crm_campaigns` tests |
+| What Instantly already sent | `POST /api/crm/import/instantly {campaigns, leads}` (Instantly's own API shapes): one done campaign and sequence per Instantly campaign, each lead's send as a done touch from its inbox, replies on the timeline, bounces and unsubscribes on the person, and an enrollment that keeps them out of new sequences | Pass | `crm_instantly` test |
+| The warmed inboxes themselves | the nine alternate inboxes are in the pool; each needs one Google sign-in to amux (the **Connect** button on the campaign's mailbox row). Each is its own Google Workspace with 2-Step Verification, so the sign-in is the owner's | Waiting on the owner | `GET /api/gmail/accounts` lists them once connected |
+| Open and click tracking | not built, on purpose: cold email lands better without a tracking pixel or rewritten links, and no gtm-campaigns decision reads opens | Not built | |
+
+Cutover, in order: import Instantly's history; connect the nine inboxes; load the next
+campaign through `people` with copy; once the first amux campaign sends, cancel Instantly.
+No Instantly campaign was active on 2026-12-02 (11 completed, 4 paused, 3 drafts), so
+nothing in flight is cut off.

@@ -14,6 +14,17 @@
 //!   GET  /api/crm/sequences/{id}       the sequence, its enrollments and per-step results
 //!   PATCH /api/crm/sequences/{id}, DELETE (soft)
 //!   POST /api/crm/sequences/{id}/enroll  {contact_ids} or {filter: {grade, tag, status, source, limit}}, cohort?, signal?
+//!        or {people: [{contact_id | email, first_name?, last_name?, name?, company?, linkedin?, title?, copy?}]}:
+//!        a person named by email is matched (by email or LinkedIn) or made, as an
+//!        Instantly lead upload; `copy` is the text written for that person for each
+//!        step, {"1": "Subject: ...\n\nbody", "2": "...", ...} or a list in step
+//!        order (an item may be {subject, body}). A step with copy uses it in place
+//!        of its template. When the owner approves the first touch planned from it,
+//!        every later step of that person's copy is approved as written: each is
+//!        planned approved when its day comes (the guard and the campaign's rules
+//!        still hold it), as activating an Instantly campaign approves its sequence
+//!        (owner, 2026-12-02: "fully replace instantly"). Verdicts crm_copy_approved,
+//!        crm_touch_preapproved, crm_touch_preapproval_refused.
 //!   POST /api/crm/sequences/{id}/stop    {contact_id}
 //!   GET  /api/crm/sequences/{id}/preview?step=N&contact=PPL-N   step N's template filled for one person
 //!        (the first enrolled one when no contact is named), as the drafter's touch would start
@@ -364,6 +375,12 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
     if let Some(d) = take_carried_draft(conn, contact, seq, &s("channel"), &s("action"))? {
         body = d;
     }
+    // The person's own copy for this step (an Instantly lead's email1..3) wins.
+    let (own, approved) = copy_for(conn, seq, contact, n);
+    let from_copy = own.is_some();
+    if let Some(text) = own {
+        body = text;
+    }
     let assignee = [s("assignee"), seq_assignee, fallback_assignee.to_string()].into_iter().find(|a| !a.is_empty()).unwrap_or_default();
     let id = next_issue_id(conn, "TCH")?;
     let now = now_secs();
@@ -375,7 +392,144 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
             super::crm_voice::plan_check(conn, &s("channel"), &s("action"), n as i64, &body)],
     )?;
     conn.execute("UPDATE crm_enrollments SET step=?3, updated=?4 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, n as i64, now])?;
+    // Copy the owner already approved with an earlier step goes out as written,
+    // through the same checks as the owner's approve.
+    if from_copy && approved {
+        // It goes from the inbox its earlier step went from; the sender checks
+        // that inbox's cap and readiness on the day it is due, not today.
+        if s("channel") == "email" {
+            conn.execute(
+                "UPDATE crm_touches SET mailbox=COALESCE((SELECT p.mailbox FROM crm_touches p WHERE p.sequence=?2 AND p.contact_id=?3 AND p.channel='email' \
+                 AND p.mailbox<>'' AND p.id<>?1 AND p.deleted IS NULL ORDER BY p.step DESC LIMIT 1),'') WHERE id=?1",
+                rusqlite::params![&id, seq, contact],
+            )?;
+        }
+        match super::crm_agent::approve_in(conn, &id)? {
+            Ok(_) => tracing::info!(target: "amux::crm", touch = %id, sequence = %seq, contact = %contact, step = n, measured = true, n_considered = 1,
+                verdict = "crm_touch_preapproved", "a step planned from copy the owner approved is approved as written"),
+            Err((v, why, _)) => tracing::info!(target: "amux::crm", touch = %id, sequence = %seq, contact = %contact, step = n, refusal = v, measured = true, n_considered = 1,
+                verdict = "crm_touch_preapproval_refused", "a step from approved copy waits for the owner: {why}"),
+        }
+    }
     Ok(Some(id))
+}
+
+/// Step `n` of the person's own copy in this sequence, and whether the owner
+/// approved that copy.
+fn copy_for(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize) -> (Option<String>, bool) {
+    let row: Option<(String, Option<i64>)> = conn
+        .query_row("SELECT copy, copy_approved_at FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [seq, contact], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok();
+    let Some((copy, at)) = row else { return (None, false) };
+    let v: Value = serde_json::from_str(&copy).unwrap_or(Value::Null);
+    let text = v.get(n.to_string()).and_then(Value::as_str).map(str::to_string).filter(|t| !t.trim().is_empty());
+    (text, at.is_some())
+}
+
+/// The owner approved `touch`: when it was planned from the person's own copy
+/// and that copy has later steps, approve them as written. Returns how many
+/// later steps that covers (0 when none, or already approved).
+pub(crate) fn approve_copy(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Result<usize> {
+    let row: Option<(String, String, i64)> = conn
+        .query_row("SELECT sequence, contact_id, step FROM crm_touches WHERE id=?1", [touch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok();
+    let Some((seq, contact, step)) = row.filter(|r| !r.0.is_empty()) else { return Ok(0) };
+    let row: Option<(String, Option<i64>)> = conn
+        .query_row("SELECT copy, copy_approved_at FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [&seq, &contact], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok();
+    let Some((copy, None)) = row else { return Ok(0) };
+    let v: Value = serde_json::from_str(&copy).unwrap_or(Value::Null);
+    let Some(o) = v.as_object() else { return Ok(0) };
+    if !o.contains_key(&step.to_string()) {
+        return Ok(0);
+    }
+    let later = o.keys().filter_map(|k| k.parse::<i64>().ok()).filter(|k| *k > step).count();
+    if later == 0 {
+        return Ok(0);
+    }
+    conn.execute("UPDATE crm_enrollments SET copy_approved_at=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![&seq, &contact, now_secs()])?;
+    // A later step already planned (drafted, waiting) is approved now.
+    let waiting: Vec<String> = conn
+        .prepare("SELECT id FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step>?3 AND status IN ('planned','drafted') AND deleted IS NULL")?
+        .query_map(rusqlite::params![&seq, &contact, step], |r| r.get(0))?
+        .filter_map(Result::ok)
+        .collect();
+    for t in waiting {
+        let n: i64 = conn.query_row("SELECT step FROM crm_touches WHERE id=?1", [&t], |r| r.get(0)).unwrap_or(0);
+        if copy_for(conn, &seq, &contact, n as usize).0.is_some() {
+            if let Err((v, why, _)) = super::crm_agent::approve_in(conn, &t)? {
+                tracing::info!(target: "amux::crm", touch = %t, refusal = v, measured = true, n_considered = 1,
+                    verdict = "crm_touch_preapproval_refused", "a planned step from approved copy waits for the owner: {why}");
+            }
+        }
+    }
+    tracing::info!(target: "amux::crm", touch = %touch, sequence = %seq, contact = %contact, later, measured = true, n_considered = 1,
+        verdict = "crm_copy_approved", "the owner approved a person's copy: its later steps go out as written");
+    Ok(later)
+}
+
+/// A person's copy from a request: an object keyed by step number or a list in
+/// step order, each a text (a first line `Subject: ...` is the subject) or
+/// {subject, body}. Stored as {"1": text, ...}; '' when there is none.
+pub(crate) fn copy_of(v: Option<&Value>) -> Result<String, String> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(String::new()) };
+    let items: Vec<(String, &Value)> = match v {
+        Value::Array(a) => a.iter().enumerate().map(|(i, x)| ((i + 1).to_string(), x)).collect(),
+        Value::Object(o) => o.iter().map(|(k, x)| (k.clone(), x)).collect(),
+        _ => return Err("copy is {\"1\": text, ...} or a list of texts in step order".into()),
+    };
+    let mut out = serde_json::Map::new();
+    for (k, x) in items {
+        let step = k.trim().parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| format!("copy key {k} is not a step number"))?;
+        let text = match x {
+            Value::String(t) => t.trim().to_string(),
+            Value::Object(o) => {
+                let g = |f: &str| o.get(f).and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let (subject, body) = (g("subject"), g("body"));
+                if subject.is_empty() { body } else { format!("Subject: {subject}\n\n{body}") }
+            }
+            Value::Null => String::new(),
+            _ => return Err(format!("copy for step {step} is a text or {{subject, body}}")),
+        };
+        if !text.is_empty() {
+            out.insert(step.to_string(), json!(text));
+        }
+    }
+    Ok(if out.is_empty() { String::new() } else { Value::Object(out).to_string() })
+}
+
+/// The person a `people` row names: `contact_id`, or matched by email or
+/// LinkedIn, or made from the row. (id, made).
+fn person_of(conn: &rusqlite::Connection, row: &Value, by: &str) -> rusqlite::Result<Result<(String, bool), String>> {
+    let g = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if !g("contact_id").is_empty() {
+        return Ok(Ok((g("contact_id"), false)));
+    }
+    let email = g("email").to_lowercase();
+    let li_raw = g("linkedin");
+    let li = super::crm_rb2b::linkedin_key(&li_raw);
+    if email.is_empty() && li.is_empty() {
+        return Ok(Err("a person needs contact_id, email or linkedin".into()));
+    }
+    if !email.is_empty() && (!email.contains('@') || !super::crm_close::safe_address(&email)) {
+        return Ok(Err(format!("{email} is not an email address")));
+    }
+    if let Some(id) = super::crm_rb2b::find(conn, &email, &li) {
+        return Ok(Ok((id, false)));
+    }
+    let name = Some(g("name"))
+        .filter(|n| !n.is_empty())
+        .or_else(|| Some(format!("{} {}", g("first_name"), g("last_name")).trim().to_string()).filter(|n| !n.is_empty()))
+        .unwrap_or_else(|| email.clone());
+    let company = Some(g("company")).filter(|c| !c.is_empty()).unwrap_or_else(|| g("company_name"));
+    let id = next_issue_id(conn, "PPL")?;
+    let now = now_secs();
+    let source = Some(g("source")).filter(|s| !s.is_empty()).unwrap_or_else(|| by.to_string());
+    conn.execute(
+        "INSERT INTO crm_contacts (id,name,company,email,linkedin,role,created,updated,source,external) VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,'{}')",
+        rusqlite::params![&id, &name, &company, &email, &li_raw, &g("title"), now, &source],
+    )?;
+    Ok(Ok((id, true)))
 }
 
 /// The person's carried draft for this step, removed once taken. `email` only
@@ -899,11 +1053,6 @@ async fn delete_sequence(State(state): State<AppState>, Path(id): Path<String>) 
     }
 }
 
-/// Enrolls people and plans step 1 for each. Who cannot be reached, or is
-/// already in it, is listed with the reason rather than enrolled.
-pub(crate) fn enroll_people(conn: &rusqlite::Connection, seq: &str, ids: &[String], by: &str, cohort: &str, signal: &str) -> rusqlite::Result<Option<Value>> {
-    enroll_people_skipping(conn, seq, ids, by, cohort, signal, &[])
-}
 
 /// Why a person may never be enrolled again (owner, 11-30, MSG-121582: "exhausted,
 /// replied, bounced or unsubscribed never enrolled again, including from a later
@@ -933,6 +1082,14 @@ pub(crate) fn done_with(conn: &rusqlite::Connection, contact: &str) -> Option<(&
 /// [`enroll_people`], where `skip` names channels a person does not enter on
 /// (an RB2B visitor Instantly already emailed starts at LinkedIn).
 pub(crate) fn enroll_people_skipping(conn: &rusqlite::Connection, seq: &str, ids: &[String], by: &str, cohort: &str, signal: &str, skip: &[String]) -> rusqlite::Result<Option<Value>> {
+    enroll_people_with(conn, seq, ids, by, cohort, signal, skip, &std::collections::HashMap::new())
+}
+
+/// [`enroll_people_skipping`], where `copies` holds each person's own text per
+/// step (contact id to the stored `{"1": text, ...}`), kept on the enrollment.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[String], by: &str, cohort: &str, signal: &str, skip: &[String],
+    copies: &std::collections::HashMap<String, String>) -> rusqlite::Result<Option<Value>> {
     let Some((steps, _)) = steps_of(conn, seq) else { return Ok(None) };
     let first_day = steps.first().and_then(|s| s.get("day")).and_then(Value::as_i64).unwrap_or(0);
     let channels = entry_channels(&steps);
@@ -978,7 +1135,9 @@ pub(crate) fn enroll_people_skipping(conn: &rusqlite::Connection, seq: &str, ids
         }
         let now = now_secs();
         conn.execute("DELETE FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND status='unreachable'", rusqlite::params![seq, cid])?;
-        conn.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,enrolled_by,created,updated,cohort,signal) VALUES (?1,?2,?3,?4,?4,?5,?6)", rusqlite::params![seq, cid, by, now, cohort, signal])?;
+        let copy = copies.get(cid).cloned().unwrap_or_default();
+        conn.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,enrolled_by,created,updated,cohort,signal,copy) VALUES (?1,?2,?3,?4,?4,?5,?6,?7)",
+            rusqlite::params![seq, cid, by, now, cohort, signal, &copy])?;
         let touch = plan_step_due(conn, seq, cid, k + 1, Some(first_day), worker, &format!("sequence:{seq}"))?;
         if k > 0 {
             tracing::info!(target: "amux::crm", sequence = %seq, contact = %cid, step = k + 1, unreachable = %channels[..k].join(","), measured = true, n_considered = 1,
@@ -1000,6 +1159,36 @@ async fn enroll(State(state): State<AppState>, headers: HeaderMap, Path(id): Pat
         .write_async(move |conn| {
             let mut ids: Vec<String> = body.get("contact_ids").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            // A paused campaign takes nobody, and makes nobody (land review F1).
+            if let Some(why) = super::crm_campaigns::enroll_refusal(conn, &id) {
+                tracing::info!(target: "amux::crm", sequence = %id, measured = true, n_considered = 1, verdict = "crm_campaign_not_active", "an enrollment was refused: {why}");
+                *slot(&w) = Some(json!({ "error": why, "code": "crm_campaign_not_active" }));
+                return Ok(WriteOutcome { applied: false, events: vec![] });
+            }
+            // People by email with their own copy, as an Instantly lead upload.
+            let mut copies = std::collections::HashMap::new();
+            let (mut made, mut invalid) = (0usize, Vec::new());
+            for row in body.get("people").and_then(Value::as_array).cloned().unwrap_or_default() {
+                let copy = match copy_of(row.get("copy")) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        invalid.push(json!({ "row": row.get("email").or(row.get("contact_id")).cloned().unwrap_or(Value::Null), "verdict": "bad_copy", "why": e }));
+                        continue;
+                    }
+                };
+                match person_of(conn, &row, &by)? {
+                    Ok((cid, new)) => {
+                        made += new as usize;
+                        if !copy.is_empty() {
+                            copies.insert(cid.clone(), copy);
+                        }
+                        if !ids.contains(&cid) {
+                            ids.push(cid);
+                        }
+                    }
+                    Err(why) => invalid.push(json!({ "row": row.get("email").cloned().unwrap_or(Value::Null), "verdict": "bad_person", "why": why })),
+                }
+            }
             if let Some(f) = body.get("filter").filter(|f| f.is_object()) {
                 let g = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 let limit = f.get("limit").and_then(Value::as_i64).unwrap_or(25).clamp(1, 500);
@@ -1022,13 +1211,14 @@ async fn enroll(State(state): State<AppState>, headers: HeaderMap, Path(id): Pat
             // The signal that put them on the list (a hire, a funding round, a new
             // location, a missing role): the funnel splits by it (group=signal).
             let signal = body.get("signal").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
-            if let Some(why) = super::crm_campaigns::enroll_refusal(conn, &id) {
-                tracing::info!(target: "amux::crm", sequence = %id, measured = true, n_considered = ids.len(), verdict = "crm_campaign_not_active", "an enrollment was refused: {why}");
-                *slot(&w) = Some(json!({ "error": why, "code": "crm_campaign_not_active" }));
-                return Ok(WriteOutcome { applied: false, events: vec![] });
+            let mut v = enroll_people_with(conn, &id, &ids, &by, &cohort, &signal, &[], &copies)?;
+            if let Some(v) = v.as_mut() {
+                v["people_made"] = json!(made);
+                if let Some(sk) = v["skipped"].as_array_mut() {
+                    sk.extend(invalid);
+                }
             }
-            let v = enroll_people(conn, &id, &ids, &by, &cohort, &signal)?;
-            let applied = v.as_ref().and_then(|v| v["enrolled"].as_array()).is_some_and(|a| !a.is_empty());
+            let applied = v.as_ref().and_then(|v| v["enrolled"].as_array()).is_some_and(|a| !a.is_empty()) || made > 0;
             *slot(&w) = Some(v.unwrap_or(json!({ "error": "not found", "code": "not_found" })));
             Ok(WriteOutcome { applied, events: if applied { vec![ev("crm_sequence", &id, MutationKind::Updated), ev("crm_touch", "", MutationKind::Created)] } else { vec![] } })
         })
@@ -1225,6 +1415,65 @@ mod tests {
         }).await.unwrap();
         let due = std::mem::take(&mut out.lock().unwrap().1);
         assert!(due.iter().any(|d| d["id"] == second.as_str()), "step 2 is announced once step 1 is done: {due:?}");
+    }
+
+    // Owner, 2026-12-02: "fully replace instantly ... look at how gtm-campaigns
+    // uses instantly as success criteria". gtm-campaigns loads each lead with
+    // the copy written for that person for every step (subject1, email1..3)
+    // and activating the campaign is the owner's one approval for all of it.
+    #[tokio::test]
+    async fn people_load_by_email_with_their_own_copy_and_one_approval_covers_every_step() {
+        let (app, _state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm-campaigns")];
+        let (_, sq) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "three emails", "steps": [
+            {"day": 0, "channel": "email", "action": "email"}, {"day": 7, "channel": "email", "action": "email"},
+            {"day": 7, "channel": "email", "action": "email", "template": "Hi {first_name}, last note."}]}))).await;
+        let seq = sq["id"].as_str().unwrap().to_string();
+        let (st, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"people": [
+            {"email": "Max@Hollywood.io", "first_name": "Max", "last_name": "Ray", "company_name": "Hollywood", "title": "VP",
+             "copy": [{"subject": "assets", "body": "Max, the metadata for all 96 files is below."}, "Max, Thursday at 2 works?"]},
+            {"email": "ada@acme.io", "copy": {"1": "Subject: hi\n\nAda, a note."}},
+            {"email": "not an address", "copy": ["x"]},
+            {"email": "zed@z.io", "copy": {"one": "x"}}]}))).await;
+        assert_eq!(st, StatusCode::OK, "{e}");
+        assert_eq!(e["people_made"], 1, "Max is new; Ada is matched by email: {e}");
+        assert_eq!(e["enrolled"].as_array().unwrap().len(), 2, "{e}");
+        let verdicts: Vec<&str> = e["skipped"].as_array().unwrap().iter().filter_map(|k| k["verdict"].as_str()).collect();
+        assert_eq!(verdicts, vec!["bad_person", "bad_copy"], "{e}");
+        let max_touch = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        let max = e["enrolled"][0]["contact_id"].as_str().unwrap().to_string();
+        let (_, p) = call(&app, "GET", &format!("/contacts/{max}"), &w, None).await;
+        assert_eq!((p["name"].as_str(), p["company"].as_str(), p["email"].as_str(), p["role"].as_str()), (Some("Max Ray"), Some("Hollywood"), Some("max@hollywood.io"), Some("VP")), "{p}");
+        let (_, all) = call(&app, "GET", &format!("/touches?contact_id={max}"), &w, None).await;
+        let t = all.as_array().unwrap().iter().find(|x| x["id"] == max_touch.as_str()).cloned().expect("step 1 touch");
+        assert_eq!((t["status"].as_str(), t["body"].as_str()), (Some("drafted"), Some("Subject: assets\n\nMax, the metadata for all 96 files is below.")), "{t}");
+
+        // One approval: step 1, and step 2 as written.
+        let (st, a) = call(&app, "POST", &format!("/touches/{max_touch}/approve"), &owner, None).await;
+        assert_eq!(st, StatusCode::OK, "{a}");
+        assert_eq!(a["touch"]["later_steps_approved"], 1, "{a}");
+        // A worker cannot approve, so a worker's copy is never approved by itself.
+        let (st, _) = call(&app, "POST", &format!("/touches/{max_touch}/approve"), &w, None).await;
+        assert_ne!(st, StatusCode::OK);
+        let (st, _) = call(&app, "POST", &format!("/touches/{max_touch}/done"), &w, Some(json!({"result": "sent"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, all) = call(&app, "GET", &format!("/touches?contact_id={max}"), &w, None).await;
+        let step2 = all.as_array().unwrap().iter().find(|x| x["step"] == 2).cloned().expect("step 2 planned");
+        assert_eq!((step2["status"].as_str(), step2["body"].as_str()), (Some("approved"), Some("Max, Thursday at 2 works?")), "{step2}");
+        let in7 = (chrono::Local::now().date_naive() + chrono::Duration::days(7)).format("%Y-%m-%d").to_string();
+        assert_eq!(step2["due_date"].as_str(), Some(in7.as_str()), "it still waits its 7 days");
+        // Step 3 has no copy of Max's: the template is drafted for the owner to approve.
+        let s2 = step2["id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{s2}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let (_, all) = call(&app, "GET", &format!("/touches?contact_id={max}"), &w, None).await;
+        let step3 = all.as_array().unwrap().iter().find(|x| x["step"] == 3).cloned().expect("step 3 planned");
+        assert_eq!((step3["status"].as_str(), step3["body"].as_str()), (Some("drafted"), Some("Hi Max, last note.")), "{step3}");
+
+        // Ada's copy has only step 1, so approving it approves nothing later.
+        let ada_touch = e["enrolled"][1]["touch_id"].as_str().unwrap().to_string();
+        let (_, a) = call(&app, "POST", &format!("/touches/{ada_touch}/approve"), &owner, None).await;
+        assert_eq!(a["touch"]["later_steps_approved"], 0, "{a}");
     }
 
     // Owner, 2026-12-01 (Apollo screenshots): a sequence spans the alternative

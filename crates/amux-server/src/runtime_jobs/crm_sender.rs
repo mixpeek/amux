@@ -19,6 +19,11 @@
 //!    inbox's ramped cap for today. A first email's `Subject:` line is its
 //!    subject; a follow-up without one goes in the same Gmail thread as "Re:".
 //!    Each carries `List-Unsubscribe: <mailto:inbox?subject=unsubscribe>`.
+//!    An approved email waits for its due day (a step approved ahead of time,
+//!    with the person's whole copy, goes out when it is due).
+//!    A touch in a campaign follows the campaign (crm_campaigns.rs): paused or
+//!    done holds it even after approval, its `schedule` replaces the send
+//!    window, and its `daily_limit` caps its sends a day across its inboxes.
 //!    The person is re-checked first (unsubscribed, bounced, do_not_contact),
 //!    and the touch is then recorded done exactly as a worker's `/done` would
 //!    (crm.touch.done, the next step planned). A failed send is retried on
@@ -109,19 +114,52 @@ pub(crate) struct Outgoing {
 pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (Vec<Outgoing>, Vec<(String, String)>) {
     let mut sends = Vec::new();
     let mut held = Vec::new();
+    // An approved step waits for its day: a later step approved ahead of time
+    // (the owner approved the person's whole copy) goes out when it is due.
+    let today = chrono::DateTime::from_timestamp(now, 0)
+        .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
     let rows: Vec<(String, String, String, i64)> = conn
         .prepare(
             "SELECT t.id, t.mailbox, t.contact_id, COALESCE(t.approved_at,0) FROM crm_touches t WHERE t.status='approved' AND t.channel='email' \
-             AND t.mailbox<>'' AND t.deleted IS NULL ORDER BY t.approved_at, t.id",
+             AND t.mailbox<>'' AND t.deleted IS NULL AND (t.due_date='' OR t.due_date<=?1) ORDER BY t.approved_at, t.id",
         )
-        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect())
+        .and_then(|mut st| st.query_map([&today], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect())
         .unwrap_or_default();
     let mut seen = std::collections::BTreeSet::new();
+    // Sends picked this pass per campaign, for its daily limit.
+    let mut picked: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let day = crate::api::crm_mailboxes::start_of_today();
     for (id, mailbox, contact, _) in rows {
-        if !seen.insert(mailbox.clone()) {
+        if seen.contains(&mailbox) {
             continue;
         }
-        if !window_open {
+        // The campaign's own rules come first, and a touch they hold does not
+        // take its inbox's turn: another campaign's email may go instead.
+        let rules = crate::api::crm_campaigns::send_rules(conn, &id);
+        let open = match &rules {
+            Some((_, _, Some(sched), _)) => crate::api::crm_campaigns::schedule_open(sched, now),
+            _ => window_open,
+        };
+        if let Some((cid, status, sched, limit)) = &rules {
+            if status == "paused" || status == "done" {
+                held.push((mailbox.clone(), format!("{id}: campaign {cid} is {status}")));
+                continue;
+            }
+            if sched.is_some() && !open {
+                held.push((mailbox.clone(), format!("{id}: outside campaign {cid}'s schedule")));
+                continue;
+            }
+            if *limit > 0 {
+                let sent = crate::api::crm_campaigns::sent_since(conn, cid, day) + picked.get(cid).copied().unwrap_or(0);
+                if sent >= *limit {
+                    held.push((mailbox.clone(), format!("{id}: campaign {cid} sent {sent} of its {limit} today")));
+                    continue;
+                }
+            }
+        }
+        seen.insert(mailbox.clone());
+        if !open {
             held.push((mailbox, "outside the send window".into()));
             continue;
         }
@@ -151,7 +189,6 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
             continue;
         }
         let cap_today = crate::api::crm_mailboxes::cap_today(&status, cap, &started, days);
-        let day = crate::api::crm_mailboxes::start_of_today();
         let (sent_today, last): (i64, i64) = conn
             .query_row(
                 "SELECT COUNT(*) FILTER (WHERE done_at>=?2), COALESCE(MAX(done_at),0) FROM crm_touches WHERE mailbox=?1 AND status='done' AND channel='email' AND deleted IS NULL",
@@ -179,6 +216,9 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
                 continue;
             }
         };
+        if let Some((cid, ..)) = &rules {
+            *picked.entry(cid.clone()).or_insert(0) += 1;
+        }
         sends.push(Outgoing { touch: id, mailbox, to: to.trim().to_string(), subject, body, thread });
     }
     (sends, held)
@@ -526,6 +566,61 @@ mod tests {
         let s = due(&c, now + 2 * 3600, true).0;
         let f = s.iter().find(|x| x.touch == "T5").expect("the follow-up is due before T2 (approved earlier)");
         assert_eq!((f.thread.as_str(), f.subject.as_str()), ("th1", "Re: Your catalog"));
+    }
+
+    // Owner, 2026-12-02 ("fully replace instantly"): a campaign's pause stops
+    // its email at once, its schedule and daily limit hold like Instantly's,
+    // and a step approved ahead of time waits for its day.
+    #[test]
+    fn a_campaign_pause_schedule_and_limit_hold_its_email_and_a_step_waits_for_its_day() {
+        let c = db();
+        add_mailbox(&c, "a@usemixpeek.com", "active", "", true);
+        add_mailbox(&c, "b@runmixpeek.com", "active", "", true);
+        let now = crate::api::crm_accounts::now_secs();
+        c.execute("INSERT INTO crm_campaigns (id,name,status,created,updated,schedule,daily_limit) VALUES ('CMP-1','one','active',1,1,'',1)", []).unwrap();
+        c.execute("INSERT INTO crm_sequences (id,name,steps,created,updated,campaign_id) VALUES ('SEQ-1','s','[]',1,1,'CMP-1')", []).unwrap();
+        for (t, who, mb) in [("T1", "ada", "a@usemixpeek.com"), ("T2", "bo", "b@runmixpeek.com")] {
+            add_touch(&c, t, who, mb, "Subject: hi\n\nHi", 1);
+            c.execute("UPDATE crm_touches SET sequence='SEQ-1' WHERE id=?1", [t]).unwrap();
+        }
+        // Not in a campaign, due later: held for its day.
+        add_touch(&c, "T3", "cy", "a@usemixpeek.com", "Subject: hi\n\nHi", 2);
+        c.execute("UPDATE crm_touches SET due_date='2999-01-01' WHERE id='T3'", []).unwrap();
+
+        // The daily limit of 1 lets one of the two inboxes send this pass.
+        let (s, held) = due(&c, now, true);
+        assert_eq!(s.iter().map(|x| x.touch.as_str()).collect::<Vec<_>>(), vec!["T1"], "{held:?}");
+        assert!(held.iter().any(|h| h.1.contains("sent 1 of its 1 today")), "{held:?}");
+        c.execute("UPDATE crm_touches SET status='done', done_at=?1 WHERE id='T1'", [now]).unwrap();
+        let (s, held) = due(&c, now + 3600, true);
+        assert!(s.is_empty() && held.iter().any(|h| h.1.contains("T2: campaign CMP-1 sent 1 of its 1 today")), "{s:?} {held:?}");
+
+        // Paused: held even though approved.
+        c.execute("UPDATE crm_campaigns SET status='paused', daily_limit=0", []).unwrap();
+        let (s, held) = due(&c, now + 3600, true);
+        assert!(s.is_empty() && held.iter().any(|h| h.1.contains("campaign CMP-1 is paused")), "{held:?}");
+
+        // Active, with a schedule that is closed now (no day of the week): held;
+        // one that is open all week: sent, whatever the server's own window says.
+        c.execute("UPDATE crm_campaigns SET status='active', schedule='{\"hours\":\"0-24\",\"days\":\"0-6\",\"tz\":\"Pacific/Kiritimati\"}'", []).unwrap();
+        let (s, _) = due(&c, now + 3600, false);
+        assert_eq!(s.iter().map(|x| x.touch.as_str()).collect::<Vec<_>>(), vec!["T2"], "the campaign's own schedule replaces the server window");
+        let closed = crate::api::crm_campaigns::Schedule { start: 9, end: 10, days: vec![], tz: "UTC".into() };
+        assert!(!crate::api::crm_campaigns::schedule_open(&closed, now));
+        let mon = chrono::DateTime::parse_from_rfc3339("2026-11-30T14:30:00Z").unwrap().timestamp();
+        let detroit = crate::api::crm_campaigns::parse_schedule(&json!({"hours": "9-16", "days": "1-5", "tz": "America/Detroit"})).unwrap().unwrap();
+        assert!(crate::api::crm_campaigns::schedule_open(&detroit, mon), "09:30 Monday in Detroit");
+        assert!(!crate::api::crm_campaigns::schedule_open(&detroit, mon - 3600), "08:30 Monday in Detroit");
+        assert!(crate::api::crm_campaigns::parse_schedule(&json!({"tz": "Mars/Olympus"})).is_err());
+        assert!(crate::api::crm_campaigns::parse_schedule(&json!({"hours": "16-9"})).is_err());
+
+        // T3 waits for its day, then goes.
+        let (s, _) = due(&c, now + 7200, true);
+        assert!(!s.iter().any(|x| x.touch == "T3"), "not before its due day");
+        c.execute("UPDATE crm_touches SET due_date='2000-01-01' WHERE id='T3'", []).unwrap();
+        c.execute("UPDATE crm_touches SET status='done', done_at=?1 WHERE id='T2'", [now - 86_400 * 3]).unwrap();
+        let (s, held) = due(&c, now + 7200 + gap_secs("T3"), true);
+        assert!(s.iter().any(|x| x.touch == "T3"), "{s:?} {held:?}");
     }
 
     /// `back` seconds before `now`, but never before local midnight: the code

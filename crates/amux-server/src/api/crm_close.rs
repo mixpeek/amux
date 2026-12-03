@@ -762,6 +762,13 @@ const ROLE_LOCALS: &[&str] = &["info", "sales", "support", "hello", "contact", "
 const DISPOSABLE: &[&str] = &["mailinator.com", "guerrillamail.com", "10minutemail.com", "tempmail.com", "temp-mail.org", "yopmail.com",
     "trashmail.com", "sharklasers.com", "getnada.com", "dispostable.com", "maildrop.cc", "throwawaymail.com"];
 
+/// No whitespace, control character or angle bracket: an address with one is
+/// not an address, and in an SMTP command a CR or LF would start a new command
+/// (land review F3: an imported address could have injected a message).
+pub(crate) fn safe_address(a: &str) -> bool {
+    !a.is_empty() && !a.chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+}
+
 /// The free check of an address before a cold send. `mx` is the domain's MX
 /// lookup: Some(true) found, Some(false) the domain has none, None the
 /// lookup could not run (then `measured` is false and nothing is refused).
@@ -769,7 +776,8 @@ pub(crate) fn email_verdict(addr: &str, mx: Option<bool>) -> Value {
     let a = addr.trim().to_lowercase();
     let mut parts = a.splitn(2, '@');
     let (local, domain) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let syntax = !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !a.contains(' ') && !domain.contains('@');
+    let syntax = !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && !domain.contains('@')
+        && safe_address(&a);
     let role = ROLE_LOCALS.contains(&local);
     let disposable = DISPOSABLE.contains(&domain);
     let (ok, why) = if !syntax { (false, "not an email address") }
@@ -796,6 +804,104 @@ pub(crate) fn has_mx(domain: &str) -> Option<bool> {
     mx_answer(&buf[..n], id)
 }
 
+/// What a domain's mail server says about one mailbox, as Instantly's
+/// verification does: connect to its MX on port 25, `RCPT TO` the address and
+/// a made-up one at the same domain (a server that takes both is catch-all),
+/// and hang up before any message. Some((exists, catch_all, detail)):
+/// exists Some(false) is a refusal (5xx); None when the server would not say
+/// (4xx, a greylist, a block). None overall when no server could be reached
+/// (port 25 closed here): the check then says it did not look.
+#[cfg(not(test))]
+pub(crate) fn smtp_probe(addr: &str) -> Option<(Option<bool>, bool, String)> {
+    use std::io::{BufRead, BufReader, Write};
+    if !safe_address(addr) {
+        return Some((Some(false), false, "not an address: whitespace, a control character or <>".into()));
+    }
+    let domain = addr.rsplit('@').next()?.to_lowercase();
+    let ns = std::fs::read_to_string("/etc/resolv.conf").ok()?
+        .lines().find_map(|l| l.trim().strip_prefix("nameserver").map(|s| s.trim().to_string()))?;
+    let ip: std::net::IpAddr = ns.parse().ok()?;
+    let sock = std::net::UdpSocket::bind(if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+    let id: u16 = ((now_secs() >> 3) & 0xffff) as u16 ^ 0x5a5a;
+    sock.send_to(&mx_query(id, &domain), (ip, 53)).ok()?;
+    let mut buf = [0u8; 1500];
+    let (n, _) = sock.recv_from(&mut buf).ok()?;
+    let hosts = mx_hosts_answer(&buf[..n], id)?;
+    let helo = crate::config::env_string("AMUX_CRM_SMTP_HELO", "localhost");
+    for host in hosts.iter().take(2) {
+        let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 25)) else { continue };
+        let Some(sa) = addrs.next() else { continue };
+        let Ok(stream) = std::net::TcpStream::connect_timeout(&sa, std::time::Duration::from_secs(6)) else { continue };
+        if stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).is_err() || stream.set_write_timeout(Some(std::time::Duration::from_secs(10))).is_err() {
+            continue;
+        }
+        let mut w = match stream.try_clone() { Ok(w) => w, Err(_) => continue };
+        let mut r = BufReader::new(stream);
+        // One reply: its code, after any continuation lines ("250-...").
+        let reply = |r: &mut BufReader<std::net::TcpStream>| -> Option<(u16, String)> {
+            let mut last = String::new();
+            for _ in 0..40 {
+                let mut line = String::new();
+                if r.read_line(&mut line).ok()? == 0 { return None; }
+                last = line.trim_end().to_string();
+                if last.as_bytes().get(3) != Some(&b'-') { break; }
+            }
+            Some((last.get(..3)?.parse().ok()?, last))
+        };
+        let say = |w: &mut std::net::TcpStream, r: &mut BufReader<std::net::TcpStream>, cmd: &str| -> Option<(u16, String)> {
+            w.write_all(format!("{cmd}\r\n").as_bytes()).ok()?;
+            reply(r)
+        };
+        let Some((220, _)) = reply(&mut r) else { continue };
+        if !matches!(say(&mut w, &mut r, &format!("EHLO {helo}")), Some((250, _))) { continue; }
+        if !matches!(say(&mut w, &mut r, "MAIL FROM:<>"), Some((250, _))) { continue; }
+        let Some((code, text)) = say(&mut w, &mut r, &format!("RCPT TO:<{addr}>")) else { continue };
+        let fake = format!("amux-check-{}@{domain}", now_secs() % 1_000_000_007);
+        let catch_all = code / 100 == 2 && matches!(say(&mut w, &mut r, &format!("RCPT TO:<{fake}>")), Some((c, _)) if c / 100 == 2);
+        // A server that drops the line at QUIT has already answered the question.
+        if say(&mut w, &mut r, "QUIT").is_none() {
+            tracing::debug!(target: "amux::crm", host = %host, verdict = "crm_smtp_probe_quit_unanswered", "the mail server closed before answering QUIT");
+        }
+        let exists = match code / 100 { 2 => Some(true), 5 => Some(false), _ => None };
+        return Some((exists, catch_all, text.chars().take(160).collect()));
+    }
+    None
+}
+
+/// Tests never touch the network: `nobody@` is refused, `@catchall.` takes anything.
+#[cfg(test)]
+pub(crate) fn smtp_probe(addr: &str) -> Option<(Option<bool>, bool, String)> {
+    let a = addr.to_lowercase();
+    if a.starts_with("nobody@") {
+        return Some((Some(false), false, "550 5.1.1 no such user".into()));
+    }
+    Some((Some(true), a.contains("@catchall."), "250 2.1.5 OK".into()))
+}
+
+/// Fold the mailbox probe into a check: a refused mailbox fails it, as a
+/// bounce would; a catch-all domain passes with `catch_all` set.
+pub(crate) fn with_mailbox(mut v: Value, probe: Option<(Option<bool>, bool, String)>) -> Value {
+    match probe {
+        None => {
+            v["mailbox"] = Value::Null;
+            v["mailbox_measured"] = json!(false);
+        }
+        Some((exists, catch_all, detail)) => {
+            v["mailbox"] = json!(exists);
+            v["catch_all"] = json!(catch_all);
+            v["mailbox_detail"] = json!(detail);
+            v["mailbox_measured"] = json!(exists.is_some());
+            if exists == Some(false) && v["ok"] == json!(true) {
+                v["ok"] = json!(false);
+                v["why"] = json!("the mail server says there is no such mailbox");
+                v["measured"] = json!(true);
+            }
+        }
+    }
+    v
+}
+
 /// Tests never touch the network: reserved names (RFC 2606) take no mail, the rest do.
 #[cfg(test)]
 pub(crate) fn has_mx(domain: &str) -> Option<bool> {
@@ -812,6 +918,59 @@ fn mx_query(id: u16, domain: &str) -> Vec<u8> {
     }
     q.extend_from_slice(&[0, 0, 15, 0, 1]); // root, QTYPE MX, QCLASS IN
     q
+}
+
+/// The mail servers an MX answer names, lowest preference first. Empty for
+/// none (or only a null MX); None for a reply that is not ours.
+fn mx_hosts_answer(b: &[u8], id: u16) -> Option<Vec<String>> {
+    if b.len() < 12 || u16::from_be_bytes([b[0], b[1]]) != id || b[2] & 0x80 == 0 || b[3] & 0x0f != 0 {
+        return None;
+    }
+    let (qd, an) = (u16::from_be_bytes([b[4], b[5]]), u16::from_be_bytes([b[6], b[7]]));
+    fn skip_name(b: &[u8], mut i: usize) -> Option<usize> {
+        loop {
+            let l = *b.get(i)? as usize;
+            if l == 0 { return Some(i + 1); }
+            if l & 0xc0 == 0xc0 { return Some(i + 2); }
+            i += 1 + l;
+        }
+    }
+    // Read a name, following compression pointers (bounded).
+    fn read_name(b: &[u8], mut i: usize) -> Option<String> {
+        let mut labels = Vec::new();
+        for _ in 0..64 {
+            let l = *b.get(i)? as usize;
+            if l == 0 { break; }
+            if l & 0xc0 == 0xc0 {
+                i = ((l & 0x3f) << 8) | *b.get(i + 1)? as usize;
+                continue;
+            }
+            labels.push(String::from_utf8_lossy(b.get(i + 1..i + 1 + l)?).to_string());
+            i += 1 + l;
+        }
+        Some(labels.join("."))
+    }
+    let mut i = 12;
+    for _ in 0..qd {
+        i = skip_name(b, i)? + 4;
+    }
+    let mut out: Vec<(u16, String)> = Vec::new();
+    for _ in 0..an {
+        i = skip_name(b, i)?;
+        let ty = u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]);
+        let len = u16::from_be_bytes([*b.get(i + 8)?, *b.get(i + 9)?]) as usize;
+        let rd = i + 10;
+        if ty == 15 && len >= 3 {
+            let pref = u16::from_be_bytes([*b.get(rd)?, *b.get(rd + 1)?]);
+            let host = read_name(b, rd + 2)?;
+            if !host.is_empty() {
+                out.push((pref, host));
+            }
+        }
+        i = rd + len;
+    }
+    out.sort();
+    Some(out.into_iter().map(|(_, h)| h).collect())
 }
 
 /// Some(true) when the answer names a mail server, Some(false) for NXDOMAIN,
@@ -880,7 +1039,13 @@ pub(crate) async fn check_and_store(state: &AppState, contact: &str) -> Option<V
     let mx = if crate::config::env_string("AMUX_CRM_MX_CHECK", "1") == "0" { None } else {
         tokio::task::spawn_blocking(move || has_mx(&domain)).await.ok().flatten()
     };
-    let v = email_verdict(&email, mx);
+    let mut v = email_verdict(&email, mx);
+    // The mailbox itself, when the domain takes mail (AMUX_CRM_SMTP_CHECK=0 skips it).
+    if v["ok"] == json!(true) && mx == Some(true) && crate::config::env_string("AMUX_CRM_SMTP_CHECK", "1") != "0" {
+        let a = email.clone();
+        let probe = tokio::task::spawn_blocking(move || smtp_probe(&a)).await.ok().flatten();
+        v = with_mailbox(v, probe);
+    }
     let (c2, body) = (contact.to_string(), v.to_string());
     let _ = state
         .store
@@ -890,6 +1055,7 @@ pub(crate) async fn check_and_store(state: &AppState, contact: &str) -> Option<V
         })
         .await;
     tracing::info!(target: "amux::crm", contact = %contact, ok = v["ok"].as_bool().unwrap_or(false), measured = v["measured"].as_bool().unwrap_or(false),
+        mailbox = ?v["mailbox"].as_bool(), catch_all = v["catch_all"].as_bool().unwrap_or(false),
         n_considered = 1, verdict = "crm_email_checked", "an address was checked before a cold send");
     Some(v)
 }
@@ -903,6 +1069,35 @@ async fn check_email_route(State(state): State<AppState>, Path(id): Path<String>
 
 #[cfg(test)]
 mod tests {
+    // An MX answer for acme.io naming two servers, the second by a compression
+    // pointer back into the question; lowest preference first.
+    #[test]
+    fn an_mx_answer_names_its_mail_servers_in_preference_order() {
+        let mut b = mx_query(7, "acme.io");
+        b[2] = 0x81;
+        b[3] = 0x80;
+        b[7] = 2; // two answers
+        let ans = |pref: u16, name: &[u8]| {
+            let mut a = vec![0xc0, 12, 0, 15, 0, 1, 0, 0, 0, 60];
+            a.extend_from_slice(&((name.len() + 2) as u16).to_be_bytes());
+            a.extend_from_slice(&pref.to_be_bytes());
+            a.extend_from_slice(name);
+            a
+        };
+        b.extend(ans(20, &[3, b'a', b'l', b't', 0xc0, 12]));
+        b.extend(ans(10, &[2, b'm', b'x', 0xc0, 12]));
+        assert_eq!(mx_hosts_answer(&b, 7), Some(vec!["mx.acme.io".to_string(), "alt.acme.io".to_string()]));
+        assert_eq!(mx_hosts_answer(&b, 8), None, "not our query");
+        let v = with_mailbox(email_verdict("nobody@acme.io", Some(true)), smtp_probe("nobody@acme.io"));
+        assert_eq!((v["ok"].as_bool(), v["mailbox"].as_bool()), (Some(false), Some(false)), "{v}");
+        let v = with_mailbox(email_verdict("ada@catchall.io", Some(true)), smtp_probe("ada@catchall.io"));
+        assert_eq!((v["ok"].as_bool(), v["catch_all"].as_bool()), (Some(true), Some(true)), "{v}");
+        let inj = "a>\r\nRCPT TO:<victim@target.com>\r\nDATA\r\n@target.com";
+        assert!(!safe_address(inj) && email_verdict(inj, Some(true))["ok"] == json!(false), "CR/LF never reaches an SMTP command");
+        let v = with_mailbox(email_verdict("ada@acme.io", Some(true)), None);
+        assert_eq!((v["ok"].as_bool(), v["mailbox_measured"].as_bool()), (Some(true), Some(false)), "a probe that could not run refuses nothing: {v}");
+    }
+
     use super::*;
 
     #[test]

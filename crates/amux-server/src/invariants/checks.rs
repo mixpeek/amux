@@ -1214,6 +1214,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("_amux_invariant_incident", "resolved_at", false),
     // 0169: the CRM (api/crm.rs, api/crm_accounts.rs) writes epoch seconds.
     ("crm_contacts", "icp_scored_at", false),
+    // 0190: the owner approved a person's own copy (api/crm_outbound.rs approve_copy), epoch seconds.
+    ("crm_enrollments", "copy_approved_at", false),
     ("crm_contacts", "unsubscribed_at", false),
     ("crm_contacts", "bounced_at", false),
     ("crm_accounts", "icp_scored_at", false),

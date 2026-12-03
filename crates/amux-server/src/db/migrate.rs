@@ -1009,6 +1009,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0189_clipboard_history",
         sql: include_str!("../../migrations/0189_clipboard_history.sql"),
     },
+    Migration {
+        version: 190,
+        name: "0190_crm_instantly_parity",
+        sql: include_str!("../../migrations/0190_crm_instantly_parity.sql"),
+    },
 ];
 
 /// The migration that drops `interaction_log`. Before it runs,

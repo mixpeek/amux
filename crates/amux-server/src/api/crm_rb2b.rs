@@ -60,7 +60,7 @@ fn truthy(v: &Value) -> bool {
 }
 
 /// The person this row is, by email or LinkedIn URL.
-fn find(conn: &rusqlite::Connection, email: &str, li: &str) -> Option<String> {
+pub(crate) fn find(conn: &rusqlite::Connection, email: &str, li: &str) -> Option<String> {
     if !email.is_empty() {
         if let Ok(id) = conn.query_row("SELECT id FROM crm_contacts WHERE lower(email)=lower(?1) AND deleted IS NULL", [email], |r| r.get::<_, String>(0)) {
             return Some(id);

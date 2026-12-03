@@ -24,6 +24,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 ulid.workspace = true
 chrono.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 async-trait.workspace = true
 regex.workspace = true
 # boundaries.toml is written for Python's `re`: three rules use lookbehind or
