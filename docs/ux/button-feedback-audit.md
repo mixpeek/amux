@@ -1328,6 +1328,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Close | `` | onclick |
 | index.html | Close | `` | onclick |
 | index.html | Connect a model | `` | onclick |
+| index.html | Copy | `` | onclick |
 | index.html | Dismiss | `` | onclick |
 | index.html | How this inbox is ranked | `` | onclick |
 | index.html | Reload | `` | onclick |
