@@ -12,7 +12,7 @@
 use super::AppState;
 use crate::runtime_jobs::clipboard as watcher;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -34,6 +34,36 @@ pub struct ListQuery {
     limit: Option<i64>,
 }
 
+/// The clipboard holds whatever the owner copied: one-time codes, keys pasted
+/// from a console, private text. It is the owner's alone, so a request that
+/// names a worker is refused on every route (admin-group workers included),
+/// and a request with no worker name passes `human_proof::check` like the
+/// other owner-only reads.
+fn owner_only(headers: &HeaderMap, gate: &'static str) -> Option<Response> {
+    let worker = ["x-amux-session", "x-amux-worker"]
+        .iter()
+        .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty()));
+    if let Some(w) = worker {
+        tracing::warn!(target: "amux::clipboard", worker = %w, gate, measured = true, n_considered = 1,
+            verdict = "clipboard_worker_refused", "a worker asked for the owner's clipboard history; refused");
+        return Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "ok": false,
+                    "code": "clipboard_owner_only",
+                    "error": "the clipboard history is the owner's alone; a worker may not read or change it",
+                })),
+            )
+                .into_response(),
+        );
+    }
+    match super::human_proof::check(headers, gate) {
+        super::human_proof::Verdict::Refused => Some(super::human_proof::refusal(gate)),
+        _ => None,
+    }
+}
+
 fn err(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(json!({"error": msg.into()}))).into_response()
 }
@@ -47,7 +77,10 @@ fn changed() -> Vec<crate::db::PendingEvent> {
     }]
 }
 
-async fn list(State(state): State<AppState>, Query(q): Query<ListQuery>) -> Response {
+async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> Response {
+    if let Some(r) = owner_only(&headers, "clipboard_list") {
+        return r;
+    }
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
     let conn = match state.store.read() {
         Ok(c) => c,
@@ -98,7 +131,10 @@ fn item_text(state: &AppState, id: i64) -> Result<String, Box<Response>> {
         .map_err(|_| Box::new(err(StatusCode::NOT_FOUND, format!("no clipboard item {id}"))))
 }
 
-async fn copy(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+async fn copy(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    if let Some(r) = owner_only(&headers, "clipboard_copy") {
+        return r;
+    }
     let text = match item_text(&state, id) {
         Ok(t) => t,
         Err(r) => return *r,
@@ -121,7 +157,10 @@ fn yes() -> bool {
     true
 }
 
-async fn pin(State(state): State<AppState>, Path(id): Path<i64>, body: Option<Json<PinBody>>) -> Response {
+async fn pin(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, body: Option<Json<PinBody>>) -> Response {
+    if let Some(r) = owner_only(&headers, "clipboard_pin") {
+        return r;
+    }
     let pinned = body.map(|b| b.0.pinned).unwrap_or(true);
     let res = state
         .store
@@ -137,7 +176,10 @@ async fn pin(State(state): State<AppState>, Path(id): Path<i64>, body: Option<Js
     }
 }
 
-async fn forget(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+async fn forget(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    if let Some(r) = owner_only(&headers, "clipboard_forget") {
+        return r;
+    }
     let res = state
         .store
         .write_async(move |conn| {
@@ -152,7 +194,10 @@ async fn forget(State(state): State<AppState>, Path(id): Path<i64>) -> Response 
     }
 }
 
-async fn clear(State(state): State<AppState>) -> Response {
+async fn clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = owner_only(&headers, "clipboard_clear") {
+        return r;
+    }
     let res = state
         .store
         .write_async(move |conn| {
@@ -201,6 +246,40 @@ mod tests {
 
     fn texts(v: &Value) -> Vec<String> {
         v["items"].as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_worker_can_neither_read_nor_change_the_owners_clipboard() {
+        let st = state();
+        st.store
+            .write_async(|conn| {
+                watcher::record(conn, "a code the owner copied", None, 100, 10)?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await
+            .unwrap();
+        let app = Router::new().nest("/api/clipboard", routes()).with_state(st);
+        for (method, uri) in [
+            ("GET", "/api/clipboard"),
+            ("POST", "/api/clipboard/1/copy"),
+            ("POST", "/api/clipboard/1/pin"),
+            ("DELETE", "/api/clipboard/1"),
+            ("DELETE", "/api/clipboard"),
+        ] {
+            for header in ["x-amux-session", "x-amux-worker"] {
+                let req = Request::builder().method(method).uri(uri).header(header, "some-worker").body(Body::empty()).unwrap();
+                let res = app.clone().oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri} with {header}");
+                let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                let body = String::from_utf8_lossy(&bytes);
+                assert!(!body.contains("a code the owner copied"), "{method} {uri} leaked the text: {body}");
+                assert!(body.contains("clipboard_owner_only"), "{body}");
+            }
+        }
+        // Nothing was forgotten by the refused calls, and the owner still reads it.
+        let (code, v) = call(&app, "GET", "/api/clipboard", None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(texts(&v), vec!["a code the owner copied"]);
     }
 
     #[tokio::test]
