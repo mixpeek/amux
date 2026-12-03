@@ -33,6 +33,12 @@
 #   ahead ref  refs/amux/land-ahead/main while a candidate runs: the candidate
 #             plus the next batch, its message fields; after the land, the
 #             branch plus the waiters left; deleted when nobody waits
+#   per-host ahead refs  main@<host> published on the lease (candidate empty)
+#             and on release; the plain main ref, never a symref, names the
+#             holder's host, then the oldest waiter's after release, and the
+#             holder's while this land waits for it; a cancelled ticket leaves
+#             the composition on the next poll; main@<host> deleted when that
+#             host has nothing, main when no host has anything
 #   regen store  the ahead composition's render is stored at
 #             refs/amux/land-regen/<tree>; a holder composing that tree uses
 #             the stored render instead of running its own
@@ -74,6 +80,8 @@ if [ "$1 $2" = "workflow run" ]; then
     git --git-dir="$O" log -1 --format=%B "$a" > "$H/ahead-${ref##*/}"
     git --git-dir="$O" ls-tree --name-only -r "$a" > "$H/ahead-tree-${ref##*/}"
   fi
+  # Every land-ahead ref then, the per-host ones and the plain one deployd reads.
+  git --git-dir="$O" for-each-ref --format='%(objectname) %(refname)' refs/amux/land-ahead/ > "$H/ahead-refs-${ref##*/}"
   # Main moves while this candidate runs, once.
   if [ -f "$H/move-main" ]; then
     f="$(cat "$H/move-main")"; rm -f "$H/move-main"
@@ -100,6 +108,10 @@ case "$2" in
     done
     printf ']}\n' ;;
   */runs\?branch=*)
+    # A waiter cancelled while the candidate runs (its ticket file, once).
+    if [ -f "$H/cancel-on-poll" ]; then
+      t="$(cat "$H/cancel-on-poll")"; rm -f -- "$H/cancel-on-poll" "$t"; kill "${t##*-}" 2>/dev/null
+    fi
     # GitHub's filtered listing lagging: nothing found by branch.
     [ -f "$H/filtered-lag" ] && { echo '{"workflow_runs":[]}'; exit 0; }
     b="${2#*branch=}"; b="${b%%&*}"
@@ -645,6 +657,93 @@ b="$(awk 'NR==1 {print $1}' "$H/dispatched" 2>/dev/null)"
 { [ "$rc" = 0 ] && grep -qx 'tickets=' "$H/ahead-${b##*/}" 2>/dev/null; } && ok "ahead ref: a lone candidate is published with no waiters" || bad "lone ahead: rc=$rc $(cat "$H/ahead-${b##*/}" 2>/dev/null | tr '\n' '|')"
 { ! git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-ahead/main >/dev/null && grep -q 'verdict=land_ahead_deleted' "$H/.amux/logs/land.log"; } \
   && ok "ahead ref: deleted once the land is pushed and nobody waits" || bad "ahead ref still there: $(grep -a ahead "$H/.amux/logs/land.log" | tail -2)"
+{ [ -z "$(git --git-dir="$H/origin.git" for-each-ref refs/amux/land-ahead/)" ] && grep -q 'verdict=land_ahead_deleted host=' "$H/.amux/logs/land.log"; } \
+  && ok "per-host ahead: main@<host> deleted too when no host has a lease, a waiter or a composition" || bad "per-host refs left: $(git --git-dir="$H/origin.git" for-each-ref refs/amux/land-ahead/ | tr '\n' '|')"
+done_case
+
+# --- per-host ahead refs (mixpeek-cicd-p90's contract, 11-30). ME is this
+# machine's host id; othermac is the other machine, faked by its refs.
+ME="$(printf '%s' "$(hostname -s 2>/dev/null || hostname)" | tr -c 'A-Za-z0-9._-' '-')"
+HN="$(hostname -s 2>/dev/null || hostname)"
+oref() { git --git-dir="$H/origin.git" rev-parse -q --verify "$1" 2>/dev/null; }
+omsg() { git --git-dir="$H/origin.git" log -1 --format=%B "$1" 2>/dev/null; }
+other_ahead() { # othermac's published composition -> its sha
+  local c; c="$(printf 'amux land ahead\n\nbase=x\ncandidate=\ncandidate_sha=\ncomposed_at=1\ntickets=\nlanes=other-machine\nhost=othermac\n' | git commit-tree "$(git mktree </dev/null)")"
+  git push -q origin "$c:refs/amux/land-ahead/main@othermac" 2>/dev/null; echo "$c"
+}
+other_waiter() { # othermac's land announced on refs/amux/land-wait, waiting since long ago
+  local wc; wc="$(printf 'amux land lease\n\nholder=othermac:4242\nlane=other-machine\nexpires_at=%s\nwait_since=1\n' $(( $(date +%s) + 900 )) | git commit-tree "$(git mktree </dev/null)")"
+  git push -q origin "$wc:refs/amux/land-wait/main/othermac-4242" 2>/dev/null
+}
+not_symref() { ! git --git-dir="$H/origin.git" symbolic-ref -q refs/amux/land-ahead/main >/dev/null 2>&1; }
+LL="$H/.amux/logs/land.log"
+
+# Published on the lease and on release; main names the holder, then the
+# oldest waiter (othermac) once the lease is released.
+setup; queue_on; git config amux.landBatchMax 1; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""; LL="$H/.amux/logs/land.log"
+plant w1 w1; plant w2 w2
+OC="$(other_ahead)"; other_waiter
+AMUX_LAND_REMOTE_LEASE_POLL_S=1 AMUX_LAND_REMOTE_LEASE_YIELD_S=1 land; rc=$?
+b="$(awk 'NR==1 {print $1}' "$H/dispatched" 2>/dev/null)"; R="$H/ahead-refs-${b##*/}"
+mine_at="$(awk -v r="refs/amux/land-ahead/main@$ME" '$2==r {print $1}' "$R" 2>/dev/null)"
+main_at="$(awk '$2=="refs/amux/land-ahead/main" {print $1}' "$R" 2>/dev/null)"
+{ [ "$rc" = 0 ] && [ -n "$mine_at" ] && [ "$main_at" = "$mine_at" ] && grep -qx "host=$HN" "$H/ahead-${b##*/}" && grep -qx "candidate=$b" "$H/ahead-${b##*/}"; } \
+  && ok "per-host ahead: while the candidate runs, main@$ME is published and main is at the holder's commit" || bad "per-host at dispatch rc=$rc: $(tr '\n' '|' < "$R" 2>/dev/null)"
+l1="$(grep -n "verdict=land_ahead_pushed host=$ME target=refs/amux/land-ahead/main@$ME candidate= " "$LL" | head -1 | cut -d: -f1)"
+l2="$(grep -n "verdict=land_ahead_pushed host=$ME target=refs/amux/land-ahead/main@$ME candidate=mq/" "$LL" | head -1 | cut -d: -f1)"
+{ [ -n "$l1" ] && [ -n "$l2" ] && [ "$l1" -lt "$l2" ]; } \
+  && ok "per-host ahead: pushed once the lease is taken and the stack built, candidate empty, before the dispatch names one" || bad "no lease-time push (l1=$l1 l2=$l2): $(grep -a 'ahead' "$LL" | head -4)"
+grep -q "verdict=land_ahead_published host=$ME target=refs/amux/land-ahead/main why=holder" "$LL" \
+  && ok "per-host ahead: land.log says main follows the holder's host" || bad "no holder publish: $(grep -a 'land_ahead_published' "$LL" | head -3)"
+a="$(oref "refs/amux/land-ahead/main@$ME")"; m="$(oref main)"
+{ [ -n "$a" ] && omsg "$a" | grep -qx "base=$m" && omsg "$a" | grep -qx 'candidate=' && omsg "$a" | grep -qx 'candidate_sha=' && omsg "$a" | grep -qx 'lanes=w2'; } \
+  && ok "per-host ahead: on release main@$ME is the branch plus the waiter left, base= the branch, candidate empty" || bad "main@$ME after release: $(omsg "$a" | tr '\n' '|')"
+{ [ "$(oref refs/amux/land-ahead/main)" = "$OC" ] && grep -q 'verdict=land_ahead_published host=othermac target=refs/amux/land-ahead/main why=oldest_waiter' "$LL"; } \
+  && ok "per-host ahead: after release main is the oldest waiter's host's commit (othermac)" || bad "main after release: $(oref refs/amux/land-ahead/main) want $OC; $(grep -a 'land_ahead_published' "$LL" | tail -2)"
+not_symref && ok "per-host ahead: refs/amux/land-ahead/main is a plain ref, not a symref" || bad "land-ahead/main is a symref"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
+# A ticket cancelled while the candidate runs leaves the composition on the next poll.
+setup; queue_on; git config amux.landBatchMax 1; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""; LL="$H/.amux/logs/land.log"
+plant w1 w1; plant w2 w2; T2="$(ls "$q" | sort | tail -1)"; plant w3 w3
+echo "$q/$T2" > "$H/cancel-on-poll"
+land; rc=$?
+c1="$(grep -a "verdict=land_ahead_pushed host=$ME .*candidate=mq/" "$LL" | head -1)"
+c2="$(grep -a "verdict=land_ahead_pushed host=$ME .*candidate=mq/" "$LL" | sed -n 2p)"
+{ [ "$rc" = 0 ] && printf '%s' "$c1" | grep -q "tickets=$T2" && [ -n "$c2" ] && ! printf '%s' "$c2" | grep -q "$T2"; } \
+  && ok "per-host ahead: a ticket cancelled while the candidate runs is gone from the next poll's composition" || bad "cancel rc=$rc first: ${c1##*verdict=} second: ${c2##*verdict=}"
+{ ! omsg refs/amux/land-ahead/main | grep -q "$T2" && omsg refs/amux/land-ahead/main | grep -qx 'lanes=w3'; } \
+  && ok "per-host ahead: main no longer names the cancelled ticket" || bad "main still names $T2: $(omsg refs/amux/land-ahead/main | tr '\n' '|')"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
+# A lone land beside othermac's waiter: main@$ME is deleted when this host has
+# nothing left, and main stays at othermac's composition.
+setup; queue_on; commit_file g1 x; LL="$H/.amux/logs/land.log"
+OC="$(other_ahead)"; other_waiter
+AMUX_LAND_REMOTE_LEASE_POLL_S=1 AMUX_LAND_REMOTE_LEASE_YIELD_S=1 land; rc=$?
+{ [ "$rc" = 0 ] && [ -z "$(oref "refs/amux/land-ahead/main@$ME")" ] && [ "$(oref refs/amux/land-ahead/main)" = "$OC" ] && [ "$(oref refs/amux/land-ahead/main@othermac)" = "$OC" ]; } \
+  && ok "per-host ahead: main@$ME deleted when this host has no lease and no waiter; main stays at the other host's" || bad "lone beside othermac rc=$rc: $(git --git-dir="$H/origin.git" for-each-ref refs/amux/land-ahead/ | tr '\n' '|')"
+not_symref && ok "per-host ahead: still a plain ref after the deletes" || bad "land-ahead/main became a symref"
+done_case
+
+# While this land waits for othermac's lease, main@$ME is published (the
+# branch plus this land's commit) and main stays at the holder's (othermac).
+setup; queue_on; commit_file h x; LL="$H/.amux/logs/land.log"
+OC="$(other_ahead)"
+lc="$(printf 'amux land lease\n\nholder=othermac:4242\nholder_start=x\nlane=other-machine\nhead=abc\ntaken_at=%s\nexpires_at=%s\n' "$(date +%s)" $(( $(date +%s) + 15 )) | git commit-tree "$(git mktree </dev/null)")"
+git push -q origin "$lc:refs/amux/land-lock/main" 2>/dev/null
+AMUX_LAND_REMOTE_LEASE_POLL_S=1 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 land; rc=$?
+lw="$(grep -n "verdict=land_ahead_pushed host=$ME .*candidate= " "$LL" | head -1 | cut -d: -f1)"
+lh="$(grep -n 'verdict=land_ahead_published host=othermac target=refs/amux/land-ahead/main why=holder' "$LL" | head -1 | cut -d: -f1)"
+lt="$(grep -n 'verdict=land_remote_lease_takeover' "$LL" | head -1 | cut -d: -f1)"
+{ [ "$rc" = 0 ] && main_has h && [ -n "$lw" ] && [ -n "$lh" ] && [ -n "$lt" ] && [ "$lw" -lt "$lt" ] && [ "$lh" -lt "$lt" ]; } \
+  && ok "per-host ahead: a land waiting on the other machine's lease publishes main@$ME, and main names the holder (othermac)" || bad "waiting publish rc=$rc lw=$lw lh=$lh lt=$lt: $(grep -a 'ahead\|lease' "$LL" | head -6)"
 done_case
 
 # --- regen store: the ahead composition is rendered once and stored by its tree
