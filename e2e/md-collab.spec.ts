@@ -10,6 +10,7 @@ import { test, expect, Page, allowUnusedRoute } from './fixtures';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView } from './mdx-view';
 
 const W = 'collab-w';
 const SRC = '# Plan\n\nline one\nline two\nline three\nline four\n';
@@ -29,7 +30,7 @@ async function open(page: Page, f: string) {
   await page.waitForFunction(() => typeof (window as any).openFilePreview === 'function');
   await page.evaluate(p => (window as any).openFilePreview(p), f);
   await expect(page.locator('#mdx')).toBeVisible();
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
 }
 
 // Type `text` at the start of line `n` (0-based) of the source.
@@ -101,7 +102,7 @@ test('Take theirs replaces the edit with the other version', async ({ page }) =>
 test('with nothing unsaved, a save made elsewhere shows up on its own', async ({ page }) => {
   const f = freshFile();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="preview"]').click();
+  await mdxView(page, 'preview');
   writeFileSync(f, SRC.replace('line two', 'line two, edited by a worker'));
   await expect(page.locator('#file-body')).toContainText('edited by a worker', { timeout: 10000 });
   await expect(page.locator('#file-edit-ta')).toHaveValue(/edited by a worker/);

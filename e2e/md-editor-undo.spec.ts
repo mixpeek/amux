@@ -6,6 +6,7 @@ import { test, expect, Page, allowUnusedRoute } from './fixtures';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView } from './mdx-view';
 
 const W = 'mdx-undo-w';
 
@@ -25,7 +26,7 @@ async function openEdit(page: Page, f: string) {
     && (globalThis as any).eval('sessions').some((s: any) => s.name === w), W);
   await page.evaluate(p => (window as any).openFilePreview(p), f);
   await expect(page.locator('#mdx')).toBeVisible();
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
   const ta = page.locator('#file-edit-ta');
   await ta.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   return ta;
