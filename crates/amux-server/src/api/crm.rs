@@ -605,9 +605,19 @@ pub async fn add_interaction(
             if str_field(&body, "direction") == "in" && matches!(ty.as_str(), "email" | "dm" | "text" | "call") {
                 super::crm_outbound::on_reply(conn, &id, &format!("{}\n{}", str_field(&body, "subject"), str_field(&body, "notes")))?;
             }
-            // A booked meeting (gtm-engine logs a /demo booking as a `meeting`
-            // with "calendly <uuid>" in its notes) ends the person's sequences.
-            if matches!(ty.as_str(), "meeting" | "booking") {
+            // A booked meeting (gtm-engine logs a /demo booking as an inbound
+            // `meeting` with "calendly <uuid>" in its notes) ends the person's
+            // sequences. A meeting with no inbound direction is a worker's own
+            // note about one (a demo prep, a call brief, a held call): it is
+            // not the person booking, and treating it as one re-fired
+            // crm.contact.booked and planned a second prep (gtm-engine, 2026-12-02).
+            let booking = ty == "booking" || (ty == "meeting" && str_field(&body, "direction") == "in");
+            if ty == "meeting" && !booking {
+                tracing::info!(target: "amux::crm", contact = %id, interaction = %ix_id, measured = true, n_considered = 1,
+                    verdict = "crm_meeting_note_not_a_booking",
+                    "a meeting logged without direction in is a note about a meeting, not a booking: no crm.contact.booked");
+            }
+            if booking {
                 let (sequences, touches) = super::crm_outbound::on_booking(conn, &id)?;
                 // It also moves their deal to demo and plans the prep (row 35).
                 let (stage, prep) = super::crm_close::on_booking_deal(conn, &id)?;

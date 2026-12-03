@@ -48017,7 +48017,7 @@ const _crm = { view: _crmSavedView, q: '', grade: '', status: '', stage: '', dat
   ob: { tab: 'pending', channel: '' }, act: '', editing: '', busy: false, settleUntil: 0, seqs: null };
 const _CRM_STATUSES = ['lead', 'active', 'customer', 'partner', 'personal', 'do_not_contact'];
 const _CRM_STAGES = ['lead', 'qualification', 'demo', 'trial', 'proposal', 'won', 'lost'];
-const _CRM_TYPES = ['email', 'call', 'meeting', 'dm', 'note', 'event', 'other'];
+const _CRM_TYPES = ['email', 'call', 'meeting', 'booking', 'dm', 'note', 'event', 'other'];
 // The record opens beside the list from this width; below it, over the list.
 const _CRM_WIDE = '(min-width: 1000px)';
 const _crmWide = () => window.matchMedia(_CRM_WIDE).matches;

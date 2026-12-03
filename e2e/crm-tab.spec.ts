@@ -499,7 +499,7 @@ test('closing: a reply read as interested, a booking to demo, won only with its 
   const read = await asWorker('POST', '/replies/' + ix + '/intent', { intent: 'interested', why: 'asked for more' });
   expect(read.status).toBe(200);
   // A booking: the deal moves to demo and a prep touch is planned.
-  expect((await asWorker('POST', '/contacts/' + nina + '/interactions', { type: 'meeting', notes: 'calendly ' + R })).status).toBe(201);
+  expect((await asWorker('POST', '/contacts/' + nina + '/interactions', { type: 'meeting', direction: 'in', notes: 'calendly ' + R })).status).toBe(201);
   const deal = (await api(page, 'GET', '/deals?account_id=' + acct)).body[0];
   expect([deal.stage, deal.next_step.startsWith('prep the demo')]).toEqual(['demo', true]);
   // A worker cannot sign it.

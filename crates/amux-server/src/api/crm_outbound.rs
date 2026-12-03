@@ -737,8 +737,8 @@ pub(crate) fn on_reply(conn: &rusqlite::Connection, contact: &str, text: &str) -
     Ok(stopped)
 }
 
-/// A person booked a meeting (a /demo booking, logged as a `meeting` or
-/// `booking` interaction): every active sequence they are in has done its job.
+/// A person booked a meeting (a /demo booking, logged as an inbound `meeting`
+/// or a `booking` interaction): every active sequence they are in has done its job.
 /// Their open sequence touches are skipped and the enrollments read `booked`,
 /// whatever the sequence's stop_on_reply says. Returns (sequences, touches).
 pub(crate) fn on_booking(conn: &rusqlite::Connection, contact: &str) -> rusqlite::Result<(usize, usize)> {
@@ -1801,6 +1801,27 @@ mod tests {
         let n: i64 = state.store.read().unwrap().query_row(
             "SELECT COUNT(*) FROM session_events WHERE type='crm.contact.booked' AND json_extract(data,'$.contact_id')=?1", [&ids[0]], |r| r.get(0)).unwrap();
         assert_eq!(n, 1, "the booking is an event");
+    }
+
+    /// gtm-engine, 2026-12-02: a DEMO PREP note logged as a `meeting` (no
+    /// direction) re-fired crm.contact.booked. Only the person booking it,
+    /// an inbound meeting, is a booking; a worker's own note about one is not.
+    #[tokio::test]
+    async fn a_note_about_a_meeting_is_not_a_second_booking() {
+        let (app, state, ids) = app_with_people().await;
+        let w = [("x-amux-session", "amux-gtm")];
+        let booked = |s: &AppState| -> i64 { s.store.read().unwrap().query_row(
+            "SELECT COUNT(*) FROM session_events WHERE type='crm.contact.booked' AND json_extract(data,'$.contact_id')=?1", [&ids[0]], |r| r.get(0)).unwrap() };
+        call(&app, "POST", &format!("/contacts/{}/interactions", ids[0]), &w,
+            Some(json!({"type": "meeting", "notes": "Booked Use Case Deep Dive (calendly 0f1e2d3c)", "direction": "in"}))).await;
+        assert_eq!(booked(&state), 1);
+        let (st, _) = call(&app, "POST", &format!("/contacts/{}/interactions", ids[0]), &w,
+            Some(json!({"type": "meeting", "notes": "DEMO PREP (booked Use Case Deep Dive, Thu 3:30pm ET)"}))).await;
+        assert_eq!(st, StatusCode::CREATED, "the note is still logged");
+        assert_eq!(booked(&state), 1, "a prep note is not a second booking");
+        call(&app, "POST", &format!("/contacts/{}/interactions", ids[0]), &w,
+            Some(json!({"type": "booking", "notes": "rebooked"}))).await;
+        assert_eq!(booked(&state), 2, "an explicit booking still is one");
     }
 
     #[tokio::test]

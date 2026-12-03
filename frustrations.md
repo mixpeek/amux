@@ -6671,3 +6671,14 @@ CARD: AF-1551
 SYMPTOM: re-pushing contrib/pwa-push-prefs after a rebase onto origin/main eb2d4e75f was refused with "2 failing from this push, 0 already failing on the remote": e2e/design-tokens.test.mjs "no visual literal outside the token system" (app.css .pcu-chip 999px / 2px, .mac-set-label gap 2px) and "the lint finds each kind of literal it exists to stop". Neither line is in the branch's diff; a clean origin/main worktree fails the same 2 tests. The hook's baseline is the remote BRANCH's old tip (based on an older main), so anything main gained between the two bases reads as "from this push".
 COST: about 10 minutes proving the failures were inherited; the honest path ends at AMUX_SKIP_SPA_GATES=1, the same override a deliberately red push uses, so the record cannot tell the two apart.
 FIX: baseline the pre-push SPA gates on merge-base(HEAD, origin/main) (or origin/main itself) rather than the remote ref being overwritten, and print "already failing on origin/main" for these.
+
+## A worker's own meeting note re-fires crm.contact.booked
+AREA: crm
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-02
+SESSION: gtm-engine
+CARD: AF-1557
+SYMPTOM: a DEMO PREP note logged on PPL-5901 as a `meeting` interaction (no direction) emitted crm.contact.booked a second time, citing the note's interaction, and planned another prep touch. The report named note text as the trigger; the code never reads notes: crm.rs treated every `meeting` interaction as a booking. Measured on the live CRM: 31 real bookings, all direction=in; 7 worker-written meeting notes (prep, call briefs, held calls), all with no direction.
+COST: a wasted wake of the owning lane per prep note, and a loop if the lane answers the wake with another meeting note.
+FIX: a booking is a `booking` interaction or an inbound `meeting`; any other meeting logs verdict=crm_meeting_note_not_a_booking and fires nothing. crm_outbound test a_note_about_a_meeting_is_not_a_second_booking pins it.

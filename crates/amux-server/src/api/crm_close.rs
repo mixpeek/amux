@@ -1193,7 +1193,7 @@ mod tests {
         let omar = p["id"].as_str().unwrap().to_string();
 
         // Row 53: a booking opens the deal at demo and files one Needs-you card for the owner.
-        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked via /demo"}))).await;
+        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked via /demo", "direction": "in"}))).await;
         let (_, deals) = call(&app, "GET", "/deals", &OWNER, None).await;
         let deal = deals[0]["id"].as_str().unwrap().to_string();
         assert_eq!(deals[0]["stage"], "demo");
@@ -1201,7 +1201,7 @@ mod tests {
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(cards[0].1, "needsyou");
         assert!(cards[0].2.contains("Omar Diaz") && cards[0].2.contains("Framewise"), "the ask names who is on the call: {}", cards[0].2);
-        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "rebooked"}))).await;
+        call(&app, "POST", &format!("/contacts/{omar}/interactions"), &W, Some(json!({"type": "meeting", "notes": "rebooked", "direction": "in"}))).await;
         assert_eq!(demo_cards(&state, &deal).len(), 1, "a second booking files no second card");
 
         // Row 37: the refusals.
@@ -1230,7 +1230,7 @@ mod tests {
         // The owner may go straight to proposal, passing the notes in the same call.
         let (_, p2) = call(&app, "POST", "/contacts", &OWNER, Some(json!({"name": "Lea Moss", "email": "lea@cutline.tv"}))).await;
         let lea = p2["id"].as_str().unwrap().to_string();
-        call(&app, "POST", &format!("/contacts/{lea}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked"}))).await;
+        call(&app, "POST", &format!("/contacts/{lea}/interactions"), &W, Some(json!({"type": "meeting", "notes": "booked", "direction": "in"}))).await;
         let (_, deals) = call(&app, "GET", "/deals", &OWNER, None).await;
         let deal2 = deals.as_array().unwrap().iter().find(|d| d["id"] != deal.as_str()).unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!(demo_cards(&state, &deal2).len(), 1);
@@ -1278,7 +1278,7 @@ mod tests {
         assert_eq!(filled, "see https://apps.example/renderwell for Renderwell");
 
         // A booking moves it to demo and plans the prep touch.
-        let (st, _) = call(&app, "POST", &format!("/contacts/{nina}/interactions"), &W, Some(json!({"type": "meeting", "notes": "calendly abc"}))).await;
+        let (st, _) = call(&app, "POST", &format!("/contacts/{nina}/interactions"), &W, Some(json!({"type": "meeting", "notes": "calendly abc", "direction": "in"}))).await;
         assert_eq!(st, StatusCode::CREATED);
         let (_, d) = call(&app, "GET", &format!("/deals/{deal}"), &OWNER, None).await;
         assert_eq!((d["stage"].as_str(), d["next_step"].as_str().map(|s| s.starts_with("prep the demo"))), (Some("demo"), Some(true)), "{d}");
