@@ -30,7 +30,8 @@
 //!   crm.touch.due         an open touch's day has come (api/crm_outbound.rs)
 //!   crm.signup            an amux Cloud order arrived or changed status (api/crm_signups.rs)
 //!
-//! Websites and careers pages are fetched by the server (runtime job crm-watch);
+//! Websites and careers pages, RSS or Atom feeds (`feed`) and Google News
+//! queries (`news`, api/crm_feeds.rs) are fetched by the server (runtime job crm-watch);
 //! a social profile is checked by a worker through a signed-in browser route,
 //! which reports through /observed, because those sites need a login and limit
 //! automation. Mail and LinkedIn messages are captured into each person's
@@ -73,7 +74,9 @@ pub fn routes() -> Router<AppState> {
 // Online and offline touch points (owner 2026-11-24: "it should support multiple
 // touch points too offline and online"): a sequence can mix an email, a LinkedIn
 // DM, a call, a letter by post and a meeting at an event.
-pub const KINDS: &[&str] = &["linkedin", "x", "instagram", "website", "careers", "email", "phone", "youtube", "tiktok", "github",
+// `feed` is an RSS or Atom URL and `news` a Google News query (api/crm_feeds.rs):
+// a company's press and announcements, read beside its pages (row 25).
+pub const KINDS: &[&str] = &["linkedin", "x", "instagram", "website", "careers", "feed", "news", "email", "phone", "youtube", "tiktok", "github",
     "sms", "imessage", "whatsapp", "slack", "telegram", "discord", "community", "post", "event", "in_person", "other"];
 /// Channels whose approved touches the CRM sends itself (runtime_jobs/crm_sender.rs
 /// `send_messages`): iMessage and SMS through Messages on this Mac, WhatsApp
@@ -100,7 +103,7 @@ fn slot<T>(s: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// checks anything behind a login.
 pub fn default_how(kind: &str) -> &'static str {
     match kind {
-        "website" | "careers" | "github" => "fetch",
+        "website" | "careers" | "github" | "feed" | "news" => "fetch",
         _ => "browser",
     }
 }
@@ -154,7 +157,16 @@ async fn create_channel(State(state): State<AppState>, Json(body): Json<Value>) 
     if !KINDS.contains(&kind.as_str()) {
         return err(StatusCode::BAD_REQUEST, json!({ "error": format!("kind must be one of {}", KINDS.join(", ")) }));
     }
-    let (handle, url) = (s("handle"), s("url"));
+    let (mut handle, mut url) = (s("handle"), s("url"));
+    // A Google News channel is its query; the server builds the RSS search URL.
+    if kind == "news" {
+        if handle.is_empty() {
+            handle = s("query");
+        }
+        if url.is_empty() && !handle.is_empty() {
+            url = super::crm_feeds::google_news_url(&handle);
+        }
+    }
     if handle.is_empty() && url.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "send a handle or a url" }));
     }
@@ -292,8 +304,10 @@ pub(crate) fn record_observation(conn: &rusqlite::Connection, id: &str, items: &
         conn.execute("UPDATE crm_channels SET last_checked_at=?1, last_error=?2 WHERE id=?3", rusqlite::params![now, error, id])?;
         return Ok(None);
     }
+    // An item is the same item by its guid (a feed's), else its link, else its text.
     let key = |v: &Value| -> String {
-        v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty())
+        v.get("guid").and_then(Value::as_str).filter(|g| !g.trim().is_empty())
+            .or_else(|| v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()))
             .or_else(|| v.get("title").and_then(Value::as_str))
             .unwrap_or("").trim().to_string()
     };
@@ -468,6 +482,20 @@ async fn create_touch(State(state): State<AppState>, headers: HeaderMap, Json(bo
                 *slot(&wr) = Some(g);
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
+            // A comment with no post named comments on the newest one a check
+            // recorded on that channel (row 12), and is refused when there is none.
+            let target = if action == "comment" && target.is_empty() {
+                let (kind, owner) = if contact.is_empty() { ("account", &account) } else { ("contact", &contact) };
+                match super::crm_outbound::comment_target(conn, kind, owner, &channel) {
+                    Some(u) => u,
+                    None => {
+                        *slot(&wr) = Some(super::crm_outbound::no_comment_target(&channel));
+                        return Ok(WriteOutcome { applied: false, events: vec![] });
+                    }
+                }
+            } else {
+                target.clone()
+            };
             let id = next_issue_id(conn, "TCH")?;
             let now = now_secs();
             conn.execute(
@@ -928,9 +956,21 @@ pub(crate) fn page_items(html: &str) -> Vec<Value> {
         .collect()
 }
 
-/// One pass: fetch each due public page, and capture new mail and LinkedIn
-/// messages into the people they came from.
+/// One pass: fetch each due public page and feed, and capture new mail and
+/// LinkedIn messages into the people they came from.
 pub(crate) async fn tick(state: &AppState) {
+    watch_due(state).await;
+    capture(state).await;
+    super::crm_outbound::announce_due(state).await;
+    super::crm_approvals::sync(state).await;
+    super::crm_voice::recheck_planned(state).await;
+    super::crm_signups::pull(state).await;
+}
+
+/// Fetch each watched channel the server checks (`how=fetch`) that is due: a
+/// page reads as its visible lines, a `feed` or `news` channel as its RSS or
+/// Atom items. What is new emits crm.channel.changed. Returns how many were checked.
+pub(crate) async fn watch_due(state: &AppState) -> usize {
     let store = state.store.clone();
     let due = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> { Ok(due_channels(&*store.read()?, "fetch", now_secs())?) }).await;
     let due = match due {
@@ -944,10 +984,21 @@ pub(crate) async fn tick(state: &AppState) {
     for ch in &due {
         let id = ch["id"].as_str().unwrap_or("").to_string();
         let url = ch["url"].as_str().unwrap_or("").to_string();
+        let feed = super::crm_feeds::is_feed_kind(ch["kind"].as_str().unwrap_or(""));
         let (items, error) = match &client {
             Ok(c) => match c.get(&url).send().await {
                 Ok(r) if r.status().is_success() => match r.text().await {
-                    Ok(t) => (page_items(&t.chars().take(2_000_000).collect::<String>()), String::new()),
+                    Ok(t) => {
+                        let t: String = t.chars().take(2_000_000).collect();
+                        if feed {
+                            match super::crm_feeds::feed_items(&t) {
+                                Ok(items) => (items, String::new()),
+                                Err(e) => (vec![], e),
+                            }
+                        } else {
+                            (page_items(&t), String::new())
+                        }
+                    }
                     Err(e) => (vec![], format!("read failed: {e}")),
                 },
                 Ok(r) => (vec![], format!("HTTP {}", r.status())),
@@ -956,16 +1007,20 @@ pub(crate) async fn tick(state: &AppState) {
             Err(e) => (vec![], format!("no http client: {e}")),
         };
         let (id2, err2) = (id.clone(), error.clone());
+        // Per check, not a shared static: two passes at once (a test beside the
+        // job) must not read each other's result.
+        let out: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let w = out.clone();
         let ev_data = state
             .store
             .write_async(move |conn| {
                 let d = record_observation(conn, &id2, &items, &err2, now_secs())?;
-                *slot(&CHANGED) = d;
+                *slot(&w) = d;
                 Ok(WriteOutcome { applied: true, events: vec![] })
             })
             .await
             .ok()
-            .and_then(|_| slot(&CHANGED).take());
+            .and_then(|_| slot(&out).take());
         if !error.is_empty() {
             tracing::info!(target: "amux::crm", channel = %id, url = %url, error = %error, measured = true, n_considered = 1, verdict = "crm_watch_fetch_failed", "a watched page could not be read");
         }
@@ -974,14 +1029,9 @@ pub(crate) async fn tick(state: &AppState) {
             emit(state, "crm.channel.changed", d).await;
         }
     }
-    capture(state).await;
-    super::crm_outbound::announce_due(state).await;
-    super::crm_approvals::sync(state).await;
-    super::crm_voice::recheck_planned(state).await;
-    super::crm_signups::pull(state).await;
+    due.len()
 }
 
-static CHANGED: Mutex<Option<Value>> = Mutex::new(None);
 
 /// New email.received and linkedin.message_received events, and new rows of
 /// the sent-mail log, become activity on the person they are from or to.
@@ -1433,5 +1483,91 @@ mod tests {
         assert_eq!(act["types"]["crm.touch.approved"].as_i64(), Some(1));
         let (_, none) = call(&app, "GET", "/activity?type=crm.signup", &owner, None).await;
         assert_eq!((none["total"].as_i64(), none["measured"].as_bool()), (Some(0), Some(true)), "an empty filter still says it measured");
+    }
+
+    // Row 25: a press feed beside the page watch. An RSS feed (the company's)
+    // and an Atom feed (the person's) are fetched by crm-watch; each new item
+    // is reported once, emits crm.channel.changed and reaches the timeline.
+    #[tokio::test]
+    async fn rss_and_atom_feeds_yield_new_items_once_emit_the_event_and_reach_the_timeline() {
+        use crate::api::crm_feeds::tests::{ATOM, RSS};
+        let feeds: Arc<Mutex<(String, String)>> = Arc::new(Mutex::new((RSS.to_string(), ATOM.to_string())));
+        let (f1, f2) = (feeds.clone(), feeds.clone());
+        let fake = Router::new()
+            .route("/press.rss", get(move || { let f = f1.clone(); async move { slot(&f).0.clone() } }))
+            .route("/news.atom", get(move || { let f = f2.clone(); async move { slot(&f).1.clone() } }))
+            .route("/page", get(|| async { "<html><body>not a feed</body></html>" }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await.ok() });
+
+        let state = test_state();
+        let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
+        let (_, a) = call(&app, "POST", "/accounts", &[], Some(json!({"name": "Acme", "domain": "acme.io"}))).await;
+        let acme = a["id"].as_str().unwrap().to_string();
+        let (_, p) = call(&app, "POST", "/contacts", &[], Some(json!({"name": "Bea Beta", "email": "bea@beta.io"}))).await;
+        let bea = p["id"].as_str().unwrap().to_string();
+        let (st, c) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "feed", "url": format!("{base}/press.rss"), "watch": true}))).await;
+        assert_eq!((st, c["how"].as_str()), (StatusCode::CREATED, Some("fetch")), "a feed is fetched by the server: {c}");
+        call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "contact", "owner_id": bea, "kind": "feed", "url": format!("{base}/news.atom"), "watch": true}))).await;
+        let (_, bad) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "feed", "url": format!("{base}/page"), "watch": true}))).await;
+        let bad = bad["id"].as_str().unwrap().to_string();
+        let events = |state: &AppState| -> Vec<Value> {
+            let conn = state.store.read().unwrap();
+            let mut st = conn.prepare("SELECT data FROM session_events WHERE type='crm.channel.changed' ORDER BY id").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(Result::ok).filter_map(|d| serde_json::from_str(&d).ok()).collect()
+        };
+        let make_due = |state: &AppState| {
+            let store = state.store.clone();
+            async move {
+                store.write_async(|c| { c.execute("UPDATE crm_channels SET last_checked_at=last_checked_at-1000000", [])?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+            }
+        };
+
+        assert_eq!(watch_due(&state).await, 3);
+        assert!(events(&state).is_empty(), "the first check only records");
+        let err: String = state.store.read().unwrap().query_row("SELECT last_error FROM crm_channels WHERE id=?1", [&bad], |r| r.get(0)).unwrap();
+        assert!(err.contains("not an RSS or Atom feed"), "a page given as a feed says so: {err}");
+
+        // One new item on each feed.
+        {
+            let mut g = slot(&feeds);
+            g.0 = RSS.replacen("<item>", "<item><title>Acme opens Berlin</title><link>https://acme.io/press/berlin</link><guid>acme-3</guid></item><item>", 1);
+            g.1 = ATOM.replacen("<entry>", "<entry><title>Beta hires a CTO</title><link href=\"https://beta.io/news/cto\"/><id>tag:beta.io,2026:2</id></entry><entry>", 1);
+        }
+        make_due(&state).await;
+        watch_due(&state).await;
+        let ev = events(&state);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        let acme_ev = ev.iter().find(|e| e["owner_id"] == acme.as_str()).unwrap();
+        assert_eq!((acme_ev["kind"].as_str(), acme_ev["n_added"].as_i64(), acme_ev["checked_by"].as_str()), (Some("feed"), Some(1), Some("crm-watch")), "{acme_ev}");
+        assert_eq!(acme_ev["added"][0]["url"], "https://acme.io/press/berlin");
+        let bea_ev = ev.iter().find(|e| e["owner_id"] == bea.as_str()).unwrap();
+        assert_eq!((bea_ev["summary"].as_str(), bea_ev["added"][0]["guid"].as_str()), (Some("Beta hires a CTO"), Some("tag:beta.io,2026:2")));
+
+        // The same feeds again: nothing new, nothing emitted.
+        make_due(&state).await;
+        watch_due(&state).await;
+        assert_eq!(events(&state).len(), 2, "each item is reported once");
+
+        // It reached the company's and the person's timelines.
+        let (_, acct) = call(&app, "GET", &format!("/accounts/{acme}"), &[], None).await;
+        assert!(acct["activity"].as_array().unwrap().iter().any(|x| x["type"] == "signal" && x["notes"].as_str().unwrap_or("").contains("Acme opens Berlin")), "{acct}");
+        let (_, person) = call(&app, "GET", &format!("/contacts/{bea}"), &[], None).await;
+        assert!(person["interactions"].as_array().unwrap().iter().any(|x| x["type"] == "signal" && x["notes"].as_str().unwrap_or("").contains("Beta hires a CTO")), "{person}");
+    }
+
+    // Row 25: a Google News channel is its query; the server builds the RSS search URL.
+    #[tokio::test]
+    async fn a_google_news_query_channel_builds_the_rss_search_url() {
+        let state = test_state();
+        let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
+        let (_, a) = call(&app, "POST", "/accounts", &[], Some(json!({"name": "Acme", "domain": "acme.io"}))).await;
+        let acme = a["id"].as_str().unwrap().to_string();
+        let (st, c) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "news", "query": "\"Acme Corp\" funding"}))).await;
+        assert_eq!((st, c["how"].as_str()), (StatusCode::CREATED, Some("fetch")), "{c}");
+        let (_, l) = call(&app, "GET", "/channels?kind=news", &[], None).await;
+        assert_eq!((l[0]["url"].as_str(), l[0]["handle"].as_str()),
+            (Some("https://news.google.com/rss/search?q=%22Acme%20Corp%22%20funding"), Some("\"Acme Corp\" funding")));
     }
 }

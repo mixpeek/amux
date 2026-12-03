@@ -1,5 +1,5 @@
 //! The CRM's own clock (api/crm_agent.rs): fetch each watched public page that
-//! is due (websites, careers pages) and emit crm.channel.changed when it shows
+//! is due (websites, careers pages, RSS and Atom feeds, Google News queries) and emit crm.channel.changed when it shows
 //! something new, then attach new mail and LinkedIn messages to the people
 //! they are from or to (crm.contact.replied). Every 2 minutes
 //! (AMUX_CRM_WATCH_SECS, 0 stops it); off in an isolated (e2e) server.

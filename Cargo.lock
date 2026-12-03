@@ -120,6 +120,7 @@ dependencies = [
  "pbkdf2",
  "portable-pty",
  "proptest",
+ "quick-xml",
  "r2d2",
  "rcgen",
  "regex",

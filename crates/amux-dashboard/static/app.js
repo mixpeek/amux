@@ -48553,7 +48553,7 @@ function _crmDetailIdle() {
 }
 
 // ── Channels and touches (the agent side: api/crm_agent.rs) ──
-const _CRM_KINDS = ['linkedin', 'x', 'instagram', 'website', 'careers', 'email', 'phone', 'youtube', 'tiktok', 'github', 'sms', 'imessage', 'whatsapp', 'slack', 'telegram', 'discord', 'community', 'post', 'event', 'in_person', 'other'];
+const _CRM_KINDS = ['linkedin', 'x', 'instagram', 'website', 'careers', 'feed', 'news', 'email', 'phone', 'youtube', 'tiktok', 'github', 'sms', 'imessage', 'whatsapp', 'slack', 'telegram', 'discord', 'community', 'post', 'event', 'in_person', 'other'];
 const _CRM_ACTIONS = ['dm', 'comment', 'connect', 'email', 'follow', 'like', 'call', 'note', 'text', 'voicemail', 'letter', 'gift', 'meet', 'invite', 'intro', 'visit'];
 const _CRM_TOUCH_PILL = { planned: 'cx-idle', drafted: 'cx-warn', approved: 'cx-ok', done: 'cx-ok', skipped: 'cx-idle', failed: 'cx-bad' };
 

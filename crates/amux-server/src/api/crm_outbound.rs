@@ -158,6 +158,36 @@ pub(crate) fn guard(conn: &rusqlite::Connection, contact: &str, channel: &str, a
     None
 }
 
+/// The post a `comment` touch comments on (row 12): the newest item a check
+/// recorded on the owner's channel of that kind, by crm-watch or a worker's
+/// /observed. None when no check of that channel has recorded a linked item.
+pub(crate) fn comment_target(conn: &rusqlite::Connection, owner_kind: &str, owner_id: &str, channel: &str) -> Option<String> {
+    let mut st = conn
+        .prepare("SELECT last_items FROM crm_channels WHERE deleted IS NULL AND owner_kind=?1 AND owner_id=?2 AND kind=?3 \
+                  AND last_checked_at IS NOT NULL ORDER BY COALESCE(last_changed_at, last_checked_at) DESC")
+        .ok()?;
+    let rows: Vec<String> = st.query_map([owner_kind, owner_id, channel], |r| r.get(0)).ok()?.filter_map(Result::ok).collect();
+    rows.iter().find_map(|raw| {
+        let items: Vec<Value> = serde_json::from_str(raw).unwrap_or_default();
+        super::crm_feeds::newest_item(&items).and_then(|v| v.get("url").and_then(Value::as_str)).map(str::to_string)
+    })
+}
+
+/// Why a `comment` touch cannot be planned: nothing to comment on yet.
+pub(crate) fn no_comment_target(channel: &str) -> Refusal {
+    ("crm_touch_no_comment_target",
+     format!("a comment needs a post to comment on, and no check has recorded one on this person's {channel} channel. \
+              Watch that channel (POST /api/crm/channels with watch: true) so crm-watch or a worker's /observed records their posts, or send target_url"),
+     String::new())
+}
+
+/// [`guard`], and for a `comment` step the post it comments on.
+fn step_guard(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str) -> Option<Refusal> {
+    guard(conn, contact, channel, action, sequence, false).or_else(|| {
+        (action == "comment" && !contact.is_empty() && comment_target(conn, "contact", contact, channel).is_none()).then(|| no_comment_target(channel))
+    })
+}
+
 /// A customer, a deal the owner runs, a competitor, or an address that failed
 /// its check: nothing cold goes to them.
 fn suppressed(conn: &rusqlite::Connection, contact: &str, channel: &str) -> Option<Refusal> {
@@ -390,14 +420,28 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
         body = text;
     }
     let assignee = [s("assignee"), seq_assignee, fallback_assignee.to_string()].into_iter().find(|a| !a.is_empty()).unwrap_or_default();
+    // A comment step comments on the newest post a check recorded (row 12);
+    // with none there is nothing to comment on, so no touch is made.
+    let target = if s("action") == "comment" {
+        match comment_target(conn, "contact", contact, &s("channel")) {
+            Some(u) => u,
+            None => {
+                let (verdict, why, _) = no_comment_target(&s("channel"));
+                tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, measured = true, n_considered = 1, verdict, "a comment step was not planned: {why}");
+                return Ok(None);
+            }
+        }
+    } else {
+        String::new()
+    };
     let id = next_issue_id(conn, "TCH")?;
     let now = now_secs();
     conn.execute(
-        "INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,assignee,status,sequence,step,source,created,updated,voice_check) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13)",
+        "INSERT INTO crm_touches (id,contact_id,channel,action,body,due_date,assignee,status,sequence,step,source,created,updated,voice_check,target_url) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12,?13,?14)",
         rusqlite::params![&id, contact, s("channel"), s("action"), &body, day_plus(day),
             &assignee, if body.is_empty() { "planned" } else { "drafted" }, seq, n as i64, source, now,
-            super::crm_voice::plan_check(conn, &s("channel"), &s("action"), n as i64, &body)],
+            super::crm_voice::plan_check(conn, &s("channel"), &s("action"), n as i64, &body), &target],
     )?;
     conn.execute("UPDATE crm_enrollments SET step=?3, updated=?4 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, n as i64, now])?;
     // Copy the owner already approved with an earlier step goes out as written,
@@ -661,7 +705,7 @@ fn plan_next(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize, as
     }
     if let Some(next) = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()) {
         let (ch, ac) = (next["channel"].as_str().unwrap_or(""), next["action"].as_str().unwrap_or(""));
-        if let Some((verdict, why, existing)) = guard(conn, contact, ch, ac, seq, false) {
+        if let Some((verdict, why, existing)) = step_guard(conn, contact, ch, ac, seq) {
             conn.execute("UPDATE crm_enrollments SET status='stopped', updated=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, now_secs()])?;
             tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, refused_by = verdict, existing = %existing, measured = true, n_considered = 1,
                 verdict = "crm_sequence_stopped_by_guard", "the next step was not planned and the sequence stopped for this person: {why}");
@@ -1137,7 +1181,7 @@ pub(crate) fn enroll_people_with(conn: &rusqlite::Connection, seq: &str, ids: &[
             continue;
         };
         let (ch, ac) = (steps[k]["channel"].as_str().unwrap_or(""), steps[k]["action"].as_str().unwrap_or(""));
-        if let Some((v, why, existing)) = guard(conn, cid, ch, ac, seq, false) {
+        if let Some((v, why, existing)) = step_guard(conn, cid, ch, ac, seq) {
             skipped.push(json!({ "contact_id": cid, "verdict": v, "why": why, "existing": existing }));
             continue;
         }
@@ -1856,5 +1900,61 @@ mod tests {
         call(&app, "PATCH", &format!("/contacts/{}", ids[2]), &owner, Some(json!({"status": "do_not_contact"}))).await;
         let (_, b) = call(&app, "GET", &format!("/contacts/{}/brief", ids[2]), &owner, None).await;
         assert_eq!(b["can_reach"]["verdict"].as_str(), Some("crm_touch_suppressed"));
+    }
+
+    // Row 12: a comment step comments on the newest post a check recorded on
+    // the channel it targets, and is refused (never made with no target) when
+    // no check has recorded one.
+    #[tokio::test]
+    async fn a_comment_step_takes_the_newest_recorded_post_and_is_refused_with_none() {
+        let (app, state, ids) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "amux-gtm")];
+        let mut chans = vec![];
+        for id in &ids {
+            let (st, c) = call(&app, "POST", "/channels", &w, Some(json!({"owner_kind": "contact", "owner_id": id, "kind": "linkedin",
+                "url": format!("https://www.linkedin.com/in/{id}/recent-activity/"), "watch": true}))).await;
+            assert_eq!(st, StatusCode::CREATED, "{c}");
+            chans.push(c["id"].as_str().unwrap().to_string());
+        }
+        // A worker's browser check of Ada's posts: the newer one is the target, whatever the order.
+        let (_, r) = call(&app, "POST", &format!("/channels/{}/observed", chans[0]), &w, Some(json!({"items": [
+            {"title": "Old post", "url": "https://www.linkedin.com/feed/update/urn:li:activity:1", "date": "2026-11-01T09:00:00Z"},
+            {"title": "New post", "url": "https://www.linkedin.com/feed/update/urn:li:activity:2", "date": "2026-12-01T09:00:00Z"}]}))).await;
+        assert_eq!(r["ok"], true);
+
+        let (_, sq) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "comment first", "steps": [{"day": 0, "channel": "linkedin", "action": "comment"}]}))).await;
+        let seq = sq["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ids[0], ids[1]]}))).await;
+        assert_eq!(e["enrolled"].as_array().map(Vec::len), Some(1), "{e}");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
+        assert_eq!((t[0]["action"].as_str(), t[0]["target_url"].as_str()), (Some("comment"), Some("https://www.linkedin.com/feed/update/urn:li:activity:2")));
+        let bo = e["skipped"].as_array().unwrap().iter().find(|k| k["contact_id"] == ids[1].as_str()).cloned().unwrap();
+        assert_eq!(bo["verdict"], "crm_touch_no_comment_target", "{bo}");
+        assert!(bo["why"].as_str().unwrap().contains("linkedin channel"), "{bo}");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[1]), &w, None).await;
+        assert_eq!(t.as_array().map(Vec::len), Some(0), "no touch with no target: {t}");
+
+        // A comment touch made by hand: the recorded post, else refused, else the one it names.
+        let (st, r) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[1], "channel": "linkedin", "action": "comment"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_no_comment_target")), "{r}");
+        let (st, _) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[1], "channel": "linkedin", "action": "comment", "target_url": "https://x.io/p/1"}))).await;
+        assert_eq!(st, StatusCode::CREATED);
+
+        // A comment as a later step: refused at its turn, and the sequence stops for them, saying why.
+        let (_, sq) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "dm then comment", "steps": [
+            {"day": 0, "channel": "linkedin", "action": "dm", "template": "Hi {first_name}"}, {"day": 1, "channel": "linkedin", "action": "comment"}]}))).await;
+        let seq2 = sq["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq2}/enroll"), &w, Some(json!({"contact_ids": [ids[2]]}))).await;
+        let t1 = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        let (st, _) = call(&app, "POST", &format!("/touches/{t1}/approve"), &owner, None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _) = call(&app, "POST", &format!("/touches/{t1}/done"), &w, Some(json!({"result": "sent"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (cy, s2) = (ids[2].clone(), seq2.clone());
+        let (status, n): (String, i64) = state.store.read().unwrap().query_row(
+            "SELECT e.status, (SELECT COUNT(*) FROM crm_touches t WHERE t.sequence=e.sequence_id AND t.contact_id=e.contact_id AND t.step=2) \
+             FROM crm_enrollments e WHERE e.sequence_id=?1 AND e.contact_id=?2", [&s2, &cy], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), n), ("stopped", 0));
     }
 }
