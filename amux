@@ -15227,11 +15227,12 @@ cmd_social() {
       _curl -sk "$AMUX_API/api/social" | python3 -m json.tool ;;
     post|queue)
       # `queue` with no arguments lists the queue; with arguments it is `post`
-      # with a publish time (--at, default now). Several platforms are one
+      # with a publish time (--at, default now; --at next takes each account's
+      # next free posting slot, api/social_slots.rs). Several platforms are one
       # comma-separated argument: one queued row each, sharing a group id.
       if [[ "$sub" == queue && $# -eq 0 ]]; then cmd_social ls --queued; return; fi
       local platform="${1:-}" file="${2:-}"; shift 2 2>/dev/null || true
-      [[ -n "$platform" && -n "$file" ]] || die "Usage: amux social $sub <platform[,platform...]> <file> [--at TIME] [--title T] [--privacy public|unlisted|private] [--tag T]... [--account A] (--caption-stdin | --caption TEXT)"
+      [[ -n "$platform" && -n "$file" ]] || die "Usage: amux social $sub <platform[,platform...]> <file> [--at TIME|next] [--title T] [--privacy public|unlisted|private] [--tag T]... [--account A] (--caption-stdin | --caption TEXT)"
       local title="" privacy="" account="" caption="" at="" tags=()
       [[ "$sub" == queue ]] && at="now"
       while [[ $# -gt 0 ]]; do

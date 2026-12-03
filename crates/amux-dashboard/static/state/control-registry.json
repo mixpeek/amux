@@ -6048,6 +6048,42 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_sqCancel": {
+      "kind": "command._sqCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqPost": {
+      "kind": "command._sqPost",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqPutSlots": {
+      "kind": "command._sqPutSlots",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqReschedule": {
+      "kind": "command._sqReschedule",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqSlotsEdit": {
+      "kind": "command._sqSlotsEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_sqSlotsEditOne": {
+      "kind": "command._sqSlotsEditOne",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_stalledChip": {
       "kind": "command._stalledChip",
       "feedback_required": true,

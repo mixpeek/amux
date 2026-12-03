@@ -777,6 +777,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-board" onclick="switchView('board')"><span class="tab-ico">☷</span><span class="tab-lbl">Board</span></button>
   <button id="tab-crm" title="CRM: people, companies, deals and follow-ups, for Mixpeek, amux and personal" onclick="switchView('crm')"><span class="tab-ico">&#x1F465;</span><span class="tab-lbl">CRM</span></button>
   <button id="tab-outbound" title="Outbound: every message a worker wants to send outside, on every channel, waiting for your approval" onclick="switchView('outbound')"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span></button>
+  <button id="tab-social" title="Social: the post queue by day, posting slots per account, and the last 30 days of results" onclick="switchView('social')"><span class="tab-ico">&#x1F4E3;</span><span class="tab-lbl">Social</span></button>
   <button id="tab-usage" title="Usage & Optimization: where the spend goes, what it produces, what to change" onclick="openUsage()"><span class="tab-ico">$</span><span class="tab-lbl">Usage</span></button>
   <button id="tab-tasks" onclick="switchView('tasks')"><span class="tab-ico">&#x2611;</span><span class="tab-lbl">Tasks</span></button>
   <button id="tab-groups" onclick="switchView('groups')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Groups</span></button>
@@ -1576,6 +1577,20 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div id="calls-note" class="calls-note"></div>
   <div id="calls-list" class="calls-list"></div>
+</div>
+<div id="social-view" class="sq-view">
+  <div class="sq-top">
+    <div id="sq-bar" class="sq-bar" role="toolbar" aria-label="Filter the social post queue">
+      <div id="sq-filters" class="sq-filters"></div>
+      <button class="btn sq-refresh" id="sq-refresh" onclick="_sqLoad()" aria-label="Refresh the queue">&#x21BB;</button>
+    </div>
+    <div class="sq-actions" id="sq-actions" onclick="if(event.target.closest('button'))_sqMoreClose()">
+      <button class="btn" id="sq-slots-btn" onclick="_sqSlotsEdit()">Posting slots</button>
+    </div>
+    <button class="btn sq-more-btn" id="sq-more-btn" onclick="_sqMoreToggle(event)" aria-label="More queue actions" aria-haspopup="true" aria-expanded="false">&#x22EF;</button>
+  </div>
+  <div id="sq-note" class="sq-note sq-hidden"></div>
+  <div id="sq-list" class="sq-list"></div>
 </div>
 <div id="policies-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div class="pol-bar">

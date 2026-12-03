@@ -47745,7 +47745,7 @@ function switchView(view) {
     ['browser', 'browser', 'flex'], ['graph', 'graph', 'flex'],
     ['email', 'email', 'flex'], ['connectors', 'connectors', 'flex'], ['draw', 'draw', 'flex'], ['vault', 'vault', 'flex'], ['tasks', 'tasks', 'flex'],
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
-    ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
+    ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
@@ -47794,6 +47794,7 @@ function switchView(view) {
   if (view === 'email') _emailLoad();
   if (view === 'calls') _callsLoad(); else if (typeof _callsClose === 'function' && _callsOpenId) _callsClose();
   if (view === 'outbound') _obEnter(); else if (typeof _obLeave === 'function') _obLeave();
+  if (view === 'social') _sqLoad(); else if (typeof _sqMoreClose === 'function') _sqMoreClose();
   // The Outbound tab shows every held message itself; the approvals banner
   // above it would show the same emails a second time.
   document.body.classList.toggle('view-outbound', view === 'outbound');
@@ -83982,6 +83983,300 @@ async function _hkDelete() {
   showToast('Removed ' + _HK_ACTIONS[e.action].label + ' ' + e.trigger);
 }
 _hkLoad();
+
+// ── Social tab: the post queue (api/social_publish.rs, api/social_slots.rs) ──
+// Upcoming and recent queued posts grouped by day, with Reschedule and Cancel
+// on the rows that allow them, the last 30 days of results per account
+// (GET /api/social/analytics), and each account's posting slots. One row of
+// controls above the list; on a phone the extra actions fold behind the ⋯.
+let _sqData = null;          // {queue, analytics, slots, platforms, error}
+let _sqFilter = 'all';       // all | upcoming | recent | held | failed
+const _SQ_RECENT_DAYS = 14;
+const _SQ_FILTERS = [['all', 'All'], ['upcoming', 'Upcoming'], ['recent', 'Recent'], ['held', 'Awaiting approval'], ['failed', 'Failed']];
+const _SQ_STATUS = {
+  queued: ['cx-idle', 'queued'], held: ['cx-warn', 'awaiting approval'], publishing: ['cx-warn', 'publishing'],
+  posted: ['cx-ok', 'published'], failed: ['cx-bad', 'failed'], uncertain: ['cx-bad', 'uncertain'], cancelled: ['cx-idle', 'cancelled'],
+};
+const _SQ_LIVE = new Set(['queued', 'held', 'publishing']);
+const _SQ_PLATFORM = { x: 'X', linkedin: 'LinkedIn', instagram: 'Instagram', youtube: 'YouTube', devto: 'DEV' };
+function _sqPlat(p) { return _SQ_PLATFORM[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Other'); }
+function _sqAcctKey(p, a) { return p + '/' + (a || ''); }
+
+function _sqFit() {
+  const view = document.getElementById('social-view');
+  if (!view || view.style.display === 'none') return;
+  requestAnimationFrame(() => { window.scrollTo(0, 0); view.style.setProperty('--sq-top', Math.max(0, view.getBoundingClientRect().top) + 'px'); });
+}
+window.addEventListener('resize', _sqFit);
+
+async function _sqGet(path) {
+  const r = await fetch(API + path, { headers: _authHeaders() });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+async function _sqLoad() {
+  _sqFit();
+  const since = Math.floor(Date.now() / 1000) - _SQ_RECENT_DAYS * 86400;
+  const [q, a, s, p] = await Promise.allSettled([
+    _sqGet('/api/social/queue?status=all&limit=1000&since=' + since),
+    _sqGet('/api/social/analytics?days=30'),
+    _sqGet('/api/social/slots'),
+    _sqGet('/api/social'),
+  ]);
+  const errs = [[q, 'queue'], [a, 'analytics'], [s, 'slots']].filter(([x]) => x.status === 'rejected').map(([x, n]) => n + ': ' + x.reason.message);
+  _sqData = {
+    queue: q.status === 'fulfilled' ? (q.value.queue || []) : [],
+    analytics: a.status === 'fulfilled' ? a.value : null,
+    slots: s.status === 'fulfilled' ? (s.value.slots || []) : [],
+    platforms: p.status === 'fulfilled' ? (p.value.platforms || []) : [],
+    error: errs.join('; '),
+  };
+  _sqRender();
+}
+
+function _sqFilterSet(v) { _sqFilter = v; _sqRender(); }
+
+function _sqMoreToggle(e) {
+  if (e) e.stopPropagation();
+  const box = document.getElementById('sq-actions');
+  const btn = document.getElementById('sq-more-btn');
+  if (!box) return;
+  const open = !box.classList.contains('open');
+  box.classList.toggle('open', open);
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+  if (open) setTimeout(() => document.addEventListener('pointerdown', _sqMoreOutside, true), 0);
+}
+function _sqMoreOutside(e) {
+  if (e.target.closest && (e.target.closest('#sq-actions') || e.target.closest('#sq-more-btn'))) return;
+  _sqMoreClose();
+}
+function _sqMoreClose() {
+  const box = document.getElementById('sq-actions');
+  if (box) box.classList.remove('open');
+  const btn = document.getElementById('sq-more-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  document.removeEventListener('pointerdown', _sqMoreOutside, true);
+}
+
+function _sqDayLabel(t) {
+  const d = new Date(t * 1000);
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((day - today) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function _sqTime(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+
+// Every account the tab knows: from slots, the queue, analytics and each
+// platform's default account.
+function _sqAccounts() {
+  const d = _sqData || {};
+  const m = new Map();
+  const add = (p, a) => { if (p) { const k = _sqAcctKey(p, a); if (!m.has(k)) m.set(k, { platform: p, account: a || '' }); } };
+  (d.slots || []).forEach(s => add(s.platform, s.account));
+  (d.queue || []).forEach(r => add(r.platform, r.account));
+  ((d.analytics || {}).accounts || []).forEach(x => add(x.platform, x.account));
+  (d.platforms || []).filter(p => p.account && p.status === 'built').forEach(p => add(p.platform, p.account));
+  return [...m.values()].sort((x, y) => _sqAcctKey(x.platform, x.account).localeCompare(_sqAcctKey(y.platform, y.account)));
+}
+function _sqSlotsFor(p, a) { return ((_sqData || {}).slots || []).find(s => s.platform === p && (s.account || '') === (a || '')); }
+
+function _sqSummaryHtml() {
+  const an = (_sqData || {}).analytics;
+  const accts = _sqAccounts();
+  if (!accts.length) return '';
+  const byKey = new Map(((an || {}).accounts || []).map(x => [_sqAcctKey(x.platform, x.account), x]));
+  const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+  const cards = accts.map(({ platform, account }) => {
+    const x = byKey.get(_sqAcctKey(platform, account));
+    const t = (x && x.totals) || {};
+    const sl = _sqSlotsFor(platform, account);
+    const slotTxt = sl && sl.times && sl.times.length
+      ? 'Slots: ' + sl.times.length + (sl.next_free_local ? ', next free ' + sl.next_free_local : '')
+      : 'No posting slots';
+    return '<div class="sq-acct" data-platform="' + esc(platform) + '" data-account="' + esc(account) + '">'
+      + '<div class="sq-acct-head"><span class="sq-acct-name">' + esc(_sqPlat(platform)) + (account ? ' · ' + esc(account) : '') + '</span>'
+      + '<button class="btn sq-slots-one" data-platform="' + esc(platform) + '" data-account="' + esc(account) + '"'
+      + ' aria-label="Posting slots for ' + esc(_sqPlat(platform) + ' ' + account) + '" onclick="_sqSlotsEditOne(this.dataset.platform,this.dataset.account)">Slots</button></div>'
+      + '<div class="sq-acct-nums">'
+      + '<span><b>' + fmt(x ? x.posts : 0) + '</b> posts</span>'
+      + '<span><b>' + fmt(t.impressions) + '</b> views</span>'
+      + '<span><b>' + fmt(t.likes) + '</b> likes</span>'
+      + '<span><b>' + fmt(t.comments) + '</b> comments</span>'
+      + '<span><b>' + fmt(t.shares) + '</b> shares</span>'
+      + (t.saves != null ? '<span><b>' + fmt(t.saves) + '</b> saves</span>' : '')
+      + '</div>'
+      + '<div class="sq-acct-slots">' + esc(slotTxt) + '</div>'
+      + '</div>';
+  }).join('');
+  const unmeasured = an ? '' : ' (results could not be loaded)';
+  return '<div class="sq-sec">Last 30 days' + esc(unmeasured) + '</div><div class="sq-sum" id="sq-summary">' + cards + '</div>';
+}
+
+function _sqRowHtml(r) {
+  const [pill, label] = _SQ_STATUS[r.status] || ['cx-idle', r.status];
+  const head = (r.caption || r.title || '').replace(/\s+/g, ' ').trim();
+  const canCancel = ['queued', 'held', 'failed', 'uncertain'].includes(r.status);
+  const canMove = ['queued', 'failed'].includes(r.status);
+  const meta = [];
+  if (r.url) meta.push('<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.url) + '</a>');
+  if (r.error) meta.push(esc(r.error));
+  if (r.session) meta.push(esc(r.session));
+  return '<div class="sq-row' + (r.status === 'held' ? ' sq-held' : '') + '" data-id="' + esc(String(r.id)) + '" data-status="' + esc(r.status) + '">'
+    + '<div class="sq-main">'
+    + '<div class="sq-line"><span class="sq-when">' + esc(_sqTime(r.scheduled_at)) + '</span>'
+    + '<span class="sq-who">' + esc(_sqPlat(r.platform)) + (r.account ? ' · ' + esc(r.account) : '') + '</span>'
+    + '<span class="cx-pill ' + pill + '">' + esc(label) + '</span></div>'
+    + '<div class="sq-cap">' + esc(head.slice(0, 160) || '(no caption)') + '</div>'
+    + (meta.length ? '<div class="sq-meta">' + meta.join(' · ') + '</div>' : '')
+    + '</div>'
+    + (canCancel || canMove ? '<div class="sq-row-actions">'
+      + (canMove ? '<button class="btn sq-reschedule" data-id="' + esc(String(r.id)) + '" onclick="_sqReschedule(this.dataset.id)">Reschedule</button>' : '')
+      + (canCancel ? '<button class="btn danger sq-cancel" data-id="' + esc(String(r.id)) + '" onclick="_sqCancel(this.dataset.id)">Cancel</button>' : '')
+      + '</div>' : '')
+    + '</div>';
+}
+
+function _sqGroupHtml(rows) {
+  let h = '', last = '';
+  for (const r of rows) {
+    const day = _sqDayLabel(r.scheduled_at);
+    if (day !== last) { h += '<div class="sq-day">' + esc(day) + '</div>'; last = day; }
+    h += _sqRowHtml(r);
+  }
+  return h;
+}
+
+function _sqRender() {
+  const list = document.getElementById('sq-list');
+  const fl = document.getElementById('sq-filters');
+  const note = document.getElementById('sq-note');
+  if (!list || !fl || !note) return;
+  const d = _sqData || { queue: [] };
+  fl.innerHTML = _SQ_FILTERS.map(([v, label]) => '<button class="cx-filter sq-chip' + (_sqFilter === v ? ' on' : '') + '" data-v="' + v
+    + '" onclick="_sqFilterSet(this.dataset.v)">' + esc(label) + '</button>').join('');
+  note.textContent = d.error ? 'Could not load ' + d.error : '';
+  note.classList.toggle('sq-hidden', !d.error);
+  const now = Date.now() / 1000;
+  const all = d.queue || [];
+  const isUpcoming = r => _SQ_LIVE.has(r.status) || r.scheduled_at >= now;
+  const pick = {
+    all: () => true, upcoming: isUpcoming, recent: r => !isUpcoming(r),
+    held: r => r.status === 'held', failed: r => r.status === 'failed' || r.status === 'uncertain',
+  }[_sqFilter] || (() => true);
+  const rows = all.filter(pick);
+  const up = rows.filter(isUpcoming).sort((a, b) => a.scheduled_at - b.scheduled_at || a.id - b.id);
+  const past = rows.filter(r => !isUpcoming(r)).sort((a, b) => b.scheduled_at - a.scheduled_at || b.id - a.id);
+  let h = _sqSummaryHtml();
+  if (!rows.length) {
+    h += '<div class="sq-empty">' + (all.length ? 'No posts match this filter.'
+      : 'Nothing queued in the last ' + _SQ_RECENT_DAYS + ' days. Queue a post with <code>POST /api/social/posts</code> and <code>scheduled_at</code> (a time, or <code>"next"</code> for the next free slot).') + '</div>';
+  } else {
+    if (up.length) h += '<div class="sq-sec">Upcoming</div>' + _sqGroupHtml(up);
+    if (past.length) h += '<div class="sq-sec">Recent</div>' + _sqGroupHtml(past);
+  }
+  list.innerHTML = h;
+}
+
+// "YYYY-MM-DD HH:MM" in this browser's zone, as epoch seconds; anything else
+// (now, RFC 3339) goes to the server as typed.
+function _sqParseWhen(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(s.trim());
+  if (!m) return s.trim();
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  return isNaN(d.getTime()) ? s.trim() : Math.floor(d.getTime() / 1000);
+}
+function _sqLocalInput(t) {
+  const d = new Date(t * 1000), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+async function _sqPost(path, body) {
+  const r = await fetch(API + path, { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body || {}) });
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, d };
+}
+
+async function _sqReschedule(id) {
+  const row = ((_sqData || {}).queue || []).find(r => String(r.id) === String(id));
+  const when = await showPrompt('New publish time (YYYY-MM-DD HH:MM, your local time, or "now")', 'YYYY-MM-DD HH:MM', row ? _sqLocalInput(row.scheduled_at) : '');
+  if (when == null || !when) return;
+  const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + '/reschedule', { scheduled_at: _sqParseWhen(when) });
+  showToast(res.ok ? 'Rescheduled' : 'Not rescheduled: ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
+}
+
+async function _sqCancel(id) {
+  const row = ((_sqData || {}).queue || []).find(r => String(r.id) === String(id));
+  const what = row ? _sqPlat(row.platform) + ' post for ' + _sqDayLabel(row.scheduled_at) + ' ' + _sqTime(row.scheduled_at) : 'this post';
+  if (!(await showConfirm('Cancel the ' + what + '? It will not be published.', 'Cancel post', true))) return;
+  const res = await _sqPost('/api/social/queue/' + encodeURIComponent(id) + '/cancel', {});
+  showToast(res.ok ? 'Post cancelled' : 'Not cancelled: ' + (res.d.error || ('HTTP ' + res.status)));
+  await _sqLoad();
+}
+
+async function _sqPutSlots(platform, account, times) {
+  const r = await fetch(API + '/api/social/slots/' + encodeURIComponent(platform) + '/' + encodeURIComponent(account || '_'), {
+    method: 'PUT', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ times }),
+  });
+  const d = await r.json().catch(() => ({}));
+  return r.ok ? null : (d.error || ('HTTP ' + r.status));
+}
+
+const _SQ_SLOT_HELP = 'Comma-separated, like "weekdays 09:00, weekdays 13:00" or "mon 09:00, sat 11:30". Empty clears them.';
+
+async function _sqSlotsEditOne(platform, account) {
+  const cur = _sqSlotsFor(platform, account);
+  const times = await showPrompt('Posting slots for ' + _sqPlat(platform) + (account ? ' · ' + account : '') + '. ' + _SQ_SLOT_HELP,
+    'weekdays 09:00, weekdays 13:00', cur && cur.times ? cur.times.join(', ') : '');
+  if (times == null) return;
+  const e = await _sqPutSlots(platform, account, times);
+  showToast(e ? 'Slots not saved: ' + e : 'Posting slots saved');
+  await _sqLoad();
+}
+
+// Every account's slots in one form, plus a blank row for an account the tab
+// does not know yet.
+async function _sqSlotsEdit() {
+  const accts = _sqAccounts();
+  const plats = ((_sqData || {}).platforms || []).filter(p => p.status === 'built').map(p => p.platform);
+  const rows = accts.map((a, i) => {
+    const cur = _sqSlotsFor(a.platform, a.account);
+    return '<div class="sq-slot-row"><label for="sq-slot-' + i + '">' + esc(_sqPlat(a.platform)) + (a.account ? ' · ' + esc(a.account) : '') + '</label>'
+      + '<input id="sq-slot-' + i + '" class="input" placeholder="weekdays 09:00, weekdays 13:00" value="' + esc(cur && cur.times ? cur.times.join(', ') : '') + '"></div>';
+  }).join('');
+  const add = '<div class="sq-slot-row"><label for="sq-slot-new-acct">Another account</label>'
+    + '<select id="sq-slot-new-plat" class="input" aria-label="Platform">' + (plats.length ? plats : Object.keys(_SQ_PLATFORM)).map(p => '<option value="' + esc(p) + '">' + esc(_sqPlat(p)) + '</option>').join('') + '</select>'
+    + '<input id="sq-slot-new-acct" class="input" placeholder="account (as posts name it)">'
+    + '<input id="sq-slot-new-times" class="input" aria-label="Times for the new account" placeholder="weekdays 09:00"></div>';
+  const ok = await showFormModal('Posting slots\n' + _SQ_SLOT_HELP, rows + add, 'Save');
+  if (!ok) return;
+  const jobs = [];
+  accts.forEach((a, i) => {
+    const el = document.getElementById('sq-slot-' + i);
+    const cur = _sqSlotsFor(a.platform, a.account);
+    const before = cur && cur.times ? cur.times.join(', ') : '';
+    if (el && el.value.trim() !== before) jobs.push([a.platform, a.account, el.value.trim()]);
+  });
+  const np = (document.getElementById('sq-slot-new-plat') || {}).value || '';
+  const na = ((document.getElementById('sq-slot-new-acct') || {}).value || '').trim();
+  const nt = ((document.getElementById('sq-slot-new-times') || {}).value || '').trim();
+  if (np && nt) jobs.push([np, na, nt]);
+  if (!jobs.length) return;
+  const errs = [];
+  for (const [p, a, t] of jobs) {
+    const e = await _sqPutSlots(p, a, t);
+    if (e) errs.push(_sqPlat(p) + (a ? ' ' + a : '') + ': ' + e);
+  }
+  showToast(errs.length ? 'Some slots not saved. ' + errs.join('; ') : 'Posting slots saved');
+  await _sqLoad();
+}
 
 // ── Outbound tab (api/outbound_feed.rs) ──────────────────────────────────────
 // Every message a worker wants to send to someone outside, on every channel,

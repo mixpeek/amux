@@ -15,6 +15,10 @@
 //! - `GET  /api/social/posts/{id}/metrics` — a live read, not stored.
 //! - `GET  /api/social/queue` — posts waiting for their publish time, and what
 //!   became of them; `POST /api/social/queue/{id}/cancel` and `/reschedule`.
+//! - `GET/PUT /api/social/slots/{platform}/{account}`: the account's weekly
+//!   posting times; `scheduled_at: "next"` queues into the next free one.
+//! - `GET  /api/social/analytics`: stored windows summed per account
+//!   (api/social_slots.rs).
 //!
 //! `POST /api/social/posts` with `scheduled_at`, or with several `platforms`,
 //! queues instead of publishing now (api/social_publish.rs). Each platform is a
@@ -190,6 +194,9 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/queue/{id}/reschedule", axum::routing::post(super::social_publish::reschedule))
         .route("/queue/{id}/approve", axum::routing::post(super::social_publish::approve_route))
         .route("/queue/{id}/reject", axum::routing::post(super::social_publish::reject_route))
+        .route("/slots", axum::routing::get(super::social_slots::list_slots))
+        .route("/slots/{platform}/{account}", axum::routing::get(super::social_slots::get_slots).put(super::social_slots::put_slots))
+        .route("/analytics", axum::routing::get(super::social_slots::analytics_route))
         .layer(Extension(Arc::new(ctx)))
 }
 
@@ -265,7 +272,9 @@ async fn discover(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
         "public_posting_switch": "AMUX_SOCIAL_PUBLIC=1 in server.env (owner)",
         "windows": WINDOWS.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
         "post": "POST /api/social/posts {platform, file, caption, title?, privacy?, tags?, account?}",
-        "queue": "POST /api/social/posts {platforms: [...], scheduled_at: epoch|RFC 3339|YYYY-MM-DDTHH:MM, ...}; GET /api/social/queue; POST /api/social/queue/{id}/cancel; POST /api/social/queue/{id}/reschedule {scheduled_at, force?}",
+        "queue": "POST /api/social/posts {platforms: [...], scheduled_at: epoch|RFC 3339|YYYY-MM-DDTHH:MM|next, tz?, ...}; GET /api/social/queue?status=all&since=; POST /api/social/queue/{id}/cancel; POST /api/social/queue/{id}/reschedule {scheduled_at, force?}",
+        "slots": "GET /api/social/slots; GET|PUT /api/social/slots/{platform}/{account} {times: [\"mon 09:00\"] or {days, times}, tz?} (account _ is none); scheduled_at \"next\" queues into the next free slot",
+        "analytics": "GET /api/social/analytics?platform=&account=&days=30",
         "track": "POST /api/social/posts/track {platform, post_id, posted_at?, url?, caption?, account?}",
     }))
     .into_response()
@@ -278,9 +287,16 @@ struct PublishBody {
     /// Several platforms in one call: one queued row each, sharing a group_id.
     #[serde(default)]
     platforms: Vec<String>,
-    /// Queue for this time instead of publishing now.
+    /// Queue for this time instead of publishing now. `"next"` puts each
+    /// platform's draft into its account's next free posting slot.
     #[serde(default)]
     scheduled_at: Option<Value>,
+    /// Same as `scheduled_at: "next"`.
+    #[serde(default)]
+    slot: bool,
+    /// The zone slots are read in for this request (default: the schedule's own).
+    #[serde(default)]
+    tz: Option<String>,
     #[serde(default)]
     account: Option<String>,
     #[serde(default)]
@@ -350,10 +366,18 @@ async fn publish(
     // A worker's public post waits in the queue for the owner's approval
     // (social_publish::needs_owner), so it goes through enqueue even when it
     // was asked for now.
-    if body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::needs_owner(&ctx, &headers, &drafts) {
-        let when = match body.scheduled_at.as_ref().map(social_publish::parse_when).unwrap_or_else(|| Ok(now())) {
-            Ok(w) => w,
-            Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    let next = body.scheduled_at.as_ref().and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("next"));
+    if body.slot && body.scheduled_at.is_some() && !next {
+        return err(StatusCode::BAD_REQUEST, "slot: true picks the time; leave scheduled_at out (or set it to \"next\")");
+    }
+    if next || body.slot || body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::needs_owner(&ctx, &headers, &drafts) {
+        let when = if next || body.slot {
+            social_publish::When::NextSlot(body.tz.clone())
+        } else {
+            match body.scheduled_at.as_ref().map(social_publish::parse_when).unwrap_or_else(|| Ok(now())) {
+                Ok(w) => social_publish::When::At(w),
+                Err(e) => return err(StatusCode::BAD_REQUEST, e),
+            }
         };
         return social_publish::enqueue(&state, &ctx, &headers, drafts, when, body.reason.as_deref().unwrap_or("")).await;
     }

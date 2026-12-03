@@ -132,6 +132,7 @@ pub mod social_api;
 pub mod social_devto;
 pub mod social_native;
 pub mod social_publish;
+pub mod social_slots;
 pub mod governance;
 // Governance PR 21: access review and incident timeline for the compliance skill.
 pub mod compliance;

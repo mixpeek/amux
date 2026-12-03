@@ -11451,6 +11451,56 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 /* Calls tab (api/calls.rs). One control row above the list; on a phone it
    scrolls sideways instead of wrapping (css-mobile rule). Chips, status pills
    and the drawer reuse the Connectors classes (.cx-filter, .cx-pill, .cx-drawer). */
+/* Social tab: the post queue (api/social_publish.rs, api/social_slots.rs).
+   One control row above the list, like Calls: the chips scroll sideways and on
+   a phone the extra actions fold behind the ⋯ button. */
+.sq-view { display: none; flex-direction: column; flex: 1; min-height: 0; height: calc(100dvh - var(--sq-top, 110px) - env(safe-area-inset-bottom, 0px)); max-width: 980px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.sq-top { position: relative; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); flex: 0 0 auto; }
+.sq-bar { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.sq-bar::-webkit-scrollbar { display: none; }
+.sq-filters { display: flex; flex-wrap: nowrap; gap: var(--space-1-5); flex: 1 0 auto; }
+.sq-chip { white-space: nowrap; flex: 0 0 auto; }
+.sq-refresh { flex: 0 0 auto; }
+.sq-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
+.sq-more-btn { display: none; }
+.sq-note { margin: 0 var(--space-4) var(--space-2); color: var(--yellow); font-size: var(--fs-sm); }
+.sq-hidden { display: none; }
+.sq-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-4) var(--space-10); display: flex; flex-direction: column; gap: var(--space-2); }
+.sq-sum { display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding-bottom: var(--space-1); flex: 0 0 auto; }
+.sq-sum::-webkit-scrollbar { display: none; }
+.sq-acct { flex: 0 0 auto; min-width: 180px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); }
+.sq-acct-head { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; font-size: var(--fs-md); }
+.sq-acct-head .sq-acct-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-acct-nums { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--dim); font-size: var(--fs-sm); }
+.sq-acct-nums b { color: var(--text); font-weight: 600; }
+.sq-acct-slots { color: var(--dim); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-sec { font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); margin-top: var(--space-2); }
+.sq-day { font-size: var(--fs-sm); font-weight: 600; color: var(--dim); margin-top: var(--space-1); }
+.sq-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2-5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card); }
+.sq-row.sq-held { border-color: color-mix(in srgb, var(--yellow) 55%, var(--border)); }
+.sq-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.sq-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.sq-when { font-weight: 600; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.sq-who { font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-cap { font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-meta { color: var(--dim); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-meta a { color: var(--accent); }
+.sq-row-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
+.sq-empty { color: var(--dim); font-size: var(--fs-md); padding: var(--space-6) 0; text-align: center; }
+.sq-slot-row { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-3); }
+.sq-slot-row label { font-size: var(--fs-sm); font-weight: 600; }
+@media (max-width: 600px) {
+  .sq-top { padding: var(--space-2) var(--space-3); }
+  .sq-chip, .sq-refresh, .sq-more-btn { min-height: 44px; }
+  .sq-more-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; flex: 0 0 auto; font-size: var(--fs-2xl); }
+  .sq-actions { display: none; position: absolute; right: var(--space-3); top: calc(100% - var(--space-1)); z-index: 30; flex-direction: column; align-items: stretch; gap: var(--space-1); padding: var(--space-2); min-width: 200px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-control); box-shadow: var(--shadow-md); }
+  .sq-actions.open { display: flex; }
+  .sq-actions .btn { min-height: 44px; justify-content: flex-start; }
+  .sq-list { padding: 0 var(--space-3) var(--space-10); }
+  .sq-row { flex-wrap: wrap; }
+  .sq-row-actions { width: 100%; }
+  .sq-row-actions .btn { flex: 1; min-height: 44px; }
+}
 /* CRM tab (docs/design/crm.md). Built on the connectors' shared chips, pills
    and drawer (cx-filter, cx-pill, cx-drawer), sized like Calls. */
 .crm-view { display: none; flex-direction: row; flex: 1; min-height: 0; height: calc(100dvh - var(--crm-top, 110px) - env(safe-area-inset-bottom, 0px)); max-width: 1480px; width: 100%; margin: 0 auto; box-sizing: border-box; }
