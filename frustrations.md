@@ -6704,3 +6704,14 @@ CARD: AF-1575
 SYMPTOM: a detached land (queued 17:06Z) waited 13,240 s, reached position 1, then failed rc 7 at 21:08:10Z with "verdict=land_remote_lease_unavailable: could not read refs/amux/land-lock/main on origin; nothing pushed". The same ls-remote with GH_TOKEN unset read the ref at once. gh's git credential helper prefers an exported token over its stored login, and the App token minted before the land queued expires within the hour. The final push already ran without the variables (MO-4077); the lease reads and writes, and every fetch, did not.
 COST: 3.7 h in the queue lost, and a re-queue at the back of 38 waiters.
 FIX: amux land unsets GH_TOKEN/GITHUB_TOKEN for the whole land and logs verdict=land_env_token_dropped. Nothing in land needs them (_land_mq_gh mints its own). scripts/test-land-remote-lease.sh case 24 lands through a git that refuses the remote while a token is exported; with the unset removed it fails rc 7.
+
+## The merge-queue push guard judges a `git -C` push by the session's repository
+AREA: hooks
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-03
+SESSION: mixpeek-research
+CARD: AF-1576
+SYMPTOM: `git -C /Users/ethan/Dev/mixpeek-public/mvs-format push -u origin main` was refused with "this repository lands through its merge queue (landMergeQueue = enforce in .amux/land.conf)". mvs-format is a separate repository with no land.conf. The push guard sent the hook process's cwd (the lane's mixpeek checkout) as the policy's tree and never read `git -C`, though the shared-checkout half of the same guard already honors it.
+COST: an owner-requested publish of a repository blocked, with no route that did not evade the guard.
+FIX: the push guard sends the literal `git -C` path (quoted or bare; a shell variable still falls back to the cwd, AMUX-3462), else the hook's cwd, and its refusal names the repository and where it was read from. scripts/git-hooks/test_land_push_guard.py covers -C to another repo, quoted -C, -C to the enforcing repo from elsewhere, a variable, and a commit's -C; sending the cwd instead fails three of them.

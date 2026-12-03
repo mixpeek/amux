@@ -2169,7 +2169,7 @@ def _token_print_verdict(command):
                                    "permissionDecisionReason": reason}}
 
 
-def _land_queue_push_verdict(scrubbed):
+def _land_queue_push_verdict(scrubbed, cwd=None):
     """Contract rule 5 (AH-380): on a lane whose landing the server owns, a
     worker push to main is refused and pointed at `amux land`.
 
@@ -2188,12 +2188,32 @@ def _land_queue_push_verdict(scrubbed):
     graft = re.search(r'(^|[\s/;&|])graft-push\.sh\b', scrubbed)
     if not (pushes_main or graft):
         return None
+    # The repository is the one the push runs in: `git -C <dir> push` names it,
+    # and otherwise the hook's cwd. Sending the session's cwd alone refused
+    # `git -C ~/Dev/mixpeek-public/mvs-format push origin main` from a lane in
+    # ~/Dev/mixpeek, a repo with no land.conf, under mixpeek's enforce
+    # (mixpeek-research, 2026-12-03). A -C path with a shell variable cannot be
+    # read before expansion, so it falls back to the cwd, as the rest of this
+    # guard does (AMUX-3462).
+    tree = os.path.realpath(cwd or os.getcwd())
+    # The scrubbed text proves a real `git -C ... push` (not one inside a
+    # string); the path is read from the raw command, since scrubbing blanks a
+    # quoted one.
+    shape = r'\bgit\s+' + GIT_GLOBALS_NOT_C + r'-C\s+%s\s*' + GIT_GLOBALS + r'push\b'
+    mC = (pushes_main and re.search(shape % r'\S*', scrubbed)
+          and re.search(shape % r"""(?:'([^']*)'|"([^"]*)"|(\S+))""", _LAST_CMD or scrubbed))
+    via = "cwd"
+    if mC:
+        raw = next(g for g in mC.groups() if g is not None)
+        if raw and not re.search(r'[$`]', raw):
+            tree = os.path.realpath(os.path.join(os.path.realpath(cwd or os.getcwd()), os.path.expanduser(raw)))
+            via = "git_c"
     try:
         import urllib.request, urllib.parse, ssl
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
-        url = amux_base_url() + "/api/land/policy?" + urllib.parse.urlencode({"lane": lane, "push": "1", "tree": os.getcwd()})
+        url = amux_base_url() + "/api/land/policy?" + urllib.parse.urlencode({"lane": lane, "push": "1", "tree": tree})
         res = json.load(urllib.request.urlopen(url, timeout=3, context=ctx))
     except Exception:
         return None
@@ -2205,9 +2225,11 @@ def _land_queue_push_verdict(scrubbed):
     elif res.get("push_refused"):
         # The repository's land.conf sets landMergeQueue = enforce: main moves
         # only through `amux land`'s merge queue, so a push or graft skips it.
-        reason = ("BLOCKED by contract rule 5 (AH-380): this repository lands through its merge "
-                  "queue (landMergeQueue = enforce in .amux/land.conf), and a push or graft-push.sh "
-                  "to main skips it. Run `amux land` from a detached worktree at origin/main.")
+        reason = ("BLOCKED by contract rule 5 (AH-380): this repository (%s, read from %s) lands "
+                  "through its merge queue (landMergeQueue = enforce in .amux/land.conf), and a push "
+                  "or graft-push.sh to main skips it. Run `amux land` from a detached worktree at "
+                  "origin/main. A push to a different repository names it with a literal "
+                  "`git -C <path> push`." % (tree, "git -C" if via == "git_c" else "the working directory"))
     else:
         return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
@@ -2227,7 +2249,7 @@ def main():
         print(json.dumps(correction))
         return 0  # hook JSON deny cancels the call and feeds the reason to Claude
     scrubbed = _scrub(cmd)                       # match only real invocations
-    land_deny = _land_queue_push_verdict(scrubbed)
+    land_deny = _land_queue_push_verdict(scrubbed, data.get("cwd"))
     if land_deny:
         print(json.dumps(land_deny))
         return 0
