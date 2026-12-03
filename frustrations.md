@@ -6682,3 +6682,14 @@ CARD: AF-1557
 SYMPTOM: a DEMO PREP note logged on PPL-5901 as a `meeting` interaction (no direction) emitted crm.contact.booked a second time, citing the note's interaction, and planned another prep touch. The report named note text as the trigger; the code never reads notes: crm.rs treated every `meeting` interaction as a booking. Measured on the live CRM: 31 real bookings, all direction=in; 7 worker-written meeting notes (prep, call briefs, held calls), all with no direction.
 COST: a wasted wake of the owning lane per prep note, and a loop if the lane answers the wake with another meeting note.
 FIX: a booking is a `booking` interaction or an inbound `meeting`; any other meeting logs verdict=crm_meeting_note_not_a_booking and fires nothing. crm_outbound test a_note_about_a_meeting_is_not_a_second_booking pins it.
+
+## A send to a worker name that two amux servers both run reaches the local one and says only "sent"
+AREA: messaging
+SEVERITY: costs-time
+STATUS: open
+DATE: 2026-12-03
+SESSION: mixpeek-meta-worker
+CARD: AF-1570
+SYMPTOM: this Mac and the dev box each run a worker named mixpeek-cicd. A Mac lane's `amux send mixpeek-cicd` reached the Mac's session and reported sent, with nothing saying the CI/CD owner is the dev box's worker. backend's MI-6136 answer went to the Mac's mixpeek-cicd, which said the notes were not its own, and the dev box's mixpeek-cicd took this Mac's precheck records stamped AMUX_SESSION=mixpeek-cicd for an impostor (07:41Z).
+COST: a missed answer on an item dated 12-05, and two lanes each believing the other was misattributed.
+FIX: worker names are unique per server only, and no server knows its peers' workers (same root as AF-1470). A peer list in the environment, with a name-only roster from each peer, lets a send or a create say the name also exists on another server. Renaming the Mac lane is the owner's call.
