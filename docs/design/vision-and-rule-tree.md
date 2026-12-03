@@ -28,7 +28,7 @@ check reads the source rather than a copy.
 ## Where amux stands (measured on origin/main, 2026-10-30)
 
 - **The vision exists but is scattered.** The real invariants are spread across root
-  `CLAUDE.md` (591 lines), `.claude/rules/ethos.md` (8 rules), `REVIEW.md`, `VERIFY.md`,
+  `CLAUDE.md` (591 lines), `.claude/rules/ethos.md` (9 rules), `REVIEW.md`, `VERIFY.md`,
   and the owner's global `~/.claude/CLAUDE.md` (1,030 lines, much of it amux API recipes).
   The core one, "eight primitives, do not add a ninth", is a short paragraph in the middle of
   CLAUDE.md.
@@ -85,7 +85,7 @@ busy, though, and the job is different.
   - **A11. A change to shared infrastructure is proven against the failure it can cause.**
     It is added from 2026-10-29: the tmux control client passed every test and still
     crashed the tmux server holding the whole fleet.
-- **The ethos's eight rules stay** as the review lens. VISION.md links to them and does not
+- **The ethos's nine rules stay** as the review lens. VISION.md links to them and does not
   repeat them.
 - **Commit bodies and board cards name what they touch,** for example `Vision: A1, A5`.
   The land gate's review reads the cited invariants.

@@ -56,6 +56,12 @@ to be torn out?
   subagents.
 - A workaround for a model's weakness is deleted when a model no longer needs it. The ethos's
   known deviations (`.claude/rules/ethos.md`) are the list to watch.
+- Every turn amux starts costs a full model turn over the worker's whole context, so amux
+  starts one only when the model has something new to judge. A nudge, continue, re-prompt or
+  wake first computes what changed since the last one; when nothing did, it sends nothing
+  and says so in a verdict. Progress is work (an edit, a commit, a land, a send), not a
+  status check. Owner, 2026-12-03: "make sure amux capabilities dont introduce excess tokens
+  needlessly and get out of the models way". Ethos rule 9 is the check.
 
 ### A3. The owner's attention is the scarce resource
 
@@ -122,5 +128,5 @@ tmux server holding every worker.
 
 ## Values
 
-The eight rules in `.claude/rules/ethos.md` are the lens every review applies. The incidents
+The nine rules in `.claude/rules/ethos.md` are the lens every review applies. The incidents
 behind them are in `docs/ethos-incidents.md`.

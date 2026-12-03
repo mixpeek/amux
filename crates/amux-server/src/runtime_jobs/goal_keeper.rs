@@ -25,11 +25,28 @@
 //! # Bounds
 //!
 //! At most one continue per `AMUX_GOAL_CONTINUE_INTERVAL_S` (600s). A continue
-//! after which the agent made no tool call counts as no progress; after two in
-//! a row the keeper stops for that goal (`goal_continue_exhausted`) until the
-//! goal changes or someone else sends the worker a message. The text tells the
-//! agent to stop and list what needs the owner when only that remains, so a
-//! goal blocked on the owner costs two short turns, not a loop.
+//! after which the agent did no WORK counts as no progress; after two in a row
+//! the keeper stops for that goal (`goal_continue_exhausted`) until the goal
+//! changes or someone else sends the worker a message. The text tells the agent
+//! to stop and list what needs the owner when only that remains, so a goal
+//! blocked on the owner costs two short turns, not a loop.
+//!
+//! WORK, NOT ANY TOOL CALL (owner, 2026-12-03: "make sure amux capabilities
+//! dont introduce excess tokens needlessly"). Progress is [`did_work`]: an edit,
+//! a write, or a shell command that commits, lands, pushes, sends or writes to
+//! an API. Any tool call used to count, so a lane that answered each continue
+//! with one read-only status check ("still not live") reset the two-strike stop
+//! every time: amux-app, 12-03, 47 continues in a day to a goal whose every
+//! remaining step needed the owner, each one a full-context model turn.
+//!
+//! A STALL STOPS IT TOO, isolated lanes included. The goal-loop guard
+//! (`api/goal_loop.rs`) runs on the turn-end pipeline, which skips isolated
+//! lanes, so it never saw that same loop. Before each continue the keeper reads
+//! the transcript it already loaded: three near-identical turn endings with no
+//! work since the first is a stall (`goal_loop::stall_detected`), and the keeper
+//! sends nothing (`goal_continue_stalled`) until the lane works, writes
+//! something different, or someone writes to it. Sending less is all it does,
+//! so the isolation rule holds: the owner's goal is never cleared by amux.
 //!
 //! # What "met" means (mxp-gs12, 2026-10-17)
 //!
@@ -497,6 +514,21 @@ pub fn tool_uses_since(records: &[Value], since: f64) -> usize {
         .sum()
 }
 
+/// Tool calls after `since` that did WORK ([`did_work`]): what counts as
+/// progress after a continue. A read-only check is not progress.
+pub fn work_since(records: &[Value], since: f64) -> usize {
+    records
+        .iter()
+        .filter(|r| r["type"] == "assistant" && ts_of(r) > since)
+        .map(|r| {
+            r["message"]["content"]
+                .as_array()
+                .map(|c| c.iter().filter(|p| p["type"] == "tool_use" && did_work(&p.to_string())).count())
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 /// A typed user message after `since` that is not the keeper's own.
 ///
 /// Claude Code also writes MACHINE records as `type: user`: background task
@@ -844,6 +876,8 @@ pub enum Decision {
     Skip(&'static str),
     Send(String),
     Exhausted,
+    /// The lane's last turns are the same text with no work: not continued.
+    Stalled,
 }
 
 /// The minimum gap between two continuations of one worker, by anyone.
@@ -959,7 +993,7 @@ fn decide_with(k: &mut Keep, goal: &Goal, res: &Resolved, records: &[Value], now
         k.no_progress = 0;
         k.exhausted_logged = false;
     } else if k.last_sent > 0.0 && limit != LimitGate::Over && !k.background_live && !limit_hit_since(records, k.last_sent) {
-        if tool_uses_since(records, k.last_sent) == 0 {
+        if work_since(records, k.last_sent) == 0 {
             k.no_progress += 1;
         } else {
             k.no_progress = 0;
@@ -967,6 +1001,11 @@ fn decide_with(k: &mut Keep, goal: &Goal, res: &Resolved, records: &[Value], now
     }
     if k.no_progress >= 2 {
         return Decision::Exhausted;
+    }
+    // A stall (three near-identical turn endings, no work since the first) is
+    // a loop a continue only extends; see the module docs.
+    if crate::api::goal_loop::stall_detected(&crate::api::goal_loop::turn_ends(records), records).is_some() {
+        return Decision::Stalled;
     }
     let cond = bare_condition(&goal.condition).chars().take(400).collect::<String>();
     let lead = if cleared_by_error {
@@ -1194,7 +1233,7 @@ async fn tick(app: crate::api::AppState) {
                 tracing::warn!(target: "amux::goal_keeper", session = %name, verdict, state = res.state,
                     measured = true, n_considered = 1, "continuing a goal Claude Code no longer pursues: {}", res.why);
             }
-            if d == Decision::Exhausted {
+            if d == Decision::Exhausted || d == Decision::Stalled {
                 if k.exhausted_logged {
                     continue;
                 }
@@ -1213,7 +1252,12 @@ async fn tick(app: crate::api::AppState) {
             Decision::Exhausted => {
                 tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_continue_exhausted",
                     measured = true, n_considered = 1,
-                    "two continues produced no tool call; the keeper stops for this goal until it changes or the owner writes");
+                    "two continues produced no work (no edit, commit, land, send or API write); the keeper stops for this goal until it changes or the owner writes");
+            }
+            Decision::Stalled => {
+                tracing::warn!(target: "amux::goal_keeper", session = %name, verdict = "goal_continue_stalled",
+                    measured = true, n_considered = 1,
+                    "the lane's last three turns ended on the same text with no work; a continue would only extend the loop, so none is sent");
             }
             Decision::Send(text) => {
                 // Background agents a limit or logout killed, whose stop is
@@ -1542,8 +1586,13 @@ mod tests {
     fn goal_rec(ts: &str, met: bool, cond: &str) -> Value {
         json!({"type":"attachment","timestamp":ts,"attachment":{"type":"goal_status","met":met,"condition":cond}})
     }
+    /// A tool call that did work (an edit): progress.
     fn tool(ts: &str) -> Value {
-        json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"tool_use","name":"Bash"}]}})
+        json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"tool_use","name":"Edit"}]}})
+    }
+    /// A read-only check: not progress.
+    fn read_only(ts: &str) -> Value {
+        json!({"type":"assistant","timestamp":ts,"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"curl -sk $AMUX_URL/health"}}]}})
     }
     fn user(ts: &str, text: &str) -> Value {
         json!({"type":"user","timestamp":ts,"message":{"content":text}})
@@ -1604,6 +1653,41 @@ mod tests {
             json!({"type":"user","isMeta":true,"timestamp":"2026-09-26T19:12:00Z","message":{"content":"Caveat"}}),
         ];
         assert!(!foreign_input_since(&machine, t("2026-09-26T19:06:00Z")));
+    }
+
+    // Owner, 2026-12-03 ("make sure amux capabilities dont introduce excess
+    // tokens needlessly"): amux-app got 47 continues in a day while every
+    // remaining step needed the owner, because each answer ran one read-only
+    // status check and any tool call used to count as progress.
+    #[test]
+    fn a_read_only_check_is_not_progress_and_a_stall_sends_nothing() {
+        let goal = Goal { met: false, condition: "replace instantly".into(), ts: 0.0, cleared: None };
+        let base = t("2026-12-03T10:00:00Z");
+        let mut k = Keep { condition: goal.condition.clone(), last_sent: base, ..Default::default() };
+        // Read-only checks after each continue: two strikes and it stops.
+        let recs = vec![read_only("2026-12-03T10:05:00Z")];
+        assert!(matches!(dec(&mut k, &goal, &recs, true, base + 700.0), Decision::Send(_)));
+        assert_eq!(k.no_progress, 1, "a read-only check is not progress");
+        k.last_sent = base + 700.0;
+        let recs = vec![read_only("2026-12-03T10:15:00Z")];
+        assert_eq!(dec(&mut k, &goal, &recs, true, base + 1400.0), Decision::Exhausted);
+        assert_eq!(work_since(&[read_only("2026-12-03T10:15:00Z")], base), 0);
+        assert_eq!(work_since(&[tool("2026-12-03T10:15:00Z")], base), 1);
+        // Three identical turn endings with no work: a stall, nothing sent,
+        // even on a fresh record (an isolated lane the guard never sees).
+        let end = |ts: &str| json!({"type":"assistant","timestamp":ts,"message":{"id":ts,"content":[
+            {"type":"text","text":"Every remaining step needs you: connect the nine inboxes and add the bot tokens."}]}});
+        let stop = |ts: &str| json!({"type":"system","subtype":"stop_hook_summary","timestamp":ts});
+        let recs = vec![end("2026-12-03T11:00:00Z"), stop("2026-12-03T11:00:01Z"), read_only("2026-12-03T11:00:30Z"),
+            end("2026-12-03T11:01:00Z"), stop("2026-12-03T11:01:01Z"), end("2026-12-03T11:02:00Z"), stop("2026-12-03T11:02:01Z")];
+        let mut fresh = Keep { condition: goal.condition.clone(), ..Default::default() };
+        assert_eq!(dec(&mut fresh, &goal, &recs, true, t("2026-12-03T11:10:00Z")), Decision::Stalled);
+        // Work in the window is progress: continued.
+        let mut worked = recs.clone();
+        worked.push(tool("2026-12-03T11:01:30Z"));
+        worked.sort_by(|a, b| a["timestamp"].as_str().cmp(&b["timestamp"].as_str()));
+        let mut fresh = Keep { condition: goal.condition.clone(), ..Default::default() };
+        assert!(matches!(dec(&mut fresh, &goal, &worked, true, t("2026-12-03T11:10:00Z")), Decision::Send(_)));
     }
 
     #[test]

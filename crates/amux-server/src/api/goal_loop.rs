@@ -264,7 +264,8 @@ pub(crate) fn detect(ends: &[TurnEnd], blocks: impl Fn(&str) -> bool) -> Option<
 }
 
 /// A no-progress stall: REPEATS identical turns (similarity >= 0.9) with no
-/// tool calls in the window. The owner-ask signal is not required: a worker
+/// work in the window (no edit, write, commit, land, send or API write; a
+/// read-only check does not count). The owner-ask signal is not required: a worker
 /// that keeps saying "Still 0 of 2" under a /goal is burning tokens on the
 /// same status report, and the guard should stop it even though the text asks
 /// nothing of anyone.
@@ -298,7 +299,11 @@ pub(crate) fn stall_detected(ends: &[TurnEnd], records: &[Value]) -> Option<(f64
         .map(|r| {
             r["message"]["content"]
                 .as_array()
-                .map(|c| c.iter().filter(|p| p["type"] == "tool_use").count())
+                // WORK, not any tool call (owner, 2026-12-03): a lane that
+                // answers each re-prompt with one read-only status check is
+                // still spinning. The same predicate the goal keeper and its
+                // loop backoff use (goal_keeper::did_work).
+                .map(|c| c.iter().filter(|p| p["type"] == "tool_use" && crate::runtime_jobs::goal_keeper::did_work(&p.to_string())).count())
                 .unwrap_or(0)
         })
         .sum();
@@ -409,8 +414,8 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
         return false;
     }
     let Some(hit) = hit else {
-        // No-progress stall: identical turns with no tool calls under an
-        // active /goal. Claude Code's stop hook keeps re-prompting the
+        // No-progress stall: identical turns with no work (read-only checks
+        // do not count) under an active /goal. Claude Code's stop hook keeps re-prompting the
         // worker, burning tokens on the same status report. Clear the goal
         // to stop the spinning. The backend worker on GS-13 rows 6/8 hit
         // 24 identical turns before the meta-worker noticed.
@@ -425,7 +430,8 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
                         tracing::warn!(session = %name, verdict = "goal_stall_detected",
                             similarity = sim, span_s = span_s, isolated, measured = true,
                             n_considered = ends.len(),
-                            "goal-loop guard: {REPEATS} identical turns with no tool calls; \
+                            "goal-loop guard: {REPEATS} identical turns with no work (no edit, \
+                             write, commit, land, send or API write; read-only checks do not count); \
                              clearing the /goal to stop the spin");
                         if !isolated {
                             match park(state, name).await {
@@ -858,9 +864,14 @@ mod tests {
         // No records (no tool calls): stall detected.
         let (sim, span) = stall_detected(&ends, &[]).expect("stall with no tool calls");
         assert!(sim > 0.99 && span < 100.0, "sim={sim} span={span}");
-        // A tool call in the window clears the stall.
-        assert!(stall_detected(&ends, &[tool("2026-12-02T10:00:15Z", "t1")]).is_none(),
-            "a tool call means progress, so no stall");
+        // Owner, 2026-12-03: a read-only check between the turns is not
+        // progress (amux-app answered each re-prompt with one status curl);
+        // work in the window is, and clears the stall.
+        assert!(stall_detected(&ends, &[tool("2026-12-02T10:00:15Z", "t1")]).is_some(),
+            "a read-only tool call is not progress, so still a stall");
+        let commit = json!({"type":"assistant","timestamp":"2026-12-02T10:00:15Z","message":{"id":"t2","content":[
+            {"type":"tool_use","name":"Bash","input":{"command":"git commit -m 'fix'"}}]}});
+        assert!(stall_detected(&ends, &[commit]).is_none(), "a commit is work, so no stall");
         // Fewer than REPEATS ends: no stall.
         assert!(stall_detected(&ends[..2], &[]).is_none());
         // Varied text: no stall.
