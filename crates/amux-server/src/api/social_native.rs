@@ -338,28 +338,28 @@ async fn x_upload(ctx: &SocialCtx, token: &str, path: &str) -> Result<String, Fa
         Some(Kind::Gif) => "tweet_gif",
         _ => "tweet_image",
     };
-    let total = bytes.len().to_string();
     let init = call(
         "X media INIT",
-        ctx.http.post(&ctx.x_upload).bearer_auth(token).form(&[
-            ("command", "INIT"),
-            ("total_bytes", total.as_str()),
-            ("media_type", mime),
-            ("media_category", category),
-        ]),
+        // The v2 paths, not command=INIT on /2/media/upload, which v2 refuses
+        // (docs.x.com media-upload-chunked); only STATUS keeps its command.
+        ctx.http.post(format!("{}/initialize", ctx.x_upload)).bearer_auth(token).json(&json!({
+            "total_bytes": bytes.len(),
+            "media_type": mime,
+            "media_category": category,
+        })),
         false,
     )
     .await?;
     let id = x_media_id(&init.json).ok_or_else(|| Failure::retry("X media INIT answered without a media id"))?;
     for (i, chunk) in bytes.chunks(X_CHUNK).enumerate() {
         let seg = i.to_string();
-        let (ct, body) = multipart(&[("command", "APPEND"), ("media_id", &id), ("segment_index", &seg)], "media", chunk);
-        call(&format!("X media APPEND {i}"), ctx.http.post(&ctx.x_upload).bearer_auth(token).header("content-type", ct).body(body), false)
+        let (ct, body) = multipart(&[("segment_index", &seg)], "media", chunk);
+        call(&format!("X media APPEND {i}"), ctx.http.post(format!("{}/{id}/append", ctx.x_upload)).bearer_auth(token).header("content-type", ct).body(body), false)
             .await?;
     }
     let fin = call(
         "X media FINALIZE",
-        ctx.http.post(&ctx.x_upload).bearer_auth(token).form(&[("command", "FINALIZE"), ("media_id", id.as_str())]),
+        ctx.http.post(format!("{}/{id}/finalize", ctx.x_upload)).bearer_auth(token),
         false,
     )
     .await?;
@@ -1052,21 +1052,21 @@ mod tests {
         }).collect()
     }
 
-    /// The X media command a request carries (form INIT/FINALIZE, multipart
-    /// APPEND, query STATUS).
+    /// The X media step a request is: the v2 path for INIT, APPEND and
+    /// FINALIZE, the query command for STATUS.
     fn x_command(s: &Seen) -> String {
+        let path = s.uri.split('?').next().unwrap_or("");
         if let Some(q) = s.uri.split_once('?').map(|(_, q)| q) {
             if let Some(c) = form(q).get("command") {
                 return c.clone();
             }
         }
-        if let Some(c) = form(&s.body).get("command") {
-            return c.clone();
+        match path.rsplit('/').next().unwrap_or("") {
+            "initialize" => "INIT".into(),
+            "append" => "APPEND".into(),
+            "finalize" => "FINALIZE".into(),
+            _ => String::new(),
         }
-        if s.body.contains("name=\"command\"\r\n\r\nAPPEND\r\n") {
-            return "APPEND".into();
-        }
-        String::new()
     }
 
     fn reply(status: u16, body: Value) -> Response {
@@ -1099,12 +1099,12 @@ mod tests {
                     *n
                 };
                 match (seen.method.as_str(), path.as_str()) {
-                    ("POST", "/x/2/media/upload") => match x_command(&seen).as_str() {
-                        "INIT" => reply(200, json!({"data": {"id": "m1", "media_key": "7_m1"}})),
-                        "APPEND" => reply(204, Value::Null),
-                        "FINALIZE" => reply(200, json!({"data": {"id": "m1", "processing_info": {"state": "pending", "check_after_secs": 0}}})),
-                        _ => reply(400, json!({"detail": "no command"})),
-                    },
+                    ("POST", "/x/2/media/upload/initialize") => reply(200, json!({"data": {"id": "m1", "media_key": "7_m1"}})),
+                    ("POST", "/x/2/media/upload/m1/append") => reply(204, Value::Null),
+                    ("POST", "/x/2/media/upload/m1/finalize") => {
+                        reply(200, json!({"data": {"id": "m1", "processing_info": {"state": "pending", "check_after_secs": 0}}}))
+                    }
+                    ("POST", "/x/2/media/upload") => reply(400, json!({"detail": "command-style upload is not supported on v2"})),
                     ("GET", "/x/2/media/upload") => {
                         let state = if tick("x-status") < 2 { "in_progress" } else { "succeeded" };
                         reply(200, json!({"data": {"id": "m1", "processing_info": {"state": state, "check_after_secs": 0}}}))
@@ -1201,8 +1201,8 @@ mod tests {
             .map(|s| if s.uri.starts_with("/x/2/media/upload") { x_command(s) } else { s.uri.clone() })
             .collect();
         assert_eq!(steps, ["INIT", "APPEND", "APPEND", "APPEND", "FINALIZE", "STATUS", "STATUS", "/x/2/tweets"]);
-        let init = form(&c[0].body);
-        assert_eq!(init["total_bytes"], (2 * X_CHUNK + 1000).to_string());
+        let init: Value = serde_json::from_str(&c[0].body).unwrap();
+        assert_eq!(init["total_bytes"], json!(2 * X_CHUNK + 1000));
         assert_eq!(init["media_type"], "video/mp4");
         assert_eq!(init["media_category"], "tweet_video");
         for (i, s) in c[1..4].iter().enumerate() {
