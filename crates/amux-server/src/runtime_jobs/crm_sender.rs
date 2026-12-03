@@ -296,8 +296,9 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
             finish(state, &s, true, "not sent: the person has no email address", "", "").await;
             continue;
         }
-        let headers = vec![("List-Unsubscribe".to_string(), format!("<mailto:{}?subject=unsubscribe>", s.mailbox))];
-        match gmail.compose_send_with_headers(&s.mailbox, &s.to, &s.subject, &s.body, "", "", "", &s.thread, true, &[], &headers).await {
+        let headers = crate::api::crm_email::unsubscribe_headers(&s.touch, &s.mailbox);
+        let body = crate::api::crm_email::with_unsubscribe_footer(&s.body);
+        match gmail.compose_send_with_headers(&s.mailbox, &s.to, &s.subject, &body, "", "", "", &s.thread, true, &[], &headers).await {
             Ok(r) => {
                 let gid = r["id"].as_str().unwrap_or("").to_string();
                 let tid = r["thread_id"].as_str().unwrap_or("").to_string();

@@ -138,3 +138,43 @@ pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &s
             "an email named a CRM touch that does not exist; nothing was marked"),
     }
 }
+
+/// The footer every CRM email carries (owner, 2026-12-02: mailto unsubscribe,
+/// no public link). A reply saying so is honoured by crm_outbound::on_reply.
+pub const UNSUBSCRIBE_FOOTER: &str = "Reply unsubscribe to stop these emails";
+
+/// `body` with the unsubscribe footer after a blank line, once.
+pub fn with_unsubscribe_footer(body: &str) -> String {
+    if body.contains(UNSUBSCRIBE_FOOTER) {
+        return body.to_string();
+    }
+    tracing::info!(target: "amux::crm", measured = true, n_considered = 1, verdict = "crm_unsubscribe_footer_added",
+        "a CRM email carries the reply-to-unsubscribe footer");
+    format!("{}\n\n{}", body.trim_end(), UNSUBSCRIBE_FOOTER)
+}
+
+/// `List-Unsubscribe: <mailto:MAILBOX?subject=unsubscribe>` for a CRM touch;
+/// none for ordinary email.
+pub fn unsubscribe_headers(touch: &str, mailbox: &str) -> Vec<(String, String)> {
+    if touch.trim().is_empty() || mailbox.trim().is_empty() {
+        return vec![];
+    }
+    vec![("List-Unsubscribe".to_string(), format!("<mailto:{}?subject=unsubscribe>", mailbox.trim()))]
+}
+
+#[cfg(test)]
+mod unsubscribe_tests {
+    use super::*;
+
+    #[test]
+    fn a_crm_email_gets_the_footer_once_and_the_mailto_header() {
+        let b = with_unsubscribe_footer("Hi Ana,\n\nquick question.\n");
+        assert!(b.ends_with("quick question.\n\nReply unsubscribe to stop these emails"), "{b}");
+        assert_eq!(with_unsubscribe_footer(&b), b, "added once");
+        assert_eq!(
+            unsubscribe_headers("touch-1", "ethan@mixpeek.com"),
+            vec![("List-Unsubscribe".to_string(), "<mailto:ethan@mixpeek.com?subject=unsubscribe>".to_string())]
+        );
+        assert!(unsubscribe_headers("", "ethan@mixpeek.com").is_empty(), "ordinary email gets no header");
+    }
+}

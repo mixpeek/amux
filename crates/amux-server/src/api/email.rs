@@ -653,7 +653,7 @@ pub async fn send(
     }
     let to = body_str(&body, "to");
     let subject = body_str(&body, "subject");
-    let message = body_str(&body, "body");
+    let mut message = body_str(&body, "body");
     let cc = body_str(&body, "cc");
     let mut from_acct = body_str(&body, "from");
     // CONNECTOR SCOPE (AMUX-3103): enforced before anything is sent, and keyed on
@@ -676,6 +676,9 @@ pub async fn send(
     // A CRM touch this email carries out (crm_email.rs): checked before
     // anything is sent or held, marked done only once the email leaves.
     let crm_touch = crate::api::crm_email::touch_of(&body);
+    if !crm_touch.is_empty() {
+        message = crate::api::crm_email::with_unsubscribe_footer(&message);
+    }
     if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
         return err(StatusCode::BAD_REQUEST, refusal);
     }
@@ -922,7 +925,7 @@ pub async fn send(
     if !from_acct.is_empty() && connected.contains(&from_acct) {
         let res = ctx
             .client
-            .compose_send(
+            .compose_send_with_headers(
                 &from_acct,
                 &to,
                 &subject,
@@ -933,6 +936,7 @@ pub async fn send(
                 "",
                 include_sig,
                 &attachments,
+                &crate::api::crm_email::unsubscribe_headers(&crm_touch, &from_acct),
             )
             .await;
         report_outcome(
@@ -996,8 +1000,9 @@ pub async fn reply_with(
     body: Value,
 ) -> Response {
     let mut message_id = body_str(&body, "message_id");
-    let reply_body = body_str(&body, "body");
     let crm_touch = crate::api::crm_email::touch_of(&body);
+    let reply_body = body_str(&body, "body");
+    let reply_body = if crm_touch.is_empty() { reply_body } else { crate::api::crm_email::with_unsubscribe_footer(&reply_body) };
     if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
         return err(StatusCode::BAD_REQUEST, refusal);
     }
@@ -1969,7 +1974,7 @@ pub async fn approve(
     let res = match endpoint.as_str() {
         "send" => {
             ctx.client
-                .compose_send(
+                .compose_send_with_headers(
                     &from,
                     &p("to"),
                     &p("subject"),
@@ -1980,6 +1985,7 @@ pub async fn approve(
                     "",
                     include_sig,
                     &attachments,
+                    &crate::api::crm_email::unsubscribe_headers(&p("crm_touch_id"), &from),
                 )
                 .await
         }

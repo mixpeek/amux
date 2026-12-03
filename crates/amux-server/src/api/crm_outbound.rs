@@ -1650,6 +1650,18 @@ mod tests {
         assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_suppressed")), "nothing outward after an unsubscribe");
     }
 
+    /// The mailto List-Unsubscribe makes a mail whose subject is "unsubscribe"
+    /// and whose body is empty; crm.rs logs it as "<subject>\n<notes>".
+    #[tokio::test]
+    async fn a_subject_only_unsubscribe_mail_unsubscribes_and_suppresses() {
+        let (app, state, ids) = app_with_people().await;
+        let ada = ids[0].clone();
+        state.store.write_async(move |c| { on_reply(c, &ada, "unsubscribe\n")?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let w = [("x-amux-session", "gtm")];
+        let (st, r) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[0], "channel": "email", "action": "email", "body": "hi"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::CONFLICT, Some("crm_touch_suppressed")), "nothing outward after a subject-only unsubscribe");
+    }
+
     #[tokio::test]
     async fn no_second_open_touch_on_a_channel_and_a_cooldown_after_an_outward_touch() {
         let (app, _state, ids) = app_with_people().await;
