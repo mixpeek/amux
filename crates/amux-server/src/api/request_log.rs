@@ -65,21 +65,30 @@ const SECRET_QUERY_KEYS: &[&str] = &[
 ];
 const REDACTED: &str = "[redacted]";
 
-static SECRET_QUERY_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static SECRET_QUERY_RE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
     let keys = SECRET_QUERY_KEYS.iter().map(|k| regex::escape(k)).collect::<Vec<_>>().join("|");
     // A key at the start of the text or after ?, & or a JSON quote, then its
     // value up to the next separator.
-    regex::Regex::new(&format!(r#"(?i)(^|[?&"])({keys})=([^&"\s\\]*)"#)).expect("secret query pattern")
+    regex::Regex::new(&format!(r#"(?i)(^|[?&"])({keys})=([^&"\s\\]*)"#))
+        .map_err(|e| {
+            tracing::error!(target: "amux::request_log", measured = false, n_considered = 0,
+                verdict = "query_redaction_unavailable", "the query redaction pattern did not build ({e}); queries are dropped whole");
+        })
+        .ok()
 });
 
 /// Replace each credential-bearing query value with `[redacted]`. Used on
 /// the way in (so new rows never hold one) and on the way out (so rows
-/// written before this existed are not served).
+/// written before this existed are not served). Without the pattern the
+/// whole text is withheld, never passed through.
 pub(crate) fn redact_secrets(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains('=') {
         return std::borrow::Cow::Borrowed(text);
     }
-    SECRET_QUERY_RE.replace_all(text, |c: &regex::Captures| {
+    let Some(re) = SECRET_QUERY_RE.as_ref() else {
+        return std::borrow::Cow::Borrowed(REDACTED);
+    };
+    re.replace_all(text, |c: &regex::Captures| {
         if c[3].is_empty() || &c[3] == REDACTED {
             c[0].to_string()
         } else {
