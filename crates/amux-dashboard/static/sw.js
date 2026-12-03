@@ -6,7 +6,7 @@ const CACHE = 'amux-v__AMUX_ASSET_VER__';   // same derived hash as APP_VER, sta
 // not, and the page read "Failed to load", so the unsent messages in its
 // outbox could not be resent until a reload after the server was back (Ethan,
 // 2026-11-28: "anything that weren't sent ... automatically resent").
-const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png'];
+const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-notification-192.png', '/icon-badge-96.png'];
 
 // Every CDN library and stylesheet index.html loads. Pre-cached one by one at
 // install so the WHOLE app works offline, including features not opened yet
@@ -93,15 +93,26 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch(_) { d = { title: 'amux', body: e.data ? e.data.text() : '' }; }
   const title = d.title || 'amux';
-  e.waitUntil(self.registration.showNotification(title, {
+  const tag = d.tag || 'amux-push';
+  // The page may already have shown this goal under the same tag (a desktop
+  // tab in the background sees a goal met before the server's push lands):
+  // replace it without a second alert. A notification must still be shown.
+  // ONLY the same goal: every other tag (urgent, goal-stall) is shared by
+  // separate events, and each of those must alert.
+  const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
+  const repeat = n => tag.startsWith('goal-met:') && start(n.body) === start(d.body);
+  e.waitUntil(self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
     body: d.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: d.tag || 'amux-push',
-    renotify: true,
+    // The mark without its app-icon background, and a one-colour badge
+    // (Android draws the badge from its alpha only, so the full-colour square
+    // icon showed as a blank square). iOS ignores both and uses the app icon.
+    icon: '/icon-notification-192.png',
+    badge: '/icon-badge-96.png',
+    tag,
+    renotify: !shown.some(repeat),
     requireInteraction: true,
     data: { url: d.url || '/', session: d.session || '' },
-  }));
+  })));
 });
 
 // Focus the app (or open it) when a notification is tapped — required for the

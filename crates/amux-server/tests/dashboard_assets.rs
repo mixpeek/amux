@@ -2379,6 +2379,10 @@ fn every_notification_emitter_goes_through_the_shared_gate() {
         // check that makes this device's push subscription match it. Both keep
         // the switch itself in step and raise nothing (2eb8f94ce).
         "_notifDesktopState", "_pushReconcile",
+        // Reports "this device has amux in front" to the server so it holds
+        // web pushes back; with the switch off there is nothing to hold, and
+        // it raises nothing itself (push/mod.rs presence).
+        "_pushPresenceBeat",
     ];
     let mut current = String::from("<top level>");
     let mut offenders = Vec::new();
@@ -2548,4 +2552,19 @@ fn dashboard_dialogs_never_use_the_native_confirm_prompt_or_alert() {
          (a native one is blocked in the installed PWA):\n{}",
         offenders.join("\n")
     );
+}
+
+/// The page's "finished its goal" notification and goal_keeper's web push for
+/// the same event share one tag, so a device that gets both shows one (a
+/// desktop tab in the background got it twice). Renaming either side alone
+/// brings the duplicate back; this names both.
+#[test]
+fn the_goal_met_notification_tag_matches_the_servers_push() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let keeper = std::fs::read_to_string(root.join("src/runtime_jobs/goal_keeper.rs")).unwrap();
+    let app = std::fs::read_to_string(root.join("../amux-dashboard/static/app.js")).unwrap();
+    let sw = std::fs::read_to_string(root.join("../amux-dashboard/static/sw.js")).unwrap();
+    assert!(keeper.contains(r#"&format!("goal-met:{name}")"#), "goal_keeper.rs no longer pushes with tag goal-met:<name>");
+    assert!(app.contains("kind === 'goal' && session ? 'goal-met:' + session"), "app.js no longer tags a goal notification goal-met:<name>");
+    assert!(sw.contains("tag.startsWith('goal-met:')") && sw.contains("renotify: !shown.some(repeat)"), "sw.js no longer replaces an already-shown notification quietly");
 }
