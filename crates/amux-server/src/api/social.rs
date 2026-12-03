@@ -102,6 +102,10 @@ pub struct SocialCtx {
     /// Owner settings (`AMUX_SOCIAL_*`): server.env, then the process env.
     pub env: EnvSource,
     pub http: reqwest::Client,
+    /// The amux home whose server.env holds browser-granted social tokens,
+    /// refreshed before use when close to expiry (api/social_oauth.rs).
+    /// None in tests that fake the platform: nothing is refreshed.
+    pub oauth_home: Option<std::path::PathBuf>,
 }
 
 impl SocialCtx {
@@ -135,6 +139,7 @@ impl SocialCtx {
                 let env = crate::config::parse_env_file(&crate::config::amux_home().join("server.env"));
                 env.get(key).cloned().or_else(|| std::env::var(key).ok())
             }),
+            oauth_home: Some(crate::config::amux_home()),
         }
     }
 
@@ -164,6 +169,7 @@ impl SocialCtx {
             }),
             env: Arc::new(move |key| env.get(key).cloned()),
             http: reqwest::Client::builder().user_agent(USER_AGENT).build().unwrap_or_default(),
+            oauth_home: None,
         }
     }
 }
@@ -220,6 +226,16 @@ pub(crate) fn credential(ctx: &SocialCtx, key: &str, account: &str) -> Option<St
         .then(|| env_val(ctx, &format!("{key}_{slug}")))
         .flatten()
         .or_else(|| env_val(ctx, key))
+}
+
+/// Refresh a browser-granted token for `platform`/`account` when its stored
+/// expiry is near, before a publisher reads it. A pasted token (no expiry
+/// key) is left alone; a failed refresh is logged and the stored token is
+/// still tried.
+pub(crate) async fn refresh_oauth(ctx: &SocialCtx, platform: &str, account: &str) {
+    if let Some(home) = &ctx.oauth_home {
+        super::connectors::refresh_social_token(home, platform, account).await;
+    }
 }
 
 pub(crate) fn caller(headers: &HeaderMap) -> String {

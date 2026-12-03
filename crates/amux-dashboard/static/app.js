@@ -41509,7 +41509,16 @@ function _connConnect(id) {
   if (!c) return;
   const keysSet = (c.env_keys || []).every(k => k.set);
   if (c.auth === 'oauth2' && keysSet) { _connAddAccount(id); return; }
+  // x, linkedin, instagram: key-based, and also connectable by browser grant
+  // once the app's client id and secret are set (api/social_oauth.rs).
+  if (c.oauth && c.oauth.browser_grant && (c.oauth.client_env || []).every(k => k.set)) { _connSocialGrant(id); return; }
   _connOpen(id, 'config');
+}
+
+async function _connSocialGrant(id) {
+  const account = await showPrompt('Account to connect, for example amux. Leave blank to set the default token.', 'amux');
+  if (account === null) return;
+  _connReconnect(id, account);
 }
 
 async function _connAddAccount(id) {
@@ -41614,14 +41623,15 @@ function _connDrawerRender() {
     if (_connIsGoogle(c) && s.rows.length) h += '<div class="cx-dim cx-small" style="margin-top:var(--space-2)">One Google approval per account covers Gmail, Calendar, Drive and Docs, and every worker mints its token from it.</div>';
   } else if (_connOpenTab === 'config') {
     h += '<div class="conn-card cx-cfg" data-id="' + esc(c.id) + '"><div class="conn-creds">';
-    for (const k of (c.env_keys || [])) {
+    const grantKeys = (c.oauth && c.oauth.browser_grant) ? (c.oauth.client_env || []) : [];
+    for (const k of (c.env_keys || []).concat(grantKeys)) {
       h += '<label class="conn-field"><span class="conn-klabel">' + esc(k.name) + (k.set ? ' <em>(set: ' + esc(k.masked || '••••') + ')</em>' : '') + '</span>'
         + '<input type="password" class="conn-input" data-env="' + esc(k.name) + '" placeholder="' + (k.set ? 'replace…' : 'paste value…') + '" autocomplete="off"></label>';
     }
     const saveId = c.group ? c.services[0].id : c.id;   // the group shares one client, stored once
     h += '<button class="btn primary" onclick="_connectorSave(\'' + escJs(saveId) + '\', this)">Save keys</button></div>';
     h += '<div class="cx-dim cx-small">Written to <code>~/.amux/server.env</code> and never shown again' + (c.cred_source ? '. Current source: ' + esc(c.cred_source) : '') + '.</div></div>';
-    if (c.auth === 'oauth2' && c.oauth) {
+    if (c.oauth && (c.auth === 'oauth2' || c.oauth.browser_grant)) {
       h += '<div class="cx-sec">Redirect URI</div><div class="cx-code"><code>' + esc(c.oauth.redirect_uri) + '</code>'
         + '<button class="btn cx-mini" onclick="_copyTextWithToast(\'' + escJs(c.oauth.redirect_uri) + '\',\'Redirect URI copied\')">Copy</button></div>';
       // Where the ID and secret come from: a cloud owner had nothing on this tab saying so (2026-10-28).

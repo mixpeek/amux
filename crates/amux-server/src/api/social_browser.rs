@@ -521,6 +521,7 @@ mod tests {
     fn ctx(pairs: &'static [(&'static str, &'static str)]) -> SocialCtx {
         SocialCtx {
             env: std::sync::Arc::new(move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())),
+            oauth_home: None,
             ..SocialCtx::live()
         }
     }
@@ -750,6 +751,7 @@ mod x_tests {
     fn ctx(pairs: &'static [(&'static str, &'static str)]) -> SocialCtx {
         SocialCtx {
             env: std::sync::Arc::new(move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())),
+            oauth_home: None,
             ..SocialCtx::live()
         }
     }

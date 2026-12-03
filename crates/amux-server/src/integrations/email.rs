@@ -706,6 +706,20 @@ pub trait HttpTransport: Send + Sync {
     ) -> Result<(u16, Value, Option<String>), String> {
         Err("post_json_with_header not implemented by this transport".into())
     }
+    /// Form POST with HTTP Basic client authentication (RFC 6749 2.3.1): X's
+    /// confidential-client token endpoint wants the client id and secret in
+    /// the Authorization header, which `post_form` cannot carry. Defaulted
+    /// to an error like `post_raw`, so a transport that never implemented it
+    /// fails the exchange loudly instead of sending an unauthenticated form.
+    async fn post_form_basic(
+        &self,
+        _url: &str,
+        _form: &[(String, String)],
+        _user: &str,
+        _password: &str,
+    ) -> Result<(u16, Value), String> {
+        Err("post_form_basic not implemented by this transport".into())
+    }
 }
 
 /// Production transport (reqwest, 30s timeout — the Python side bounds each
@@ -768,6 +782,16 @@ impl HttpTransport for ReqwestTransport {
         form: &[(String, String)],
     ) -> Result<(u16, Value), String> {
         let req = self.client.post(url).form(form);
+        to_pair(req.send().await.map_err(|e| e.to_string())?).await
+    }
+    async fn post_form_basic(
+        &self,
+        url: &str,
+        form: &[(String, String)],
+        user: &str,
+        password: &str,
+    ) -> Result<(u16, Value), String> {
+        let req = self.client.post(url).basic_auth(user, Some(password)).form(form);
         to_pair(req.send().await.map_err(|e| e.to_string())?).await
     }
     async fn post_raw(

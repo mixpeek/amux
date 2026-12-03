@@ -1164,6 +1164,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_connSocialGrant": {
+      "kind": "command._connSocialGrant",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_connectionCertificateSave": {
       "kind": "command._connectionCertificateSave",
       "feedback_required": true,

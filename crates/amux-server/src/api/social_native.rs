@@ -389,6 +389,7 @@ async fn x_upload(ctx: &SocialCtx, token: &str, path: &str) -> Result<String, Fa
 
 async fn x_publish(ctx: &SocialCtx, d: &Draft) -> Result<Published, Failure> {
     x_check(ctx, d)?;
+    social::refresh_oauth(ctx, "x", &d.account).await;
     let token = x_token(ctx, &d.account)?;
     let mut handle = String::new();
     if let Some(want) = x_expected_handle(ctx, &d.account) {
@@ -449,6 +450,7 @@ fn x_metrics_from(data: &Value) -> Result<Value, String> {
 }
 
 async fn x_metrics(ctx: &SocialCtx, post: &Value) -> Result<Value, String> {
+    social::refresh_oauth(ctx, "x", post["account"].as_str().unwrap_or("")).await;
     let token = x_token(ctx, post["account"].as_str().unwrap_or("")).map_err(|f| f.error)?;
     let id = post["post_id"].as_str().unwrap_or("");
     let url = |fields: &str| format!("{}/tweets/{}?tweet.fields={fields}", ctx.x_api, enc(id));
@@ -648,6 +650,7 @@ async fn li_video(ctx: &SocialCtx, token: &str, owner: &str, path: &str) -> Resu
 
 async fn li_publish(ctx: &SocialCtx, d: &Draft) -> Result<Published, Failure> {
     li_check(ctx, d)?;
+    social::refresh_oauth(ctx, "linkedin", &d.account).await;
     let token = li_token(ctx, &d.account)?;
     let author = li_author(ctx, &token, &d.account).await?;
     let mut media_urn = None;
@@ -704,6 +707,7 @@ fn li_metrics_from(v: &Value) -> Result<Value, String> {
 }
 
 async fn li_metrics(ctx: &SocialCtx, post: &Value) -> Result<Value, String> {
+    social::refresh_oauth(ctx, "linkedin", post["account"].as_str().unwrap_or("")).await;
     let token = li_token(ctx, post["account"].as_str().unwrap_or("")).map_err(|f| f.error)?;
     let urn = post["post_id"].as_str().unwrap_or("");
     let v = get_json(li(ctx.http.get(format!("{}/rest/socialActions/{}", ctx.linkedin_api, enc(urn))), &token))
@@ -902,6 +906,7 @@ async fn ig_wait(ctx: &SocialCtx, token: &str, id: &str) -> Result<(), Failure> 
 
 async fn ig_publish(ctx: &SocialCtx, d: &Draft) -> Result<Published, Failure> {
     ig_check(ctx, d)?;
+    social::refresh_oauth(ctx, "instagram", &d.account).await;
     let token = ig_token(ctx, &d.account)?;
     let files = media(d);
     let mut urls = Vec::new();
@@ -968,6 +973,7 @@ fn insight(data: &Value, name: &str) -> Option<i64> {
 }
 
 async fn ig_metrics(ctx: &SocialCtx, post: &Value) -> Result<Value, String> {
+    social::refresh_oauth(ctx, "instagram", post["account"].as_str().unwrap_or("")).await;
     let token = ig_token(ctx, post["account"].as_str().unwrap_or("")).map_err(|f| f.error)?;
     let id = post["post_id"].as_str().unwrap_or("");
     let kind = get_json(ctx.http.get(format!("{}/{id}?fields=media_product_type,media_type", ctx.instagram_api)).bearer_auth(&token))

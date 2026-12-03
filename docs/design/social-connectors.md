@@ -100,3 +100,48 @@ on these.
    windows.
 5. Verify each verb live on each platform, record the proof in this doc, then tell
    social-media.
+
+## Connecting X, LinkedIn and Instagram by browser grant
+
+The native publishers (api/social_native.rs) read one token per platform from
+server.env: `X_ACCESS_TOKEN`, `LINKEDIN_ACCESS_TOKEN`, `INSTAGRAM_ACCESS_TOKEN`, or
+`<KEY>_<ACCOUNT>` for a named account. A pasted token still works. The browser grant
+(api/social_oauth.rs) is the other way to set the same key, Buffer-style: approve once in
+the browser and amux stores the token.
+
+Register these redirect URIs on each provider's app (8824 is the canonical port;
+`AMUX_OAUTH_ORIGIN` replaces the origin on a server reached at a domain):
+
+| Platform | Redirect URI | Client keys in server.env |
+|---|---|---|
+| X | `https://localhost:8824/api/connectors/x/callback` | `X_CLIENT_ID`, `X_CLIENT_SECRET` (confidential client) |
+| LinkedIn | `https://localhost:8824/api/connectors/linkedin/callback` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
+| Instagram | `https://localhost:8824/api/connectors/instagram/callback` | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` |
+
+Steps:
+
+1. Set the two client keys (Connectors tab, or `POST /api/connectors/<id>/credentials`).
+2. Start the grant: `curl -sk -X POST "$(amux url)/api/connectors/x/auth?account=amux"`.
+   Leave out `account` to set the default key. The reply carries `authorize_url`.
+3. Open `authorize_url` in the browser signed in to that account and approve.
+4. The callback stores the token and shows which keys it wrote. The token itself is
+   never shown or returned.
+
+What each grant asks for and stores (`_<ACCOUNT>` is appended when an account is named):
+
+| Platform | Scopes | Stored |
+|---|---|---|
+| X | `tweet.read tweet.write users.read media.write offline.access`, PKCE S256 | `X_ACCESS_TOKEN`, `X_REFRESH_TOKEN`, `X_TOKEN_EXPIRES_AT` |
+| LinkedIn | `openid profile w_member_social`, plus `w_organization_social r_organization_social` when `AMUX_LINKEDIN_ORG_SCOPES=1` | `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_TOKEN_EXPIRES_AT`, `LINKEDIN_REFRESH_TOKEN` only if LinkedIn returns one |
+| Instagram | `instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights` | `INSTAGRAM_ACCESS_TOKEN` (the 60-day token from the `ig_exchange_token` exchange), `INSTAGRAM_TOKEN_EXPIRES_AT` |
+
+Refresh: before a publish or a metrics read, a granted token close to expiry is
+refreshed and written back. X tokens last 2 hours and refresh when under 5 minutes
+remain; X rotates the refresh token, and the new one is stored. Instagram refreshes
+through `ig_refresh_token` when under 7 days remain. LinkedIn refreshes only when it
+issued a refresh token. A pasted token has no expiry key and is never refreshed.
+
+Log verdicts: `social_oauth_started`, `social_oauth_connected`,
+`social_oauth_exchange_failed`, `social_oauth_refreshed`, `social_oauth_refresh_failed`.
+Tests point the hosts at a fake through `AMUX_X_OAUTH_BASE`, `AMUX_LINKEDIN_OAUTH_BASE`
+and `AMUX_INSTAGRAM_OAUTH_BASE`.

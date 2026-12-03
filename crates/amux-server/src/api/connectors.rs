@@ -40,6 +40,9 @@
 
 #[path = "declared_oauth.rs"]
 mod declared_oauth;
+#[path = "social_oauth.rs"]
+mod social_oauth;
+pub(crate) use social_oauth::refresh_social_token;
 
 use super::AppState;
 use crate::config::{amux_home, canonical_port, parse_env_file};
@@ -317,7 +320,7 @@ const REGISTRY: &[Provider] = &[
         label: "Instagram",
         category: "Social",
         auth: Auth::ApiKey { key_env: "INSTAGRAM_ACCESS_TOKEN" },
-        setup_note: "A Meta developer app with Instagram Login, @amux_io as a Business or Creator account, and a long-lived Instagram user access token. Messaging and insights need app review. API guide: GET /api/connectors/instagram/guide.",
+        setup_note: "A Meta developer app with Instagram Login and @amux_io as a Business or Creator account. Connect by browser grant (set INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET, register https://localhost:8824/api/connectors/instagram/callback, then POST /api/connectors/instagram/auth?account=<name>), or paste a long-lived token. Messaging and insights need app review. API guide: GET /api/connectors/instagram/guide.",
         docs: "https://developers.facebook.com/docs/instagram-platform",
         test_url: "https://graph.instagram.com/v21.0/me?fields=id,username",
     },
@@ -353,7 +356,7 @@ const REGISTRY: &[Provider] = &[
         label: "X",
         category: "Social",
         auth: Auth::ApiKey { key_env: "X_ACCESS_TOKEN" },
-        setup_note: "Paid X API access (Basic or above) and a user-context OAuth 2.0 access token with tweet.write, dm.write, like.write and follows.write. API guide: GET /api/connectors/x/guide.",
+        setup_note: "Paid X API access (Basic or above). Connect by browser grant (set X_CLIENT_ID and X_CLIENT_SECRET, register https://localhost:8824/api/connectors/x/callback, then POST /api/connectors/x/auth?account=<name>; the 2 h token is refreshed automatically), or paste a user-context OAuth 2.0 access token. API guide: GET /api/connectors/x/guide.",
         docs: "https://developer.x.com/en/portal/dashboard",
         test_url: "https://api.x.com/2/users/me",
     },
@@ -362,7 +365,7 @@ const REGISTRY: &[Provider] = &[
         label: "LinkedIn",
         category: "Social",
         auth: Auth::ApiKey { key_env: "LINKEDIN_ACCESS_TOKEN" },
-        setup_note: "A LinkedIn app with Sign In with LinkedIn and Share on LinkedIn (w_member_social). Page posts, comments and page analytics need the Community Management API, which LinkedIn approves. No DM API: DMs go through the browser. API guide: GET /api/connectors/linkedin/guide.",
+        setup_note: "A LinkedIn app with Sign In with LinkedIn and Share on LinkedIn (w_member_social). Connect by browser grant (set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET, register https://localhost:8824/api/connectors/linkedin/callback, then POST /api/connectors/linkedin/auth?account=<name>), or paste a token. Page posts, comments and page analytics need the Community Management API, which LinkedIn approves. No DM API: DMs go through the browser. API guide: GET /api/connectors/linkedin/guide.",
         docs: "https://www.linkedin.com/developers/apps",
         test_url: "https://api.linkedin.com/v2/userinfo",
     },
@@ -1176,6 +1179,22 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 json!("gmail-oauth-client.json (reused)")
             };
             let (kind, oauth) = match p.auth {
+                // A social row is key-based (the token is the credential) and
+                // can also be connected by browser grant: name the redirect
+                // URI to register and the client keys the grant needs.
+                Auth::ApiKey { .. } if social_oauth::spec(p.id).is_some() => {
+                    let spec = social_oauth::spec(p.id);
+                    ("apikey", spec.map(|s| json!({
+                        "redirect_uri": social_oauth::redirect_uri(s),
+                        "scopes": social_oauth::scopes(s, &file_env),
+                        "browser_grant": true,
+                        "client_env": social_oauth::client_envs(s).iter().map(|k| json!({
+                            "name": k,
+                            "set": env_val(&file_env, k).is_some(),
+                        })).collect::<Vec<_>>(),
+                        "connect": format!("POST /api/connectors/{}/auth?account=<optional account>", p.id),
+                    })).unwrap_or(Value::Null))
+                }
                 Auth::ApiKey { .. } | Auth::ApiKeys { .. } => ("apikey", Value::Null),
                 Auth::OAuth2 {
                     callback_path,
@@ -1625,7 +1644,12 @@ async fn set_credentials(Path(id): Path<String>, Json(body): Json<Value>) -> Res
         )
             .into_response();
     };
-    let allowed: Vec<&str> = d.env_keys.iter().map(String::as_str).collect();
+    let mut allowed: Vec<&str> = d.env_keys.iter().map(String::as_str).collect();
+    // A social row also takes the client id and secret its browser grant
+    // needs (api/social_oauth.rs); the token stays the connector's own key.
+    if let Some(spec) = social_oauth::spec(&id).filter(|_| d.builtin) {
+        allowed.extend(social_oauth::client_envs(spec));
+    }
     let Some(obj) = body.as_object() else {
         return (
             StatusCode::BAD_REQUEST,
@@ -1762,6 +1786,11 @@ async fn begin_auth(
             Json(json!({"error":"invalid connector account"})),
         )
             .into_response();
+    }
+    // x, linkedin and instagram: a pasted token still works (ApiKey), and a
+    // browser grant sets the same key (api/social_oauth.rs).
+    if let Some(spec) = social_oauth::spec(p.id) {
+        return social_oauth::begin(&ctx, spec, &account).await;
     }
     let file_env = parse_env_file(&ctx.home.join("server.env"));
     match p.auth {
@@ -2137,6 +2166,9 @@ async fn callback(
     }
     if let Some(d) = def_of(&ctx.home, &family).filter(|d| !d.builtin) {
         return declared_oauth::complete(&ctx, &d, code, hint_account, verifier).await;
+    }
+    if let Some(spec) = social_oauth::spec(&family) {
+        return social_oauth::complete(&ctx, spec, code, hint_account, verifier).await;
     }
     if family != "google" && family != "slack" {
         return cb_page(
