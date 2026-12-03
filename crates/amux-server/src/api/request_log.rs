@@ -4090,6 +4090,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST", "DELETE"],
     },
     RouteEntry {
+        path: "/api/share/push/{token}",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/share/map/{token}",
         methods: &["GET"],
     },

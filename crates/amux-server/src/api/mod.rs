@@ -557,6 +557,9 @@ pub fn router_with_connector_transport(
         .nest("/api/pages", pages::api_routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
+        // A device's push notification, fetched once by its token
+        // (push/mod.rs: the push payload itself carries no content).
+        .route("/api/share/push/{token}", axum::routing::get(crate::push::shared_notification))
         // Read-only shared map lists (/s/map/{token}, /api/share/map/{token}).
         .merge(map::public_routes())
         // Map tab's graph mode: mind-map store + Obsidian import + the fleet

@@ -89,9 +89,27 @@ self.addEventListener('activate', e => {
 // Web Push: a push message from the server arrives here even when the PWA is
 // fully closed. We MUST call showNotification (userVisibleOnly), or the browser
 // penalises the subscription.
+// A push carries no content, only a single-use token (push/mod.rs): its
+// encryption is P-256, which a quantum computer could read later, while this
+// fetch runs over post-quantum TLS. If the fetch fails (offline, server
+// restarted) a generic notification still shows, so no alert is lost.
+const _PUSH_GENERIC = { title: 'amux', body: 'Something needs you. Open amux to see it.', tag: 'amux-push' };
+async function _pushContent(d) {
+  if (!d || d.title) return d || {};
+  if (!d.id) return d.v === 2 ? _PUSH_GENERIC : d;
+  try {
+    const r = await fetch('/api/share/push/' + encodeURIComponent(d.id), { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    if (r.ok) return await r.json();
+    console.warn('[sw] push content not fetched', r.status);
+  } catch (err) { console.warn('[sw] push content fetch failed', err); }
+  return _PUSH_GENERIC;
+}
 self.addEventListener('push', e => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch(_) { d = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  let raw = {};
+  try { raw = e.data ? e.data.json() : {}; } catch(_) { raw = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(_pushContent(raw).then(d => _pushShow(d)));
+});
+function _pushShow(d) {
   const title = d.title || 'amux';
   const tag = d.tag || 'amux-push';
   // The page may already have shown this goal under the same tag (a desktop
@@ -101,7 +119,7 @@ self.addEventListener('push', e => {
   // separate events, and each of those must alert.
   const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
   const repeat = n => tag.startsWith('goal-met:') && start(n.body) === start(d.body);
-  e.waitUntil(self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
+  return self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
     body: d.body || '',
     // The mark without its app-icon background, and a one-colour badge
     // (Android draws the badge from its alpha only, so the full-colour square
@@ -112,8 +130,8 @@ self.addEventListener('push', e => {
     renotify: !shown.some(repeat),
     requireInteraction: true,
     data: { url: d.url || '/', session: d.session || '' },
-  })));
-});
+  }));
+}
 
 // Focus the app (or open it) when a notification is tapped — required for the
 // click to do anything on iOS, where notifications are shown via the SW.

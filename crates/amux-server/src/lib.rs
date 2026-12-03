@@ -334,9 +334,11 @@ async fn async_main() {
     // The startup stagger counts from here (runtime_jobs::BOOT_STAGGER).
     runtime_jobs::mark_boot();
     // rustls refuses to guess when both ring and aws-lc-rs are in the
-    // dependency graph (reqwest pulls one, axum-server the other). Pin ring
-    // explicitly or the first TLS handshake panics the accept loop.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // dependency graph (reqwest pulls one, axum-server the other), so the
+    // provider is pinned or the first TLS handshake panics the accept loop.
+    // It is aws-lc-rs, for hybrid post-quantum key exchange (tls.rs
+    // crypto_provider); reqwest uses this default for every outbound call.
+    let _ = tls::crypto_provider().install_default();
 
     // Config first: the log-file path below needs amux_home.
     let cfg = config::ServerConfig::from_process_env();

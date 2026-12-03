@@ -362,6 +362,75 @@ async fn presence(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": true, "foreground": fg, "ttl_s": PRESENCE_TTL.as_secs() })).into_response()
 }
 
+// ---- Content-free payloads ---------------------------------------------------
+//
+// A Web Push payload is encrypted with P-256 ECDH and AES-128-GCM, which RFC
+// 8291 fixes and which a quantum computer could break: a push recorded today
+// could be read later (docs/security/post-quantum-crypto-audit.md, row 3). So
+// the payload carries no content. Each device gets a single-use token; its
+// service worker fetches the notification with it over TLS, whose key exchange
+// is post-quantum (tls.rs crypto_provider). The token is the only credential,
+// like /api/share/map/{token}: it is 128 random bits, works once, and expires
+// in an hour, so a recorded push decrypted later yields nothing.
+
+const PUSH_TOKEN_TTL_S: i64 = 3600;
+const PUSH_TOKEN_CAP: usize = 2000;
+static PUSH_TOKENS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (i64, Value)>>> =
+    std::sync::LazyLock::new(Default::default);
+static PUSH_TOKEN_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Keep `content` for one fetch and return the token that fetches it. None when
+/// the OS random source fails; the device then shows the generic notification.
+pub(crate) fn stash_notification(content: Value) -> Option<String> {
+    let mut raw = [0u8; 16];
+    if let Err(e) = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut raw) {
+        tracing::warn!(error = ?e, "push_notification_token_unavailable");
+        return None;
+    }
+    let token = hex::encode(raw);
+    let now = now_s();
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, (exp, _)| *exp > now);
+    if map.len() >= PUSH_TOKEN_CAP {
+        if let Some(oldest) = map.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(token.clone(), (now + PUSH_TOKEN_TTL_S, content));
+    Some(token)
+}
+
+/// The notification for `token`, once. None when unknown, used or expired.
+pub(crate) fn take_notification(token: &str) -> Option<Value> {
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    match map.remove(token) {
+        Some((exp, v)) if exp > now_s() => Some(v),
+        _ => None,
+    }
+}
+
+/// `GET /api/share/push/{token}`: a service worker fetching the notification
+/// its push named. Public by prefix (auth.rs PUBLIC_PREFIXES): the token is
+/// the credential. A miss is counted and logged, and the worker shows a
+/// generic notification instead.
+pub async fn shared_notification(axum::extract::Path(token): axum::extract::Path<String>) -> Response {
+    let mut resp = match take_notification(token.trim()) {
+        Some(v) => Json(v).into_response(),
+        None => {
+            let n = PUSH_TOKEN_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            tracing::warn!(verdict = "push_notification_token_missed", misses = n, measured = true, n_considered = 1,
+                "a push token was unknown, used or expired; the device showed a generic notification");
+            err(StatusCode::NOT_FOUND, json!({"error": "gone"}))
+        }
+    };
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    resp
+}
+
 /// Send to every subscription; prune dead (404/410) ones like the Python
 /// server does. Returns per-endpoint {host, status, detail}.
 pub async fn send_all(
@@ -372,10 +441,9 @@ pub async fn send_all(
     tag: &str,
     url: &str,
 ) -> Vec<Value> {
-    let payload = serde_json::to_vec(&json!({
+    let content = json!({
         "title": title, "body": body, "session": session, "tag": tag, "url": url,
-    }))
-    .expect("payload serialize");
+    });
 
     let vapid = match load_or_generate_vapid(&vapid_path(&amux_home())) {
         Ok(v) => v,
@@ -428,6 +496,9 @@ pub async fn send_all(
             continue;
         }
         SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // One token per device: each fetches once.
+        let payload = serde_json::to_vec(&json!({ "v": 2, "id": stash_notification(content.clone()).unwrap_or_default() }))
+            .expect("payload serialize");
         let (status, detail) =
             send_one_push(&vapid, &sub.endpoint, &sub.p256dh, &sub.auth, &payload).await;
         if status == 404 || status == 410 {
@@ -675,6 +746,23 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_push_token_fetches_its_notification_once() {
+        let t = stash_notification(json!({"title": "amux", "body": "a worker needs you"})).unwrap();
+        assert_eq!(t.len(), 32, "128 random bits, hex");
+        assert_eq!(take_notification(&t).unwrap()["body"], "a worker needs you");
+        assert!(take_notification(&t).is_none(), "single use");
+        assert!(take_notification("not-a-token").is_none());
+        assert_ne!(stash_notification(json!({})), stash_notification(json!({})), "tokens differ");
+    }
+
+    #[test]
+    fn an_expired_push_token_fetches_nothing() {
+        let t = stash_notification(json!({"body": "old"})).unwrap();
+        PUSH_TOKENS.lock().unwrap().get_mut(&t).unwrap().0 = now_s() - 1;
+        assert!(take_notification(&t).is_none());
+    }
+
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::VerifyingKey;

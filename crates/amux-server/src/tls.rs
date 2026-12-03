@@ -104,6 +104,26 @@ impl ResolvesServerCert for SniCerts {
     }
 }
 
+/// The one TLS crypto provider for the process: aws-lc-rs, whose default key
+/// exchange groups put the hybrid post-quantum X25519MLKEM768 first (rustls's
+/// `prefer-post-quantum`), then classical X25519 and P-256 for peers without
+/// it. `ring` has no post-quantum group, so traffic it protected could be
+/// recorded now and decrypted later (docs/security/post-quantum-crypto-audit.md).
+/// `lib.rs` installs this as the process default, which reqwest also uses for
+/// every outbound call; the listener below builds on it directly.
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// The key exchange groups offered, most preferred first, by name.
+pub fn key_exchange_groups() -> Vec<String> {
+    crypto_provider()
+        .kx_groups
+        .iter()
+        .map(|g| format!("{:?}", g.name()))
+        .collect()
+}
+
 fn load_certified_key(cert_pem: &str, key_pem: &str) -> anyhow::Result<CertifiedKey> {
     let certs: Vec<_> =
         rustls_pemfile::certs(&mut cert_pem.as_bytes()).collect::<Result<_, _>>()?;
@@ -113,7 +133,7 @@ fn load_certified_key(cert_pem: &str, key_pem: &str) -> anyhow::Result<Certified
         rustls::server::ParsedCertificate::try_from(cert)
             .map_err(|_| anyhow::anyhow!("certificate_invalid"))?;
     }
-    let signing_key = rustls::crypto::ring::sign::any_supported_type(&key)
+    let signing_key = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key)
         .map_err(|e| anyhow::anyhow!("unsupported key type: {e}"))?;
     let certified = CertifiedKey::new(certs, signing_key);
     certified
@@ -129,6 +149,15 @@ pub fn build_server_config(dir: &std::path::Path) -> anyhow::Result<rustls::Serv
     let (config, active) = prepare_server_config(dir)?;
     *active_certificates().write().expect("TLS state lock") = Some(active);
     tracing::info!(target: "amux::tls", verdict="connection_certificate_loaded", "TLS resolver adopted certificates; client trust remains unmeasured");
+    let groups = key_exchange_groups();
+    let pq = groups.first().is_some_and(|g| g.contains("MLKEM"));
+    if pq {
+        tracing::info!(target: "amux::tls", verdict = "tls_key_exchange_post_quantum", groups = ?groups, measured = true,
+            n_considered = groups.len(), "TLS offers hybrid post-quantum key exchange first");
+    } else {
+        tracing::warn!(target: "amux::tls", verdict = "tls_key_exchange_classical", groups = ?groups, measured = true,
+            n_considered = groups.len(), "TLS key exchange is classical only: recorded traffic could be decrypted later");
+    }
     Ok(config)
 }
 fn prepare_server_config(dir: &Path) -> anyhow::Result<(rustls::ServerConfig, ActiveCertificates)> {
@@ -175,9 +204,7 @@ fn prepare_server_config(dir: &Path) -> anyhow::Result<(rustls::ServerConfig, Ac
             serde_json::json!({"hostname": host, "sha256": fingerprint(&cert.cert[0])})
         }),
     };
-    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
+    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(crypto_provider()))
     .with_safe_default_protocol_versions()?
     .with_no_client_auth()
     .with_cert_resolver(Arc::new(SniCerts {
@@ -539,6 +566,7 @@ fn connection_snapshot(dir: &Path, active: Option<&ActiveCertificates>) -> serde
         "active":current, "tailscale":active.and_then(|a| a.tailscale.as_ref()),
         "saved_sha256":persisted, "restart_required":persisted.as_deref().zip(loaded).map(|(p,a)| p!=a),
         "trust":"unknown_to_server", "setup_path":"/connection-setup",
+        "key_exchange":key_exchange_groups(), "post_quantum_key_exchange":key_exchange_groups().first().is_some_and(|g| g.contains("MLKEM")),
         "why":"The server reports the loaded certificate, not browser or OS trust. Certificate changes take effect after an operator restart."})
 }
 fn load_persisted_fingerprint(dir: &Path) -> Option<String> {
@@ -679,6 +707,68 @@ fn local_setup_response(head: &[u8], peer: Option<std::net::IpAddr>) -> Option<V
 
 #[cfg(test)]
 mod connection_tests {
+    /// Accepts any certificate: these tests check the key exchange, not trust.
+    #[derive(Debug)]
+    struct AnyCert;
+    impl rustls::client::danger::ServerCertVerifier for AnyCert {
+        fn verify_server_cert(&self, _: &rustls::pki_types::CertificateDer<'_>, _: &[rustls::pki_types::CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>, _: &[u8], _: rustls::pki_types::UnixTime)
+            -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct)
+            -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct)
+            -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            crypto_provider().signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    /// A full in-memory handshake between `client` and the server's real
+    /// config; returns the group they agreed on.
+    fn handshake(client_provider: rustls::crypto::CryptoProvider) -> Option<rustls::NamedGroup> {
+        let dir = tempfile::tempdir().unwrap();
+        let server_cfg = std::sync::Arc::new(build_server_config(dir.path()).unwrap());
+        let client_cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(client_provider))
+            .with_safe_default_protocol_versions().unwrap()
+            .dangerous().with_custom_certificate_verifier(std::sync::Arc::new(AnyCert))
+            .with_no_client_auth();
+        let mut client = rustls::ClientConnection::new(std::sync::Arc::new(client_cfg), "localhost".try_into().unwrap()).unwrap();
+        let mut server = rustls::ServerConnection::new(server_cfg).unwrap();
+        for _ in 0..20 {
+            let mut buf = Vec::new();
+            client.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() { server.read_tls(&mut buf.as_slice()).unwrap(); server.process_new_packets().unwrap(); }
+            let mut buf = Vec::new();
+            server.write_tls(&mut buf).unwrap();
+            if !buf.is_empty() { client.read_tls(&mut buf.as_slice()).unwrap(); client.process_new_packets().unwrap(); }
+            if !client.is_handshaking() && !server.is_handshaking() { break; }
+        }
+        assert!(!client.is_handshaking(), "the handshake finished");
+        client.negotiated_key_exchange_group().map(|g| g.name())
+    }
+
+    #[test]
+    fn the_server_offers_post_quantum_key_exchange_first() {
+        assert_eq!(key_exchange_groups().first().map(String::as_str), Some("X25519MLKEM768"));
+    }
+
+    #[test]
+    fn a_post_quantum_client_gets_x25519mlkem768() {
+        assert_eq!(handshake(crypto_provider()), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
+    #[test]
+    fn a_classical_client_still_connects() {
+        // ring has no post-quantum group: an older peer keeps working.
+        assert_eq!(handshake(rustls::crypto::ring::default_provider()), Some(rustls::NamedGroup::X25519));
+    }
+
     use super::*;
     #[test]
     fn connection_certificate_atomic_save_validates_key_name_dates_and_survives_restart() {

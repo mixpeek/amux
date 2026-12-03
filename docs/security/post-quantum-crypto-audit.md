@@ -6,6 +6,19 @@ Prompted by a post the owner shared
 (https://x.com/mert_gulsun/status/2128354526059266526). Read from `origin/main`: the Rust
 crates, the dashboard, the Mac and iOS apps, `cloud/`, `scripts/` and the `amux` CLI.
 
+## Status (2026-12-03)
+
+Fixed, in the commit that adds this section:
+
+| Row | What changed | How to see it |
+|---|---|---|
+| 1, 2 | The server's listener, every outbound call (reqwest uses the process default) and the `amux` CLI use rustls's aws-lc-rs provider, which offers **X25519MLKEM768** first and falls back to X25519 for peers without it (`tls.rs` `crypto_provider`) | The startup log line `tls_key_exchange_post_quantum`; `post_quantum_key_exchange` and `key_exchange` in the connection status. Tests run a real handshake: a post-quantum client gets X25519MLKEM768 and a classical one still connects |
+| 3 | A push carries only a single-use token (128 bits, one fetch, one hour). The service worker fetches the notification from `/api/share/push/{token}` over that TLS and shows a generic one if the fetch fails | `push_notification_token_missed` counts fetches that found nothing |
+| 4 | New ledger checkpoints are v2: signed by Ed25519 and by **ML-DSA-65** over one message naming both keys. The ML-DSA key is derived from the existing seed with HKDF-SHA256. Verification needs both signatures, and a v1 checkpoint after a v2 one is refused as a downgrade. v1 checkpoints still verify | `amux ledger verify` checks ML-DSA with Python `cryptography` (when it has `mldsa`) or OpenSSL 3.5+, and says when neither is present instead of passing |
+| 11 | `scripts/rust-remote-build.sh` checks the copied binary with SHA-256 | |
+
+Rows 5 to 10 and 12 to 14 are unchanged, for the reasons given in each row.
+
 ## How to read the priority
 
 A quantum computer large enough to break RSA and elliptic curves does not exist yet. The risk
