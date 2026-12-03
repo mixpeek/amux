@@ -4331,6 +4331,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <button id="file-save-btn" onclick="_fileSave()" style="display:none;">Save</button>
     <button id="file-present-btn" onclick="_filePresent()" title="Present full screen (arrow keys to move, Esc to exit)" style="display:none;">&#x25B6; Present</button>
+    <!-- On a phone the markdown view's Preview/Edit/Diff/History switch is this
+         one control in the title row, so the header stays one row (owner,
+         2026-12-02). Desktop keeps the segmented switch in the pane bar. -->
+    <select id="mdx-mode-sel" class="input mdx-mode-sel" aria-label="View" title="View" onchange="_mdxView(this.value)">
+      <option value="preview">Preview</option><option value="edit">Edit</option><option value="diff">Diff</option><option value="history">History</option></select>
     <button class="file-menu-btn" id="file-menu-btn" onclick="_toggleFileMenu(event)" title="More actions" aria-label="More actions">&#x22EF;</button>
     <div class="file-actions" id="file-actions" role="menu">
       <button class="file-view-tab" id="file-tab-newwin" onclick="_fileOpenNewWindow()" title="Open this file in a new window">&#x29C9; Open in new window</button>
@@ -4338,6 +4343,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="file-view-tab" id="file-tab-askall" onclick="_mdAskAll()" title="Ask every @worker in this file one question; each reply shows under its line" hidden>Ask every @worker&#x2026;</button>
       <button class="file-view-tab" id="file-tab-worker" onclick="_fileOpenInWorker()" title="Hand this file to a worker with instructions">Open in worker&#x2026;</button>
       <div class="file-actions-sep" role="separator"></div>
+      <button class="file-view-tab mdx-phone-copy" id="file-tab-mdxcopy" onclick="document.getElementById('mdx-copy').click()" title="Copy the note">&#x29C9; Copy</button>
       <button class="file-view-tab" id="file-tab-print" onclick="_filePrint()" title="Print this file">&#x2399; Print&#x2026;</button>
       <button class="file-view-tab" id="file-download-btn" onclick="_fileDownload()" title="Save a copy of this file to this device" style="display:none;">&#x2B07; Download</button>
       <button class="file-view-tab" id="file-tab-share" onclick="_fileShare()" title="Share this file">&#x2197; Share&#x2026;</button>

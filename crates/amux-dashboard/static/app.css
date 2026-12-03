@@ -12117,3 +12117,14 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .clip-meta { flex: 1; min-width: 0; color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .clip-empty { color: var(--dim); padding: var(--space-3) 0; }
 @media (max-width: 600px) { .clip-foot .btn { min-height: 44px; } }
+
+/* Phone: the file view's header is one row (owner, 2026-12-02). The markdown
+   view switch is #mdx-mode-sel in the title row; the Preview bar (switch and
+   Copy) is dropped and Copy is in the ⋯ menu. Edit keeps its formatting bar. */
+.mdx-mode-sel, .mdx-phone-copy { display: none; }
+@media (max-width: 600px) {
+  .file-overlay.mdx-on .mdx-mode-sel { display: block; flex: 0 0 auto; width: auto; min-height: 44px; padding: 0 var(--space-2); font-size: var(--fs-md); margin-left: var(--space-1); }
+  .file-overlay.mdx-on .mdx-phone-copy { display: block; }
+  .file-overlay.mdx-on #mdx-view-bar, .file-overlay.mdx-on #mdx-mode { display: none; }
+  .file-overlay.mdx-on .file-title-wrap { min-width: 0; flex: 1 1 auto; }
+}

@@ -36524,6 +36524,8 @@ function _mdxSyncBar() {
   const seg = document.getElementById('mdx-mode');
   if (!seg) return;
   const view = _mdxCurrentView();
+  const sel = document.getElementById('mdx-mode-sel');
+  if (sel && sel.value !== view) sel.value = view;
   seg.querySelectorAll('[role="tab"][data-m]').forEach(b => { const on = b.dataset.m === view; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
   const sp = seg.querySelector('.mdx-split');
   if (sp) { const on = _mdx.mode === 'split'; sp.classList.toggle('active', on); sp.setAttribute('aria-pressed', String(on)); }
