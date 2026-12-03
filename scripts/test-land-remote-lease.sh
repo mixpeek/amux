@@ -56,6 +56,10 @@
 #      yields only to a waiter that started waiting before it
 #      (mixpeek-meta-worker, 2026-11-25: mvs-infra's land on the Mac waited
 #      3.5 h behind eight mixpeek-dev lands under a fixed 20-40 s yield)
+#  24. a land started with an expired GH_TOKEN exported still reads and takes
+#      the lease and lands: gh's credential helper prefers the env token, so a
+#      detached land that outwaited it failed rc 7 at the head of the queue
+#      (mixpeek-meta-worker, 2026-12-03, 3.7 h lost)
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -450,6 +454,16 @@ commit a f p20-both; pland p20-both; rc=$?
 [ "$rc" = 0 ] && [ "$(main_has f)" = p20-both ] && grep -q 'verdict=land_remote_lease_yield: .*vm:4242 (vm-prio) waits' "$H/p20-both.out" \
   && ok "two --priority lands still alternate: a priority land yields to a priority waiter" || bad "20: both rc=$rc: $(grep 'lease_' "$H/p20-both.out" | head -3)"
 git -C "$H/a" push -q --no-verify origin ":refs/amux/land-wait/main/vm-4242" 2>/dev/null
+
+# 24: a git that refuses the remote while a token is exported, as gh's
+# credential helper does once that token has expired.
+mkdir -p "$H/tokbin"
+printf '#!/bin/sh\nif [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then for a in "$@"; do case "$a" in ls-remote|push|fetch) echo "fatal: Authentication failed (expired token)" >&2; exit 128 ;; esac; done; fi\nexec %s "$@"\n' "$(command -v git)" > "$H/tokbin/git"
+chmod +x "$H/tokbin/git"
+commit a f tok
+land a tok PATH="$H/tokbin:$PATH" GH_TOKEN=expired GITHUB_TOKEN=expired AMUX_LAND_REMOTE_LEASE_RETRY_S=0; rc=$?
+[ "$rc" = 0 ] && [ "$(main_has f)" = tok ] && [ -z "$(lease_now)" ] && grep -q 'verdict=land_env_token_dropped' "$H/tok.out" \
+  && ok "a land with an expired token exported drops it, takes the lease and lands" || bad "24: rc=$rc f=$(main_has f): $(grep -E 'lease_|token' "$H/tok.out" | head -3)"
 
 # 7
 commit a f off

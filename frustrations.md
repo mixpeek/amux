@@ -6693,3 +6693,14 @@ CARD: AF-1570
 SYMPTOM: this Mac and the dev box each run a worker named mixpeek-cicd. A Mac lane's `amux send mixpeek-cicd` reached the Mac's session and reported sent, with nothing saying the CI/CD owner is the dev box's worker. backend's MI-6136 answer went to the Mac's mixpeek-cicd, which said the notes were not its own, and the dev box's mixpeek-cicd took this Mac's precheck records stamped AMUX_SESSION=mixpeek-cicd for an impostor (07:41Z).
 COST: a missed answer on an item dated 12-05, and two lanes each believing the other was misattributed.
 FIX: worker names are unique per server only, and no server knows its peers' workers (same root as AF-1470). A peer list in the environment, with a name-only roster from each peer, lets a send or a create say the name also exists on another server. Renaming the Mac lane is the owner's call.
+
+## A detached land outwaits its exported GH_TOKEN and fails the remote lease read at the head of the queue
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-03
+SESSION: mixpeek-meta-worker
+CARD: AF-1575
+SYMPTOM: a detached land (queued 17:06Z) waited 13,240 s, reached position 1, then failed rc 7 at 21:08:10Z with "verdict=land_remote_lease_unavailable: could not read refs/amux/land-lock/main on origin; nothing pushed". The same ls-remote with GH_TOKEN unset read the ref at once. gh's git credential helper prefers an exported token over its stored login, and the App token minted before the land queued expires within the hour. The final push already ran without the variables (MO-4077); the lease reads and writes, and every fetch, did not.
+COST: 3.7 h in the queue lost, and a re-queue at the back of 38 waiters.
+FIX: amux land unsets GH_TOKEN/GITHUB_TOKEN for the whole land and logs verdict=land_env_token_dropped. Nothing in land needs them (_land_mq_gh mints its own). scripts/test-land-remote-lease.sh case 24 lands through a git that refuses the remote while a token is exported; with the unset removed it fails rc 7.

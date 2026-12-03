@@ -13216,6 +13216,16 @@ p.communicate(msg.encode())
   # Each line ends with the repository's lock key, so per-repository readings
   # (--status's median hold) are not mixed with other repositories' lands.
   _land_log() { printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "$me" "$*" "$key" >> "$log"; echo "amux land: $*" >&2; }
+  # No GH_TOKEN/GITHUB_TOKEN for the whole land, the way its push already runs
+  # (MO-4077). gh's git credential helper prefers an exported token over its
+  # stored login, and an App token minted before a land queued expires within
+  # the hour: a detached land waited 3.7 h, reached the head of the queue and
+  # could not read refs/amux/land-lock/main (mixpeek-meta-worker, 2026-12-03,
+  # rc 7). Nothing in land needs the variable: _land_mq_gh mints its own.
+  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+    unset GH_TOKEN GITHUB_TOKEN
+    _land_log "verdict=land_env_token_dropped: GH_TOKEN/GITHUB_TOKEN unset for this land; git and gh use the stored login, since an exported token can expire while the land waits"
+  fi
   # _land_pushing <pid>: does that process have a live `git push` or pre-push
   # hook among its descendants?
   # Is the lock's holder still the process that took it? `kill -0` alone passes
