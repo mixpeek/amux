@@ -227,8 +227,37 @@ done
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
-_throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; }
+_throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; _tmux_release; }
+_tmux_release() { :; }
 trap '_throttle_release' EXIT
+
+# TESTS GET A PRIVATE TMUX SERVER, NEVER THE FLEET'S (cpu RCA 2026-12-03).
+# A test run inherits the pane's $TMUX and the default socket, so any test that
+# lists sessions through the real router reached the LIVE fleet server: land
+# gates running worker_types_e2e and trailing_slash_roots spawned 13 tmux
+# capture-pane shims at a time, each ~75% of a core, one per real worker, and
+# the server's own fleet build went from 20 s to 241 s while the 1-minute load
+# reached 141 on 28 cores. A test that wants a server of its own still sets
+# TMUX_TMPDIR itself and wins; AMUX_TEST_LIVE_TMUX=1 keeps the caller's.
+case "${1:-}" in
+  test|nextest)
+    if [ "${AMUX_TEST_LIVE_TMUX:-0}" != 1 ]; then
+      _SC_TMUX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/safe-cargo-tmux.XXXXXX") || _SC_TMUX_DIR=""
+      if [ -n "$_SC_TMUX_DIR" ]; then
+        unset TMUX TMUX_PANE
+        export TMUX_TMPDIR="$_SC_TMUX_DIR"
+        # A test that started a server on this socket and never killed it would
+        # otherwise outlive the run as an orphan (25 found on 2026-12-01).
+        _tmux_release() {
+          [ -n "${_SC_TMUX_DIR:-}" ] || return 0
+          TMUX_TMPDIR="$_SC_TMUX_DIR" tmux kill-server >/dev/null 2>&1 || true
+          rm -rf -- "$_SC_TMUX_DIR"
+        }
+        echo "safe-cargo.sh: tests use a private tmux server in $_SC_TMUX_DIR, not the fleet's (verdict=cargo_test_tmux_isolated)" >&2
+      fi
+    fi
+    ;;
+esac
 
 _receipt=""
 if [ "${1:-}" = "test" ] && [ -z "${_TC_RECEIPT:-}" ]; then
