@@ -325,7 +325,31 @@ const SENSITIVE_HOME: &[&str] = &[
     ".docker",
     ".config/gcloud",
     ".config/gh",
+    // amux's own credentials. Every worker can ask the file routes for a
+    // path, so these must be named here: the owner bearer, worker and app
+    // tokens, server env files, connector and Google tokens, the vault, the
+    // GitHub App key, saved browser sign-ins and the push signing key.
+    ".amux/auth_token",
+    ".amux/auth-token",
+    ".amux/app-tokens",
+    ".amux/worker-tokens",
+    ".amux/server.env",
+    ".amux/env",
+    ".amux/secrets",
+    ".amux/ts-secrets",
+    ".amux/vault",
+    ".amux/gmail-tokens",
+    ".amux/gmail-oauth-client.json",
+    ".amux/gcal-token.json",
+    ".amux/gcp",
+    ".amux/github-app",
+    ".amux/playwright-auth",
+    ".amux/vapid_private.pem",
+    ".amux/match-password.txt",
 ];
+/// File names under `~/.amux` refused by prefix, because copies are made with
+/// suffixes (`amux.env.bak-...`, `server.env.save`).
+const SENSITIVE_AMUX_NAME_PREFIXES: &[&str] = &["amux.env", "server.env"];
 const BLOCKED_SYSTEM_PATHS: &[&str] = &[
     "/etc/shadow",
     "/etc/sudoers",
@@ -966,9 +990,30 @@ pub(crate) fn resolve_rel_candidates(
     (tried[0].clone(), false, tried)
 }
 
+/// Lowercased, with the APFS data-volume firmlink removed. macOS opens
+/// `/USERS/x` and `/System/Volumes/Data/Users/x` as `/Users/x`, and neither
+/// is a symlink, so `resolve_nonstrict` leaves both as they were and a
+/// comparison on the raw path misses them.
+fn fold_macos_path(p: &Path) -> String {
+    let lower = p.to_string_lossy().to_lowercase();
+    match lower.strip_prefix("/system/volumes/data/") {
+        Some(rest) => format!("/{rest}"),
+        None => lower,
+    }
+}
+
 pub fn is_path_allowed(p: &Path) -> bool {
+    let allowed = path_allowed_folded(p);
+    if !allowed {
+        tracing::warn!(target: "amux::fs", measured = true, n_considered = 1, verdict = "file_path_refused",
+            "a file route was asked for a path on the sensitive list; refused");
+    }
+    allowed
+}
+
+fn path_allowed_folded(p: &Path) -> bool {
     let resolved = resolve_nonstrict(p);
-    let resolved_lower = resolved.to_string_lossy().to_lowercase();
+    let resolved_lower = fold_macos_path(&resolved);
     if BLOCKED_SYSTEM_PATHS
         .iter()
         .any(|b| resolved_lower == b.to_lowercase())
@@ -981,15 +1026,22 @@ pub fn is_path_allowed(p: &Path) -> bool {
     {
         return false;
     }
-    let home = resolve_nonstrict(&home_dir());
-    if let Ok(rel) = resolved.strip_prefix(&home) {
-        let parts: Vec<String> = rel
+    let home = fold_macos_path(&resolve_nonstrict(&home_dir()));
+    let home = home.trim_end_matches('/');
+    if let Some(rel) = resolved_lower.strip_prefix(home).filter(|r| r.is_empty() || r.starts_with('/')) {
+        let parts: Vec<String> = Path::new(rel)
             .components()
             .filter_map(|c| match c {
-                Component::Normal(s) => Some(s.to_string_lossy().to_lowercase()),
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
                 _ => None,
             })
             .collect();
+        if parts.len() >= 2
+            && parts[0] == ".amux"
+            && SENSITIVE_AMUX_NAME_PREFIXES.iter().any(|n| parts[1].starts_with(n))
+        {
+            return false;
+        }
         for sensitive in SENSITIVE_HOME {
             let sens: Vec<&str> = sensitive.split('/').collect();
             if parts.len() >= sens.len()
@@ -3136,6 +3188,29 @@ async fn delete_path(req: Request) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_sensitive_path_is_refused_however_macos_spells_it() {
+        let home = super::home_dir();
+        let h = home.to_string_lossy().to_string();
+        let upper = h.to_uppercase();
+        for p in [
+            format!("{h}/.ssh/id_ed25519"),
+            format!("{upper}/.ssh/id_ed25519"),
+            format!("/System/Volumes/Data{h}/.ssh/id_ed25519"),
+            format!("/SYSTEM/VOLUMES/DATA{upper}/.SSH/config"),
+            format!("{h}/.amux/server.env"),
+            format!("{upper}/.AMUX/AMUX.ENV.bak-1"),
+            format!("{h}/.amux/gmail-tokens/x.json"),
+            format!("{h}/.amux/github-app/key.pem"),
+            "/System/Volumes/Data/private/etc/sudoers".to_string(),
+        ] {
+            assert!(!super::is_path_allowed(std::path::Path::new(&p)), "{p} was allowed");
+        }
+        for p in [format!("{h}/.amux/tmp/x.txt"), format!("{h}/.amux/notes/a.md"), format!("{h}/Dev/README.md")] {
+            assert!(super::is_path_allowed(std::path::Path::new(&p)), "{p} was refused");
+        }
+    }
     #[test]
     fn printed_paths_are_normalised_before_resolving() {
         assert_eq!(normalize_printed_rel("~/.amux/x.sh", Some("/Users/e")), "/Users/e/.amux/x.sh");
