@@ -4,6 +4,8 @@
 # its tree: a file `bad` makes its run red, a file `lost` makes the first run of
 # a candidate red on a lost runner only. Each case uses a fresh bare origin.
 #   off       lands directly and never calls gh
+#   off by AMUX_LAND_MERGE_QUEUE on a queued repository: the holder lands
+#             alone, the waiter keeps its ticket
 #   enforce   green: main is fast-forwarded to the dispatched candidate, the
 #             mq ref is gone, and the base reaches the workflow input
 #   enforce   red alone: rc 6, main unchanged
@@ -161,6 +163,21 @@ if part a; then
 setup; commit_file g1 x
 land; rc=$?
 { [ "$rc" = 0 ] && main_has g1 && [ ! -f "$H/gh.log" ]; } && ok "off: lands directly and never calls gh" || bad "off rc=$rc gh=$(cat "$H/gh.log" 2>/dev/null)"
+done_case
+
+# --- AMUX_LAND_MERGE_QUEUE=off on a repository that runs the queue: the holder
+# lands alone and the waiter keeps its ticket (mixpeek, 2026-12-02: such a
+# holder batched 14 waiters and the push hook refused the batch).
+setup; queue_on; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+plant w1 w1
+AMUX_LAND_MERGE_QUEUE=off land; rc=$?
+{ [ "$rc" = 0 ] && main_has h && ! main_has w1 && [ ! -f "$H/gh.log" ]; } \
+  && ok "off override on a queued repository: only the holder's commit lands, with no candidate" || bad "override rc=$rc w1=$(main_has w1 && echo landed); $(tail -4 "$H/out")"
+ls "$q" | grep -q . && ok "off override: the waiter keeps its ticket" || bad "the waiter's ticket is gone"
+grep -q "verdict=land_solo_mq_override" "$H/.amux/logs/land.log" && ok "off override: land.log says why it went alone" || bad "no land_solo_mq_override line"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
 # --- enforce, green

@@ -12216,6 +12216,13 @@ _land_mq_carry_ok() { # <base> <new main> <candidate> <replay>
   _land_log "merge queue: carrying $(git rev-parse --short "$3") would land a tree no candidate built for $names; testing it as a new candidate (verdict=mq_carry_changes_members members=$names)"
   return 1
 }
+# _land_mq_off_override: true when AMUX_LAND_MERGE_QUEUE turns off a queue the
+# repository's amux.landMergeQueue runs (shadow or enforce).
+_land_mq_off_override() {
+  case "${AMUX_LAND_MERGE_QUEUE:-}" in off|false|0) ;; *) return 1 ;; esac
+  case "$(_land_cfg --get amux.landMergeQueue 2>/dev/null || true)" in shadow|enforce) return 0 ;; esac
+  return 1
+}
 _land_mq_mode() { # prints off, shadow or enforce
   local m="${AMUX_LAND_MERGE_QUEUE:-}"
   [ -n "$m" ] || m="$(_land_cfg --get amux.landMergeQueue 2>/dev/null || true)"
@@ -14529,6 +14536,15 @@ $f"
   # and any one of them could refuse it). AMUX_LAND_PRIORITY_BATCH=1 restores
   # MO-4077's batching for a holder that wants it.
   [ "$priority" = 1 ] && [ "${AMUX_LAND_PRIORITY_BATCH:-0}" != 1 ] && solo=1
+  # A holder that turned off, for itself, a merge queue the repository runs
+  # lands alone too. Its batch reaches the push hook with no candidate booted
+  # ahead, so a hook that requires one refuses it, and every waiter it took is
+  # sent off on a gate that could not pass (mixpeek, 2026-12-02 16:06Z and
+  # 23:35Z: 22 lands from 10 lanes). The waiters keep their tickets.
+  if [ "$_mq" = off ] && [ "$solo" = 0 ] && _land_mq_off_override; then
+    solo=1
+    _land_log "merge queue: AMUX_LAND_MERGE_QUEUE=${AMUX_LAND_MERGE_QUEUE} turns off this repository's $(_land_cfg --get amux.landMergeQueue 2>/dev/null) queue for this land only, so it carries no other lane's commits; the waiters keep their places (verdict=land_solo_mq_override)"
+  fi
   for i in $(seq 1 "$tries"); do
     # --max-hold bounds ONE attempt, not the whole hold. A batch, its refusal
     # and the solo re-push ran past 3600s on 2026-10-01 and a waiter took over
