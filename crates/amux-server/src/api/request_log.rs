@@ -52,6 +52,41 @@ const USER_AGENT_CHARS: usize = 300;
 const CLIENT_CHARS: usize = 160;
 const QUERY_CHARS: usize = 500;
 const CONTENT_TYPE_CHARS: usize = 120;
+
+/// Query parameters whose VALUE is a credential. The dashboard sends the
+/// owner bearer as `_token=` on every stream URL (a browser EventSource
+/// cannot set a header), and OAuth callbacks carry `code` and `state`. The
+/// request log is readable by every worker through `/api/logs`, so a stored
+/// value there is the owner's credential handed to any worker. The key and
+/// its position stay, so a row still says a token was sent.
+const SECRET_QUERY_KEYS: &[&str] = &[
+    "_token", "token", "access_token", "refresh_token", "id_token", "auth", "api_key", "apikey",
+    "key", "password", "secret", "client_secret", "code", "state", "sig", "signature",
+];
+const REDACTED: &str = "[redacted]";
+
+static SECRET_QUERY_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    let keys = SECRET_QUERY_KEYS.iter().map(|k| regex::escape(k)).collect::<Vec<_>>().join("|");
+    // A key at the start of the text or after ?, & or a JSON quote, then its
+    // value up to the next separator.
+    regex::Regex::new(&format!(r#"(?i)(^|[?&"])({keys})=([^&"\s\\]*)"#)).expect("secret query pattern")
+});
+
+/// Replace each credential-bearing query value with `[redacted]`. Used on
+/// the way in (so new rows never hold one) and on the way out (so rows
+/// written before this existed are not served).
+pub(crate) fn redact_secrets(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('=') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    SECRET_QUERY_RE.replace_all(text, |c: &regex::Captures| {
+        if c[3].is_empty() || &c[3] == REDACTED {
+            c[0].to_string()
+        } else {
+            format!("{}{}={REDACTED}", &c[1], &c[2])
+        }
+    })
+}
 // AMUX-3132: 500 cut the gate-not-acknowledged 409 body mid-object. That body
 // carries the DISCRIMINATOR — `gate` (required), `missing` (the unmet subset),
 // and `you_sent` (the caller's own gate_checked) — but a full gate refusal with
@@ -516,7 +551,7 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
         meta.insert("command_kind".into(), json!(kind));
     }
     if !query.is_empty() {
-        meta.insert("query".into(), json!(truncate_chars(&query, QUERY_CHARS)));
+        meta.insert("query".into(), json!(truncate_chars(&redact_secrets(&query), QUERY_CHARS)));
     }
     if !content_type.is_empty() {
         meta.insert("content_type".into(), json!(content_type));
@@ -1182,7 +1217,7 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let resp_bytes: Option<i64> = r.get(11)?;
     let answered_by: String = r.get(12)?;
     let error_body: Option<String> = r.get(13)?;
-    let req_meta: Option<String> = r.get(14)?;
+    let req_meta: Option<String> = r.get::<_, Option<String>>(14)?.map(|m| redact_secrets(&m).into_owned());
     let client: Option<String> = r.get(15)?;
     let session = worker
         .clone()
@@ -5074,7 +5109,7 @@ async fn analyze(
             let worker: Option<String> = r.get(9)?;
             let answered_by: String = r.get(10)?;
             let error_body: Option<String> = r.get(11)?;
-            let req_meta: Option<String> = r.get(12)?;
+            let req_meta: Option<String> = r.get::<_, Option<String>>(12)?.map(|m| redact_secrets(&m).into_owned());
             let target = normalize_target(&path);
             let ident = client_identity(
                 amux_session.as_deref().unwrap_or(""),
@@ -6073,6 +6108,24 @@ pub async fn debug_routes() -> axum::Json<Value> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_credential_in_a_query_string_is_never_stored_or_served() {
+        let q = "_token=Abc-123_xyz&since=5&code=one-time&path=%2Ftmp%2Fa&state=s1&Token=T";
+        let out = super::redact_secrets(q);
+        for secret in ["Abc-123_xyz", "one-time", "s1", "=T"] {
+            assert!(!out.contains(secret), "{secret} survived: {out}");
+        }
+        assert!(out.contains("_token=[redacted]") && out.contains("since=5") && out.contains("path=%2Ftmp%2Fa"), "{out}");
+        // A row written before redaction is served without the value.
+        let meta = serde_json::json!({"query": "x=1&_token=Abc"}).to_string();
+        let served = super::redact_secrets(&meta);
+        assert!(!served.contains("Abc") && served.contains("x=1"), "{served}");
+        // A key that merely ends in a secret name is left alone.
+        assert_eq!(super::redact_secrets("monkey=1&postcode=2"), "monkey=1&postcode=2");
+        // Idempotent.
+        assert_eq!(super::redact_secrets(&out), out);
+    }
     /// AMUX-3573, from the live specimen rather than a constructed one.
     ///
     /// The SPA called `/api/board/gate?item=...` and `/api/board/{id}` matched
