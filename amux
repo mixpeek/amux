@@ -12915,9 +12915,21 @@ cmd_land() {
      && git cat-file -e "$remote/$branch:scripts/land_gate.py" 2>/dev/null; then
     local _lg_dir _lg_rc=0
     _lg_dir="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-gate.XXXXXX")"
-    git show "$remote/$branch:scripts/land_gate.py" > "$_lg_dir/land_gate.py" \
-      && git show "$remote/$branch:scripts/land_review.py" > "$_lg_dir/land_review.py" \
-      && land_gate_run python3 "$_lg_dir/land_gate.py" || _lg_rc=$?
+    # The whole of origin/main's scripts/, not land_gate.py alone: the gate
+    # finds safe-cargo.sh beside itself (and safe-cargo its own guard, budget
+    # and receipt scripts) and fell back to bare cargo when it was missing,
+    # so every gate build ran unniced, uncapped and without lib-tests-first:
+    # 15.6 GB in two amux_server rustc processes (family RCA 20261202-213701,
+    # a recurrence of 20261201-142110 whose fix lived only in safe-cargo).
+    if git archive "$remote/$branch" scripts 2>/dev/null | tar -x -C "$_lg_dir" 2>/dev/null \
+       && [ -f "$_lg_dir/scripts/land_gate.py" ]; then
+      [ -x "$_lg_dir/scripts/safe-cargo.sh" ] \
+        || echo "amux land: WARN origin/main has no executable scripts/safe-cargo.sh; the gate's cargo runs bare (verdict=land_gate_bare_cargo)" >&2
+      land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+    else
+      _lg_rc=5
+      echo "amux land: could not snapshot origin/main's scripts/ for the land gate (verdict=land_gate_snapshot_failed)" >&2
+    fi
     rm -rf "$_lg_dir"
     if [ "$_lg_rc" != 0 ]; then
       echo "amux land: the land gate did not pass (above); nothing queued. Fix it and run amux land again." >&2
