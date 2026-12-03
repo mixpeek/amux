@@ -186,3 +186,43 @@ owner's approval of its exact diff, filed by the gate itself.
 
 Change 1 reuses two hooks that exist and changes no verdict. Change 3 is the one that
 reaches the 2-minute goal for Rust commits.
+
+## A land request on main in about a minute, p90 (plan, 2026-12-03)
+
+Asked by mixpeek-meta-worker (CI-queue-plan): a dated plan that brings a land
+request to main in under about 1 minute at p90. This is queue latency, from
+`amux land` to the commit on main, and is separate from the CI times above.
+
+### Where it stands
+
+- 12-03 midday: the Mac queue held 16 waiters, the oldest 92 min. At 20:1xZ it
+  held 31, the oldest past 3 h. At 22:23Z it held 22, with waits of 1,600 s and 2,960 s logged
+  (`verdict=land_waiting` in `~/.amux/logs/land.log`).
+- The queue drains one holder at a time, and a holder holds the lease for its
+  whole composed check. A red batch then cost bisects and, until 55637bbb5,
+  re-composed the same members.
+- With 77 waiters the waiters' own polling was ~390 forks a second (fixed in
+  374a298cd), which slowed every gate on the machine.
+
+### What sets the time
+
+1. **The holder's check is minutes long.** The lease is held across the composed
+   tree's gate. Every waiter behind it pays that time once per batch.
+2. **A red batch multiplies it.** Each bisect step is another full check under the
+   lease.
+3. **Two hosts share one lease.** A dev-box holder blocks the Mac queue (12-03
+   00:11 to 00:31Z, mongo-store).
+
+### Plan
+
+| Date | Step | Owner | Done when |
+|---|---|---|---|
+| 12-04 | Measure: every land logs its spans (queued, lease wait, gate, push) as one `verdict=land_timeline` line, and `amux land stats` prints p50/p90 over a window | amux | a 24 h p50/p90 from real lands |
+| 12-05 | Fast check under the lease, full CI after: the holder runs only the composed tree's fast check (build plus the affected unit tests, target under 60 s), pushes, and the full suite runs on main with revert-on-red (standing approval SA-9) | amux | holder hold time p90 under 2 min |
+| 12-06 | One queue across hosts: the per-host land-ahead refs (f436bb88e, live 12-03 22:21Z) feed the lease order, so a host never waits on another host's idle lease | amux | no lease wait over 60 s with an empty local queue |
+| 12-08 | Merge train: the holder takes every compatible waiter into one candidate, fast-checks once, pushes all; a red candidate ejects by blame (the line the gate names), not bisect | amux | p90 under 90 s at the 12-03 arrival rate |
+| 12-10 | Re-measure 48 h; if p90 is still over 60 s, run two speculative candidates in parallel (the next batch checked on top of the current one) | amux | p90 at or under 60 s, or a named floor with its number |
+
+The floor this plan cannot go under is the fast check itself. If the affected
+unit tests for a change take more than a minute, that change's p90 is that time;
+the plan reports those by name rather than averaging them away.
