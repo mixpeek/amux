@@ -384,11 +384,20 @@ test('outbound review: a draft is read with its brief and checks, edited, approv
   await page.locator('#crm-chips .cx-filter', { hasText: 'Pending' }).click();
 
   // The counts are the server's, for every touch.
+  // Other specs on this server draft touches meanwhile, so each poll compares the
+  // page with the summary read in the same poll.
   if (!phone) {
-    const s = (await api(page, 'GET', '/summary')).body;
-    await expect(page.locator('.crm-stat', { hasText: 'Pending review' }).locator('.crm-stat-n')).toHaveText(String(s.to_approve - s.blocked));
-    await expect(page.locator('.crm-stat', { hasText: 'Needs attention' }).locator('.crm-stat-n')).toHaveText(String(s.blocked));
-    await expect(page.locator('#crm-nav .crm-nav-item', { hasText: 'Outbound' }).locator('.crm-nav-n')).toHaveText(String(s.to_approve));
+    const shown = async () => [
+      await page.locator('.crm-stat', { hasText: 'Pending review' }).locator('.crm-stat-n').innerText(),
+      await page.locator('.crm-stat', { hasText: 'Needs attention' }).locator('.crm-stat-n').innerText(),
+      await page.locator('#crm-nav .crm-nav-item', { hasText: 'Outbound' }).locator('.crm-nav-n').innerText(),
+    ];
+    await expect.poll(async () => {
+      const s = (await api(page, 'GET', '/summary')).body;
+      const want = [String(s.to_approve - s.blocked), String(s.blocked), String(s.to_approve)];
+      const got = await shown();
+      return JSON.stringify(got) === JSON.stringify(want) ? 'match' : `page ${got} vs server ${want}`;
+    }, { timeout: 15_000 }).toBe('match');
   }
 
   // Nina's draft: the message, who she is, and what it passed.
@@ -626,7 +635,7 @@ test('a campaign is made in the tab, gathers its sequences, fills its app into d
   // A person enrolled in it gets a draft with its name and app.
   const ada = (await api(page, 'POST', '/contacts', { name: 'Ada Camp ' + R, email: `ada.${R}@acme.io`, linkedin: 'linkedin.com/in/ada-' + R })).body.id;
   const en = await asWorker('POST', '/sequences/' + s1 + '/enroll', { contact_ids: [ada] });
-  expect(en.body.enrolled.length).toBe(1);
+  expect(en.body.enrolled?.length, JSON.stringify(en.body)).toBe(1);
   const t = (await api(page, 'GET', '/touches?contact_id=' + ada)).body[0];
   expect(t.body).toBe('Hi Ada, IP check ' + R + ': https://apps.example/ip-' + R);
 
@@ -696,10 +705,16 @@ test('a sequence is built in the CRM across rotating From emails, LinkedIn and X
   expect(full.from_pool).toEqual([`e.${R}@try-${R}.io`, `e.${R}@peak-${R}.io`, `e.${R}@run-${R}.io`]);
 
   // Enroll by ICP grade: an A with an email and LinkedIn goes in, a D does not.
-  const a = (await api(page, 'POST', '/contacts', { name: 'Ana Seq ' + R, email: `ana.${R}@acme.io`, company: 'Acme ' + R, role: 'CTO', linkedin: 'linkedin.com/in/ana-' + R, icp_grade: 'A' })).body.id;
-  await api(page, 'POST', '/contacts', { name: 'Dee Seq ' + R, email: `dee.${R}@acme.io`, icp_grade: 'D' });
+  // A domain of this run's own: people at one shared domain are one company, and the
+  // company cooldown (AMUX_CRM_ACCOUNT_COOLDOWN_DAYS) holds the next run's Ana back.
+  const a = (await api(page, 'POST', '/contacts', { name: 'Ana Seq ' + R, email: `ana.${R}@acme-${R}.io`, company: 'Acme ' + R, role: 'CTO', linkedin: 'linkedin.com/in/ana-' + R, icp_grade: 'A' })).body.id;
+  await api(page, 'POST', '/contacts', { name: 'Dee Seq ' + R, email: `dee.${R}@acme-${R}.io`, icp_grade: 'D' });
   await rec.locator('#crm-seq-limit').fill('500');
+  const enrolled = page.waitForResponse((r) => r.url().includes('/sequences/' + seq.id + '/enroll'));
   await rec.locator('button', { hasText: 'Enroll' }).click();
+  const why = await (await enrolled).json().catch(() => ({}));
+  const mine = (why.skipped || []).find((k: any) => k.contact_id === a);
+  expect(mine, 'Ana is not skipped: ' + JSON.stringify(mine)).toBeUndefined();
   await expect(rec.locator('.crm-row', { hasText: 'Ana Seq ' + R })).toBeVisible();
   await expect(rec.locator('.crm-row', { hasText: 'Dee Seq ' + R })).toHaveCount(0);
   const t = (await api(page, 'GET', '/touches?contact_id=' + a)).body.find((x: any) => x.sequence === seq.id);

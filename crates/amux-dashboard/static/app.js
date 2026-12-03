@@ -48997,7 +48997,9 @@ function _crmCampaignHtml(c, allSeqs, pool) {
   h += '<div class="cx-sec">Sequences</div><div class="crm-stack">' + (mine.map(q => '<div class="crm-row crm-seq" data-id="' + esc(q.id) + '"><div class="crm-main">'
       + '<span class="crm-name">' + esc(q.name) + '</span><span class="crm-meta">' + esc([_crmSteps(q.steps), q.enrolled + ' enrolled', q.assignee ? 'drafted by ' + q.assignee : ''].filter(Boolean).join(' · ')) + '</span></div>'
       + '<button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqCampaign(this.dataset.id,\'\')">Take out</button></div>').join('') || '<div class="crm-meta">No sequences in it yet.</div>')
-    + (free.length ? '<div class="crm-form-row crm-form"><select id="crm-camp-seq" class="input" aria-label="Sequence to add">' + free.map(q => '<option value="' + esc(q.id) + '">' + esc(q.name) + '</option>').join('') + '</select>'
+    // The pick survives a redraw (any CRM event) between choosing and pressing Add.
+    + (free.length ? '<div class="crm-form-row crm-form"><select id="crm-camp-seq" class="input" aria-label="Sequence to add" onchange="_crm.campSeqPick=this.value">'
+      + free.map(q => '<option value="' + esc(q.id) + '"' + (q.id === _crm.campSeqPick ? ' selected' : '') + '>' + esc(q.name) + '</option>').join('') + '</select>'
       + '<button class="btn" data-id="' + esc(c.id) + '" onclick="_crmSeqCampaign(document.getElementById(\'crm-camp-seq\').value,this.dataset.id)">Add sequence</button></div>' : '') + '</div>';
   if (c.funnel && (c.funnel.groups || []).length) h += '<div class="cx-sec">Funnel, per sequence</div>' + _crmFunnelHtml(c.funnel);
   if ((c.deals || []).length) h += '<div class="cx-sec">Deals</div><div class="crm-stack">' + c.deals.map(d => '<div class="crm-row" role="button" tabindex="0" data-kind="deal" data-id="' + esc(d.id) + '" onclick="_crmOpen(\'deal\',this.dataset.id)"><div class="crm-main">'
@@ -49162,7 +49164,11 @@ function _crmSequenceHtml(q, pool) {
     }
     return r + '</li>';
   }).join('') + '</ol>';
-  h += '<div class="crm-form-row crm-form"><select id="crm-seq-add" class="input" aria-label="Step to add">' + _CRM_STEP_KINDS.map(x => '<option value="' + x[0] + '/' + x[1] + '">' + esc(x[2]) + '</option>').join('') + '</select>'
+  // The pick is kept on the working copy, so a refresh that redraws the record
+  // (any CRM event) between choosing and pressing Add never resets it to Email.
+  const pick = (_crm.seqEdit && _crm.seqEdit.pick) || '';
+  h += '<div class="crm-form-row crm-form"><select id="crm-seq-add" class="input" aria-label="Step to add" onchange="if(_crm.seqEdit)_crm.seqEdit.pick=this.value">'
+    + _CRM_STEP_KINDS.map(x => { const v = x[0] + '/' + x[1]; return '<option value="' + v + '"' + (v === pick ? ' selected' : '') + '>' + esc(x[2]) + '</option>'; }).join('') + '</select>'
     + '<button class="btn" onclick="_crmSeqAdd(document.getElementById(\'crm-seq-add\').value)">+ Add step</button>'
     + '<button id="crm-seq-save" class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqSaveSteps(this.dataset.id)"' + (ed.dirty ? '' : ' disabled') + '>' + (ed.dirty ? 'Save steps' : 'Steps saved') + '</button></div>';
   h += '<div id="crm-seq-preview" class="crm-seq-preview"></div>';
@@ -49183,9 +49189,11 @@ function _crmSequenceHtml(q, pool) {
     + '<dt>Stops on reply</dt><dd><label class="crm-opt"><input type="checkbox" ' + (q.stop_on_reply ? 'checked' : '') + ' data-path="' + esc(p) + '" onchange="_crmSeqStop(this.dataset.path,this.checked)"> A reply, a booked meeting or an unsubscribe stops it for that person</label></dd></dl>';
 
   // Audience
+  // The audience picks live on the working copy too, so a redraw keeps them.
+  const aud = (_crm.seqEdit && _crm.seqEdit.id === q.id && _crm.seqEdit.aud) || { grades: 'AB', limit: '25' };
   h += '<div class="cx-sec">Audience</div><div class="crm-form-row crm-form">'
-    + ['A', 'B', 'C', 'D'].map(x => '<label class="crm-opt"><input type="checkbox" class="crm-seq-grade" value="' + x + '"' + (x === 'A' || x === 'B' ? ' checked' : '') + '> ICP ' + x + '</label>').join('')
-    + '<input id="crm-seq-limit" class="input" type="number" min="1" value="25" aria-label="How many to enroll">'
+    + ['A', 'B', 'C', 'D'].map(x => '<label class="crm-opt"><input type="checkbox" class="crm-seq-grade" value="' + x + '"' + (aud.grades.includes(x) ? ' checked' : '') + ' onchange="_crmSeqAud()"> ICP ' + x + '</label>').join('')
+    + '<input id="crm-seq-limit" class="input" type="number" min="1" value="' + esc(String(aud.limit)) + '" aria-label="How many to enroll" oninput="_crmSeqAud()">'
     + '<button class="btn primary" data-id="' + esc(q.id) + '" onclick="_crmSeqEnroll(this.dataset.id)">Enroll</button></div>'
     + '<div class="crm-meta crm-wrap">People start at the first step they can be reached on. Nobody gets an outward touch without your approval, and nobody who opted out, bounced or is do-not-contact is enrolled.</div>';
 
@@ -49225,6 +49233,11 @@ function _crmSeqSet(i, key, value) {
   ed.dirty = true;
   if (key !== 'template') _crmSeqLocal();
   else { const b = document.getElementById('crm-seq-save'); if (b) { b.disabled = false; b.textContent = 'Save steps'; } }
+}
+function _crmSeqAud() {
+  if (!_crm.seqEdit) return;
+  _crm.seqEdit.aud = { grades: [...document.querySelectorAll('#crm-drawer .crm-seq-grade:checked')].map(x => x.value).join(''),
+    limit: (document.getElementById('crm-seq-limit') || {}).value || '25' };
 }
 function _crmSeqAdd(value) {
   const ed = _crm.seqEdit; if (!ed) return;
