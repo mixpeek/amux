@@ -84451,6 +84451,11 @@ let _obOpen = '';            // ref of the open item
 const _obSelected = new Set();   // refs ticked for a bulk decision
 const _obBusy = new Set();       // refs with a decision in flight
 let _obEditing = '';         // ref whose text is in an edit box (the poll does not repaint under it)
+// The owner's edited text, kept here rather than read back from the box. Any
+// repaint rebuilds the box, and Approve repaints to show "Working…" BEFORE it
+// sends: reading the box after that sent the worker's original draft as an
+// "edit" (owner, 2026-12-03: "I edited an email and it didnt send the edited one").
+let _obEditText = '';
 let _obTimer = null;
 
 const _OB_VIEWS = [
@@ -84691,7 +84696,7 @@ function _obRenderDetail() {
   const atts = Array.isArray(it.attachments) ? it.attachments : [];
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
   const body = editing
-    ? '<textarea id="ob-edit-box" class="input ob-edit" aria-label="Message text">' + esc(it.text || '') + '</textarea>'
+    ? '<textarea id="ob-edit-box" class="input ob-edit" aria-label="Message text" oninput="_obEditText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(_obEditText) + '</textarea>'
       + '<div class="ob-hint">Approve sends what is in this box. The edit is recorded in the send ledger.</div>'
     : '<div class="ob-body">' + esc(it.text || '(no text)') + '</div>';
   const replying = it.kind === 'email' && it.action === 'reply all' ? 'to everyone on the thread'
@@ -84777,6 +84782,8 @@ function _obRenderSide(it) {
 
 function _obEdit(ref) {
   _obEditing = _obEditing === ref ? '' : ref;
+  const it = _obItem(ref);
+  _obEditText = _obEditing && it ? (it.text || '') : '';
   _obRenderDetail();
 }
 
@@ -84808,8 +84815,7 @@ async function _obScheduleConfirm(ref, btn) {
   if (!it || !when || isNaN(when) || when.getTime() <= Date.now()) { showToast('Pick a time in the future'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
   const body = { send_at: when.getTime() / 1000 };
-  const ta = document.getElementById('ob-edit-box');
-  if (ta) body.body = ta.value;
+  if (_obEditing === ref) body.body = _obEditText;
   const r = await _obEmailRelease(it.id, body);
   if (r.ok && r.d.scheduled) { _obEditing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
   else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
@@ -84840,8 +84846,7 @@ async function _obDecideOne(it, verb, reason) {
   }
   if (it.kind === 'email') {
     if (verb === 'approve') {
-      const ta = _obEditing === it.ref ? document.getElementById('ob-edit-box') : null;
-      const r = await _obEmailRelease(it.id, ta ? { body: ta.value } : null);
+      const r = await _obEmailRelease(it.id, _obEditing === it.ref ? { body: _obEditText } : null);
       return r.ok ? '' : (r.d.error || ('HTTP ' + r.status));
     }
     const r = await fetch(API + '/api/email/reject/' + encodeURIComponent(it.id), {
