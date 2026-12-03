@@ -27417,6 +27417,12 @@ pub(crate) async fn renamed_target(state: &AppState, name: &str) -> Option<Strin
         .flatten()
 }
 
+/// Whether the rename journal leads from `origin` to `name` (through any
+/// chain). Existence is judged only at the end of the chain, against `name`.
+pub(crate) fn origin_renamed_to(conn: &rusqlite::Connection, origin: &str, name: &str) -> bool {
+    rename_successors(conn, &|n: &str| n == name).get(origin).map(String::as_str) == Some(name)
+}
+
 /// Every retired worker name mapped to the worker it became, from the rename
 /// journal. A chain (a -> b -> c) resolves to its end; a name a worker holds
 /// today is never in the map (a real worker wins); a chain that ends at no
@@ -35229,6 +35235,30 @@ async fn record_tool_event(state: &AppState, worker: &str, body: &Value, tool: &
     }
 }
 
+/// A renamed worker's process keeps the name it was started with, so its
+/// hooks stamp the OLD name on reports about the worker it became. The path
+/// already follows the rename (`dispatch`); this lets the stamp follow it too.
+/// Only when no worker holds the old name today and the rename journal leads
+/// from it to `name`; a worker can already stamp `name` itself or nothing, so
+/// accepting its former name widens nothing.
+async fn reports_as_its_old_name(state: &AppState, origin: &str, name: &str) -> bool {
+    if env_path(origin).exists() {
+        return false;
+    }
+    let (old, wanted) = (origin.to_string(), name.to_string());
+    let follows = state
+        .store
+        .read_async(move |conn| Ok(origin_renamed_to(conn, &old, &wanted)))
+        .await
+        .unwrap_or(false);
+    if follows {
+        tracing::info!(old = %origin, target = %name,
+            measured = true, n_considered = 1, verdict = "renamed_origin_followed",
+            "a renamed worker reported under its old name; accepted as the worker it became");
+    }
+    follows
+}
+
 pub(crate) async fn report_post(
     state: &AppState,
     name: &str,
@@ -35270,7 +35300,7 @@ pub(crate) async fn report_post(
     // `derive_status` now lets physical evidence override a stale idle, so a
     // bad report costs one contradiction window instead of a day.
     let origin: String = hdr_worker(headers).trim().chars().take(64).collect();
-    if !origin.is_empty() && origin != name {
+    if !origin.is_empty() && origin != name && !reports_as_its_old_name(state, &origin, name).await {
         return jresp(
             StatusCode::FORBIDDEN,
             json!({
@@ -51649,6 +51679,36 @@ mod steer_boundary_tests {
     /// RR-0052: the shipped report handler is the lease heartbeat. Driven through
     /// `report_post` (not the store helper) because the bug this closes was a
     /// reaper whose liveness signal nothing on the real path ever produced.
+    #[tokio::test]
+    async fn a_renamed_worker_may_report_under_its_old_name_and_no_one_else_may() {
+        let (state, _d) = tstate();
+        let stamped = |who: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-session", who.parse().unwrap());
+            h
+        };
+        let body = json!({"state": "active", "source": "prompt-hook"});
+        let refused = |r: &Response| r.status() == StatusCode::FORBIDDEN;
+        // Before any rename, an old-looking name is just another session.
+        assert!(refused(&report_post(&state, "rn-report-new", &stamped("rn-report-old"), &body).await));
+        state.store.write(|conn| {
+            conn.execute(
+                "INSERT INTO session_events (ts,session,type,data) VALUES (0,'rn-report-new','session.renamed', \
+                 '{\"old\":\"rn-report-old\",\"new\":\"rn-report-new\"}')",
+                [],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        assert!(
+            !refused(&report_post(&state, "rn-report-new", &stamped("rn-report-old"), &body).await),
+            "the worker's own old name is accepted once the journal links it"
+        );
+        // The old name still may not report for any other worker.
+        assert!(refused(&report_post(&state, "rn-report-other", &stamped("rn-report-old"), &body).await));
+        // And an unrelated session is still refused for the renamed worker.
+        assert!(refused(&report_post(&state, "rn-report-new", &stamped("someone-else"), &body).await));
+    }
+
     #[tokio::test]
     async fn a_self_report_renews_the_reporting_lanes_lease_and_only_its_own() {
         let (state, _d) = tstate();
