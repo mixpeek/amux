@@ -14032,10 +14032,36 @@ p.communicate(msg.encode())
     # at load 40 (mixpeek-override, 2026-10-03 05:16Z; MO-3964), enough to push
     # the composed precheck past its budget. The rest poll every
     # AMUX_LAND_WAIT_POLL_S (default 30).
-    local _ps=5 _top2
-    _top2="$(ls "$q" 2>/dev/null | sort | head -2)"
-    case $'\n'"$_top2"$'\n' in *$'\n'"$tname"$'\n'*) ;; *) _ps="${AMUX_LAND_WAIT_POLL_S:-30}" ;; esac
-    sleep "$_ps"; waited=$((waited + _ps))
+    #
+    # Further back, the poll scales with the place in line: 77 mixpeek
+    # waiters at 30 s were ~390 forks a second and a 1-minute load of 100 to
+    # 125 on 28 cores with CPU 55% idle (desktop RCA 20261202-193200). A
+    # waiter at place N cannot move before the N-1 ahead of it, so it sleeps
+    # AMUX_LAND_WAIT_POLL_S plus AMUX_LAND_WAIT_POLL_PER_PLACE_S (default 10)
+    # per place past the second, capped at AMUX_LAND_WAIT_POLL_MAX_S (300).
+    # Priority and to-head moves still apply on its next wake.
+    local _ps=5 _rank _base _per _cap
+    _rank="$(ls "$q" 2>/dev/null | sort | grep -n -x -F "$tname" | cut -d: -f1)"
+    case "$_rank" in ''|*[!0-9]*) _rank=3 ;; esac
+    if [ "$_rank" -gt 2 ]; then
+      _base="${AMUX_LAND_WAIT_POLL_S:-30}"; _per="${AMUX_LAND_WAIT_POLL_PER_PLACE_S:-10}"; _cap="${AMUX_LAND_WAIT_POLL_MAX_S:-300}"
+      case "$_base$_per$_cap" in *[!0-9]*) _base=30 _per=10 _cap=300 ;; esac
+      _ps=$(( _base + _per * (_rank - 3) )); [ "$_ps" -le "$_cap" ] || _ps="$_cap"; [ "$_ps" -ge "$_base" ] || _ps="$_base"
+      if [ "$_ps" -gt "$_base" ] && [ "${_slow_logged:-}" != "$(( _ps / 60 ))" ]; then
+        _slow_logged=$(( _ps / 60 ))
+        _land_log "place $_rank in line: polling every ${_ps}s, not ${_base}s (verdict=land_wait_poll_scaled place=$_rank poll_s=$_ps)"
+      fi
+    fi
+    # A long wait still wakes at once when a holder takes this waiter into a
+    # batch, demotes it or moves it to the head: those markers and the
+    # ticket are tested with builtins between 10 s naps, one fork a nap.
+    local _slept=0 _nap
+    while [ "$_slept" -lt "$_ps" ]; do
+      _nap=$(( _ps - _slept )); [ "$_nap" -le 10 ] || _nap=10
+      sleep "$_nap"; _slept=$(( _slept + _nap ))
+      if [ -e "${q:?}/.batch-$$" ] || [ -e "${q:?}/.demote-$$" ] || [ -e "${q:?}/.tohead-$$" ] || [ ! -e "${q:?}/${tname:?}" ]; then break; fi
+    done
+    waited=$((waited + _slept))
   done
   rm -f -- "${q:?}/${tname:?}"
   echo $$ > "$lock/pid"; date +%s > "$lock/since"; echo "$me" > "$lock/who"
@@ -14121,6 +14147,11 @@ p.communicate(msg.encode())
         fi
       fi
       [ "$max" -le $(( _mqm - 1 )) ] || max=$(( _mqm - 1 ))
+    fi
+    # A green prefix that could not be carried is tested ALONE next (see
+    # mq_prefix_retest_alone below): this attempt takes only its waiters.
+    if [ -n "${_mq_prefix_cap:-}" ]; then
+      max="$_mq_prefix_cap"; _mq_prefix_cap=""
     fi
     local n=0 tk who wsha wcommon wbatch base c tree msg new t0 ok seen=" " made _left=""
     stack_tip="$1"; stack_in=""; stack_map=""
@@ -14475,7 +14506,7 @@ $f"
 
   local i out rc full verdicts lanes solo=0 _force_replay=0 batch_skip=" " stack_map="" named
   # The merge queue's mode for this hold (see _land_mq_mode); off lands as before.
-  local _mq _mq_own="" _mq_base _mq_id _mq_v _mq_url _mq_b _mq_tk _mq_new _mq_chk _mq_chk_out
+  local _mq_prefix_cap="" _mq _mq_own="" _mq_base _mq_id _mq_v _mq_url _mq_b _mq_tk _mq_new _mq_chk _mq_chk_out
   _mq="$(_land_mq_mode)"
   if [ "$_mq" != off ]; then
     _land_log "merge queue: $_mq ($(_land_mq_cfg Workflow) on $(_land_mq_slug))"
@@ -14857,7 +14888,14 @@ $f"
                   fi
                 else
                   if [ -n "$_mq_early" ]; then
-                    _land_log "merge queue: the green prefix could not be carried onto $branch, re-composing the rest (attempt $i)"
+                    # NEVER THE SAME RED BATCH AGAIN (mixpeek-meta-worker, 12-02/03:
+                    # a 12-batch whose green prefix of 4 could not be carried was
+                    # re-composed whole, unfound culprit included, red again at
+                    # 21:35Z and 21:50Z and at 00:36Z, with ~60 changes waiting
+                    # up to 6 h). The next attempt takes only the prefix's
+                    # waiters, tested on the new main; the rest keep their tickets.
+                    _mq_prefix_cap=$(( _mq_bi - 1 ))
+                    _land_log "merge queue: the green prefix of $_mq_bi could not be carried onto $branch; testing it alone on the new tip next (attempt $i), the other waiters keep their places (verdict=mq_prefix_retest_alone)"
                   else
                     _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it, re-composing the rest (attempt $i)"
                   fi

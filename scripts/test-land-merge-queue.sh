@@ -399,6 +399,28 @@ land; rc=$?
 kill $PIDS 2>/dev/null; wait 2>/dev/null
 done_case
 
+# --- a green prefix whose carry cannot be judged is tested ALONE next, never
+# re-composed with the rest (mixpeek-meta-worker 12-02/03: a 12-batch went red
+# three times on the same unfound culprit). (h, w1) runs green before the
+# culprit is found; main moves; the carry check exits 2.
+setup; queue_on; commit_file h x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+git config amux.landMergeQueueBisectParallel 1
+git config amux.landMergeQueueCarryCheck 'exit 2'
+plant w1 w1; plant w2 bad; plant w3 w3
+echo other.txt > "$H/move-main"
+land; rc=$?
+last="$(awk 'END {print $2}' "$H/dispatched")"
+{ [ "$rc" = 0 ] && main_has h && main_has w1 && main_has other.txt && ! main_has bad && ! main_has w3 \
+  && grep -q 'verdict=mq_prefix_retest_alone' "$H/.amux/logs/land.log" \
+  && ! git --git-dir="$H/origin.git" cat-file -e "$last:w3" 2>/dev/null; } \
+  && ok "uncarried green prefix: retested alone on the new main and landed; the culprit and the rest keep their tickets" \
+  || bad "prefix alone rc=$rc dispatched=$(tr '\n' ' ' < "$H/dispatched"); $(grep -a 'merge queue' "$H/.amux/logs/land.log" | tail -6)"
+[ "$(ls "$q" | grep -c .)" = 2 ] && ok "uncarried green prefix: w2 and w3 still queued" || bad "tickets: $(ls "$q")"
+kill $PIDS 2>/dev/null; wait 2>/dev/null
+done_case
+
 # --- enforce, the holder's own commit is the culprit of a batch
 setup; queue_on; base="$(git rev-parse origin/main)"; commit_file bad x
 key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
