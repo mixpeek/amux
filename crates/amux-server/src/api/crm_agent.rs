@@ -74,7 +74,12 @@ pub fn routes() -> Router<AppState> {
 // touch points too offline and online"): a sequence can mix an email, a LinkedIn
 // DM, a call, a letter by post and a meeting at an event.
 pub const KINDS: &[&str] = &["linkedin", "x", "instagram", "website", "careers", "email", "phone", "youtube", "tiktok", "github",
-    "sms", "whatsapp", "slack", "discord", "community", "post", "event", "in_person", "other"];
+    "sms", "imessage", "whatsapp", "slack", "telegram", "discord", "community", "post", "event", "in_person", "other"];
+/// Channels whose approved touches the CRM sends itself (runtime_jobs/crm_sender.rs
+/// `send_messages`): iMessage and SMS through Messages on this Mac, WhatsApp
+/// through the Business API when it is set up or the owner's WhatsApp app,
+/// Slack, Telegram and Discord through the chat bridge's bot.
+pub const SERVER_SENT: &[&str] = &["imessage", "sms", "whatsapp", "slack", "telegram", "discord"];
 pub const ACTIONS: &[&str] = &["dm", "comment", "connect", "email", "followup", "follow", "like", "call", "note",
     "text", "voicemail", "letter", "gift", "meet", "invite", "intro", "visit", "watch"];
 /// Touch points that happen off a screen: the owner or a worker records them done.
@@ -655,6 +660,13 @@ pub(crate) fn approve_in(conn: &rusqlite::Connection, id: &str) -> rusqlite::Res
         "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
         rusqlite::params![now_secs(), id],
     )?;
+    // A message on a chat channel is the CRM's to send, not its worker's.
+    if n > 0 {
+        conn.execute(
+            &format!("UPDATE crm_touches SET send_via=channel WHERE id=?1 AND channel IN ({})", SERVER_SENT.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(",")),
+            [id],
+        )?;
+    }
     Ok(Ok(n))
 }
 
@@ -1285,6 +1297,30 @@ mod tests {
         // The same text saved again is not told twice.
         call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
         assert_eq!(queued(&state).len(), 1);
+    }
+
+    // Owner, 2026-12-02: "outbound slack, whatsapp text message imessage
+    // everything". The CRM sends an approved chat message itself; its worker
+    // is told so and does not send it too.
+    #[tokio::test]
+    async fn an_approved_chat_message_is_the_crms_to_send_and_a_linkedin_dm_stays_the_workers() {
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "crm-msg-drafter-t")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "phone": "+14155550101", "linkedin": "linkedin.com/in/ada"}))).await;
+        let ada = p["id"].as_str().unwrap().to_string();
+        let mut sent_via = vec![];
+        for ch in ["imessage", "sms", "whatsapp", "linkedin"] {
+            let (st, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": ch, "action": "dm", "body": format!("Hi Ada ({ch})"), "force": true}))).await;
+            assert_eq!(st, StatusCode::CREATED, "{ch}: {t}");
+            let id = t["id"].as_str().unwrap().to_string();
+            let (st, a) = call(&app, "POST", &format!("/touches/{id}/approve"), &owner, None).await;
+            assert_eq!(st, StatusCode::OK, "{ch}: {a}");
+            sent_via.push((ch, a["touch"]["send_via"].as_str().unwrap_or("").to_string()));
+        }
+        assert_eq!(sent_via, vec![("imessage", "imessage".into()), ("sms", "sms".into()), ("whatsapp", "whatsapp".into()), ("linkedin", String::new())]);
     }
 
     #[tokio::test]

@@ -308,6 +308,14 @@ pub(crate) fn reachable(conn: &rusqlite::Connection, contact: &str, channel: &st
         "x" => "twitter",
         "linkedin" => "linkedin",
         "phone" | "sms" | "whatsapp" => "phone",
+        // iMessage reaches a phone number or an Apple ID email.
+        "imessage" => {
+            let (p, e): (String, String) = conn.query_row("SELECT phone, email FROM crm_contacts WHERE id=?1", [contact], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default();
+            if !p.trim().is_empty() || !e.trim().is_empty() {
+                return true;
+            }
+            ""
+        }
         "post" | "event" | "in_person" | "other" => return true,
         _ => "",
     };

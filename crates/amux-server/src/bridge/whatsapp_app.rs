@@ -247,11 +247,22 @@ pub fn classify(rc: Option<i32>, out: &str) -> Result<(), String> {
 /// Mac could not take keystrokes and nothing was typed; `final:` means it may
 /// have been sent and must not be retried.
 pub async fn send(text: &str) -> Result<String, String> {
+    let phone = owner_digits().ok_or("AMUX_OWNER_PHONE is not set")?;
+    send_to(&phone, text).await
+}
+
+/// Send to any number from the owner's WhatsApp app. Besides the self chat
+/// ([`send`]), only the CRM sender calls this, for a touch the owner approved
+/// (runtime_jobs/crm_sender.rs). The same `wait:` and `final:` meanings.
+pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
     static WAITED: Mutex<Option<Instant>> = Mutex::new(None);
     if WAITED.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < WAIT_BACKOFF) {
         return Err("wait: the last try found the Mac locked or in use".into());
     }
-    let phone = owner_digits().ok_or("AMUX_OWNER_PHONE is not set")?;
+    let phone: String = phone.chars().filter(char::is_ascii_digit).collect();
+    if phone.is_empty() {
+        return Err("final: no phone number".into());
+    }
     let run = tokio::process::Command::new(script()).arg(&phone).arg(text).kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(240), run).await
         .map_err(|_| "send-whatsapp.sh took over 240 s".to_string())?.map_err(|e| e.to_string())?;

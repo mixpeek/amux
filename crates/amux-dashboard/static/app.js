@@ -48173,7 +48173,7 @@ function _crmSubject(t) {
   const line = lines.find(l => !/^(hi|hey|hello|dear|yo|hiya|good (morning|afternoon|evening))\b[^.!?]{0,40}[,!.:]?$/i.test(l)) || lines[0];
   return line ? (line.length > 80 ? line.slice(0, 79) + '…' : line) : (t.action + ' on ' + t.channel);
 }
-function _crmChannelName(c) { return ({ x: 'X', linkedin: 'LinkedIn', email: 'Email', github: 'GitHub', youtube: 'YouTube', tiktok: 'TikTok', sms: 'SMS', whatsapp: 'WhatsApp', in_person: 'In person' })[c] || _crmLabel(c).replace(/^./, s => s.toUpperCase()); }
+function _crmChannelName(c) { return ({ x: 'X', linkedin: 'LinkedIn', email: 'Email', github: 'GitHub', youtube: 'YouTube', tiktok: 'TikTok', sms: 'SMS', imessage: 'iMessage', whatsapp: 'WhatsApp', in_person: 'In person' })[c] || _crmLabel(c).replace(/^./, s => s.toUpperCase()); }
 const _CRM_STATUS_WORD = { planned: 'Planned', drafted: 'Pending', approved: 'Approved', done: 'Sent', skipped: 'Declined', failed: 'Failed' };
 function _crmTouchPill(t) {
   const blocked = _crmBlockedWhy(t);
@@ -48409,7 +48409,7 @@ function _crmDetailIdle() {
 }
 
 // ── Channels and touches (the agent side: api/crm_agent.rs) ──
-const _CRM_KINDS = ['linkedin', 'x', 'instagram', 'website', 'careers', 'email', 'phone', 'youtube', 'tiktok', 'github', 'sms', 'whatsapp', 'slack', 'discord', 'community', 'post', 'event', 'in_person', 'other'];
+const _CRM_KINDS = ['linkedin', 'x', 'instagram', 'website', 'careers', 'email', 'phone', 'youtube', 'tiktok', 'github', 'sms', 'imessage', 'whatsapp', 'slack', 'telegram', 'discord', 'community', 'post', 'event', 'in_person', 'other'];
 const _CRM_ACTIONS = ['dm', 'comment', 'connect', 'email', 'follow', 'like', 'call', 'note', 'text', 'voicemail', 'letter', 'gift', 'meet', 'invite', 'intro', 'visit'];
 const _CRM_TOUCH_PILL = { planned: 'cx-idle', drafted: 'cx-warn', approved: 'cx-ok', done: 'cx-ok', skipped: 'cx-idle', failed: 'cx-bad' };
 
@@ -48623,7 +48623,8 @@ async function _crmTouchHtml(t) {
           + (t.assignee ? '<button class="btn" data-id="' + id + '" onclick="_crmRedraft(this.dataset.id)"' + dis + ' title="Ask ' + esc(t.assignee) + ' to redraft it, with your note">Redraft</button>' : ''))
       + '</div>';
   } else if (t.status === 'approved') {
-    foot += '<div class="crm-decide"><div class="crm-meta crm-wrap">Approved' + (t.approved_at ? ' ' + esc(timeAgo(t.approved_at)) : '') + (t.assignee ? '; ' + esc(t.assignee) + ' does it and records it done.' : '.') + '</div>'
+    foot += '<div class="crm-decide"><div class="crm-meta crm-wrap">Approved' + (t.approved_at ? ' ' + esc(timeAgo(t.approved_at)) : '')
+      + (t.send_via ? '; amux sends it by ' + esc(_crmChannelName(t.send_via)) + (t.due_date ? ' on ' + esc(t.due_date) : '') + '.' : (t.assignee ? '; ' + esc(t.assignee) + ' does it and records it done.' : '.')) + '</div>'
       + '<div class="crm-actions crm-actions-tight"><button class="btn" data-id="' + esc(t.id) + '" onclick="_crmTouchDone(this.dataset.id)">Mark complete</button></div></div>';
   } else {
     foot += '<div class="crm-decide"><div class="crm-meta crm-wrap">' + esc((_CRM_STATUS_WORD[t.status] || t.status) + (t.done_at ? ' ' + timeAgo(t.done_at) : '') + (t.approved_by ? ' · approved by ' + t.approved_by : '')) + '</div></div>';
@@ -49102,9 +49103,15 @@ const _CRM_STEP_KINDS = [
   ['x', 'like', 'X like', 'Like a recent post on X. No text, so no approval.'],
   ['x', 'comment', 'X reply', 'A reply to one of their recent posts. The worker picks the post and writes it; you approve it.'],
   ['x', 'dm', 'X DM', 'A direct message on X.'],
+  // Sent by amux itself once you approve (runtime_jobs/crm_sender.rs send_messages).
+  ['imessage', 'dm', 'iMessage', 'An iMessage to their phone (or Apple ID email), sent from Messages on this Mac once you approve it.'],
+  ['sms', 'text', 'Text message', 'An SMS to their phone, sent through the iPhone this Mac relays for, once you approve it.'],
+  ['whatsapp', 'dm', 'WhatsApp', 'A WhatsApp message to their phone, from your WhatsApp, once you approve it.'],
+  ['slack', 'dm', 'Slack DM', 'A Slack message to the Slack handle on their record, from the amux Slack bot, once you approve it.'],
+  ['telegram', 'dm', 'Telegram', 'A Telegram message to the chat on their record, from the amux bot, once you approve it.'],
 ];
 function _crmStepKind(s) { return _CRM_STEP_KINDS.find(k => k[0] === s.channel && k[1] === s.action) || [s.channel, s.action, _crmChannelName(s.channel) + ' ' + s.action, '']; }
-const _CRM_STEP_ICON = { email: '&#9993;', linkedin: 'in', x: '&#120143;' };
+const _CRM_STEP_ICON = { email: '&#9993;', linkedin: 'in', x: '&#120143;', imessage: '&#128172;', sms: '&#128241;', whatsapp: '&#128172;', slack: '#', telegram: '&#9992;' };
 
 function _crmSeqSteps(q) {
   if (!_crm.seqEdit || _crm.seqEdit.id !== q.id) _crm.seqEdit = { id: q.id, steps: JSON.parse(JSON.stringify(q.steps || [])), dirty: false, open: -1 };

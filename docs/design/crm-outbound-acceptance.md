@@ -486,3 +486,27 @@ Cutover, in order: import Instantly's history; connect the nine inboxes; load th
 campaign through `people` with copy; once the first amux campaign sends, cancel Instantly.
 No Instantly campaign was active on 2026-12-02 (11 completed, 4 paused, 3 drafts), so
 nothing in flight is cut off.
+
+## 19. Chat channels: iMessage, text, WhatsApp, Slack, Telegram
+
+Owner, 2026-12-02: "crm outbound amux needs to support outbound slack, whatsapp text
+message imessage everything". A sequence step or a touch can be an iMessage, a text
+(SMS), a WhatsApp message, a Slack DM, a Telegram or a Discord message. The worker
+drafts it and the owner approves it like any touch; then the CRM sends it itself
+(`send_via`, set at approval), so the worker does nothing more.
+
+| Channel | Sent through | Address | Status |
+|---|---|---|---|
+| iMessage | Messages on this Mac | their phone, else their iMessage channel, else their email | Built |
+| Text (SMS) | Messages' SMS service, through the iPhone this Mac relays for | their phone | Built |
+| WhatsApp | the WhatsApp Business API when WHATSAPP_TOKEN is set, else the owner's WhatsApp app (waits while the Mac is locked or in use) | their phone | Built |
+| Slack | the chat bridge's bot (SLACK_BOT_TOKEN) | the handle on their `slack` channel | Waiting on the owner: the Slack bot token |
+| Telegram, Discord | the chat bridge's bot | the handle on their channel of that kind | Waiting on the owner: the bot tokens |
+
+The same holds as email apply: the due day, the campaign's pause, schedule and daily
+limit, the send window, and the person re-checked (unsubscribed, bounced, do not contact)
+before each send. At most one message per channel per pass, and
+`AMUX_CRM_MESSAGE_DAILY_CAP` (30) per channel a day. A platform with no credentials holds
+its messages and logs which key is missing (`crm_message_held`); nothing is dropped.
+Tests: `crm_sender` `approved_messages_go_to_the_right_address_...`, `crm_agent`
+`an_approved_chat_message_is_the_crms_to_send_...`.
