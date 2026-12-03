@@ -54,6 +54,16 @@ change it.
 | 9 | `cloud/desktop/bootstrap.sh:795` | Deploy keys for cloud machines | Ed25519 SSH keys | OpenSSH has no post-quantum signatures yet. Its key exchange is already hybrid (`mlkem768x25519-sha256` or `sntrup761x25519-sha512`) on current versions: confirm the cloud images run OpenSSH 9.9 or later |
 | 10 | `scripts/create-codesign-identity.sh:46` | A local code-signing identity for development builds | RSA-2048 | Apple's codesign has no post-quantum option; local use only |
 
+**SSH clients on the owner's Mac, measured 2026-12-03.** A widely shared warning says macOS's
+`/etc/ssh/crypto.conf` lists classical ECDH first, so `ssh` skips post-quantum key exchange.
+That file does not exist on this Mac (macOS 26.2), and Apple's `/usr/bin/ssh` is OpenSSH 10.0.
+`ssh -v <host> true 2>&1 | grep "kex: algorithm"` showed `mlkem768x25519-sha256` with
+github.com (every git push) and `sntrup761x25519-sha512@openssh.com` with the remote build host.
+Both are hybrid post-quantum, so nothing needed changing. If a Mac does show
+`ecdh-sha2-nistp256`, put `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com`
+at the top of `~/.ssh/config`. The `^` moves those two to the front and keeps every other
+default, so a server without them still connects.
+
 ## 4. SHA-1, MD5 and AES-128 (not a quantum risk in practice)
 
 | # | Where | What it does | Today | Recommendation |
