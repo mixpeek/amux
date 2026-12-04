@@ -931,16 +931,25 @@ require_worker_name() {
   esac
 }
 
+# The creator's groups (CC_TAGS of its env file) minus `admin`, comma-joined.
+# Owner reach is the owner's to hand out, so it is never inherited.
+_spawn_inherited_groups() {
+  [[ -f "$1" ]] || return 0
+  sed -n 's/^CC_TAGS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$1" | tail -1 \
+    | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v -x -i 'admin' | grep -v '^$' | paste -sd, - || true
+}
+
 cmd_register() {
   local name="${1:-}"
-  require_worker_name register "$name" "amux register <name> [--model opus] [--yolo] [--dir /path] [--provider opencode] [--worktree] [--worktree-profile p[,p2]] [claude flags...]"
+  require_worker_name register "$name" "amux register <name> [--model opus] [--yolo] [--dir /path] [--provider opencode] [--worktree] [--worktree-profile p[,p2]] [--no-inherit-groups] [claude flags...]"
   shift
 
   # Worktree flags are amux's, not claude's: take them out before the rest is
   # parsed as claude flags (AMUX-5341). --worktree-profile implies --worktree.
-  local wt="" wt_profile="" prov="" reg_args=()
+  local wt="" wt_profile="" prov="" no_inherit="" reg_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --no-inherit-groups) no_inherit=1; shift ;;
       --worktree) wt=1; shift ;;
       --worktree-profile) [[ -n "${2:-}" ]] || die "--worktree-profile needs a profile name (see: amux worktree <name> profiles)"
                           wt=1; wt_profile="$2"; shift 2 ;;
@@ -1021,6 +1030,19 @@ cmd_register() {
         echo "${kv%%=*}=\"${kv#*=}\""
       done
     fi
+    # A WORKER'S NEW WORKER STARTS IN ITS GROUPS (owner, 2026-12-04), so it
+    # can report back: messaging reach is shared groups and a worker may not
+    # edit membership. Same rule as POST /api/sessions (spawn_groups in
+    # sessions_legacy.rs): only on create, never `admin`, and
+    # --no-inherit-groups opts out.
+    if [[ -z "$preserved" && -n "${AMUX_SESSION:-}" && "$AMUX_SESSION" != "$name" ]]; then
+      echo "CC_SPAWNED_BY=\"$AMUX_SESSION\""
+      if [[ -z "$no_inherit" ]]; then
+        local _inh
+        _inh=$(_spawn_inherited_groups "$CC_SESSIONS/$AMUX_SESSION.env")
+        [[ -n "$_inh" ]] && echo "CC_TAGS=\"$_inh\""
+      fi
+    fi
     [[ -n "$wt" ]] && echo "CC_WORKTREE=\"1\""
     [[ -n "$wt_profile" ]] && echo "CC_WORKTREE_PROFILE=\"$wt_profile\""
     [[ -n "$prov" ]] && echo "CC_PROVIDER=\"$prov\""
@@ -1028,6 +1050,14 @@ cmd_register() {
   } > "$file"
 
   echo "${GREEN}registered${RESET} ${BOLD}$name${RESET} → $resolved_dir"
+  if [[ -z "$preserved" && -n "${AMUX_SESSION:-}" && "$AMUX_SESSION" != "$name" ]]; then
+    local _g; _g=$(sed -n 's/^CC_TAGS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$file" | tail -1)
+    if [[ -n "$_g" ]]; then
+      echo "  groups: $_g ${DIM}(inherited from $AMUX_SESSION; --no-inherit-groups to opt out)${RESET}"
+    else
+      echo "  groups: none ${DIM}($AMUX_SESSION cannot message it; the owner sets groups)${RESET}"
+    fi
+  fi
   [[ -n "$preserved" ]] && echo "  ${DIM}preserved: $(printf '%s\n' "$preserved" | sed -E 's/=.*//' | paste -sd, -)${RESET}"
   if [[ -n "$CC_FLAGS_STR" ]]; then echo "  flags: $CC_FLAGS_STR"; fi
 }
