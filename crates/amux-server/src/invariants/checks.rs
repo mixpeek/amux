@@ -946,6 +946,16 @@ pub fn deploy_lag_threshold_s() -> i64 {
         .unwrap_or(1_800)
 }
 
+/// How long a red main may hold deploys before the hold itself fails the
+/// check (AF-1582). Shorter holds pass as CI in progress.
+pub fn deploy_red_hold_threshold_s() -> i64 {
+    std::env::var("AMUX_DEPLOY_RED_HOLD_S")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(3_600)
+}
+
 /// DOES THE SERVED COMMIT ADVANCE WHEN origin/main MOVES? (AMUX-4957)
 ///
 /// The check that would have caught AMUX-4947 on day one and did not exist.
@@ -994,6 +1004,7 @@ pub fn served_commit_is_current(
         "gate_verdict": lag.gate_verdict,
         "gate_target": lag.gate_target,
         "target_wait_s": lag.target_wait_s,
+        "red_hold_threshold_s": deploy_red_hold_threshold_s(),
     });
     // The builder's own clock (AF-1055): with a green target named, judge it by
     // how long THAT has waited, not by how long main has been ahead.
@@ -1001,14 +1012,24 @@ pub fn served_commit_is_current(
         Some(w) => w > threshold_s,
         None => !lag.target_is_served,
     };
-    if lag.oldest_unserved_age_s <= threshold_s || lag.restart_pending.is_some() || !builder_late {
+    // A red main that has held deploys this long fails on its own (AF-1582):
+    // 2026-12-03 main's rust stayed red 7.7 h and the server sat on one commit
+    // for 9 h, while this passed because the served commit was the newest
+    // green one and the CI watcher that was meant to report it was paused.
+    let red_hold_s = deploy_red_hold_threshold_s();
+    let red_held_long = lag.gate_hold.is_some() && lag.oldest_unserved_age_s > red_hold_s;
+    if !red_held_long
+        && (lag.oldest_unserved_age_s <= threshold_s || lag.restart_pending.is_some() || !builder_late)
+    {
         // Behind, but not yet longer than a build plausibly takes.
         return vec![InvariantResult::pass(ID).evidence(evidence)];
     }
     let why = match (&lag.gate_hold, lag.target_wait_s) {
         (Some(hold), _) => format!(
-            "The builder is not the fault: {hold}. Fix main's CI (scripts/main-ci-watch.sh \
-             keeps a card on the amux lane for it); the server follows once a commit is green."
+            "The builder is not the fault: {hold}, past the {red_hold_s}s a red main may hold \
+             deploys (AMUX_DEPLOY_RED_HOLD_S). Fix main's CI: the newest failed run on main names \
+             the test; scripts/main-ci-watch.sh carries it to a card only while its schedule is \
+             enabled. The server follows once a commit is green."
         ),
         (None, Some(w)) => format!(
             "The builder has had a green commit to ship for {w}s and has not; check \
@@ -11572,6 +11593,28 @@ mod served_commit_tests {
         assert_eq!(served_commit_is_current(Some(&ci), "", 1800)[0].status, Status::Pass);
         assert_eq!(served_commit_is_current(Some(&lag(1, 1811)), "", 1800)[0].status, Status::Fail,
             "no target named: the age rule still applies");
+    }
+
+    /// AF-1582: a red main holding deploys passes as CI in progress for an
+    /// hour, then fails on its own and names the hold, even though the served
+    /// commit is the newest green one.
+    #[test]
+    fn a_red_main_holding_deploys_past_an_hour_fails_and_names_the_hold() {
+        let gate = serde_json::json!({"verdict": "ci_gate_held_back", "tip": "f11341d00f13",
+            "tip_state": "failure", "target": "8991a0fce82d4909", "held": 6});
+        let mut l = lag(6, 3_000);
+        l.served = "8991a0fce82d".into();
+        l.target_is_served = true;
+        l.gate_hold = gate_hold_reason(&gate, &l.served);
+        assert!(l.gate_hold.is_some());
+        assert_eq!(served_commit_is_current(Some(&l), "", 1_800)[0].status, Status::Pass,
+            "under the red-hold limit it is CI in progress");
+        l.oldest_unserved_age_s = 3_601;
+        let r = served_commit_is_current(Some(&l), "", 1_800);
+        assert_eq!(r[0].status, Status::Fail, "{:?}", r[0]);
+        assert!(r[0].observed.contains("the 6 newer commit(s)") && r[0].observed.contains("3600s a red main"),
+            "{}", r[0].observed);
+        assert_eq!(r[0].evidence["red_hold_threshold_s"], 3_600);
     }
 
     /// AF-1055: 1849 s behind at 07:45 on 2026-10-30, but the green target had
