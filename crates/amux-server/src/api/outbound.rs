@@ -714,10 +714,94 @@ async fn check(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<
     }
 }
 
+/// The last ten digits of a phone number, for comparing two spellings.
+fn phone_key(s: &str) -> String {
+    let d: String = s.chars().filter(char::is_ascii_digit).collect();
+    d[d.len().saturating_sub(10)..].to_string()
+}
+
+/// POST /api/outbound/text-gate {channel, to, text, reason?}: the check the
+/// send scripts (~/.amux/imessage/send-imessage.sh, ~/.amux/whatsapp/
+/// send-whatsapp.sh) make before a text leaves (owner, 12-04 via
+/// gtm-campaigns: "route outbound iMessage and WhatsApp sends through the
+/// amux approval flow ... exact recipient + exact text").
+///
+/// - 200 `allowed` to the owner's own number (AMUX_OWNER_PHONE): exempt.
+/// - 200 `allowed` when the owner approved this exact text to this recipient:
+///   the approval is spent (state `sent`), so one approval sends one text.
+/// - 403 `held` otherwise: the text is filed as a held outbound request with
+///   an approval card, and the script sends nothing. Run the same send again
+///   once the owner approves it.
+///
+/// Verdicts: outbound_text_owner_exempt, outbound_text_released, outbound_held
+/// (from the hold itself).
+async fn text_gate(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let (channel, to, text) = (s("channel").to_ascii_lowercase(), s("to"), s("text"));
+    if !matches!(channel.as_str(), "imessage" | "sms" | "whatsapp") || to.is_empty() || text.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "bad_text", "channel (imessage, sms or whatsapp), to and text are required".into());
+    }
+    let owner = crate::config::parse_env_file(&crate::config::amux_home().join("server.env")).get("AMUX_OWNER_PHONE").cloned()
+        .or_else(|| std::env::var("AMUX_OWNER_PHONE").ok()).map(|p| phone_key(&p)).unwrap_or_default();
+    if owner.len() >= 7 && phone_key(&to) == owner {
+        tracing::info!(channel = %channel, measured = true, n_considered = 1, verdict = "outbound_text_owner_exempt",
+            "outbound: a text to the owner's own number needs no approval");
+        return Json(json!({"ok": true, "allowed": true, "why": "the owner's own number"})).into_response();
+    }
+    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let want = norm(&text);
+    let rows: Vec<(i64, String, String)> = match state.store.read() {
+        Ok(c) => c
+            .prepare("SELECT id, worker, body FROM outbound_requests WHERE channel=?1 AND recipient=?2 AND state='approved' ORDER BY id DESC LIMIT 50")
+            .and_then(|mut st| st.query_map(rusqlite::params![channel, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let approved = rows.into_iter().find(|(_, _, body)| norm(body) == want).map(|(id, w, _)| (id, w));
+    if let Some((n, worker)) = approved {
+        let id = id_label(n);
+        // Spend the approval atomically: only the caller whose UPDATE moves it
+        // from approved to sent may send, so two sends at once (a scheduled
+        // retry and a manual one) cannot both go out on one approval (land
+        // review F1).
+        let (note, at) = (format!("{channel} text sent by the send script"), now());
+        let spent = state.store.write_async(move |conn| {
+            let k = conn.execute(
+                "UPDATE outbound_requests SET state='sent', done_at=?2, result_note=?3, window_until=?2 WHERE id=?1 AND state='approved'",
+                rusqlite::params![n, at, note],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+        }).await;
+        if !spent.as_ref().is_ok_and(|r| r.applied) {
+            tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "outbound_text_already_spent",
+                "outbound: another send spent this approval first; this one is not sent");
+            return bad(StatusCode::CONFLICT, "approval_spent", format!("{id} was already used to send this text; nothing more is sent"));
+        }
+        let _ = &worker;
+        tracing::info!(id = %id, worker = %worker, channel = %channel, measured = true, n_considered = 1, verdict = "outbound_text_released",
+            "outbound: an approved text to this exact recipient with this exact text is sent once");
+        return Json(json!({"ok": true, "allowed": true, "id": id, "why": "the owner approved this exact text"})).into_response();
+    }
+    let reason = [s("reason"), s("why")].into_iter().find(|r| !r.is_empty())
+        .unwrap_or_else(|| format!("a {channel} text through the send script"));
+    let held = create(State(state), headers, Json(json!({"channel": channel, "action": "message", "to": to, "text": text, "reason": reason}))).await;
+    if held.status() != StatusCode::ACCEPTED {
+        return held;
+    }
+    let v: Value = axum::body::to_bytes(held.into_body(), 1 << 20).await.ok()
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    (StatusCode::FORBIDDEN, Json(json!({
+        "ok": false, "allowed": false, "held": true, "id": v["id"], "reused": v["reused"],
+        "error": format!("held for the owner's approval as {}; nothing was sent", v["id"].as_str().unwrap_or("?")),
+        "next": "once the owner approves it you are told; then run the same send again with the exact same text",
+    }))).into_response()
+}
+
 pub fn routes() -> Router<AppState> {
     use axum::routing::{get, post};
     Router::new()
         .route("/api/outbound/check", post(check))
+        .route("/api/outbound/text-gate", post(text_gate))
         .route("/api/outbound", get(list).post(create))
         .route("/api/outbound/{id}", get(one))
         .route("/api/outbound/{id}/approve", post(approve_route))
@@ -917,6 +1001,52 @@ mod tests {
         let xid = v["id"].as_str().unwrap().to_string();
         let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: None }).await).await;
         assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_editable")), "{v}");
+    }
+
+    /// Owner, 12-04 via gtm-campaigns: an iMessage or WhatsApp a worker sends
+    /// through the send scripts is held with its exact recipient and text,
+    /// sends once after approval, and a text to the owner's own number goes.
+    #[tokio::test]
+    async fn a_text_is_held_until_approved_then_sends_once_and_the_owner_is_exempt() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::write(home.path().join("server.env"), "AMUX_OWNER_PHONE=+1 (410) 555-0100\n").unwrap();
+        let gate = |b: Value| text_gate(State(st.clone()), worker("gtm"), Json(b));
+        let msg = json!({"channel": "imessage", "to": "+14155550101", "text": "See you at 3"});
+
+        let (code, v) = json_of(gate(msg.clone()).await).await;
+        assert_eq!((code, v["held"].as_bool()), (StatusCode::FORBIDDEN, Some(true)), "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let (code, again) = json_of(gate(msg.clone()).await).await;
+        assert_eq!((code, again["id"].as_str()), (StatusCode::FORBIDDEN, Some(id.as_str())), "asking again is the same hold: {again}");
+
+        let (code, _) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, v) = json_of(gate(json!({"channel": "imessage", "to": "+14155550101", "text": "See you at 4"})).await).await;
+        assert_eq!(code, StatusCode::FORBIDDEN, "other words are not what was approved: {v}");
+        let (code, v) = json_of(gate(json!({"channel": "imessage", "to": "+14155550101", "text": "See you  at 3"})).await).await;
+        assert_eq!((code, v["allowed"].as_bool(), v["id"].as_str()), (StatusCode::OK, Some(true), Some(id.as_str())), "{v}");
+        let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
+        assert_eq!(row["state"], "sent", "one approval sends one text");
+        let (code, _) = json_of(gate(msg).await).await;
+        assert_eq!(code, StatusCode::FORBIDDEN, "a spent approval does not send it twice");
+
+        // Two sends at once on one approval: exactly one goes.
+        let twice = json!({"channel": "sms", "to": "+14155550102", "text": "Running late"});
+        let (_, v) = json_of(gate(twice.clone()).await).await;
+        let id2 = v["id"].as_str().unwrap().to_string();
+        let (code, _) = json_of(decide(&st, &HeaderMap::new(), &id2, true, None).await).await;
+        assert_eq!(code, StatusCode::OK);
+        let (a, b) = tokio::join!(gate(twice.clone()), gate(twice));
+        let (ca, _) = json_of(a).await;
+        let (cb, _) = json_of(b).await;
+        let sent = [ca, cb].iter().filter(|c| **c == StatusCode::OK).count();
+        assert_eq!(sent, 1, "one approval, one send: {ca} {cb}");
+
+        let (code, v) = json_of(gate(json!({"channel": "whatsapp", "to": "4105550100", "text": "note to self"})).await).await;
+        assert_eq!((code, v["allowed"].as_bool()), (StatusCode::OK, Some(true)), "the owner's own number is exempt: {v}");
+        let (code, _) = json_of(gate(json!({"channel": "email", "to": "a@b.c", "text": "x"})).await).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
