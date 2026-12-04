@@ -12521,7 +12521,9 @@ _land_prio_loan_start() { # <lock>: lend the lock to --priority tickets until _l
 _land_prio_loan_end() { # <lock>: stop lending; wait for a lent lock to come back
   local lk="$1"
   [ -n "${_LAND_LOAN_PID:-}" ] || return 0
-  kill "$_LAND_LOAN_PID" 2>/dev/null; wait "$_LAND_LOAN_PID" 2>/dev/null; _LAND_LOAN_PID=""
+  # `wait` on the killed helper returns 143; under errexit that ended the
+  # holder itself right after every off-lease bisect (found 12-04 18:1xZ).
+  kill "$_LAND_LOAN_PID" 2>/dev/null || true; wait "$_LAND_LOAN_PID" 2>/dev/null || true; _LAND_LOAN_PID=""
   until _land_prio_loan_back "$lk"; do sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"; done
   rm -f -- "$lk.loan"
 }

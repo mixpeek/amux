@@ -31,7 +31,10 @@ bad() { echo "FAIL $*"; fail=1; }
 waitfor() { local i; for i in $(seq 1 "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
 
 # The holder: owns the lock, bisects off the lease (here: waits for $H/end).
+# The holder runs under errexit, as amux land does: a helper's non-zero exit
+# must not end it (12-04: \`wait\` on the killed loan helper returned 143).
 cat > "$H/holder.sh" <<EOF
+set -euo pipefail
 _land_log() { echo "amux land: \$*" >> "$H/holder.log"; }
 . "$H/loan.sh"
 lock="$lock"; mkdir "\$lock"; echo \$\$ > "\$lock/pid"; echo holder > "\$lock/who"; date +%s > "\$lock/since"
