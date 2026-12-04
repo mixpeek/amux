@@ -28,6 +28,7 @@
 //! Verdicts: bridge_inbound_posted, bridge_inbound_duplicate,
 //! bridge_inbound_unlinked, bridge_linked, bridge_link_followed, bridge_link_refused,
 //! bridge_outbound_sent, bridge_outbound_failed, bridge_outbound_held,
+//! bridge_outbound_refused (a dead link or a repeat, before the hold),
 //! bridge_outbound_approved.
 
 pub mod adapters;
@@ -579,7 +580,17 @@ pub async fn outbound_once(state: &AppState) -> usize {
                 &crate::api::approval_cards::approval_ref("chat", &p.id), &format!("post into {}", label(&p.platform))).await.is_some()
         };
         if worker_post && is_shared && p.state.as_deref() != Some("approved") && !remembered {
-            let card = hold_for_owner(state, &p).await;
+            // The same checks a held email runs (owner, 2026-12-02, MSG-124226:
+            // "Make sure slack outbound has the same outbound stuff").
+            let checks = outbound_checks(state, &p).await;
+            if let Some(why) = refusal(&checks) {
+                record(state, &p, "refused", Some(format!("final: {why}")), None, None).await;
+                tracing::warn!(id = %p.id, platform = %p.platform, reason = %why, measured = true, n_considered = 1,
+                    verdict = "bridge_outbound_refused", "bridge: a worker's post was refused before it was held; the worker is told why");
+                tell_author(state, &p, &why).await;
+                continue;
+            }
+            let card = hold_for_owner(state, &p, &checks).await;
             record(state, &p, "held", None, None, card).await;
             tracing::info!(id = %p.id, platform = %p.platform, measured = true, n_considered = 1, verdict = "bridge_outbound_held",
                 "bridge: a worker's post into a chat that may reach someone other than the owner waits for the owner's approval");
@@ -623,7 +634,79 @@ pub(crate) fn chat_key(platform: &str, conversation: &str) -> String {
 /// approval flow"): one Needs-you approval card, decided by Approve, Reject or
 /// Approve and remember, through approval_cards. Before this it filed its own
 /// card that only a link could decide and nothing could remember.
-async fn hold_for_owner(state: &AppState, p: &Pending) -> Option<String> {
+/// What a held email is checked for, run on a held chat post: every link
+/// loads (email_links), the text fits the owner's voice (crm_voice, VOX-1),
+/// and what this chat was already sent (bridge_outbound rows marked sent).
+async fn outbound_checks(state: &AppState, p: &Pending) -> Value {
+    let links = crate::api::email_links::check(&p.body).await;
+    let voice = crate::api::crm_voice::check_text(state, "chat/post", &p.body, false).await;
+    let sent_before = state.store.read()
+        .map(|c| sent_before(&c, &p.platform, &p.conversation, &p.body, now_ms()))
+        .unwrap_or_else(|_| json!({"measured": false, "why_unmeasured": "the store could not be read", "n_considered": 0}));
+    json!({"links": links, "voice": voice, "sent_before": sent_before})
+}
+
+/// The last two weeks of posts sent to this chat, newest first, and whether
+/// one of them is this same text.
+fn sent_before(conn: &rusqlite::Connection, platform: &str, conversation: &str, body: &str, now: i64) -> Value {
+    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let want = norm(body);
+    let rows: Vec<(String, i64)> = conn.prepare(
+        "SELECT p.body, o.sent_at FROM bridge_outbound o JOIN conversation_posts p ON p.id = o.post_id
+         WHERE o.platform=?1 AND o.conversation=?2 AND o.state='sent' AND o.sent_at > ?3 ORDER BY o.sent_at DESC LIMIT 50")
+        .and_then(|mut st| st.query_map(params![platform, conversation, now - 14 * 86_400_000], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    let duplicate_at = rows.iter().find(|(b, _)| norm(b) == want).map(|(_, at)| *at);
+    json!({
+        "measured": true,
+        "n_considered": rows.len(),
+        "recent": rows.iter().take(5).map(|(b, at)| json!({"sent_at": at, "text": b.chars().take(200).collect::<String>()})).collect::<Vec<_>>(),
+        "duplicate_sent_at": duplicate_at,
+    })
+}
+
+/// A post that is refused before the owner sees it: a link that does not
+/// load, or the same text this chat was already sent. A voice problem is not
+/// refused here (a chat post has no override field); it rides the card.
+fn refusal(checks: &Value) -> Option<String> {
+    if let Some(dead) = checks["links"]["dead"].as_array().filter(|d| !d.is_empty()) {
+        let list = dead.iter().map(|d| format!("{} ({})", d["url"].as_str().unwrap_or(""), d["why"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ");
+        return Some(format!("a link does not load: {list}"));
+    }
+    if let Some(at) = checks["sent_before"]["duplicate_sent_at"].as_i64() {
+        let when = chrono::DateTime::from_timestamp_millis(at).map(|d| d.format("%Y-%m-%d %H:%MZ").to_string()).unwrap_or_default();
+        return Some(format!("this chat was already sent the same message at {when}"));
+    }
+    None
+}
+
+/// The checks' lines for the approval card, as a held email shows them.
+fn check_lines(checks: &Value) -> String {
+    let sent = &checks["sent_before"];
+    let prior = match sent["recent"].as_array() {
+        _ if sent["measured"] != json!(true) => format!("not checked ({})", sent["why_unmeasured"].as_str().unwrap_or("?")),
+        Some(r) if r.is_empty() => "nothing in the last 14 days".to_string(),
+        Some(r) => r.iter().map(|x| {
+            let when = x["sent_at"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|d| d.format("%m-%d %H:%MZ").to_string()).unwrap_or_default();
+            format!("\n- {when}: {}", x["text"].as_str().unwrap_or(""))
+        }).collect::<String>(),
+        None => String::new(),
+    };
+    format!("Links: {}\n{}\nSent to this chat before: {prior}",
+        checks["links"]["summary"].as_str().unwrap_or("not checked"), crate::api::crm_voice::card_line(&checks["voice"]))
+}
+
+/// Tell the worker that wrote a refused post why, so it can rewrite it.
+async fn tell_author(state: &AppState, p: &Pending, why: &str) {
+    let Some(worker) = p.author_key.strip_prefix("worker:") else { return };
+    let text = format!("Your {} post in {} was not sent: {why}. Nothing reached the chat; fix it and post again.\n\n{}",
+        label(&p.platform), p.conv, p.body.chars().take(500).collect::<String>());
+    let out = crate::api::session_verbs::deliver_automated(state, worker, &text, &format!("bridge:{}", p.id)).await;
+    tracing::info!(id = %p.id, worker, delivery = %out.message, verdict = "bridge_outbound_refusal_told", "bridge: told the worker why its post was refused");
+}
+
+async fn hold_for_owner(state: &AppState, p: &Pending, checks: &Value) -> Option<String> {
     if crate::api::approval_cards::enabled() {
         let worker = p.author_key.trim_start_matches("worker:").to_string();
         let thread = state.store.read().map(|c| recent_thread(&c, &p.conv, p.post_id)).unwrap_or_default();
@@ -637,11 +720,11 @@ async fn hold_for_owner(state: &AppState, p: &Pending) -> Option<String> {
             title: format!("Send {}'s {} message: {}", p.author_name, label(&p.platform), p.body.chars().take(80).collect::<String>()),
             question: format!("Send {}'s message into the {} chat ({})?", p.author_name, label(&p.platform), p.conv),
             unblocks: "The message goes into the chat exactly as written. Rejecting drops it; nothing is sent.".into(),
-            desc: format!("{} wants to send this into a {} chat that may include someone other than you (linked to {}).\n\n{}",
-                p.author_name, label(&p.platform), p.conv, crate::api::outbound::context_desc(&ctx)),
+            desc: format!("{} wants to send this into a {} chat that may include someone other than you (linked to {}).\n\n{}\n{}",
+                p.author_name, label(&p.platform), p.conv, crate::api::outbound::context_desc(&ctx), check_lines(checks)),
             ask_type: "customer_outbound",
             expires_at: None,
-            meta: json!({"key": chat_key(&p.platform, &p.conversation), "platform": p.platform, "conv": p.conv, "outbound": ctx}),
+            meta: json!({"key": chat_key(&p.platform, &p.conversation), "platform": p.platform, "conv": p.conv, "outbound": ctx, "checks": checks}),
         };
         let made = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
         let mw = made.clone();
@@ -662,8 +745,8 @@ async fn hold_for_owner(state: &AppState, p: &Pending) -> Option<String> {
     let link = format!("/#bridge-approve={}", urlencode(&p.id));
     let new = crate::db::board_store::NewIssue {
         title: format!("Approve {}'s {} reply before it reaches someone outside", p.author_name, label(&p.platform)),
-        desc: format!("{} wants to send this into a {} chat that includes someone other than you (linked to {}):\n\n{}\n\nApprove at {link}",
-            p.author_name, label(&p.platform), p.conv, p.body.chars().take(3000).collect::<String>()),
+        desc: format!("{} wants to send this into a {} chat that includes someone other than you (linked to {}):\n\n{}\n\n{}\n\nApprove at {link}",
+            p.author_name, label(&p.platform), p.conv, p.body.chars().take(3000).collect::<String>(), check_lines(checks)),
         status: "needsyou".into(),
         session: None,
         item_type: "decision".into(),
@@ -893,13 +976,15 @@ mod tests {
         let app = axum::Router::new().route("/chat.postMessage", axum::routing::post(move |axum::Json(b): axum::Json<Value>| {
             let g = g2.clone();
             async move { g.lock().unwrap().push(b); axum::Json(json!({"ok": true, "ts": "1700000000.000100"})) }
-        }));
+        })).route("/deck", axum::routing::get(|| async { "the deck" }));
         let lis = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = lis.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(lis, app).await.ok() });
         let (home, state) = slack_home(&format!("http://{addr}"));
         let _g = crate::api::settings::test_env::set_home(home.path());
-        shared_slack_chat(&state, "C123", "Here is the deck: https://example.com/deck");
+        crate::api::email_links::allow_in_test(addr);
+        let deck = format!("http://{addr}/deck");
+        shared_slack_chat(&state, "C123", &format!("Here is the deck: {deck}"));
 
         outbound_once(&state).await;
         let id = "2|slack|C123";
@@ -911,15 +996,70 @@ mod tests {
             "SELECT kind, json_extract(meta,'$.key') FROM _amux_approval_cards WHERE item_id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((kind.as_str(), key.as_str()), ("chat", "chat:slack:C123"), "the same approval cards as a held email");
         assert!(got.lock().unwrap().is_empty(), "nothing reached Slack while it was held");
+        let desc: String = state.store.read().unwrap().query_row(
+            "SELECT i.desc FROM _amux_approval_cards a JOIN issues i ON i.id = a.card_id WHERE a.item_id=?1", [id], |r| r.get(0)).unwrap();
+        assert!(desc.contains("Links: 1 checked, all live"), "the card shows the link check, as a held email's does: {desc}");
+        assert!(desc.contains("Voice:") && desc.contains("Sent to this chat before: nothing in the last 14 days"), "{desc}");
 
         approve_by(&state, id, "owner").await.unwrap();
         outbound_once(&state).await;
         let sent = got.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "approved, it is sent once");
         assert_eq!(sent[0]["channel"], json!("C123"));
-        assert!(sent[0]["text"].as_str().unwrap().contains("Here is the deck: https://example.com/deck"));
+        assert!(sent[0]["text"].as_str().unwrap().contains(&format!("Here is the deck: {deck}")));
         outbound_once(&state).await;
         assert_eq!(got.lock().unwrap().len(), 1, "and never again");
+
+        // The same text again is refused before it is held: it already went.
+        let again = format!("Here is the  deck: {deck}");
+        state.store.write(move |c| {
+            c.execute("INSERT INTO conversation_posts (id, conv, author_key, author_name, body, ts) VALUES (5, 'w:sales', 'worker:sales', 'sales', ?1, 0)",
+                [&again])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        outbound_once(&state).await;
+        let (st, err): (String, String) = state.store.read().unwrap().query_row(
+            "SELECT state, error FROM bridge_outbound WHERE id='5|slack|C123'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(st, "refused", "{err}");
+        assert!(err.contains("already sent the same message"), "{err}");
+        outbound_once(&state).await;
+        assert_eq!(got.lock().unwrap().len(), 1, "a refused post is never sent");
+    }
+
+    /// MSG-124226: a held chat post whose link does not load is refused, as a
+    /// held email's is, and no approval card is filed for it.
+    #[tokio::test]
+    async fn a_worker_slack_post_with_a_dead_link_is_refused_not_held() {
+        let lis = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gone = lis.local_addr().unwrap();
+        crate::api::email_links::allow_in_test(gone);
+        let dead = format!("http://{gone}/gone");
+        drop(lis);
+        let (home, state) = slack_home("http://127.0.0.1:9");
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        shared_slack_chat(&state, "C9", &format!("The deck: {dead}"));
+        outbound_once(&state).await;
+        let (st, err): (String, Option<String>) = state.store.read().unwrap().query_row(
+            "SELECT state, error FROM bridge_outbound WHERE id='2|slack|C9'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let err = err.unwrap_or_default();
+        assert_eq!(st, "refused", "{err}");
+        assert!(err.contains("a link does not load") && err.contains(&dead), "{err}");
+        let cards: i64 = state.store.read().unwrap().query_row(
+            "SELECT COUNT(*) FROM _amux_approval_cards WHERE item_id='2|slack|C9'", [], |r| r.get(0)).unwrap();
+        assert_eq!(cards, 0, "a refused post files no card");
+    }
+
+    #[test]
+    fn sent_before_finds_the_same_text_regardless_of_spacing_and_case() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE conversation_posts (id INTEGER PRIMARY KEY, body TEXT);
+            CREATE TABLE bridge_outbound (post_id INTEGER, platform TEXT, conversation TEXT, state TEXT, sent_at INTEGER);
+            INSERT INTO conversation_posts VALUES (1, 'Hello  there'), (2, 'other');
+            INSERT INTO bridge_outbound VALUES (1, 'slack', 'C1', 'sent', 1000), (2, 'slack', 'C1', 'failed', 2000);").unwrap();
+        let v = sent_before(&conn, "slack", "C1", "hello there", 5000);
+        assert_eq!(v["duplicate_sent_at"], 1000);
+        assert_eq!(v["n_considered"], 1, "only sent posts count: {v}");
+        assert!(sent_before(&conn, "slack", "C2", "hello there", 5000)["duplicate_sent_at"].is_null());
     }
 
     /// mxp-presales, 2026-11-25: a reply to a Slack message goes back as a
