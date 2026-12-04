@@ -12476,9 +12476,18 @@ _land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock
   return 0
 }
 _land_prio_loan_back() { # <lock>: 0 once the lock is this holder's again
-  local lk="$1" lent="$1.lent-$$"
+  local lk="$1" lent="$1.lent-$$" bp
   [ -d "$lent" ] || return 0
-  mkdir "$lk" 2>/dev/null || return 1
+  if ! mkdir "$lk" 2>/dev/null; then
+    # A borrower killed while it held the lock never removes it, and the loan
+    # marker keeps ordinary waiters from clearing it (land review F1, 12-04).
+    bp="$(cat "$lk/pid" 2>/dev/null || true)"
+    case "$bp" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$bp" != "$$" ] && ! kill -0 "$bp" 2>/dev/null || return 1
+    rm -rf -- "${lk:?}"
+    _land_log "WARN merge queue: the --priority land holding the lent lock (pid $bp) is gone; took the lock back (verdict=land_prio_loan_borrower_gone)"
+    mkdir "$lk" 2>/dev/null || return 1
+  fi
   cp -p "$lent"/* "$lk"/ 2>/dev/null || true
   date +%s > "$lk/since"; rm -rf -- "${lent:?}"
   _land_log "merge queue: took this machine's lock back after the --priority land (verdict=land_prio_loan_back)"

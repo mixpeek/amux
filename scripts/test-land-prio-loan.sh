@@ -102,7 +102,16 @@ git -C base cat-file -e "origin/main:l1" 2>/dev/null && ok "the ordinary waiter 
   _land_mq_release_kept origin "$H/y" "the hold ended" 2>/dev/null
   [ -s "$H/y.mq-kept" ] || { echo "FAIL a land on a lent lock dropped the lender's kept refs"; exit 1; }
   kill "$live" 2>/dev/null
-  echo "ok   a dead holder's loan is cleared; a live one admits only --priority and keeps its kept refs"
+  # A borrower killed while it holds the lent lock: the holder takes it back.
+  mkdir -p "$H/z.lent-$$" "$H/z"; echo "$$" > "$H/z.lent-$$/pid"; echo "$dead" > "$H/z/pid"
+  _land_prio_loan_back "$H/z" || { echo "FAIL a dead borrower's lock was never taken back"; exit 1; }
+  [ "$(cat "$H/z/pid")" = "$$" ] && [ ! -d "$H/z.lent-$$" ] || { echo "FAIL the lock was not restored to the holder"; exit 1; }
+  grep -q 'verdict=land_prio_loan_borrower_gone' "$H/unit.log" || { echo "FAIL no land_prio_loan_borrower_gone line"; exit 1; }
+  # A live borrower keeps it.
+  mkdir -p "$H/v.lent-$$" "$H/v"; sleep 30 > /dev/null 2>&1 & alive=$!; echo "$alive" > "$H/v/pid"
+  _land_prio_loan_back "$H/v" && { echo "FAIL the lock was taken from a live borrower"; exit 1; }
+  kill "$alive" 2>/dev/null
+  echo "ok   a dead holder's loan is cleared; a live one admits only --priority and keeps its kept refs; a dead borrower's lock comes back"
 ) || fail=1
 
 kill "$holder" "$w" "$pw" 2>/dev/null; wait 2>/dev/null
