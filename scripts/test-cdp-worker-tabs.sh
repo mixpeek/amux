@@ -25,7 +25,22 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 # drives a local test page only, never the owner's Chrome.
 "$CHROME" --headless --no-sandbox --remote-debugging-port="$PORT" --user-data-dir="$TMP/profile" about:blank >"$TMP/chrome.log" 2>&1 &
 CH_PID=$!
-trap 'kill "$CH_PID" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+# Cleanup must never change the verdict. The run's own status is kept and
+# re-raised: under set -e any failing command in an EXIT trap becomes the
+# script's status. A failed kill did that on main's checks 11-30, and a failed
+# rm did it on PR 516 twice (12-04): Chromium was still writing its profile
+# under $TMP when rm ran, so "9 passed, 0 failed" exited 1. Wait for the
+# processes to go, and say so when the scratch dir still cannot be removed.
+cleanup() {
+  local rc=$?
+  set +e
+  kill "$CH_PID" ${WEB_PID:+"$WEB_PID"} 2>/dev/null
+  wait "$CH_PID" ${WEB_PID:+"$WEB_PID"} 2>/dev/null
+  rm -rf "$TMP" 2>/dev/null || { sleep 1; rm -rf "$TMP" 2>/dev/null; } \
+    || echo "warn: could not remove $TMP after the run (verdict=cdp_test_cleanup_incomplete); the result above stands" >&2
+  exit "$rc"
+}
+trap cleanup EXIT
 up=0
 for _ in $(seq 1 200); do curl -s "http://127.0.0.1:$PORT/json/version" >/dev/null && { up=1; break; }; sleep 0.1; done
 if [ "$up" != 1 ]; then
@@ -55,10 +70,7 @@ srv.listen(0, '127.0.0.1', () => console.log(srv.address().port));
 JS
 node "$TMP/srv.mjs" "$TMP/slow.html" > "$TMP/web.port" &
 WEB_PID=$!
-# The tab daemons exit when Chrome goes away. Under set -e a failed kill (a
-# process that already exited) in this trap would turn a passing run into
-# exit 1, as on main's checks 11-30 20:26Z: "9 passed, 0 failed", rc=1.
-trap 'kill "$CH_PID" "$WEB_PID" 2>/dev/null || true; rm -rf "$TMP"' EXIT
+# The cleanup trap set above also stops this server (it reads WEB_PID).
 for _ in $(seq 1 50); do [ -s "$TMP/web.port" ] && break; sleep 0.1; done
 WEB="http://127.0.0.1:$(head -1 "$TMP/web.port")/"
 
