@@ -653,7 +653,7 @@ pub async fn send(
     }
     let to = body_str(&body, "to");
     let subject = body_str(&body, "subject");
-    let mut message = body_str(&body, "body");
+    let message = body_str(&body, "body");
     let cc = body_str(&body, "cc");
     let mut from_acct = body_str(&body, "from");
     // CONNECTOR SCOPE (AMUX-3103): enforced before anything is sent, and keyed on
@@ -675,10 +675,10 @@ pub async fn send(
     }
     // A CRM touch this email carries out (crm_email.rs): checked before
     // anything is sent or held, marked done only once the email leaves.
+    // No visible unsubscribe footer: these leave from the owner's own mailbox
+    // (owner, 12-04 11:37: "these are emails from my personal email"). The
+    // List-Unsubscribe header still rides along (crm_email::unsubscribe_headers).
     let crm_touch = crate::api::crm_email::touch_of(&body);
-    if !crm_touch.is_empty() {
-        message = crate::api::crm_email::with_unsubscribe_footer(&message);
-    }
     if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
         return err(StatusCode::BAD_REQUEST, refusal);
     }
@@ -1006,7 +1006,6 @@ pub async fn reply_with(
     let mut message_id = body_str(&body, "message_id");
     let crm_touch = crate::api::crm_email::touch_of(&body);
     let reply_body = body_str(&body, "body");
-    let reply_body = if crm_touch.is_empty() { reply_body } else { crate::api::crm_email::with_unsubscribe_footer(&reply_body) };
     if let Err(refusal) = crate::api::crm_email::check(ctx.crm_store.as_ref(), &crm_touch) {
         return err(StatusCode::BAD_REQUEST, refusal);
     }
@@ -4339,6 +4338,12 @@ mod tests {
         // A done touch is refused before a second email goes for it.
         let (st, r) = send_for(&app, &touch).await;
         assert_eq!((st, r["code"].clone()), (StatusCode::BAD_REQUEST, json!("crm_touch_already_done")), "{r}");
+
+        // Owner, 12-04: CRM email from his own mailbox carries no visible
+        // unsubscribe footer; no logged hold or send above has one.
+        let log = std::fs::read_to_string(crate::integrations::email::email_log_path(home.path())).unwrap_or_default();
+        assert!(log.contains("draft"), "premise: the sends are in the email log");
+        assert!(!log.contains(crate::api::crm_email::UNSUBSCRIBE_FOOTER), "no footer on email sent from the owner's mailbox: {log}");
     }
 
     // gtm-campaigns, 2026-12-04: the owner approved six email touches in the

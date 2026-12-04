@@ -220,8 +220,10 @@ pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &s
     }
 }
 
-/// The footer every CRM email carries (owner, 2026-12-02: mailto unsubscribe,
-/// no public link). A reply saying so is honoured by crm_outbound::on_reply.
+/// The footer the CRM sender's pool inboxes add (owner, 2026-12-02: mailto
+/// unsubscribe, no public link). A reply saying so is honoured by
+/// crm_outbound::on_reply. Email from the owner's own mailbox through
+/// /api/email carries no footer (owner, 2026-12-04).
 pub const UNSUBSCRIBE_FOOTER: &str = "Reply unsubscribe to stop these emails";
 
 /// `body` with the unsubscribe footer after a blank line, once.
