@@ -92,7 +92,7 @@ if [ "$_split" != 0 ]; then
   done
   case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
   if [ "$_split" = auto ]; then
-    _hm="${AMUX_CARGO_HOST_MB:-$(( $(sysctl -n hw.memsize 2>/dev/null || awk '/^MemTotal:/ {print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
+    _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
     case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
     [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
   fi
@@ -156,7 +156,12 @@ if [ -z "$_host_mb" ]; then
   if [ -r /proc/meminfo ]; then
     _host_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || true)
   else
-    _host_mb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))
+    # Absolute path: the builder's PATH omits /usr/sbin, so a bare `sysctl`
+    # read nothing and every deploy build fell back to the fixed 12 GB cap
+    # (64 of 64 runs logged cargo_host_sized measured=false, 2026-12-04). The
+    # deploy build peaked at 12.0-13.2 GB and was killed each time, so nothing
+    # newer than 8991a0fce could activate while main was green.
+    _host_mb=$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || echo 0) / 1048576 ))
   fi
 fi
 case "$_host_mb" in ''|*[!0-9]*) _host_mb=0 ;; esac
