@@ -30,7 +30,10 @@
   /* amux homepage v4 (2026-11-03): quiet and demo-led. A short hero, the real
      product playing, three lines on what it does, then the two ways to run it.
      Four calls to action only: Cloud, a GitHub star, the install command and
-     the apps. Review behind it: docs/competitor-landing-review-2026-11.md */
+     the apps. Review behind it: docs/competitor-landing-review-2026-11.md
+     v5 (2026-12-04, EXP-170): borrowed from Superlogical's Rex page a platform
+     row, short period-ended H2s, an always-on section, real CLI lines and a
+     built-with-it proof line. Text links only, no new buttons. */
   :root {
     --bg:     oklch(0.145 0.004 80);
     --bg-2:   oklch(0.175 0.005 80);
@@ -121,7 +124,7 @@
   .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .hero-sub { display: flex; justify-content: center; }
   .hero-sub .install-line { max-width: 100%; }
-  .apps { margin: 14px 0 0; font-size: 14px; color: var(--fg-3); }
+  .apps { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 22px; margin: 16px 0 0; font-size: 14px; color: var(--fg-3); }
   .apps a { color: var(--fg-2); text-underline-offset: 3px; }
   .apps a:hover { color: var(--fg); }
 
@@ -142,6 +145,26 @@
   .points { display: grid; grid-template-columns: repeat(4, 1fr); gap: 40px; max-width: 1080px; margin: 0 auto; text-align: center; }
   .point h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
   .point p { margin: 0; color: var(--fg-2); font-size: 15px; }
+
+  /* always on, CLI: short period-ended H2s, text links only */
+  .sec { max-width: 880px; margin: 0 auto; }
+  .sec h2, .get-h { margin: 0 0 10px; font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 800; text-align: center; }
+  .get-h { margin-bottom: 32px; }
+  .sec-lede { margin: 0 auto 36px; max-width: 600px; text-align: center; color: var(--fg-2); font-size: 17px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .pair > div { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+  .pair h3 { margin: 0 0 6px; font-size: 18px; }
+  .pair p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .sec-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 24px; margin: 24px 0 0; font-size: 15px; }
+  .sec-links a { color: var(--fg); text-underline-offset: 3px; }
+  .cli { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; counter-reset: cli; }
+  .cli li { counter-increment: cli; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 8px; }
+  .cli li::before { content: counter(cli); grid-row: span 2; font: 600 13px/1.9 'JetBrains Mono', monospace; color: var(--accent); }
+  .cli p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .cli code { display: block; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); font: 500 13.5px/1.5 'JetBrains Mono', monospace; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .cli .pmt { color: var(--accent); margin-right: 8px; user-select: none; }
+  .proof { margin: 40px auto 0; max-width: 640px; padding-top: 24px; border-top: 1px solid var(--line); text-align: center; color: var(--fg-3); font-size: 14px; }
+  .proof a { color: var(--fg-2); text-underline-offset: 3px; }
 
   /* two ways to run it */
   .qas { max-width: 720px; margin: 0 auto; }
@@ -191,6 +214,9 @@
     .hero-walk { margin-top: 24px; }
     section { padding-top: 88px; }
     .points { grid-template-columns: 1fr; gap: 28px; }
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .cli code { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
+    .sec-links a { display: inline-block; padding: 11px 4px; margin: -11px 0; }
     .ways { grid-template-columns: minmax(0, 1fr); }
     .way { padding: 22px; }
   }
@@ -252,7 +278,7 @@
         <button class="copy-btn" type="button" aria-label="Copy install command">copy</button>
       </div>
     </div>
-    <p class="apps">Also on <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone</a> and <a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a></p>
+    <p class="apps"><a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a><a href="/docs/#install" id="hero-linux">Linux</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone &amp; iPad</a><span>Any browser</span></p>
 
     <!-- The real dashboard, recorded 2026-10-18 (site/walkthrough/), trimmed for the hero. -->
     <div class="stage">
@@ -289,9 +315,42 @@
 
 
 
+<!-- =================== ALWAYS ON (EXP-170) =================== -->
+<section id="always-on" data-cta-loc="home-always-on">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>Walk away. The team keeps working.</h2>
+      <p class="sec-lede">Agents run on the amux server, so no terminal window has to stay open.</p>
+      <div class="pair">
+        <div><h3>Server</h3><p>Every worker lives on one amux server: your Mac, a Linux box, or amux Cloud. Disconnect and they keep going. On Cloud they keep going while your laptop sleeps.</p></div>
+        <div><h3>Every screen</h3><p>The web dashboard, the iPhone app and the Mac app show the same live sessions. Answer a waiting agent from whichever one is closest.</p></div>
+      </div>
+      <p class="sec-links"><a href="/start/?source=home-always-on">Keep it running on amux Cloud &rarr;</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== CLI (EXP-170) =================== -->
+<section id="cli">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>A team your scripts can drive.</h2>
+      <p class="sec-lede">Everything in the dashboard is a command too, and agents use the same commands to brief each other.</p>
+      <ol class="cli">
+        <li><p>Start a Codex worker on a repo.</p><code><span class="pmt">$</span>amux exec api --provider codex --dir ~/code/api</code></li>
+        <li><p>Hand it a task.</p><code><span class="pmt">$</span>amux send api "login returns 500. Find out why and fix it."</code></li>
+        <li><p>Read its screen without attaching.</p><code><span class="pmt">$</span>amux peek api 40</code></li>
+        <li><p>Put work on the shared board for whoever is free.</p><code><span class="pmt">$</span>amux board add "Rate-limit the upload endpoint"</code></li>
+        <li><p>Give a worker a card and get called back when it is done.</p><code><span class="pmt">$</span>amux board request review "Review the login fix"</code></li>
+      </ol>
+      <p class="sec-links"><a href="/docs/#cli">CLI reference &rarr;</a><a href="/docs/#api">REST API &rarr;</a></p>
+      <p class="proof">Built with amux. From November 4 to December 3, 2026, amux workers wrote 946 of the 971 commits on amux&rsquo;s main branch, each signed with the worker that made it. <a href="https://github.com/mixpeek/amux/commits/main" target="_blank" rel="noopener">See the commits</a></p>
+    </div>
+  </div>
+</section>
 <!-- =================== GET STARTED =================== -->
 <section id="get">
   <div class="container">
+    <h2 class="get-h reveal">Start your team tonight.</h2>
     <div class="ways reveal">
       <div class="way">
         <h3>Self-host <small>free</small></h3>
