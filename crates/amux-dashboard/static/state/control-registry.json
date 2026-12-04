@@ -2556,6 +2556,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_flushSessionsCache": {
+      "kind": "command._flushSessionsCache",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_focusAnswer": {
       "kind": "command._focusAnswer",
       "feedback_required": true,
@@ -5786,6 +5792,12 @@
     },
     "_savePeekTabPrefs": {
       "kind": "command._savePeekTabPrefs",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_saveSessionsCache": {
+      "kind": "command._saveSessionsCache",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

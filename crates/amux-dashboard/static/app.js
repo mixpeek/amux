@@ -7716,6 +7716,43 @@ function _refreshOpenPeekOnSessions() {
     }
   } catch (e) {}
 }
+// THE SAVED WORKER LIST IS WRITTEN AT MOST EVERY 30s (desktop, 2026-12-04).
+// It is ~1.7 MB at 57 workers and changes on nearly every SSE event. One
+// synchronous localStorage write per change, in every window, grew the Mac
+// app's localStorage WAL to 583 MB; its storage then stalled, IndexedDB reads
+// hit cache_read_timeout every few seconds and the app crawled. Offline
+// startup only needs a recent copy, so changes coalesce here and pagehide or
+// hiding the window flushes the newest one. `amux_sessions_cache_at` is when
+// the data was read, not when it was saved. A write slower than 50 ms is
+// reported (kind=sessions-cache verdict=sessions_cache_write_slow).
+var _SESSIONS_CACHE_MS = 30000;
+var _sessionsCachePending = null, _sessionsCacheSavedAt = 0, _sessionsCacheTimer = null, _sessionsCacheBound = false;
+function _flushSessionsCache() {
+  clearTimeout(_sessionsCacheTimer); _sessionsCacheTimer = null;
+  const p = _sessionsCachePending;
+  if (!p) return;
+  _sessionsCachePending = null;
+  _sessionsCacheSavedAt = Date.now();
+  const t0 = performance.now();
+  try { localStorage.setItem('amux_sessions_cache', p.json); localStorage.setItem('amux_sessions_cache_at', String(p.at)); }
+  catch (e2) { try { localStorage.removeItem('amux_sessions_cache'); } catch (e3) {} }
+  const ms = Math.round(performance.now() - t0);
+  if (ms > 50) {
+    try { fetch('/api/client-debug', {method: 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({kind: 'sessions-cache', verdict: 'sessions_cache_write_slow', ms, bytes: p.json.length, measured: true, n_considered: 1})}).catch(() => {}); } catch (_) {}
+  }
+}
+function _saveSessionsCache(json) {
+  _sessionsCachePending = {json, at: Date.now()};
+  if (!_sessionsCacheBound) {
+    _sessionsCacheBound = true;
+    addEventListener('pagehide', _flushSessionsCache);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) _flushSessionsCache(); });
+  }
+  const due = _sessionsCacheSavedAt + _SESSIONS_CACHE_MS - Date.now();
+  if (due <= 0) _flushSessionsCache();
+  else if (!_sessionsCacheTimer) _sessionsCacheTimer = setTimeout(_flushSessionsCache, due);
+}
 function fetchSessions() {
   // Focus, SSE invalidation, reconnect and the fallback poll can all ask for
   // the same list at once. One browser tab should never contribute its own
@@ -7788,11 +7825,10 @@ async function _fetchSessionsOnce() {
       _peekChatStateSync();
       _stateQuery.set(['sessions'], data);
       _sessionsSnapshotEpoch++;
-      // Quota-full store: drop the cache rather than let the throw break rendering.
-      // IDB is the durable fallback (no 5MB cap), so a quota eviction here still
-      // leaves sessions recoverable on offline startup.
-      try { localStorage.setItem('amux_sessions_cache', j); localStorage.setItem('amux_sessions_cache_at', String(Date.now())); }
-      catch (e2) { try { localStorage.removeItem('amux_sessions_cache'); } catch (e3) {} }
+      // Saved at most every 30s, and a quota-full store drops it (see
+      // _saveSessionsCache). IDB is the durable fallback (no 5MB cap), so a
+      // quota eviction still leaves sessions recoverable on offline startup.
+      _saveSessionsCache(j);
       if (typeof _idb !== 'undefined') _idb.set('sessions_cache', data);
       render();
       _refreshOpenPeekOnSessions();   // list AND details update from the one event
@@ -61743,9 +61779,8 @@ function connectSSE() {
           _sessionsReadAt = Date.now();
           _peekChatStateSync();
           _sessionsSnapshotEpoch++;
-          // Quota-full store: drop the cache rather than let the throw break SSE handling
-          try { localStorage.setItem('amux_sessions_cache', j); localStorage.setItem('amux_sessions_cache_at', String(Date.now())); }
-          catch (e2) { try { localStorage.removeItem('amux_sessions_cache'); } catch (e3) {} }
+          // Throttled; a quota-full store drops the cache (see _saveSessionsCache)
+          _saveSessionsCache(j);
           render();
           // Keep an OPEN peek/worker view live on a session event, not only the
           // card/list. render() above refreshed the list; the open detail view
