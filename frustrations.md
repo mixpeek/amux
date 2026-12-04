@@ -6737,3 +6737,14 @@ CARD: AF-1589
 SYMPTOM: Ethan approved six email touches (TCH-839 to TCH-844) in the CRM at 10:02-10:05Z and expected them sent. An approved email touch is the lane's to send, and the lane's /api/email/send with crm_touch_id parked a second approval for each, so at 11:09 nothing had gone. gtm-engine, not knowing the step, ran crm done on TCH-839 with no email sent.
 COST: an hour's delay on six owner-approved follow-ups, Ethan approving the same emails twice, and one touch marked done that never went.
 FIX: /api/email/send releases an email whose crm_touch_id is approved, due today or earlier, to that touch's person, with the approved words (whitespace, a leading Subject line and the unsubscribe footer aside), without a second hold. It logs crm_touch_email_released_by_touch_approval and records the release as a bypass; otherwise crm_touch_email_held names what differed. A touch dated later stays held, so the owner still picks its send time in Outbound. Test: email::tests::an_owner_approved_crm_touch_is_not_held_a_second_time. Still open on AF-1589: /api/email/reply holds a follow-up touch, and crm done on an unsent email touch is still accepted (six CRM sequence tests treat a worker's done as the normal flow, so refusing it is a contract change).
+
+## A land holder exits 128 with no message after publishing its ahead ref
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-04
+SESSION: backend
+CARD: AF-1592
+SYMPTOM: three of backend's lands (78bec136bd4, c0709ab0874, 8e414365aae) reached the head of the queue, composed a batch that passed the land precheck, published the ahead ref, then released the lease and exited rc 128 with no error line. The commit sat in refs/amux/land-ahead/main@<host> but not on main, and the ticket was gone.
+COST: each waited 3 to 5 h in the queue and had to be relaunched at the back; a milestone slipped on one.
+FIX: the cause was the lease/wait/ahead field reader, `git log ... | sed | head` under set -euo pipefail. _land_ahead_main_sync lists the wait refs with ls-remote, fetches each by name, then reads the listed sha; a waiter that renewed in between leaves a sha this clone never got, git log exits 128 and errexit ends the land. The reader now never fails (an unread commit is an empty field, which callers already treat as unknown), _land_rl_field uses it, and the holder's EXIT trap logs verdict=land_exit_status with the rc and last command, so no land ends non-zero in silence. scripts/test-land-field-unread.sh; removing the guard or the note fails it.

@@ -12362,7 +12362,18 @@ _land_wait_stale() { # <remote> <ref> <sha>: 0 when the waiter ref is past its e
 # host's batch (mixpeek-cicd-p90's shadow records, 11-30 20:11Z).
 # Top level, because the land's EXIT trap calls it after the lease is gone.
 _land_ahead_host() { printf '%s' "${1:-$(hostname -s 2>/dev/null || hostname)}" | tr -c 'A-Za-z0-9._-' '-'; }
-_land_ahead_field() { git log -1 --format=%B "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -1; }
+# A field of a lease, wait or ahead commit; empty when the commit is not here.
+# Never a failure: a ref read by ls-remote can move before it is fetched, and
+# under set -euo pipefail a failing `git log` here ended a holder with rc 128
+# and no message (backend, 2026-12-04, three times).
+_land_ahead_field() { { git log -1 --format=%B "$1" 2>/dev/null || true; } | sed -n "s/^$2=//p" | head -1; }
+# From the holder's EXIT trap: a land that ends non-zero says so with the
+# command that ended it, so an errexit inside a helper is never silent.
+_land_exit_note() { # <rc> <last command>
+  [ "$1" = 0 ] && return 0
+  _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"
+  echo "amux land: ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200) (verdict=land_exit_status)" >&2
+}
 _land_ahead_say() { # land.log only: also called from the EXIT trap, where land's locals are gone
   printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${_LAND_RL_ME:-${me:-?}}" "$1" "${_LAND_RL_KEY:-${key:-}}" >> "${_LAND_RL_LOG:-${log:-/dev/null}}" 2>/dev/null || true
 }
@@ -13431,7 +13442,7 @@ p.communicate(msg.encode())
   # fixed TTL). rl-sha is the lease commit we hold now, rl-lost says a renewal
   # lost its compare-and-swap, rl-hb.pid is the heartbeat, push.pid the push.
   _land_rl_ref() { printf 'refs/amux/land-lock/%s' "$1"; }
-  _land_rl_field() { git log -1 --format=%B "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -1; }
+  _land_rl_field() { _land_ahead_field "$@"; }
   _land_rl_commit() { # <expires_at> -> a lease commit sha (holder, start, lane, head, expiry)
     local _t; _t="$(git mktree </dev/null)" || return 1
     printf 'amux land lease\n\nholder=%s\nholder_start=%s\nlane=%s\nhead=%s\ntaken_at=%s\nexpires_at=%s\npriority=%s\nwait_since=%s\n' \
@@ -14338,7 +14349,7 @@ p.communicate(msg.encode())
   # A hold cancelled by another lane (--cancel-for) names who and why in the
   # holder's OWN output: gs12-compute's detached log ended at "batching ..."
   # with neither, and it read as a crash (2026-10-02 20:31Z).
-  trap "_land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
+  trap "_land_exit_note \$? \"\$BASH_COMMAND\"; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
   # LANDING WINDOW (Ethan, 2026-10-04 15:31 ET, harness efficiency): with
   # `git config amux.landMinIntervalS N`, a holder whose branch was pushed less
