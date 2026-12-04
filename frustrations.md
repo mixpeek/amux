@@ -6726,3 +6726,14 @@ CARD: AF-1577
 SYMPTOM: three detached lands ended rc 7 with "could not read refs/amux/land-lock/main on origin" the moment each acquired main, after waits of 2.7 h, 2.9 h and 4.2 h. A plain ls-remote from the same checkout read the ref minutes later. _land_rl_ls ran `git ls-remote ... 2>/dev/null`, so the land said a read failed and never why.
 COST: about 10 h of queue time across three lands, each sent back to the end of a 20 to 30 deep queue, with the cause left to guesswork.
 FIX: the credential half is AF-1575 (these lands started before its install). _land_rl_ls now keeps git's last error and logs it as verdict=land_remote_lease_read_error, in the output and land.log, with credentials in a URL masked. scripts/test-land-remote-lease.sh case 25 fails a read with a 401 carrying a token URL; dropping the capture or the mask fails it.
+
+## An owner-approved CRM email touch is held for a second approval
+AREA: email
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-04
+SESSION: gtm-campaigns
+CARD: AF-1589
+SYMPTOM: Ethan approved six email touches (TCH-839 to TCH-844) in the CRM at 10:02-10:05Z and expected them sent. An approved email touch is the lane's to send, and the lane's /api/email/send with crm_touch_id parked a second approval for each, so at 11:09 nothing had gone. gtm-engine, not knowing the step, ran crm done on TCH-839 with no email sent.
+COST: an hour's delay on six owner-approved follow-ups, Ethan approving the same emails twice, and one touch marked done that never went.
+FIX: /api/email/send releases an email whose crm_touch_id is approved, due today or earlier, to that touch's person, with the approved words (whitespace, a leading Subject line and the unsubscribe footer aside), without a second hold. It logs crm_touch_email_released_by_touch_approval and records the release as a bypass; otherwise crm_touch_email_held names what differed. A touch dated later stays held, so the owner still picks its send time in Outbound. Test: email::tests::an_owner_approved_crm_touch_is_not_held_a_second_time. Still open on AF-1589: /api/email/reply holds a follow-up touch, and crm done on an unsent email touch is still accepted (six CRM sequence tests treat a worker's done as the normal flow, so refusing it is a contract change).

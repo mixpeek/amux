@@ -13,7 +13,13 @@
 //! one the router installs. Without either, a send is logged as unlinked
 //! rather than silently dropped.
 //!
-//! Log verdicts: crm_touch_done_by_email, crm_touch_approved_by_email_release,
+//! An email naming a touch the owner already approved, to that person with
+//! the approved words, and due today or earlier, is not held a second time
+//! ([`approved_touch_release`]); a touch dated later stays held, so its send
+//! time is still the owner's to schedule.
+//!
+//! Log verdicts: crm_touch_email_released_by_touch_approval, crm_touch_email_held,
+//! crm_touch_done_by_email, crm_touch_approved_by_email_release,
 //! crm_touch_email_not_approved,
 //! crm_touch_email_already_done, crm_touch_email_unknown,
 //! crm_touch_email_unlinked.
@@ -53,6 +59,81 @@ pub fn check(store: Option<&crate::db::SharedStore>, id: &str) -> Result<(), Val
             "error": format!("CRM touch {id} is already done; nothing was sent"), "code": "crm_touch_already_done" })),
         _ => Ok(()),
     }
+}
+
+/// The owner already approved this touch in the CRM, so its email needs no
+/// second approval (gtm-campaigns, 2026-12-04: six approved touches sat an
+/// hour behind a second hold each). Only when the email is the touch the
+/// owner read: the touch is approved and an email, every outside recipient is
+/// the touch's person, and the words are the approved body (whitespace and the
+/// unsubscribe footer aside; a leading `Subject:` line in the touch is the
+/// subject, not the body). Anything else is held as before, and the log says
+/// which part differed.
+pub fn approved_touch_release(store: Option<&crate::db::SharedStore>, id: &str, externals: &[String], message: &str) -> Option<String> {
+    if id.is_empty() || externals.is_empty() {
+        return None;
+    }
+    let store = store.or_else(|| STORE.get())?;
+    let conn = store.read().ok()?;
+    let row: Option<(String, String, String, String, String)> = conn
+        .query_row(
+            "SELECT t.status, t.channel, t.body, COALESCE(c.email,''), t.due_date FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id \
+             WHERE t.id=?1 AND t.deleted IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    let (status, channel, approved, person, due) = row?;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let why = match release_mismatch(&status, &channel, &approved, &person, externals, message)
+        .or_else(|| not_due(&due, &today))
+    {
+        None => {
+            tracing::info!(target: "amux::crm", touch = %id, measured = true, n_considered = 1, verdict = "crm_touch_email_released_by_touch_approval",
+                "the owner approved this CRM touch; its email goes out without a second approval");
+            return Some(format!("owner-approved CRM touch {id}"));
+        }
+        Some(why) => why,
+    };
+    tracing::info!(target: "amux::crm", touch = %id, why, measured = true, n_considered = 1, verdict = "crm_touch_email_held",
+        "an email for a CRM touch is held for approval: it is not the touch the owner approved");
+    None
+}
+
+/// A touch dated after `today` is held, so the owner can still pick its send
+/// time when approving the draft (Outbound's scheduled send); releasing it now
+/// would send it early.
+fn not_due(due: &str, today: &str) -> Option<&'static str> {
+    let d = due.trim();
+    (!d.is_empty() && d.get(..10).unwrap_or(d) > today).then_some("touch_not_due_yet")
+}
+
+/// Why an email is not the approved touch, or None when it is.
+fn release_mismatch(status: &str, channel: &str, approved: &str, person: &str, externals: &[String], message: &str) -> Option<&'static str> {
+    if status != "approved" {
+        return Some("touch_not_approved");
+    }
+    if channel != "email" {
+        return Some("touch_not_email");
+    }
+    let person = person.trim().to_ascii_lowercase();
+    let addr = |e: &str| e.rsplit('<').next().unwrap_or(e).trim_end_matches('>').trim().to_ascii_lowercase();
+    if person.is_empty() || externals.iter().any(|e| addr(e) != person) {
+        return Some("recipient_not_the_touch_person");
+    }
+    let words = |t: &str| -> String {
+        let t = t.replace(UNSUBSCRIBE_FOOTER, "");
+        let t = t.trim_start();
+        let t = match t.split_once('\n') {
+            Some((first, rest)) if first.trim_start().to_ascii_lowercase().starts_with("subject:") => rest,
+            _ => t,
+        };
+        t.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    if words(approved).is_empty() || words(approved) != words(message) {
+        return Some("body_not_the_approved_words");
+    }
+    None
 }
 
 /// The email for touch `id` left. Marks it done, records the outbound
@@ -165,6 +246,25 @@ pub fn unsubscribe_headers(touch: &str, mailbox: &str) -> Vec<(String, String)> 
 #[cfg(test)]
 mod unsubscribe_tests {
     use super::*;
+
+    #[test]
+    fn an_approved_touch_releases_only_its_own_words_to_its_own_person() {
+        let ext = vec!["Ana Li <Ana@Acme.io>".to_string()];
+        let msg = with_unsubscribe_footer("Hi Ana,\n\nquick  question.\n");
+        let ok = |st: &str, ch: &str, body: &str, person: &str, ext: &[String], m: &str| release_mismatch(st, ch, body, person, ext, m);
+        assert_eq!(ok("approved", "email", "Subject: hello\nHi Ana,\nquick question.", "ana@acme.io", &ext, &msg), None);
+        assert_eq!(ok("drafted", "email", "Hi Ana, quick question.", "ana@acme.io", &ext, &msg), Some("touch_not_approved"));
+        assert_eq!(ok("approved", "linkedin", "Hi Ana, quick question.", "ana@acme.io", &ext, &msg), Some("touch_not_email"));
+        assert_eq!(ok("approved", "email", "Hi Ana, quick question.", "bo@acme.io", &ext, &msg), Some("recipient_not_the_touch_person"));
+        let two = vec!["ana@acme.io".to_string(), "bo@acme.io".to_string()];
+        assert_eq!(ok("approved", "email", "Hi Ana, quick question.", "ana@acme.io", &two, &msg), Some("recipient_not_the_touch_person"));
+        assert_eq!(ok("approved", "email", "Hi Ana, a different question.", "ana@acme.io", &ext, &msg), Some("body_not_the_approved_words"));
+        assert_eq!(ok("approved", "email", "", "ana@acme.io", &ext, ""), Some("body_not_the_approved_words"));
+        assert_eq!(not_due("", "2026-12-04"), None, "no date: due now");
+        assert_eq!(not_due("2026-12-04", "2026-12-04"), None, "due today");
+        assert_eq!(not_due("2026-12-03", "2026-12-04"), None, "overdue");
+        assert_eq!(not_due("2026-12-05", "2026-12-04"), Some("touch_not_due_yet"), "a later date stays held for a scheduled send");
+    }
 
     #[test]
     fn a_crm_email_gets_the_footer_once_and_the_mailto_header() {

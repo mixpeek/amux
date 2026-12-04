@@ -762,6 +762,10 @@ pub async fn send(
                 bypass = Some(format!("standing approval SA-{sa}"));
             }
         }
+        // A CRM touch the owner already approved, sent as approved (crm_email.rs).
+        if bypass.is_none() && !externals.is_empty() {
+            bypass = crate::api::crm_email::approved_touch_release(ctx.crm_store.as_ref(), &crm_touch, &externals, &message);
+        }
         if let Some(rule) = &bypass {
             crate::api::email_scope::record_bypass(Some(&state), &home, &lane, rule, "send", &externals).await;
         }
@@ -4335,6 +4339,87 @@ mod tests {
         // A done touch is refused before a second email goes for it.
         let (st, r) = send_for(&app, &touch).await;
         assert_eq!((st, r["code"].clone()), (StatusCode::BAD_REQUEST, json!("crm_touch_already_done")), "{r}");
+    }
+
+    // gtm-campaigns, 2026-12-04: the owner approved six email touches in the
+    // CRM and each was held a second time when its lane sent it. An approved
+    // touch, due now, sent to its person with the approved words, goes out at
+    // once and is done. Other words are held. A touch dated later is held so
+    // the owner can still schedule its send.
+    #[tokio::test]
+    async fn an_owner_approved_crm_touch_is_not_held_a_second_time() {
+        use crate::api::standing_approvals::tests::call;
+        let home = temp_home();
+        let http = MockHttp::new(vec![
+            ("GET", "/settings/sendAs", 200, json!({ "sendAs": [] })),
+            ("POST", "/messages/send", 200, json!({ "id": "g1", "threadId": "t1" })),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("crm-touch-release.db")).unwrap());
+        let state = AppState {
+            store: store.clone(),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let ctx = Arc::new(EmailCtx {
+            crm_store: Some(store.clone()),
+            client: Arc::new(GmailClient::new(http.clone(), home.path().to_path_buf())),
+            registry: Arc::new(IntegrationRegistry::new()),
+        });
+        let app = Router::new().nest("/api/email", routes_with(ctx)).with_state(state.clone());
+        let mut crm_state = state.clone();
+        crm_state.auth_token = Some("owner-secret".into());
+        let crm = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(crate::api::crm_agent::routes())
+            .with_state(crm_state);
+        let words = "Hi Ada,\n\nquick question about your archive.";
+        // One person per case: the CRM keeps one open touch per person and channel.
+        async fn approved(crm: &Router, email: &str, body: &str, due: &str) -> String {
+            let (_, p) = call(crm, "POST", "/contacts", &[("authorization", "Bearer owner-secret")], Some(json!({"name": "Ada Lovelace", "email": email}))).await;
+            let person = p["id"].as_str().unwrap().to_string();
+            let (_, t) = call(crm, "POST", "/touches", &[("x-amux-session", "gtm")], Some(json!({"contact_id": person,
+                "channel": "email", "action": "email", "body": body, "due_date": due}))).await;
+            let id = t["id"].as_str().unwrap_or_else(|| panic!("touch not created: {t}")).to_string();
+            let (st, a) = call(crm, "POST", &format!("/touches/{id}/approve"), &[("authorization", "Bearer owner-secret")], None).await;
+            assert_eq!(st, StatusCode::OK, "{a}");
+            id
+        }
+        async fn send_for(app: &Router, to: &str, touch: &str, body: &str) -> (StatusCode, Value) {
+            send_req(app, "POST", "/api/email/send", Some(json!({"to": to, "subject": "Q", "body": body,
+                "from": ACCT, "force_new_thread": true, "crm_touch_id": touch})), &[("x-amux-session", "gtm")]).await
+        }
+        let status = |id: &str| -> String {
+            store.read().unwrap().query_row("SELECT status FROM crm_touches WHERE id=?1", [id], |r| r.get(0)).unwrap()
+        };
+        let sends = |h: &MockHttp| h.calls.lock().unwrap().iter().filter(|c| c.1.contains("/messages/send")).count();
+
+        // Approved and due now, the approved words: sent once, no second hold.
+        let now = approved(&crm, "ada@customer.com", words, "").await;
+        let (st, r) = send_for(&app, "ada@customer.com", &now, words).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(r.get("approval_id").is_none(), "no second approval: {r}");
+        assert_eq!(status(&now), "done");
+        assert_eq!(sends(&http), 1);
+
+        // Other words than the owner approved: held as before, still approved.
+        let other = approved(&crm, "bo@customer.com", words, "").await;
+        let (st, r) = send_for(&app, "bo@customer.com", &other, "Hi Ada, something else entirely.").await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+        assert_eq!(status(&other), "approved");
+
+        // Dated tomorrow: held, and the owner schedules its send when approving it.
+        let tomorrow = (chrono::Local::now() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        let later = approved(&crm, "cy@customer.com", words, &tomorrow).await;
+        let (st, held) = send_for(&app, "cy@customer.com", &later, words).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "a touch dated later waits for its send time: {held}");
+        let apr = held["approval_id"].as_str().unwrap().to_string();
+        let at = chrono::Utc::now().timestamp() as f64 + 86_400.0;
+        let (st, ok) = send_req(&app, "POST", &format!("/api/email/approve/{apr}"), Some(json!({"send_at": at})),
+            &[("x-amux-approver", "dashboard")]).await;
+        assert_eq!((st, ok["scheduled"].clone()), (StatusCode::OK, json!(true)), "{ok}");
+        assert_eq!(status(&later), "approved", "scheduled, not sent yet");
+        assert_eq!(sends(&http), 1, "only the due touch with the approved words left");
     }
 
     #[tokio::test]
