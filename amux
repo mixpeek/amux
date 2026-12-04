@@ -9405,7 +9405,11 @@ _land_precheck_verdict() {
       # batches went to a 35-minute gate (gs12-retrievers 18:23Z, 2026-10-02).
       if printf '%s\n' "$out" | _grep_all -qE '✗|(^|[^A-Za-z])FAIL|REFUSED'; then echo refuse
       elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: .*UNMEASURED'; then echo unmeasured
-      elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: .*passed'; then echo pass
+      # Only the check's OVERALL verdict counts ("land-precheck: passed ...",
+      # "land-precheck: all legs passed ..."). Each gate also prints
+      # "land-precheck: gate secrets passed", and matching those read 34 checks
+      # killed at the 900 s cap as passes on 12-04 (mixpeek-meta-worker).
+      elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: (all legs )?passed([ ,.;:(]|$)'; then echo pass
       else echo unmeasured; fi
       return
   fi
