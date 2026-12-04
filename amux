@@ -12442,12 +12442,78 @@ _land_ahead_exit() {
 # min to serving). The kept names are a file beside the lock, so the next
 # holder on this machine drops a killed holder's (each attempt starts with
 # _land_mq_release_kept). Works from the EXIT trap, where land's locals are gone.
+# PRIORITY LOAN (mixpeek-meta-worker, 2026-12-04): a red batch bisects OFF
+# the remote lease but keeps this machine's local lock, and a --priority
+# ticket queued behind it had no gap to land in (mvs-infra's S2 production
+# fix waited about 1 h behind mixpeek-frustrations' 13-landing bisect,
+# 09:14Z to 10:14Z). While it bisects off the lease, the holder lends its
+# lock to a --priority ticket (queue name 000...) at the head of the queue:
+# it moves its lock aside to $lock.lent-<pid>, and $lock.loan (its pid) tells
+# ordinary waiters to stay out. It takes the lock back once no priority ticket
+# heads the queue, and before the bisect's result needs the lease.
+# AMUX_LAND_PRIO_LOAN=0 turns it off.
+_land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock and this ticket is not --priority
+  local p
+  p="$(cat "$1.loan" 2>/dev/null)" || return 1
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  if ! kill -0 "$p" 2>/dev/null; then
+    rm -f -- "$1.loan"; rm -rf -- "${1:?}.lent-$p"
+    _land_log "WARN merge queue: a lock loan's holder (pid $p) is gone; cleared its loan marker (verdict=land_prio_loan_orphaned)"
+    return 1
+  fi
+  case "$2" in 000*) return 1 ;; esac
+  return 0
+}
+_land_prio_loan_back() { # <lock>: 0 once the lock is this holder's again
+  local lk="$1" lent="$1.lent-$$"
+  [ -d "$lent" ] || return 0
+  mkdir "$lk" 2>/dev/null || return 1
+  cp -p "$lent"/* "$lk"/ 2>/dev/null || true
+  date +%s > "$lk/since"; rm -rf -- "${lent:?}"
+  _land_log "merge queue: took this machine's lock back after the --priority land (verdict=land_prio_loan_back)"
+}
+_land_prio_loan_step() { # <lock>: lend when a priority ticket heads the queue; take back when none does
+  local lk="$1" head
+  head="$(ls "$lk.q" 2>/dev/null | sort | head -1)"
+  if [ ! -d "$lk.lent-$$" ]; then
+    case "$head" in 000*) ;; *) return 0 ;; esac
+    [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] || return 0
+    mv "$lk" "$lk.lent-$$" 2>/dev/null || return 0
+    _land_log "merge queue: bisecting off the lease, so this machine's lock is lent to the --priority ticket of $(head -1 "$lk.q/$head" 2>/dev/null || echo ?) while the bisect runs (verdict=land_prio_loan_out)"
+  else
+    case "$head" in 000*) return 0 ;; esac
+    _land_prio_loan_back "$lk" || true
+  fi
+}
+_land_prio_loan_start() { # <lock>: lend the lock to --priority tickets until _land_prio_loan_end
+  [ "${AMUX_LAND_PRIO_LOAN:-1}" = 1 ] || return 0
+  local lk="$1"
+  echo "$$" > "$lk.loan" || return 0
+  (
+    trap - EXIT INT TERM HUP
+    while [ "$(cat "$lk.loan" 2>/dev/null)" = "$$" ] && kill -0 $$ 2>/dev/null; do
+      _land_prio_loan_step "$lk"
+      sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"
+    done
+  ) &
+  _LAND_LOAN_PID=$!
+}
+_land_prio_loan_end() { # <lock>: stop lending; wait for a lent lock to come back
+  local lk="$1"
+  [ -n "${_LAND_LOAN_PID:-}" ] || return 0
+  kill "$_LAND_LOAN_PID" 2>/dev/null; wait "$_LAND_LOAN_PID" 2>/dev/null; _LAND_LOAN_PID=""
+  until _land_prio_loan_back "$lk"; do sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"; done
+  rm -f -- "$lk.loan"
+}
 _land_mq_keep() { # <batch id>
   echo "$1" >> "$lock.mq-kept"
   _land_log "merge queue: green candidate mq/$1 stays on $remote until its land is pushed or set aside (verdict=mq_green_ref_kept)"
 }
 _land_mq_release_kept() { # <remote> <lock> <why> [last]: drop the kept refs; with last, all but the newest
-  local f="$2.mq-kept" n keep=""
+  local f="$2.mq-kept" n keep="" lender
+  # A --priority land on a lent lock leaves the bisecting lender's refs alone.
+  lender="$(cat "$2.loan" 2>/dev/null || true)"
+  [ -z "$lender" ] || [ "$lender" = "$$" ] || return 0
   [ -s "$f" ] || { rm -f -- "$f"; return 0; }
   [ "${4:-}" = last ] && keep="$(tail -1 "$f")"
   while read -r n; do
@@ -14151,7 +14217,7 @@ p.communicate(msg.encode())
         head="$(ls "$q" | sort | head -1)"
       fi
     fi
-    if [ "$head" = "$tname" ] && mkdir "$lock" 2>/dev/null; then break; fi
+    if [ "$head" = "$tname" ] && ! _land_loan_blocks "$lock" "$tname" && mkdir "$lock" 2>/dev/null; then break; fi
     local hpid hsince hwho
     hpid="$(cat "$lock/pid" 2>/dev/null || true)"; hwho="$(cat "$lock/who" 2>/dev/null || true)"
     # No `since` yet means a holder between its mkdir and its first write.
@@ -15060,10 +15126,12 @@ $f"
               _land_rl_release "$remote" "$branch"
               trap - TERM INT HUP; eval "$_mq_traps"
               _mq_off=1
+              _land_prio_loan_start "$lock"
             else
               _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
             fi
             _mq_b="$(_land_mq_bisect "$_mq_base" "$_mq_id" "$_mq_own" "$_mq_url")"
+            _land_prio_loan_end "$lock"
             local _mq_bi _mq_burl _mq_bg _mq_early=""
             read -r _mq_bi _mq_burl _mq_bg <<< "$_mq_b"
             if [ "$_mq_off" = 1 ] && [ "$_mq_bi" != 0 ]; then
