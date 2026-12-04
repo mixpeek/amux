@@ -195,6 +195,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/peek", "peek rendering steps (PEEK_SERVER_STEPS)"),
     ("/api/slash-commands", "slash commands"),
     ("/api/map", "map + geocoding"),
+    ("/api/share", "token-addressed reads with no session: a device's push notification (push/mod.rs) and read-only shared map lists (api/map.rs)"),
     ("/api/graph", "Map tab graph mode: mind-map store + Obsidian vault import + fleet org-chart projection (api/graph.rs, AMUX-2886)"),
     ("/api/terminal", "Workspace tab web-terminal panes: local-shell PTY, base64 I/O, long-poll output (api/terminal.rs, AMUX-2885)"),
     ("/api/tailnet", "add this server to the owner's own tailnet: status, join (login link or auth key), leave (api/tailnet_join.rs)"),
