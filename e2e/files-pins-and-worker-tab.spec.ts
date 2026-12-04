@@ -17,6 +17,7 @@ const setPref = (page: import('@playwright/test').Page, key: string, value: stri
   page.evaluate(async ([k, v]) => { await fetch('/api/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k, value: v }) }); }, [key, value] as const);
 
 test('the shortcuts row has no scope label, and + pins for the worker or for every worker', async ({ page }, info) => {
+  test.skip((page.viewportSize()?.width || 0) <= 600, 'on a phone the pins are in the More menu (files-worker-only.spec.ts phone test)');
   const dir = '/tmp';
   const own = 'files_bookmarks::' + W;
   const before = { own: await (async () => { await boot(page); return JSON.stringify(await pref(page, own)); })() };

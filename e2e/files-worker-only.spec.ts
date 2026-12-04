@@ -20,6 +20,17 @@ async function boot(page: Page) {
   await page.waitForFunction(() => typeof (window as any).openPeek === 'function', { timeout: 20000 });
 }
 
+// The "Only this worker" toggle: its own button on a wide screen, an item in
+// the More menu on a phone (owner, 12-04: one row of controls on mobile).
+async function toggleWorkerOnly(page: Page) {
+  if ((page.viewportSize()?.width || 0) > 600) { await page.locator('#files-worker-only-btn').click(); return; }
+  await page.locator('#files-overflow-btn').click();
+  await page.locator('#files-only-oitem').click();
+}
+async function workerOnlyPressed(page: Page): Promise<boolean> {
+  return page.evaluate(() => (window as any)._filesWorkerOnlyOn());
+}
+
 const projectName = (dir: string) => fs.realpathSync(dir).replace(/[^A-Za-z0-9]/g, '-');
 const tool = (ts: string, name: string, file: string) => JSON.stringify({ type: 'assistant', timestamp: ts,
   message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_' + Math.random().toString(36).slice(2), name, input: { file_path: file } }] } }) + '\n';
@@ -86,14 +97,12 @@ test('the worker Files tab toggles to only the files that worker created or edit
     await expect(page.locator('#files-view')).toBeVisible();
 
     // Off: the folder as it is.
-    const toggle = page.locator('#files-worker-only-btn');
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => workerOnlyPressed(page)).toBe(false);
     await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['a', 'b', 'untouched.txt', 'read-only.md']));
 
     // On: only what this worker wrote, with paths below this folder.
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggleWorkerOnly(page);
+    await expect.poll(() => workerOnlyPressed(page)).toBe(true);
     await expect.poll(() => rowNames(page).then(n => n.sort())).toEqual(['a/new.md', 'b/edited.txt']);
     await expect(page.locator('#files-body .fe-row[data-path="' + path.join(dir, 'a/new.md') + '"] .fe-worker-tag')).toHaveText('created');
     await expect(page.locator('#files-body .fe-row[data-path="' + path.join(dir, 'b/edited.txt') + '"] .fe-worker-tag')).toHaveText('edited');
@@ -124,8 +133,8 @@ test('the worker Files tab toggles to only the files that worker created or edit
 
     // A later edit in the same transcript appears after the list is refreshed.
     fs.appendFileSync(tx, tool('2026-11-27T12:00:00Z', 'Edit', path.join(dir, 'untouched.txt')));
-    await toggle.click();
-    await toggle.click();
+    await toggleWorkerOnly(page);
+    await toggleWorkerOnly(page);
     await expect.poll(() => rowNames(page).then(n => n.sort())).toEqual(['a/new.md', 'b/edited.txt', 'untouched.txt']);
 
     // Opening a row opens that file.
@@ -138,8 +147,8 @@ test('the worker Files tab toggles to only the files that worker created or edit
 
     // Off again: the plain folder and the Opened column.
     await page.evaluate(() => (window as any).closeFilePreview && (window as any).closeFilePreview());
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggleWorkerOnly(page);
+    await expect.poll(() => workerOnlyPressed(page)).toBe(false);
     await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['a', 'b', 'untouched.txt', 'read-only.md']));
     await expect(page.locator('#fe-hdr-opened')).toContainText('Opened');
 
@@ -156,9 +165,14 @@ test('the worker Files tab toggles to only the files that worker created or edit
   }
 });
 
-test('on a phone the toggle sits in the one toolbar row', async ({ page }, info) => {
+// Owner, 2026-12-04 ("too much real estate on mobile", screenshot of a
+// worker's Files tab with three rows of controls above the list): on a phone
+// the folder gets ONE row, the breadcrumb, search and More. Back, "Only this
+// worker" and the pinned folders are in More, and search opens in place.
+test('on a phone the Files tab has one row of controls, with the toggle in More', async ({ page }, info) => {
   test.skip(info.project.name === 'desktop', 'phone layout');
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-wf-m-')));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
   await boot(page);
   const name = `e2e-wf-m-${info.project.name}-${Date.now()}`;
   const api = (p: string, method: string, body?: any) => page.evaluate(async ([u, m, b]) => {
@@ -167,29 +181,40 @@ test('on a phone the toggle sits in the one toolbar row', async ({ page }, info)
   expect(await api('/api/sessions', 'POST', { name, dir })).toBe(201);
   try {
     await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name]);
-    const toggle = page.locator('#files-worker-only-btn');
-    await expect(toggle).toBeVisible();
-    await toggle.click();
-    await expect(page.locator('#files-body')).toContainText('has not created or edited any files yet');
-    const bar = await page.locator('#files-view .fe-toolbar').boundingBox();
-    const btn = await toggle.boundingBox();
-    const vw = page.viewportSize()!.width;
-    // One row: the toggle, Back and the More menu share a line, and the bar is
-    // shorter than two 44px controls stacked.
-    expect(bar!.height, 'one row').toBeLessThan(88);
-    for (const sel of ['#files-back-session-btn', '#files-overflow-btn']) {
-      const b = await page.locator(sel).boundingBox();
-      expect(Math.abs((b!.y + b!.height / 2) - (bar!.y + bar!.height / 2)), sel + ' on the same row').toBeLessThan(8);
+    await expect(page.locator('#files-body')).toContainText('a.txt');
+    const bar = (await page.locator('#files-view .fe-toolbar').boundingBox())!;
+    expect(bar.height, 'one row').toBeLessThan(64);
+    for (const sel of ['#files-breadcrumb', '#files-search-toggle', '#files-overflow-btn']) {
+      const b = (await page.locator(sel).boundingBox())!;
+      expect(Math.abs((b.y + b.height / 2) - (bar.y + bar.height / 2)), sel + ' on the one row').toBeLessThan(8);
     }
-    expect(btn!.x + btn!.width).toBeLessThanOrEqual(vw);
-    expect(btn!.width, 'touch target').toBeGreaterThanOrEqual(44);
-    expect(btn!.height, 'touch target').toBeGreaterThanOrEqual(44);
-    await expect(page.locator('#files-breadcrumb')).toBeVisible();
-    await expect(toggle, 'the toggle says what it does on a phone').toContainText('This worker');
-    expect((await page.locator('#files-breadcrumb').boundingBox())!.width, 'the path keeps some room').toBeGreaterThan(40);
-    expect(btn!.y).toBeGreaterThanOrEqual(bar!.y);
-    expect(btn!.y + btn!.height).toBeLessThanOrEqual(bar!.y + bar!.height + 1);
-    await page.screenshot({ path: info.outputPath('phone.png') });
+    for (const sel of ['#files-back-session-btn', '#files-worker-only-btn', '#files-bookmarks', '#files-view .files-search-row']) {
+      await expect(page.locator(sel), sel + ' has no row of its own on a phone').toBeHidden();
+    }
+    // Nothing but that row (and the list's own header) above the first entry.
+    const first = (await page.locator('#files-body').boundingBox())!;
+    expect(first.y - (bar.y + bar.height), 'the list starts under the one row').toBeLessThan(60);
+    expect((await page.locator('#files-search-toggle').boundingBox())!.width, 'touch target').toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: info.outputPath('phone-one-row.png') });
+
+    // Search opens in place and filters.
+    await page.locator('#files-search-toggle').click();
+    await expect(page.locator('#files-search')).toBeVisible();
+    await expect(page.locator('#files-search-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await page.locator('#files-search-toggle').click();
+    await expect(page.locator('#files-search')).toBeHidden();
+
+    // More holds Back, the toggle and pinning.
+    await page.locator('#files-overflow-btn').click();
+    await expect(page.locator('#files-back-oitem')).toContainText('Back to ' + name);
+    await expect(page.locator('#files-pins-omenu')).toContainText('Pin this folder');
+    const only = page.locator('#files-only-oitem');
+    await expect(only).toContainText('Only ' + name);
+    await only.click();
+    await expect(page.locator('#files-body')).toContainText('has not created or edited any files yet');
+    await page.locator('#files-overflow-btn').click();
+    await expect(only, 'the item shows the toggle is on').toContainText('\u2713');
   } finally {
     await cleanup('delete the test worker', async () => {
       await api('/api/sessions/' + encodeURIComponent(name), 'DELETE');
@@ -216,16 +241,14 @@ test('a worker Files tab always opens as the plain folder, whatever was toggled 
   expect(await api('/api/sessions', 'POST', { name, dir })).toBe(201);
   try {
     await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name] as const);
-    const toggle = page.locator('#files-worker-only-btn');
-    await expect(toggle).toBeVisible();
-    await expect(toggle, 'an old saved "on" is not applied').toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => workerOnlyPressed(page), { message: 'an old saved "on" is not applied' }).toBe(false);
     await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['one.png', 'two.pdf']));
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggleWorkerOnly(page);
+    await expect.poll(() => workerOnlyPressed(page)).toBe(true);
     // Another worker's Files (here the main Files, then this worker again) starts plain.
     await page.evaluate(d => (window as any).openExplore(d, null), dir);
     await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name] as const);
-    await expect(toggle, 'not carried to the next visit').toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => workerOnlyPressed(page), { message: 'not carried to the next visit' }).toBe(false);
     await expect.poll(() => rowNames(page)).toEqual(expect.arrayContaining(['one.png', 'two.pdf']));
     expect(await page.evaluate(() => localStorage.getItem('amux_files_worker_only'))).toBeNull();
   } finally {

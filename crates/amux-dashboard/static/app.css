@@ -12056,6 +12056,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .fe-worker-only-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .fe-worker-only-btn.active .fe-worker-only-dot { background: currentColor; }
 .fe-worker-only-lbl-short { display: none; }
+.fe-search-toggle { display: none; }
 .fe-worker-tag { margin-left: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius-xs); font-size: var(--fs-xs); color: var(--dim); border: 1px solid var(--border); flex-shrink: 0; }
 .fe-worker-tag-created { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .fe-worker-tag-deleted { text-decoration: line-through; }
@@ -12066,7 +12067,16 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .fe-worker-only-lbl-short { display: inline; }
   .fe-worker-only-btn { min-width: 44px; min-height: 44px; justify-content: center; }
   #files-back-session-label { max-width: 28vw; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
+  /* ONE row of controls above the files (owner, 12-04, "too much real estate
+     on mobile"): Back, Only this worker and the pinned folders live in the
+     More menu, and search opens from its button in the same row. */
+  #files-back-session-btn, #files-worker-only-btn, #files-bookmarks { display: none !important; }
+  #files-view .files-search-row { display: none !important; }
+  #files-view.fe-search-open .files-search-row { display: flex !important; }
+  .fe-search-toggle { display: inline-flex; min-width: 44px; min-height: 44px; justify-content: center; align-items: center; flex-shrink: 0; }
+  .fe-search-toggle[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 }
+@media (min-width: 601px) { .fe-tb-overflow-menu .fe-mobile-only { display: none !important; } }
 
 /* Chat: the reconnecting line and its Retry now */
 .chat-retry-now { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }

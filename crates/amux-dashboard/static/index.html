@@ -1207,6 +1207,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <span class="fe-worker-only-dot"></span><span class="fe-worker-only-lbl">Only this worker</span><span class="fe-worker-only-lbl-short">This worker</span>
     </button>
     <div id="files-breadcrumb" class="fe-breadcrumb"></div>
+    <!-- Phone only: search opens from here, so the folder keeps one row of controls -->
+    <button class="fe-tb-btn fe-search-toggle" id="files-search-toggle" onclick="_filesSearchToggle()" title="Search in this folder" aria-label="Search in this folder" aria-expanded="false">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4.2" stroke="currentColor" stroke-width="1.4"/><path d="M9.2 9.2 12.5 12.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
     <!-- Primary labeled actions (hidden on mobile, where they move into the More menu) -->
     <div class="fe-tb-actions">
       <button class="fe-tb-btn" onclick="loadFiles(_filesCwd)" title="Go to your home folder">
@@ -1246,6 +1250,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="3" r="1.1" fill="currentColor"/><circle cx="7" cy="7" r="1.1" fill="currentColor"/><circle cx="7" cy="11" r="1.1" fill="currentColor"/></svg>
       </button>
       <div id="files-overflow-menu" class="fe-tb-overflow-menu">
+        <!-- Phone only: what sits in its own chips and rows on a wide screen -->
+        <button class="fe-tb-oitem fe-mobile-only" id="files-back-oitem" onclick="closeExplore();_filesOverflowClose()" style="display:none;">&#x2190; <span id="files-back-oitem-label">Back</span></button>
+        <button class="fe-tb-oitem fe-mobile-only" id="files-only-oitem" onclick="_filesToggleWorkerOnly();_filesOverflowClose()" style="display:none;"><span id="files-only-oitem-label">Only this worker's files</span></button>
+        <div class="fe-mobile-only" id="files-pins-omenu"></div>
+        <div class="fe-tb-odivider fe-mobile-only"></div>
         <button class="fe-tb-oitem" onclick="loadFiles(_filesCwd);_filesOverflowClose()">
           <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M1 6.5 6.5 1 12 6.5M2.5 5v6.5h3V8.5h2v3h3V5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
           Go to home directory

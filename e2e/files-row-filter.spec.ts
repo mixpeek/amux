@@ -22,6 +22,7 @@ const sources = (page: Page) => chips(page).evaluateAll(els => els.map(e => (e a
 const titles = (page: Page) => chips(page).evaluateAll(els => els.map(e => e.textContent || ''));
 
 test('the Files row: no Up, a bare ⋮, and a remembered All/Pinned/Recent/Modified/Shared filter on one row', async ({ page }, info) => {
+  test.skip((page.viewportSize()?.width || 0) <= 600, 'on a phone the pins are in the More menu (files-worker-only.spec.ts phone test)');
   test.setTimeout(90_000);
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'amux-files-row-')));
   try {

@@ -39714,6 +39714,7 @@ function _filesOverflowToggle() {
   if (!menu) return;
   menu.classList.toggle('open');
   if (menu.classList.contains('open')) {
+    _filesPinsIntoMenu();
     // Refresh the "Clear downloaded files" label with the live count + size.
     _idb.cacheStats().then(s => {
       const lbl = document.getElementById('files-clearcache-label');
@@ -39724,6 +39725,38 @@ function _filesOverflowToggle() {
     const close = (e) => { if (!document.getElementById('files-overflow-wrap')?.contains(e.target)) { menu.classList.remove('open'); document.removeEventListener('click', close, true); } };
     setTimeout(() => document.addEventListener('click', close, true), 0);
   }
+}
+// On a phone the pinned-folder chips have no row of their own: the More menu
+// lists them, each one clicking the chip it stands for, so a chip's own
+// behaviour (open, recent, shared) stays in one place.
+function _filesPinsIntoMenu() {
+  const box = document.getElementById('files-pins-omenu');
+  const chips = document.getElementById('files-bookmarks-list');
+  if (!box || !chips) return;
+  box.innerHTML = '';
+  [...chips.querySelectorAll('button')].forEach(chip => {
+    const it = document.createElement('button');
+    it.className = 'fe-tb-oitem';
+    it.textContent = chip.textContent.trim() || chip.title || 'Pinned folder';
+    it.title = chip.title || '';
+    it.onclick = () => { _filesOverflowClose(); chip.click(); };
+    box.appendChild(it);
+  });
+  const pin = document.createElement('button');
+  pin.className = 'fe-tb-oitem';
+  pin.textContent = 'Pin this folder\u2026';
+  pin.onclick = () => { _filesOverflowClose(); _filesPinMenu(document.getElementById('files-overflow-btn')); };
+  box.appendChild(pin);
+}
+function _filesSearchToggle(force) {
+  const view = document.getElementById('files-view');
+  const btn = document.getElementById('files-search-toggle');
+  const inp = document.getElementById('files-search');
+  if (!view) return;
+  const open = typeof force === 'boolean' ? force : !view.classList.contains('fe-search-open');
+  view.classList.toggle('fe-search-open', open);
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open && inp) inp.focus();
 }
 function _filesOverflowClose() {
   document.getElementById('files-overflow-menu')?.classList.remove('open');
@@ -43963,6 +43996,14 @@ function _updateFilesSessionBtn() {
   if (backBtn) backBtn.style.display = show ? 'inline-flex' : 'none';
   if (backLbl && _exploreSession) backLbl.textContent = _exploreSession;
   if (olbl && _exploreSession) olbl.textContent = 'Set dir for ' + _exploreSession;
+  const backItem = document.getElementById('files-back-oitem');
+  if (backItem) backItem.style.display = show ? 'flex' : 'none';
+  const backItemLbl = document.getElementById('files-back-oitem-label');
+  if (backItemLbl && _exploreSession) backItemLbl.textContent = 'Back to ' + _exploreSession;
+  const onlyItem = document.getElementById('files-only-oitem');
+  if (onlyItem) onlyItem.style.display = show ? 'flex' : 'none';
+  const onlyItemLbl = document.getElementById('files-only-oitem-label');
+  if (onlyItemLbl) onlyItemLbl.textContent = (_filesWorkerOnlyOn() ? '\u2713 ' : '') + 'Only ' + (_exploreSession || 'this worker') + "'s files";
   const only = document.getElementById('files-worker-only-btn');
   if (only) {
     only.style.display = show ? 'inline-flex' : 'none';
