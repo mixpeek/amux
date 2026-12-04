@@ -199,6 +199,7 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/analytics", axum::routing::get(super::social_slots::analytics_route))
         .route("/tokens", axum::routing::get(tokens_list))
         .route("/tokens/refresh", axum::routing::post(tokens_refresh))
+        .route("/{platform}/{verb}", axum::routing::post(super::social_verbs::verb_route))
         .layer(Extension(Arc::new(ctx)))
 }
 
@@ -296,6 +297,7 @@ async fn discover(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
         "slots": "GET /api/social/slots; GET|PUT /api/social/slots/{platform}/{account} {times: [\"mon 09:00\"] or {days, times}, tz?} (account _ is none); scheduled_at \"next\" queues into the next free slot",
         "analytics": "GET /api/social/analytics?platform=&account=&days=30",
         "tokens": "GET /api/social/tokens (expiry per stored token); POST /api/social/tokens/refresh refreshes the due ones; `warn` lists tokens that need a reconnect",
+        "verbs": "POST /api/social/{platform}/{comment|reply|dm|like|follow} {target, text?, subject?}: the API backend when the connector is connected (Bluesky, Reddit), the browser otherwise; `backend` says which ran; comment, reply and dm wait for the owner",
         "track": "POST /api/social/posts/track {platform, post_id, posted_at?, url?, caption?, account?}",
     }))
     .into_response()

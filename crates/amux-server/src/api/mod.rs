@@ -130,6 +130,7 @@ pub mod layout_presets;
 pub mod social;
 pub mod social_browser;
 pub mod social_api;
+pub mod social_verbs;
 pub mod social_devto;
 pub mod social_native;
 pub mod social_publish;
