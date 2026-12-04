@@ -26,6 +26,10 @@ echo l1 > l1/l1; git -C l1 add l1; git -C l1 commit -qm "l1 change"
 key="$(printf '%s %s' "$(git -C l1 remote get-url origin)" main | shasum | cut -c1-16)"
 lock="$H/.amux/locks/land-$key"; mkdir -p "$lock.q"
 fail=0
+# A runner that times this test out kills only the test: its fake holder and
+# waiters would loop on (a holder left by a timed-out push ran 5 h, 12-04).
+holder=""; w=""; pw=""
+trap 'touch "$H/die" 2>/dev/null; kill $holder $w $pw 2>/dev/null; pkill -f "$H/" 2>/dev/null' EXIT
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 waitfor() { local i; for i in $(seq 1 "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
@@ -63,7 +67,7 @@ if waitfor 20 '[ ! -d "$lock" ] && [ -d "$lock.lent-$holder" ]'; then
 else
   bad "the lock was not lent: queue [$(ls "$lock.q" | tr "\n" " ")], lock pid $(cat "$lock/pid" 2>/dev/null), holder $holder"
 fi
-grep -q 'verdict=land_prio_loan_out' "$H/holder.log" && ok "the loan is logged (land_prio_loan_out)" || bad "no land_prio_loan_out line"
+waitfor 10 'grep -q verdict=land_prio_loan_out "$H/holder.log"' && ok "the loan is logged (land_prio_loan_out)" || bad "no land_prio_loan_out line"
 
 # The priority land runs: it takes the lock and drops its ticket.
 mkdir "$lock" && echo $$ > "$lock/pid" && echo prio-lane > "$lock/who" && rm -f "$lock.q/$prio"
@@ -77,7 +81,7 @@ if waitfor 20 '[ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ]'; then
 else
   bad "the lock went to $(cat "$lock/who" 2>/dev/null || echo nobody), not back to the holder"
 fi
-grep -q 'verdict=land_prio_loan_back' "$H/holder.log" && ok "the return is logged (land_prio_loan_back)" || bad "no land_prio_loan_back line"
+waitfor 10 'grep -q verdict=land_prio_loan_back "$H/holder.log"' && ok "the return is logged (land_prio_loan_back)" || bad "no land_prio_loan_back line"
 git -C base fetch -q origin; git -C base cat-file -e "origin/main:l1" 2>/dev/null && bad "the ordinary waiter landed during the loan" || ok "the ordinary waiter never took the lent lock"
 
 # The bisect ends: the marker goes, and the ordinary waiter lands after the holder.
