@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs OpenAI Symphony — Claude Code Fleet vs Codex Pipeline">
   <meta property="og:description" content="Developer-driven Claude Code fleet dashboard vs autonomous Codex pipeline. The full 2026 comparison.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-openai-symphony/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-openai-symphony.jpg">
+  <meta property="og:image:alt" content="amux vs OpenAI Symphony">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -24,6 +27,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is OpenAI Symphony?","acceptedAnswer":{"@type":"Answer","text":"OpenAI Symphony (open-sourced June 2026) is a ticket-driven Codex orchestrator. It polls a Linear issue board, claims tickets, spawns Codex CLI agents in parallel, and produces GitHub pull requests — fully autonomous. Written in Elixir/OTP, MIT licensed. Designed as a reference implementation showing how to build autonomous coding pipelines on top of Codex."}},{"@type":"Question","name":"What is the main difference between amux and OpenAI Symphony?","acceptedAnswer":{"@type":"Answer","text":"The interaction model. Symphony is a fully autonomous pipeline — it picks tasks from Linear, runs Codex, opens PRs, no human input required during execution. amux is a developer-controlled fleet — you manage Claude Code sessions from a web dashboard, steer running agents, monitor token spend, and review the board. Symphony automates the issue-to-PR loop; amux gives you observability and control over the loop."}},{"@type":"Question","name":"Does OpenAI Symphony work with Claude Code?","acceptedAnswer":{"@type":"Answer","text":"Not officially. Symphony's reference implementation targets Codex CLI via the Codex App Server JSON-RPC protocol. Community ports to Claude Code exist but are not officially supported. amux is built natively for Claude Code: usage-limit detection, stall detection and the configurable compaction threshold are all tuned for Claude Code's terminal output patterns."}},{"@type":"Question","name":"Does Symphony require Linear?","acceptedAnswer":{"@type":"Answer","text":"Yes, in the reference implementation. The SPEC is designed to be pluggable (any issue tracker could be added), but as of the June 2026 open-source release, Linear is the only supported tracker. amux has a built-in SQLite kanban board — no external issue tracker required."}},{"@type":"Question","name":"Which is easier to set up?","acceptedAnswer":{"@type":"Answer","text":"amux. It is a single Rust binary requiring only tmux 3.2+ and an agent CLI. Run the one-line installer and you are live in 5 minutes. Symphony requires Elixir/OTP (an uncommon runtime for most developers), mise for version management, a Linear API key, and Codex access. The Elixir ecosystem is powerful but unfamiliar to most development teams."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openai-symphony.jpg">
+  <meta name="twitter:title" content="amux vs OpenAI Symphony — Claude Code Fleet vs Codex Pipeline">
+  <meta name="twitter:description" content="Developer-driven Claude Code fleet dashboard vs autonomous Codex pipeline. The full 2026 comparison.">
 </head>
 <body>
   <header class="site-header">

@@ -12,7 +12,10 @@
   <meta property="og:title" content="Rust Workspace Architecture — How amux is Built (2026) — amux">
   <meta property="og:description" content="amux is a 4-crate Rust workspace that compiles to a single binary. No Docker, no config files. Commit a change — the auto-builder ships it within seconds.">
   <meta property="og:url" content="https://amux.io/features/single-file-architecture/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/features-single-file-architecture.jpg">
+  <meta property="og:image:alt" content="Rust Workspace ArchitectureHow amux is Built (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How is amux's server built?","acceptedAnswer":{"@type":"Answer","text":"amux is a 4-crate Cargo workspace: amux-server (axum HTTP server + REST API + SSE backbone), amux-dashboard (real static files: app.js, app.css, index.html, sw.js), amux-core (shared types), and amux-cli (the Rust CLI). The whole workspace compiles to a single binary with no runtime dependencies beyond tmux."}},{"@type":"Question","name":"Does amux require Docker?","acceptedAnswer":{"@type":"Answer","text":"No. amux compiles to a single Rust binary and requires only tmux. Install with ./install.sh — it builds the binary and registers the launchd agents. No Docker daemon, no container registry, no image builds."}},{"@type":"Question","name":"How does amux auto-deploy updates?","acceptedAnswer":{"@type":"Answer","text":"A background launchd agent (scripts/rust-auto-build.sh) runs every 60 seconds. When the last commit touching crates/ or Cargo.* changes, it rebuilds the binary and installs it. The running server detects the new binary on the next health check cycle, exits cleanly, and launchd restarts it with the updated code. Commit a change — it is live within about 60 seconds."}},{"@type":"Question","name":"How do I contribute to amux?","acceptedAnswer":{"@type":"Answer","text":"Clone the workspace, run 'cargo check --workspace' after edits, and commit. The auto-builder picks up the commit and ships the new binary within about 60 seconds. For the dashboard (crates/amux-dashboard/static/app.js), bump APP_VER in app.js and CACHE in sw.js together so browsers receive the update. For a new REST endpoint, add a handler module in crates/amux-server/src/api/ and register it in the router."}},{"@type":"Question","name":"Is the amux dashboard a separate web app?","acceptedAnswer":{"@type":"Answer","text":"No. The dashboard is real static files (app.js, app.css, index.html, sw.js) in crates/amux-dashboard/static/, served directly by the amux-server binary. There is no separate build step, no webpack, no npm install. Edit the static files, bump the cache version, and commit — the auto-builder ships it."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/features-single-file-architecture.jpg">
+  <meta name="twitter:title" content="Rust Workspace Architecture — How amux is Built (2026) — amux">
+  <meta name="twitter:description" content="amux is a 4-crate Rust workspace that compiles to a single binary. No Docker, no config files. Commit a change — the auto-builder ships it within seconds.">
 </head>
 <body>
   <header class="site-header">

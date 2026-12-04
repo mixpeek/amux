@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Coding Agent Costs in 2026: The Complete Breakdown">
   <meta property="og:description" content="Real dollar figures for Claude Code Max vs API keys, model routing, and the hidden costs that blow up your bill. With pricing tables and optimization strategies.">
   <meta property="og:url" content="https://amux.io/guides/ai-coding-agent-costs/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-coding-agent-costs.jpg">
+  <meta property="og:image:alt" content="AI Coding Agent Costs in 2026: The Complete Breakdown">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI Coding Agent Costs in 2026: The Complete Breakdown">
@@ -27,6 +30,8 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How much does Claude Code cost per month?","acceptedAnswer":{"@type":"Answer","text":"Claude Code Max costs $100/month (Sonnet-only) or $200/month (Opus + Sonnet). With API keys, costs vary by usage: a solo developer typically spends $50-300/month, while running 10+ agents overnight can cost $30-150 per run. The Max plan is usually cheaper if you use Claude Code more than 3-4 hours per day."}},{"@type":"Question","name":"Is Claude Code Max worth it vs API keys?","acceptedAnswer":{"@type":"Answer","text":"For a single developer using Claude Code as their primary tool, Max pays for itself within a few hours of daily use. For parallel agent fleets (5+ agents), API keys with model routing are usually cheaper because you can use Sonnet for 80% of tasks and only use Opus for complex reasoning, which Max doesn't allow you to control. The breakeven is roughly 4-6 hours of active Opus-equivalent usage per day."}},{"@type":"Question","name":"How much does it cost to run 10 AI coding agents overnight?","acceptedAnswer":{"@type":"Answer","text":"With Claude Code Max, it's included in your subscription (subject to rate limits — you may hit throttling with 10 concurrent sessions). With API keys using Sonnet, expect $30-80 for an 8-hour overnight run of 10 agents. With Opus, expect $150-400. Using model routing (Sonnet by default, Opus only for complex tasks) brings it to $50-120."}},{"@type":"Question","name":"What's the biggest hidden cost of AI coding agents?","acceptedAnswer":{"@type":"Answer","text":"Context re-reading. Every time an agent reads a file it has already seen, you pay for those input tokens again. Agents with large context windows that hit compaction lose their accumulated context and re-read files from scratch. The second biggest hidden cost is circular behavior — agents stuck in loops that burn tokens without producing useful output."}},{"@type":"Question","name":"How do I track AI coding costs per project?","acceptedAnswer":{"@type":"Answer","text":"Claude Code writes JSONL conversation logs that include token counts. Tools like amux parse these logs to show per-session and per-day cost breakdowns. For API key usage, the Anthropic dashboard shows spend by API key. For Max plans, there's no built-in per-project breakdown — you need external tracking via JSONL parsing."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-coding-agent-costs.jpg">
 </head>
 <body>
   <header class="site-header">

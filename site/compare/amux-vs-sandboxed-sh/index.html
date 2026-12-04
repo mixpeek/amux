@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs sandboxed.sh (Open Agent) — Self-Hosted AI Agent Orchestration Compared (2026)">
   <meta property="og:description" content="Compare amux and sandboxed.sh for self-hosted AI agent orchestration. amux: direct machine access, Rust binary, phone dashboard, usage-limit resume.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-sandboxed-sh/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-sandboxed-sh.jpg">
+  <meta property="og:image:alt" content="amux vs sandboxed.sh (Open Agent)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the main difference between amux and sandboxed.sh?","acceptedAnswer":{"@type":"Answer","text":"amux runs AI agents (Claude Code, Codex, Gemini CLI) as tmux sessions directly on your own machine, with usage-limit resume, a phone dashboard, and a built-in kanban board. sandboxed.sh (Open Agent) runs agents inside isolated Linux workspaces — more like a cloud environment provisioned on demand. amux is zero-infrastructure: one install command, one Rust binary, your existing API keys."}},{"@type":"Question","name":"Which is better for running agents overnight unattended?","acceptedAnswer":{"@type":"Answer","text":"amux is designed for overnight unattended runs. Stall detection alerts you when an agent stops making progress, amux rotates across a pool of verified Claude Code accounts when one hits its usage limit, and the iOS app shows live status so you can check progress from anywhere. sandboxed.sh has its own reliability story inside its sandboxed environment."}},{"@type":"Question","name":"Does amux have workspace isolation like sandboxed.sh?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux has opt-in workspace isolation (AMUX_WORKSPACE_ISOLATION=1) that gives each worker its own git worktree and temporary directory. This is lighter-weight than sandboxed.sh's full Linux workspace containers — workers share the host machine but get isolated file trees and scratch space."}},{"@type":"Question","name":"Can I use amux and sandboxed.sh for the same project?","acceptedAnswer":{"@type":"Answer","text":"In principle yes. They target different workflow shapes. sandboxed.sh is strong for tasks where you want strict execution isolation (untrusted code, security-sensitive workloads). amux is strong for running a team of trusted coding agents on your existing codebase with low overhead."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"The core amux server is source-available (MIT + Commons Clause) and free forever. amux Cloud (from $39/month) runs the same amux for you on a dedicated always-on server at yourname.amux.io. Everything else is free and self-hosted."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-sandboxed-sh.jpg">
+  <meta name="twitter:title" content="amux vs sandboxed.sh (Open Agent) — Self-Hosted AI Agent Orchestration Compared (2026)">
+  <meta name="twitter:description" content="Compare amux and sandboxed.sh for self-hosted AI agent orchestration. amux: direct machine access, Rust binary, phone dashboard, usage-limit resume.">
 </head>
 <body>
   <header class="site-header">

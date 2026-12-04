@@ -12,12 +12,15 @@
   <meta property="og:title" content="AI Agent Daily Standup — Wake Up to a Full Progress Report (2026)">
   <meta property="og:description" content="AI agents running overnight with amux post their completed tasks, blockers, and next steps to a shared board. Your morning is a 5-minute phone review, not a standup meeting.">
   <meta property="og:url" content="https://amux.io/use-cases/ai-agent-daily-standup/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/use-cases-ai-agent-daily-standup.jpg">
+  <meta property="og:image:alt" content="AI Agent Daily Standup">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI Agent Daily Standup — Wake Up to a Full Progress Report">
   <meta name="twitter:description" content="AI agents post their own standup to the board at 7am. Review from your phone in 5 minutes. No meeting required.">
-  <meta name="twitter:image" content="https://amux.io/og-image.png">
+  <meta name="twitter:image" content="https://amux.io/og/use-cases-ai-agent-daily-standup.jpg">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,6 +36,7 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I see what my AI agents did overnight?","acceptedAnswer":{"@type":"Answer","text":"Open the amux board on the iOS app or PWA in the morning. If you have standup schedules configured, each agent session posts a summary to the board at a set time (e.g. 7am). The summary shows completed tasks (with files changed), in-progress items, blockers, and what the agent plans to do next. The board is visible from any connected client — desktop, iOS app, or Android PWA."}},{"@type":"Question","name":"Can AI agents replace daily standup meetings?","acceptedAnswer":{"@type":"Answer","text":"For an AI-only team, yes. Each agent posts a structured standup to the shared board at the configured time, and you review it asynchronously from your phone. For a human+AI hybrid team, AI standup posts give the human team visibility into what their automated counterparts did overnight — reducing the cognitive overhead of tracking parallel agent work and eliminating the need to check multiple dashboards."}},{"@type":"Question","name":"How do I schedule an AI agent to post a morning report?","acceptedAnswer":{"@type":"Answer","text":"Use the amux scheduler: create a schedule with schedule_expr 'daily at 7am' and a command asking the agent to summarize its work and post to the board. Example: curl -sk -X POST -H 'Content-Type: application/json' -d '{\"title\":\"Morning standup\",\"session\":\"myproject\",\"command\":\"Summarize the last 8 hours of work. List completed tasks, in-progress items, blockers, and what you plan to do next. Create a board issue titled Standup $(date +%Y-%m-%d) with this summary.\",\"schedule_expr\":\"daily at 7am\"}' https://localhost:8824/api/schedules"}},{"@type":"Question","name":"What should an AI agent standup include?","acceptedAnswer":{"@type":"Answer","text":"A good AI agent standup post includes: (1) completed tasks with a brief note about which files changed, (2) tests passing or failing, (3) PRs opened or updated, (4) explicit BLOCKED items — where the agent stopped and exactly why, and (5) the next planned action. Always end your overnight agent prompts with 'Post a standup summary to the board at the end of your session.' That instruction ensures the agent reports before its context window ends."}},{"@type":"Question","name":"How does the amux board work for team visibility?","acceptedAnswer":{"@type":"Answer","text":"The amux board is a shared SQLite-backed kanban visible to all connected clients — desktop browser, iOS app, and PWA. Agents create board issues atomically via POST /api/board (SQLite compare-and-swap prevents duplicate claims). Humans move issues from 'done' to 'verified' after confirmation. It replaces a separate project management tool for AI-only or human+AI hybrid teams and is accessible from anywhere without a VPN."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
 </head>
 <body>
   <header class="site-header">

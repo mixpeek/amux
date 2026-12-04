@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Coding While You Sleep — amux">
   <meta property="og:description" content="Wake up to shipped features. amux runs 10–50 Claude Code, Codex, or Gemini CLI agents overnight — usage-limit resume, YOLO mode, TTS morning briefing, Trends view. Review from your phone.">
   <meta property="og:url" content="https://amux.io/use-cases/ai-coding-while-you-sleep/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/use-cases-ai-coding-while-you-sleep.jpg">
+  <meta property="og:image:alt" content="AI Coding While You Sleep">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to run AI coding agents overnight with amux","description":"Set up amux so Claude Code agents run autonomously overnight, with usage-limit resume, stall alerts and morning board review.","totalTime":"PT10M","step":[{"@type":"HowToStep","position":1,"name":"Install amux","text":"Run curl -fsSL https://amux.io/install.sh | bash. amux is a single Rust binary that needs tmux 3.2+ and an agent CLI.","url":"https://amux.io/guides/getting-started/"},{"@type":"HowToStep","position":2,"name":"Register your project with YOLO mode","text":"Run 'amux register myproject --dir ~/Dev/myproject --yolo'. YOLO mode (now default) launches Claude Code without tool-approval prompts so sessions never block overnight.","url":"https://amux.io/guides/setting-up-yolo-mode/"},{"@type":"HowToStep","position":3,"name":"Add tasks to the board","text":"Use 'amux board add' to create one task per agent. The board uses SQLite CAS (compare-and-swap) so two agents can never claim the same task simultaneously."},{"@type":"HowToStep","position":4,"name":"Start sessions and go to sleep","text":"Run 'amux start myproject' for each session slot. Monitoring starts immediately. Check the live board at localhost:8824 before closing your laptop."},{"@type":"HowToStep","position":5,"name":"Review results in the morning","text":"Open the amux PWA or iOS app, check the board for completed tasks, peek at session output, and review pull requests on GitHub.","url":"https://amux.io/guides/mobile-management-pwa/"}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/use-cases-ai-coding-while-you-sleep.jpg">
+  <meta name="twitter:title" content="AI Coding While You Sleep — amux">
+  <meta name="twitter:description" content="Wake up to shipped features. amux runs 10–50 Claude Code, Codex, or Gemini CLI agents overnight — usage-limit resume, YOLO mode, TTS morning briefing, Trends view. Review from your phone.">
 </head>
 <body>
   <header class="site-header">

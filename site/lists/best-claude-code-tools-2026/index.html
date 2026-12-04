@@ -12,7 +12,10 @@
   <meta property="og:title" content="Best Tools for Claude Code Users 2026">
   <meta property="og:description" content="Essential Claude Code toolkit: amux fleet manager, MCP servers, slash command patterns, shell integrations. The complete power-user setup for 2026.">
   <meta property="og:url" content="https://amux.io/lists/best-claude-code-tools-2026/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/lists-best-claude-code-tools-2026.jpg">
+  <meta property="og:image:alt" content="Best Tools for Claude Code Users 2026">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,6 +26,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the best tool for managing multiple Claude Code sessions?","acceptedAnswer":{"@type":"Answer","text":"amux is the best tool for managing multiple Claude Code sessions. It provides a web dashboard with live session monitoring, a shared kanban board with atomic task claiming, usage-limit resume and stall alerts, and a native iOS app for mobile monitoring. You can run 10-50 Claude Code sessions simultaneously with amux as the orchestration layer."}},{"@type":"Question","name":"What MCP servers work best with Claude Code?","acceptedAnswer":{"@type":"Answer","text":"The most useful MCP servers for Claude Code are: filesystem (extended file operations), memory (persistent key-value store across sessions), postgres/sqlite (database access), fetch (HTTP requests with JSDOM parsing), playwright (browser automation), github (repo operations), and slack (team notifications). amux ships with a centralized mcp.json that configures shared MCP servers across all sessions."}},{"@type":"Question","name":"How do I make Claude Code run overnight without crashing?","acceptedAnswer":{"@type":"Answer","text":"Run it under amux with YOLO mode: amux register myproject --yolo and amux start myproject. YOLO mode launches Claude Code with --dangerously-skip-permissions, so approval prompts do not block it. amux holds delivery through usage limits and resumes at the provider's reset, Claude Code compacts its own context at a threshold you set in amux, and stall detection alerts you if work stops. The amux server does not restart a crashed Claude Code process; an optional macOS script (scripts/tmux-watchdog.sh, not installed by default) does."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/lists-best-claude-code-tools-2026.jpg">
+  <meta name="twitter:title" content="Best Tools for Claude Code Users 2026">
+  <meta name="twitter:description" content="Essential Claude Code toolkit: amux fleet manager, MCP servers, slash command patterns, shell integrations. The complete power-user setup for 2026.">
 </head>
 <body>
   <header class="site-header">

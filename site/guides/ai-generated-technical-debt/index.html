@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI-Generated Technical Debt: How to Use Agents to Clean Up After Agents">
   <meta property="og:description" content="40% of AI-generated code gets rewritten within two weeks. Here's the multi-agent workflow for systematic cleanup — automated refactoring, test backfill, and dead code removal.">
   <meta property="og:url" content="https://amux.io/guides/ai-generated-technical-debt/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-generated-technical-debt.jpg">
+  <meta property="og:image:alt" content="AI-Generated Technical Debt: How to Use Agents to Clean Up After Agents">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI-Generated Technical Debt: Agents Cleaning Up After Agents">
@@ -27,6 +30,8 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How much technical debt does AI-generated code actually create?","acceptedAnswer":{"@type":"Answer","text":"Data from early 2026 shows that 40% of AI-generated code gets rewritten within two weeks. Code churn — the percentage of code changed within 14 days of being written — has doubled since widespread AI coding adoption. Refactoring activity has dropped 60% because teams prioritize shipping features, meaning the debt is accumulating faster than it's being addressed."}},{"@type":"Question","name":"What types of technical debt do AI agents create?","acceptedAnswer":{"@type":"Answer","text":"AI agents create five distinct types of debt: structural debt (duplicated code, inconsistent patterns), dependency debt (outdated packages, hallucinated libraries), test debt (missing coverage, superficial assertions), documentation debt (stale comments, misleading docstrings), and integration debt (inconsistent APIs, incompatible assumptions between agent-written modules)."}},{"@type":"Question","name":"Can AI agents fix the technical debt they created?","acceptedAnswer":{"@type":"Answer","text":"Yes — and they're often better at cleanup than humans because they can process large codebases without fatigue. The key is using specialized cleanup agents with different instructions than the implementation agents that created the debt. An audit agent identifies issues, a refactoring agent fixes them, and a test agent validates the fixes. Running these in parallel through an orchestrator like amux makes the process systematic rather than ad-hoc."}},{"@type":"Question","name":"How often should I run cleanup agents?","acceptedAnswer":{"@type":"Answer","text":"Weekly for active codebases. Run an audit agent nightly to detect new debt. Run refactoring agents weekly to address the highest-priority items. For codebases with heavy AI generation (50%+ of commits), consider daily cleanup cycles. The cost is modest — cleanup agents use 10-20% of the tokens that implementation agents use — and the ROI compounds as you prevent debt from snowballing."}},{"@type":"Question","name":"What's the ROI of automated cleanup?","acceptedAnswer":{"@type":"Answer","text":"Teams report that AI-generated technical debt increases total cost of ownership by 12-15%. A weekly cleanup pipeline running 3-4 agents costs roughly $20-50 per week with API keys (or $0 marginal with a Max subscription). The break-even point is typically within the first month — preventing one production incident from accumulated debt pays for months of automated cleanup."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-generated-technical-debt.jpg">
 </head>
 <body>
   <header class="site-header">

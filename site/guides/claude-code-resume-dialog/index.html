@@ -12,7 +12,10 @@
   <meta property="og:title" content="Claude Code Resume Dialog: Unattended Runs Guide (2026) &mdash; amux">
   <meta property="og:description" content="The Claude Code resume dialog blocks unattended overnight runs. Here's what it is, why it matters for parallel agent automation, how to avoid it, and how amux flags a session stuck on it.">
   <meta property="og:url" content="https://amux.io/guides/claude-code-resume-dialog/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-claude-code-resume-dialog.jpg">
+  <meta property="og:image:alt" content="Claude Code Resume Dialog: Unattended Runs Guide (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What triggers the Claude Code resume dialog?","acceptedAnswer":{"@type":"Answer","text":"The resume dialog appears when Claude Code detects existing conversation history in the .claude/ directory of the working directory. This happens on any subsequent run in the same project after at least one previous session."}},{"@type":"Question","name":"Does the resume dialog appear in headless mode?","acceptedAnswer":{"@type":"Answer","text":"Yes — even in headless mode with --print, Claude Code checks for existing session history and shows the dialog if found. This is a pre-execution check, not an interactive prompt within the session itself, so it blocks any automation that doesn't answer it."}},{"@type":"Question","name":"Can I make amux sessions always start fresh?","acceptedAnswer":{"@type":"Answer","text":"Yes. Clear the .claude/ directory before starting a session with rm -rf .claude/. With no history to detect, the dialog never appears and the session starts fresh."}},{"@type":"Question","name":"Does amux answer the resume dialog automatically?","acceptedAnswer":{"@type":"Answer","text":"No. amux does not answer the resume dialog or other prompts for you. A session stuck on it shows as waiting in the dashboard and on your phone, so you can answer it with one tap, and stall detection raises an owner alert when the board work it holds stops moving. To keep the dialog from appearing, start Claude Code with --continue or --resume, or clear the project history first."}},{"@type":"Question","name":"Does answering Yes restore the full conversation context?","acceptedAnswer":{"@type":"Answer","text":"Yes — resuming picks up the full prior conversation history for that project. The agent has access to everything discussed in previous sessions. For a fresh start with no prior context, delete the .claude/ directory before running."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-claude-code-resume-dialog.jpg">
+  <meta name="twitter:title" content="Claude Code Resume Dialog: Unattended Runs Guide (2026) — amux">
+  <meta name="twitter:description" content="The Claude Code resume dialog blocks unattended overnight runs. Here&#x27;s what it is, why it matters for parallel agent automation, how to avoid it, and how amux flags a session stuck on it.">
 </head>
 <body>
   <header class="site-header">

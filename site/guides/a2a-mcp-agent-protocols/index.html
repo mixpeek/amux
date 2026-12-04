@@ -12,7 +12,10 @@
   <meta property="og:title" content="A2A + MCP: Agent-to-Agent and Model Context Protocol Together">
   <meta property="og:description" content="How A2A and MCP work together in multi-agent systems. Protocol comparison, architecture patterns, and practical implementation for agent interoperability.">
   <meta property="og:url" content="https://amux.io/guides/a2a-mcp-agent-protocols/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-a2a-mcp-agent-protocols.jpg">
+  <meta property="og:image:alt" content="A2A + MCP: How the Two Agent Protocols Work Together">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="A2A + MCP: Agent-to-Agent and Model Context Protocol Together">
@@ -27,6 +30,8 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between A2A and MCP?","acceptedAnswer":{"@type":"Answer","text":"MCP (Model Context Protocol) connects an agent to tools and data sources — it's the vertical axis. A2A (Agent-to-Agent Protocol) connects agents to each other — it's the horizontal axis. MCP gives an agent capabilities; A2A lets agents delegate tasks to peers. They solve different problems and are designed to work together."}},{"@type":"Question","name":"Do I need both A2A and MCP?","acceptedAnswer":{"@type":"Answer","text":"If you're running a single agent, MCP alone is sufficient — it connects your agent to databases, APIs, and file systems. Once you have multiple agents that need to discover and delegate to each other, A2A adds the coordination layer. Most production multi-agent systems use both."}},{"@type":"Question","name":"Can agents using different LLMs communicate via A2A?","acceptedAnswer":{"@type":"Answer","text":"Yes — that's one of A2A's primary design goals. A2A is model-agnostic. A Claude agent can delegate a task to a GPT agent or a Gemini agent via A2A without knowing or caring which model powers the other agent. The protocol abstracts the implementation behind Agent Cards and standard JSON-RPC messages."}},{"@type":"Question","name":"How does amux implement agent-to-agent communication?","acceptedAnswer":{"@type":"Answer","text":"amux implements agent-to-agent communication via a REST API that predates A2A but solves the same problems: session discovery (GET /api/sessions), message passing (POST /api/sessions/NAME/send), output peeking (GET /api/sessions/NAME/peek), shared state (notes, board), and atomic task claiming (POST /api/board/ID/claim). It's A2A-shaped without requiring A2A protocol support in the underlying agent framework."}},{"@type":"Question","name":"Is A2A production-ready in 2026?","acceptedAnswer":{"@type":"Answer","text":"A2A reached version 0.2 in early 2026 with 150+ participating organizations. It's deployed in Azure AI Foundry, Amazon Bedrock, and several enterprise platforms. The core spec (Agent Cards, tasks, streaming) is stable. Enterprise features like authentication delegation and complex workflow orchestration are still evolving."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-a2a-mcp-agent-protocols.jpg">
 </head>
 <body>
   <header class="site-header">

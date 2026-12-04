@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs DIY tmux Scripts — Why Not Just Use tmux for Claude Code? (2026)">
   <meta property="og:description" content="Rolling your own tmux scripts for Claude Code works for 1-2 agents. At 5+ agents, overnight runs, and mobile access, amux pays for the migration immediately.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-diy-tmux/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-diy-tmux.jpg">
+  <meta property="og:image:alt" content="amux vs DIY tmux Scripts">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why use amux instead of DIY tmux scripts for Claude Code?","acceptedAnswer":{"@type":"Answer","text":"DIY tmux works for 1-2 agents in an interactive session. amux adds what scripts cannot: recovery (usage-limit resume, macOS reboot recovery, stall detection and alerts), a web dashboard with live peek output, a native iOS app for remote control, atomic SQLite task claiming across agents, approval memory that persists across sessions, and token spend tracking. The maintenance cost of custom scripts grows with each agent you add; amux's cost is constant."}},{"@type":"Question","name":"Can I run Claude Code in tmux without amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. tmux new-session -d -s myagent 'claude' starts a session, tmux send-keys sends prompts, tmux capture-pane reads output. This works for 1-2 interactive sessions. Problems emerge at scale: sessions crash and nobody is told, you can't monitor from your phone, agents race on the same task, context overflows silently, and every approval interruption wakes you even if you approved the same action last week."}},{"@type":"Question","name":"How does amux install compared to custom tmux scripts?","acceptedAnswer":{"@type":"Answer","text":"amux installs in one command: curl -fsSL https://amux.io/install.sh | bash. Custom tmux scripts require writing and maintaining bash, wiring up restart logic, building a status parser for Claude Code's ANSI output, and debugging race conditions. amux ships all of that as a tested binary under MIT + Commons Clause."}},{"@type":"Question","name":"Does amux still use tmux under the hood?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages tmux sessions as its terminal backend. The Rust server controls tmux panes, sends prompts, captures output, and parses ANSI state. You get all of tmux's reliability as the terminal layer, with amux's fleet coordination, dashboard, and recovery layer on top."}},{"@type":"Question","name":"What is the hardest part of rolling your own Claude Code session manager?","acceptedAnswer":{"@type":"Answer","text":"Recovery is the hardest part. Claude Code sessions fail in at least four ways: context overflow (the session exits to a shell prompt silently), usage limit (the session waits for you to press Enter), stuck prompts (Claude is waiting for confirmation you never saw), and crashes (the process exits). Writing reliable detection and recovery for all four, across 10+ concurrent sessions, is weeks of work. amux ships usage-limit resume, macOS reboot recovery and stall alerts tested and maintained; restarting a crashed agent process is not built into the amux server today (an optional macOS script, scripts/tmux-watchdog.sh, not installed by default, restarts crashed Claude Code workers)."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-diy-tmux.jpg">
+  <meta name="twitter:title" content="amux vs DIY tmux Scripts — Why Not Just Use tmux for Claude Code? (2026)">
+  <meta name="twitter:description" content="Rolling your own tmux scripts for Claude Code works for 1-2 agents. At 5+ agents, overnight runs, and mobile access, amux pays for the migration immediately.">
 </head>
 <body>
   <header class="site-header">

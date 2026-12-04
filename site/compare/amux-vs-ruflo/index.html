@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs Ruflo (2026): claude-flow Alternative for Running a Team of Coding Agents">
   <meta property="og:description" content="amux vs Ruflo (formerly claude-flow) compared: what each is, swarms, agents supported, phone access, scheduling, where agents run, license and price. Ruflo is a free MIT meta-harness that adds swarms, memory and 98 agents inside Claude Code and Codex; amux runs a team of long-lived agents on a shared board you steer from your phone, self-hosted or on an always-on server we run for you.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-ruflo/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-ruflo.jpg">
+  <meta property="og:image:alt" content="amux vs Ruflo (claude-flow): Which Should You Use to Run a Team of Coding Agents?">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="amux vs Ruflo (2026): claude-flow Alternative for Running a Team of Coding Agents">
@@ -27,6 +30,8 @@
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Ruflo?", "acceptedAnswer": {"@type": "Answer", "text": "Ruflo (github.com/ruvnet/ruflo), formerly claude-flow, is a free, MIT-licensed agent meta-harness for Claude Code and Codex. Running npx ruflo@latest init adds its agents, hooks, memory and MCP server to a project, and Claude Code picks them up on its next start. It ships 98 agent definitions, swarm coordination with shared vector memory, a Mission Control console opened with /ruflo, and 48 plugins covering testing, security, cost tracking, scheduling and agent federation."}}, {"@type": "Question", "name": "Is amux a Ruflo or claude-flow alternative?", "acceptedAnswer": {"@type": "Answer", "text": "They sit at different layers. Ruflo works inside a Claude Code or Codex session and makes that session coordinate a swarm of specialized agents with shared memory. amux runs many separate Claude Code, Codex and Gemini CLI workers side by side, each with its own terminal, and gives them a shared task board, a scheduler, a CRM, email and browser automation, steered from a browser or your phone."}}, {"@type": "Question", "name": "Can I use Ruflo and amux together?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Ruflo installs into a project and loads in any Claude Code session there, including the workers amux runs. amux then handles what sits around each session: starting it, giving it cards from the board, watching its terminal from your phone and keeping it running on an always-on server."}}, {"@type": "Question", "name": "Is Ruflo free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Ruflo is free and open source under MIT. You need Claude Code or Codex with your own plan or API key. Some ecosystem add-ons, such as ruOS cloud desktops, are separate products from the same author. amux is free to self-host, and amux Cloud costs 39 dollars a month per server, or 69 for Team."}}, {"@type": "Question", "name": "Can I check on Ruflo agents from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Ruflo has an opt-in phone connector: you install a host add-on, start a daemon and pair the RuFlo or Orca phone app over your LAN or Tailscale. It is read-only by default, and with --full it opens terminals and Claude or Codex tabs. amux has a native iPhone and iPad app, a Mac app and a web dashboard that installs on Android; on amux Cloud the server is already at an HTTPS address, so the phone reaches it from anywhere without a VPN."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-ruflo.jpg">
 </head>
 <body>
   <header class="site-header">

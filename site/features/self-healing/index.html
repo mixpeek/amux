@@ -12,7 +12,10 @@
   <meta property="og:title" content="Recovery: What amux Does When AI Agents Stop (2026) | amux">
   <meta property="og:description" content="amux keeps Claude Code agents going through usage limits and restarts: delivery is held and resumes at the provider&#x27;s reset, the OS service restarts the server, and on macOS every worker comes back after a reboot.">
   <meta property="og:url" content="https://amux.io/features/self-healing/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/features-self-healing.jpg">
+  <meta property="og:image:alt" content="Recovery: what amux does when agents stop">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does amux automatically restart Claude Code when it crashes?", "acceptedAnswer": {"@type": "Answer", "text": "No. Restarting a crashed agent process is not built into the amux server today. On macOS, an optional script, scripts/tmux-watchdog.sh, restarts crashed Claude Code workers; it runs as a separate launchd job that the installer does not set up. Nothing does this on Linux or for other providers. What amux does do is keep the rest of the fleet going: it resumes agents after usage limits, the OS service restarts the amux server, on macOS every worker comes back after a reboot, and stall detection alerts you when work stops moving."}}, {"@type": "Question", "name": "What is YOLO mode?", "acceptedAnswer": {"@type": "Answer", "text": "YOLO mode is the --yolo flag, an alias for Claude Code's --dangerously-skip-permissions. Claude Code then skips its tool-approval prompts, so an unattended worker never waits on one. Set it per worker with amux register myproject --dir ~/Dev/myproject --yolo, or turn on \"YOLO by default for new workers\" in the dashboard's Settings, Workers tab."}}, {"@type": "Question", "name": "How do I set the compaction threshold?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code compacts its own context, and amux lets you set the threshold it compacts at. The value lives in Claude Code's settings (autoCompactWindow, globally or per model), and amux records the window each launch actually resolved and warns when a launch resolves a smaller one than the launch before."}}, {"@type": "Question", "name": "Can amux run agents unattended overnight?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, within these limits. Usage limits hold delivery and resume at the provider's reset, the amux server is restarted by launchd or systemd if it dies, and on macOS a login job brings every non-archived worker back after a reboot. Stall alerts tell you when board work or a goal stops moving. An agent whose process crashes stays down unless you run the optional macOS script."}}, {"@type": "Question", "name": "What happens when a provider usage limit hits?", "acceptedAnswer": {"@type": "Answer", "text": "amux holds message delivery to that agent and resumes it at the provider's reset time, on every platform. Automatic resume is on by default (AMUX_AUTO_RESUME). On Claude Code's usage-limit menu amux picks the wait option; set AMUX_RATE_LIMIT_ACTION=off to leave that menu for you."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/features-self-healing.jpg">
+  <meta name="twitter:title" content="Recovery: What amux Does When AI Agents Stop (2026) | amux">
+  <meta name="twitter:description" content="amux keeps Claude Code agents going through usage limits and restarts: delivery is held and resumes at the provider&#x27;s reset, the OS service restarts the server, and on macOS every worker comes back after a reboot.">
 </head>
 <body>
   <header class="site-header">
