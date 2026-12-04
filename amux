@@ -9338,10 +9338,21 @@ _land_inflight_fixes() {
 # gs12-gates' composed batch of 15). The check now runs in its own process
 # group, and on timeout the WHOLE group gets TERM then KILL, so the capture
 # returns. Exit status: the check's own, 128+signal, or 142 on timeout.
+# A precheck past its budget gets TERM, then KILL once AMUX_LAND_PC_KILL_GRACE_S
+# (default 30) pass with its process group still alive. The KILL came 3 s after
+# TERM until 12-04, before mixpeek's lane_check.sh trap could remove its 3 GB
+# checkout on a loaded Mac: 14 orphans held 27 GB (desktop disk RCA
+# 20261204-102408, mixpeek-cicd's diagnosis).
 _LAND_PC_TIMEOUT_PL='my $t = shift; my $pid = fork;
 die "fork: $!" unless defined $pid;
 if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
-$SIG{ALRM} = sub { kill "TERM", -$pid; sleep 3; kill "KILL", -$pid; waitpid($pid, 0); exit 142 };
+$SIG{ALRM} = sub {
+  my $g = $ENV{AMUX_LAND_PC_KILL_GRACE_S}; $g = 30 unless defined $g && $g =~ /^\d+$/;
+  print STDERR "amux land: the precheck passed its ${t}s budget; TERM to its process group, KILL after up to ${g}s (verdict=land_precheck_budget_term grace_s=$g)\n";
+  kill "TERM", -$pid;
+  for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
+  if (kill 0, -$pid) { print STDERR "amux land: the precheck group outlived its ${g}s grace; KILL (verdict=land_precheck_budget_kill)\n"; kill "KILL", -$pid }
+  waitpid($pid, 0); exit 142 };
 alarm $t; waitpid($pid, 0); alarm 0;
 exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));'
 
