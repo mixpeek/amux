@@ -651,12 +651,19 @@ async fn outbound_checks(state: &AppState, p: &Pending) -> Value {
 fn sent_before(conn: &rusqlite::Connection, platform: &str, conversation: &str, body: &str, now: i64) -> Value {
     let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let want = norm(body);
-    let rows: Vec<(String, i64)> = conn.prepare(
+    let read: rusqlite::Result<Vec<(String, i64)>> = conn.prepare(
         "SELECT p.body, o.sent_at FROM bridge_outbound o JOIN conversation_posts p ON p.id = o.post_id
          WHERE o.platform=?1 AND o.conversation=?2 AND o.state='sent' AND o.sent_at > ?3 ORDER BY o.sent_at DESC LIMIT 50")
         .and_then(|mut st| st.query_map(params![platform, conversation, now - 14 * 86_400_000], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map(|it| it.flatten().collect()))
-        .unwrap_or_default();
+            .and_then(|it| it.collect()));
+    let rows = match read {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(platform, conversation, error = %e, verdict = "bridge_sent_before_unread",
+                "bridge: what this chat was already sent could not be read; the card says so");
+            return json!({"measured": false, "why_unmeasured": format!("sent posts could not be read: {e}"), "n_considered": 0});
+        }
+    };
     let duplicate_at = rows.iter().find(|(b, _)| norm(b) == want).map(|(_, at)| *at);
     json!({
         "measured": true,
@@ -1060,6 +1067,10 @@ mod tests {
         assert_eq!(v["duplicate_sent_at"], 1000);
         assert_eq!(v["n_considered"], 1, "only sent posts count: {v}");
         assert!(sent_before(&conn, "slack", "C2", "hello there", 5000)["duplicate_sent_at"].is_null());
+        let broken = rusqlite::Connection::open_in_memory().unwrap();
+        let v = sent_before(&broken, "slack", "C1", "hello there", 5000);
+        assert_eq!(v["measured"], false, "a query that fails is unmeasured, not an empty history: {v}");
+        assert!(check_lines(&json!({"links": {"summary": "no links"}, "voice": {}, "sent_before": v})).contains("Sent to this chat before: not checked"));
     }
 
     /// mxp-presales, 2026-11-25: a reply to a Slack message goes back as a
