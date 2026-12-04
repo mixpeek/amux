@@ -12679,7 +12679,27 @@ for j in jobs:
         sys.exit(0)
 sys.exit(1)' "$2"
 }
-_land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url> [why]"
+# REVERT HANDOVER (promised to mixpeek-meta-worker 11-30, for the post-land
+# revert queue): a --priority land whose reason names a revert
+# (AMUX_LAND_PRIORITY_REVERT_RE, default "revert") makes the lease holder
+# hand over at its next step boundary: while it waits on its candidate's CI
+# run, it cancels that run and yields (verdict=land_revert_handover), never
+# during a push. The revert may wait on this machine (a 000 ticket whose
+# reason names it) or on the other (its announcement carries revert=1).
+_land_is_revert() { # <priority 0|1> <reason>: 0 when this is a revert land
+  [ "$1" = 1 ] && printf '%s' "$2" | _grep_all -qiE -- "${AMUX_LAND_PRIORITY_REVERT_RE:-revert}"
+}
+_land_revert_waits() { # <remote> <branch> <lock>: prints who, 0 when a revert land waits for this holder
+  [ "${_LAND_RL_REVERT:-0}" = 1 ] && return 1
+  local t
+  for t in "$3.q"/000*; do
+    [ -e "$t" ] || continue
+    if _land_is_revert 1 "$(sed -n 6p "$t" 2>/dev/null)"; then echo "$(head -1 "$t") (this machine)"; return 0; fi
+  done
+  [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 1
+  _land_rl_other_waiter "$1" "$2" revert-only
+}
+_land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured|yield <run id> <url> [why]"
   local budget poll t0 r rid="-" st co url="-" own job
   own="$(_land_mq_cfg OwnRedStep)"
   budget=$(( $(_land_mq_cfg BudgetMin 75) * 60 )); poll="${AMUX_LAND_MQ_POLL_S:-$([ -n "$own" ] && echo 10 || echo 30)}"; t0=$(date +%s)
@@ -12687,6 +12707,9 @@ _land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url
     # A candidate run is longer than --max-hold by design, so the holder keeps its
     # attempt stamp fresh while it waits; a waiter still takes over a dead holder.
     [ "$(cat "${lock:-/nonexistent}/pid" 2>/dev/null)" = "$$" ] && date +%s > "$lock/since"
+    if [ "${_LAND_MQ_YIELDABLE:-0}" = 1 ] && _who="$(_land_revert_waits "${remote:-origin}" "${branch:-main}" "${lock:-/nonexistent}")"; then
+      echo "yield $rid $url $_who"; return 0
+    fi
     r="$(_land_mq_run "$1" "$2")"
     if [ -n "$r" ]; then
       read -r rid st co url <<< "$r"
@@ -12735,6 +12758,7 @@ _land_mq_finish() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <r
       s="$(_land_mq_start "$id" "$2" "$3" "${4:-}")"; [ -z "$s" ] || { echo "$s"; return 0; }
     fi
     v="$(_land_mq_wait "$id" "$3")"
+    if [ "${v%% *}" = yield ]; then _land_mq_abandon "$id" "$3"; echo "$v"; return 0; fi
     if [ "${v%% *}" = green ]; then _land_mq_keep "$id"; elif ! _land_mq_drop_ref "$id"; then _land_log "WARN merge queue: could not delete mq/$id after its run (verdict=mq_drop_failed); the sweep removes it after twice the budget"; fi
     _land_mq_ledger phase=judge batch="$id" base="$2" candidate="$3" verdict="${v%% *}" run="$(printf '%s' "$v" | cut -d' ' -f3)" what="${4:-}"
     { [ "${v%% *}" = lost ] && [ "$try" = 1 ]; } || break
@@ -13505,8 +13529,8 @@ p.communicate(msg.encode())
   _land_rl_field() { _land_ahead_field "$@"; }
   _land_rl_commit() { # <expires_at> -> a lease commit sha (holder, start, lane, head, expiry)
     local _t; _t="$(git mktree </dev/null)" || return 1
-    printf 'amux land lease\n\nholder=%s\nholder_start=%s\nlane=%s\nhead=%s\ntaken_at=%s\nexpires_at=%s\npriority=%s\nwait_since=%s\n' \
-      "$_LAND_RL_ID" "$_LAND_RL_START" "$_LAND_RL_ME" "$_LAND_RL_HEAD" "$_LAND_RL_TAKEN" "$1" "${_LAND_RL_PRIO:-0}" "${_LAND_RL_WAIT_SINCE:-}" \
+    printf 'amux land lease\n\nholder=%s\nholder_start=%s\nlane=%s\nhead=%s\ntaken_at=%s\nexpires_at=%s\npriority=%s\nwait_since=%s\nrevert=%s\n' \
+      "$_LAND_RL_ID" "$_LAND_RL_START" "$_LAND_RL_ME" "$_LAND_RL_HEAD" "$_LAND_RL_TAKEN" "$1" "${_LAND_RL_PRIO:-0}" "${_LAND_RL_WAIT_SINCE:-}" "${_LAND_RL_REVERT:-0}" \
       | GIT_AUTHOR_NAME=amux GIT_AUTHOR_EMAIL=amux@localhost GIT_COMMITTER_NAME=amux GIT_COMMITTER_EMAIL=amux@localhost git commit-tree "$_t"
   }
   _land_rl_push() { # <remote> <ref> <expected sha or empty> <new sha or empty to delete>
@@ -13593,8 +13617,13 @@ p.communicate(msg.encode())
       # waiters never yield to each other. One with no wait_since predates
       # the field and counts as first.
       local _ws; _ws="$(_land_rl_field "$_sha" wait_since)"
-      if [ -n "${_LAND_RL_WAIT_SINCE:-}" ] && case "$_ws" in ''|*[!0-9]*) false ;; *) true ;; esac; then
+      # A revert jumps the line (land review F1, 12-04): first come, first
+      # served would hide a revert that began waiting after this holder did.
+      if [ "${3:-}" != revert-only ] && [ -n "${_LAND_RL_WAIT_SINCE:-}" ] && case "$_ws" in ''|*[!0-9]*) false ;; *) true ;; esac; then
         [ "$_ws" -lt "$_LAND_RL_WAIT_SINCE" ] || { [ "$_ws" = "$_LAND_RL_WAIT_SINCE" ] && [[ "$(_land_rl_field "$_sha" holder)" < "$_LAND_RL_ID" ]]; } || continue
+      fi
+      if [ "${3:-}" = revert-only ] && [ "$(_land_rl_field "$_sha" revert)" != 1 ]; then
+        continue
       fi
       if [ -n "${3:-}" ] && [ "$(_land_rl_field "$_sha" priority)" != 1 ]; then
         _land_rl_say "verdict=land_remote_lease_priority_passes: $(_land_rl_field "$_sha" holder) ($(_land_rl_field "$_sha" lane)) waits without --priority; this --priority land does not yield to it"
@@ -13620,6 +13649,7 @@ p.communicate(msg.encode())
     _LAND_RL_TAKEN=""   # set when taken; a waiter's announcement is written before that (set -u)
     _LAND_RL_WAIT_SINCE=""   # set by the first announcement: this land's place in the line
     _LAND_RL_PRIO="${priority:-0}"   # land's --priority; announced, and it decides whom this land yields to
+    _LAND_RL_REVERT="$(_land_is_revert "${priority:-0}" "${prio_reason:-}" && echo 1 || echo 0)"
     while :; do
       _now="$(date +%s)"
       if ! _cur="$(_land_rl_ls "$_r" "$_ref")"; then
@@ -15175,11 +15205,25 @@ $f"
           _AHEAD_START="$stack_tip"; _AHEAD_CREF="mq/$_mq_id"; _AHEAD_FP=""
           _AHEAD_SKIP="$(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')"
           _land_ahead_tick
-          _mq_v="$(_land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
+          _mq_v="$(_LAND_MQ_YIELDABLE=1 _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
         fi
         _mq_url="$(printf '%s' "$_mq_v" | cut -d' ' -f3)"
         case "${_mq_v%% *}" in
           direct) ;;
+          yield)
+            _land_log "merge queue: a revert land waits (${_mq_v#yield * * }); cancelled this candidate's run and handing $branch over before it is tested (verdict=land_revert_handover)"
+            local _mq_traps; _mq_traps="$(trap -p TERM INT HUP)"
+            _land_rl_release "$remote" "$branch"
+            trap - TERM INT HUP; eval "$_mq_traps"
+            # A revert on this machine takes the local lock the way a --priority
+            # ticket does during a bisect, and gives it back when it is done.
+            _land_prio_loan_start "$lock"
+            local _rw=0
+            while _land_revert_waits "$remote" "$branch" "$lock" >/dev/null && [ "$_rw" -lt "${AMUX_LAND_REVERT_WAIT_S:-1800}" ]; do sleep 10; _rw=$(( _rw + 10 )); done
+            _land_prio_loan_end "$lock"
+            _land_rl_take "$remote" "$branch" "$lock" || return 7
+            _land_log "merge queue: the revert went first (${_rw}s); re-composing on the new $branch (attempt $i, verdict=land_revert_handback)"
+            continue ;;
           green)
             git fetch -q "$remote" "$branch" 2>/dev/null || true
             if ! git merge-base --is-ancestor "$remote/$branch" "$stack_tip" \

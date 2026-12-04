@@ -42,6 +42,9 @@
 #   regen store  the ahead composition's render is stored at
 #             refs/amux/land-regen/<tree>; a holder composing that tree uses
 #             the stored render instead of running its own
+#   revert handover  a --priority revert queued while the holder's candidate
+#             runs: the run is cancelled, the revert lands first on the lent
+#             lock, and the holder re-composes on it and lands
 #   flake check  a bisect's red read as unrelated reruns that prefix: green
 #             lands with nobody ejected; red again ejects; read as related
 #             ejects at once; with no check set nothing changes
@@ -72,6 +75,8 @@ if [ "$1 $2" = "workflow run" ]; then
   ref=""; prev=""; for a in "$@"; do [ "$prev" = --ref ] && ref="$a"; prev="$a"; done
   sha="$(git --git-dir="$O" rev-parse -q --verify "refs/heads/$ref")" || { echo "no ref $ref" >&2; exit 1; }
   echo "$ref $sha" >> "$H/dispatched"
+  # Something that happens on this machine once the candidate is dispatched.
+  if [ -f "$H/on-dispatch" ]; then mv "$H/on-dispatch" "$H/on-dispatch.run"; bash "$H/on-dispatch.run" > "$H/on-dispatch.out" 2>&1 & fi
   # Whether main's lease was held when this candidate was dispatched.
   if git --git-dir="$O" rev-parse -q --verify refs/amux/land-lock/main >/dev/null; then echo held; else echo free; fi > "$H/lease-${ref##*/}"
   # A stand-in deployd: the candidates it could boot ahead while this one runs.
@@ -825,6 +830,30 @@ kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
 
 flake_case '' flaky
 { ! main_has flaky && ! grep -q 'flake' "$H/.amux/logs/land.log" && ! grep -q -- '-f ' "$H/dispatched"; } && ok "flake check unset: ejected as before, no check, no rerun" || bad "unset changed behaviour; $(grep -a 'flake' "$H/.amux/logs/land.log" | tail -3)"
+kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+# --- revert handover (promised to mixpeek-meta-worker 11-30): a --priority
+# land whose reason names a revert, queued while the holder's candidate runs,
+# makes the holder cancel that run and go after the revert.
+setup; queue_on; commit_file h2 x
+key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+lock="$H/.amux/locks/land-$key"; q="$lock.q"; mkdir -p "$q"; PIDS=""
+cat > "$H/on-dispatch" <<REV
+sleep 300 > /dev/null 2>&1 & p=\$!
+t="$q/000000000001-\$p"
+printf 'reverter\nx\nx\n0\nx\nrevert of a red landing (post-land CI)\n' > "\$t"
+for _ in \$(seq 1 240); do [ ! -d "$lock" ] && ls -d "$lock".lent-* > /dev/null 2>&1 && break; sleep 0.25; done
+mkdir "$lock" && echo \$\$ > "$lock/pid" && rm -f "\$t"
+W="\$(mktemp -d)"; git clone -q "$H/origin.git" "\$W" 2>/dev/null
+( cd "\$W" && git config user.email r@r && git config user.name r && echo r > reverted && git add reverted && git commit -qm "revert" && git push -q origin HEAD:main ) 2>/dev/null
+rm -rf -- "\$W" "$lock"; kill \$p; touch "$H/revert-done"
+REV
+AMUX_LAND_PRIO_LOAN_POLL_S=1 land; rc=$?
+L="$H/.amux/logs/land.log"
+{ [ "$rc" = 0 ] && [ -e "$H/revert-done" ] && main_has h2 && main_has reverted; } \
+  && ok "revert handover: the revert lands first and the holder's change lands on top of it" || bad "revert handover rc=$rc done=$([ -e "$H/revert-done" ] && echo y); $(grep -a 'merge queue\|revert' "$L" | tail -5); $(cat "$H/on-dispatch.out" 2>/dev/null | tail -3)"
+grep -q 'verdict=land_revert_handover' "$L" && grep -q 'verdict=land_revert_handback' "$L" && ok "revert handover: the yield and the hand-back are logged" || bad "no land_revert_handover/handback lines"
+grep -q '^run cancel' "$H/gh.log" && ok "revert handover: the holder's candidate run is cancelled" || bad "the candidate run was not cancelled: $(cat "$H/gh.log" | head -5)"
+[ "$(git --git-dir="$H/origin.git" log --format=%s main | head -2 | tail -1)" = revert ] && ok "revert handover: the revert is under the holder's change on main" || bad "main order: $(git --git-dir="$H/origin.git" log --format=%s main | head -3 | tr '\n' ' ')"
 kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
 fi
 
