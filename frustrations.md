@@ -6715,3 +6715,14 @@ CARD: AF-1576
 SYMPTOM: `git -C /Users/ethan/Dev/mixpeek-public/mvs-format push -u origin main` was refused with "this repository lands through its merge queue (landMergeQueue = enforce in .amux/land.conf)". mvs-format is a separate repository with no land.conf. The push guard sent the hook process's cwd (the lane's mixpeek checkout) as the policy's tree and never read `git -C`, though the shared-checkout half of the same guard already honors it.
 COST: an owner-requested publish of a repository blocked, with no route that did not evade the guard.
 FIX: the push guard sends the literal `git -C` path (quoted or bare; a shell variable still falls back to the cwd, AMUX-3462), else the hook's cwd, and its refusal names the repository and where it was read from. scripts/git-hooks/test_land_push_guard.py covers -C to another repo, quoted -C, -C to the enforcing repo from elsewhere, a variable, and a commit's -C; sending the cwd instead fails three of them.
+
+## A failed remote-lease read hides git's error
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-03
+SESSION: mxp-decomp
+CARD: AF-1577
+SYMPTOM: three detached lands ended rc 7 with "could not read refs/amux/land-lock/main on origin" the moment each acquired main, after waits of 2.7 h, 2.9 h and 4.2 h. A plain ls-remote from the same checkout read the ref minutes later. _land_rl_ls ran `git ls-remote ... 2>/dev/null`, so the land said a read failed and never why.
+COST: about 10 h of queue time across three lands, each sent back to the end of a 20 to 30 deep queue, with the cause left to guesswork.
+FIX: the credential half is AF-1575 (these lands started before its install). _land_rl_ls now keeps git's last error and logs it as verdict=land_remote_lease_read_error, in the output and land.log, with credentials in a URL masked. scripts/test-land-remote-lease.sh case 25 fails a read with a 401 carrying a token URL; dropping the capture or the mask fails it.

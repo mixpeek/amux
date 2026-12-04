@@ -465,6 +465,18 @@ land a tok PATH="$H/tokbin:$PATH" GH_TOKEN=expired GITHUB_TOKEN=expired AMUX_LAN
 [ "$rc" = 0 ] && [ "$(main_has f)" = tok ] && [ -z "$(lease_now)" ] && grep -q 'verdict=land_env_token_dropped' "$H/tok.out" \
   && ok "a land with an expired token exported drops it, takes the lease and lands" || bad "24: rc=$rc f=$(main_has f): $(grep -E 'lease_|token' "$H/tok.out" | head -3)"
 
+# 25: a lease read that fails for good says what git said, with the
+# credential in the remote URL masked.
+mkdir -p "$H/errbin"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access '"'"'https://x-access-token:SEKRIT@github.com/o/r.git/'"'"': The requested URL returned error: 401" >&2; exit 128; }; done\nexec %s "$@"\n' "$(command -v git)" > "$H/errbin/git"
+chmod +x "$H/errbin/git"
+commit a f lserr
+land a lserr PATH="$H/errbin:$PATH" AMUX_LAND_REMOTE_LEASE_RETRY_S=0; rc=$?
+[ "$rc" = 7 ] && grep -q 'verdict=land_remote_lease_read_error: .*returned error: 401' "$H/lserr.out" && ! grep -q SEKRIT "$H/lserr.out" \
+  && grep -q 'land_remote_lease_read_error: .*https://\*\*\*@github.com' "$H/.amux/logs/land.log" 2>/dev/null; r1=$?
+[ "$r1" = 0 ] && ok "a lease read that fails names git's error, credential masked, in the output and land.log" \
+  || bad "25: rc=$rc: $(grep -E 'lease_' "$H/lserr.out" | head -3)"
+
 # 7
 commit a f off
 mine="$(lease_now)"

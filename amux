@@ -13356,11 +13356,17 @@ p.communicate(msg.encode())
   _land_rl_ls() { # <remote> <ref>: the ref's sha (empty when absent); 1 only after 3 failed reads
     # One failed read used to refuse a whole merge-queue batch (mixpeek-cicd's
     # review, item 3): retry over about a minute first.
-    local _i _o
+    # git's own error is the cause (an expired credential, a 5xx, DNS), so the
+    # last one is said rather than dropped (mxp-decomp: three rc 7s after
+    # hours of queue, with nothing to tell why). Credentials in a URL are masked.
+    local _i _o _e; _e="$(mktemp "${TMPDIR:-/tmp}/amux-rl-ls.XXXXXX")" || _e=/dev/null
     for _i in 1 2 3; do
-      _o="$(git ls-remote "$1" "$2" 2>/dev/null)" && { printf '%s\n' "$_o" | awk '{print $1}'; return 0; }
+      _o="$(git ls-remote "$1" "$2" 2>"$_e")" && { [ "$_e" = /dev/null ] || rm -f "$_e"; printf '%s\n' "$_o" | awk '{print $1}'; return 0; }
       [ "$_i" = 3 ] || sleep $(( ${AMUX_LAND_REMOTE_LEASE_RETRY_S:-10} * _i ))
     done
+    _o="$(grep -v '^[[:space:]]*$' "$_e" 2>/dev/null | tail -n 2 | tr '\n' ' ' | sed -E 's#://[^/@ ]*@#://***@#g; s/ +$//')"
+    [ "$_e" = /dev/null ] || rm -f "$_e"
+    _land_rl_say "verdict=land_remote_lease_read_error: git ls-remote $2 failed 3 times; git said: ${_o:-nothing}"
     return 1
   }
   _land_rl_say() { # <message>: works from the EXIT trap and the heartbeat, where land's locals are gone
