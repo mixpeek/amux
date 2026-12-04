@@ -3163,6 +3163,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/social/analytics",
         methods: &["GET"],
     },
+    RouteEntry {
+        path: "/api/social/tokens",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/social/tokens/refresh",
+        methods: &["POST"],
+    },
     // -- New Worker / Connect modals (api/worker_create.rs, AMUX-2871)
     RouteEntry {
         path: "/api/templates",

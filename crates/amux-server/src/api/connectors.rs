@@ -42,7 +42,7 @@
 mod declared_oauth;
 #[path = "social_oauth.rs"]
 mod social_oauth;
-pub(crate) use social_oauth::refresh_social_token;
+pub(crate) use social_oauth::{refresh_social_token, sweep_social_tokens};
 
 use super::AppState;
 use crate::config::{amux_home, canonical_port, parse_env_file};

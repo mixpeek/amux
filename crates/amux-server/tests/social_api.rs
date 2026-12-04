@@ -51,7 +51,8 @@ async fn send_bytes(State(f): State<Shared>, body: Bytes) -> Json<Value> {
 
 async fn videos(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     assert_eq!(q.get("id").map(String::as_str), Some("vid123"));
-    Json(json!({"items": [{"statistics": {"viewCount": "42", "likeCount": "5", "commentCount": "2"}, "status": {"privacyStatus": "private"}}]}))
+    Json(json!({"items": [{"statistics": {"viewCount": "42", "likeCount": "5", "commentCount": "2"}, "status": {"privacyStatus": "private", "uploadStatus": "processed"},
+        "processingDetails": {"processingStatus": "succeeded"}}]}))
 }
 
 async fn reports(State(f): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
@@ -149,6 +150,7 @@ async fn a_youtube_post_uploads_records_and_reads_back_its_results() {
     assert_eq!(v["url"], "https://www.youtube.com/watch?v=vid123");
     assert_eq!(v["privacy_requested"], "public");
     assert_eq!(v["privacy_status"], "private");
+    assert_eq!(v["processing_status"], "succeeded", "the record waits for a link that plays: {v}");
     assert!(v["notes"][0].as_str().unwrap().contains("AMUX_SOCIAL_PUBLIC"), "{v}");
     {
         let f = fake.lock().unwrap();

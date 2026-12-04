@@ -197,7 +197,27 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/slots", axum::routing::get(super::social_slots::list_slots))
         .route("/slots/{platform}/{account}", axum::routing::get(super::social_slots::get_slots).put(super::social_slots::put_slots))
         .route("/analytics", axum::routing::get(super::social_slots::analytics_route))
+        .route("/tokens", axum::routing::get(tokens_list))
+        .route("/tokens/refresh", axum::routing::post(tokens_refresh))
         .layer(Extension(Arc::new(ctx)))
+}
+
+/// `GET /api/social/tokens`: every browser-granted social token and when it
+/// runs out. `POST /api/social/tokens/refresh` refreshes the due ones first;
+/// a daily shell schedule runs it and fails when `warn` is not empty.
+async fn tokens_list(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
+    tokens_sweep(&ctx, false).await
+}
+
+async fn tokens_refresh(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
+    tokens_sweep(&ctx, true).await
+}
+
+async fn tokens_sweep(ctx: &SocialCtx, refresh: bool) -> Response {
+    match &ctx.oauth_home {
+        Some(home) => Json(super::connectors::sweep_social_tokens(home, refresh).await).into_response(),
+        None => Json(json!({"measured": false, "why_unmeasured": "no amux home with social tokens on this server", "n_considered": 0, "tokens": [], "warn": []})).into_response(),
+    }
 }
 
 pub(crate) fn now() -> i64 {
@@ -275,6 +295,7 @@ async fn discover(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
         "queue": "POST /api/social/posts {platforms: [...], scheduled_at: epoch|RFC 3339|YYYY-MM-DDTHH:MM|next, tz?, ...}; GET /api/social/queue?status=all&since=; POST /api/social/queue/{id}/cancel; POST /api/social/queue/{id}/reschedule {scheduled_at, force?}",
         "slots": "GET /api/social/slots; GET|PUT /api/social/slots/{platform}/{account} {times: [\"mon 09:00\"] or {days, times}, tz?} (account _ is none); scheduled_at \"next\" queues into the next free slot",
         "analytics": "GET /api/social/analytics?platform=&account=&days=30",
+        "tokens": "GET /api/social/tokens (expiry per stored token); POST /api/social/tokens/refresh refreshes the due ones; `warn` lists tokens that need a reconnect",
         "track": "POST /api/social/posts/track {platform, post_id, posted_at?, url?, caption?, account?}",
     }))
     .into_response()
@@ -496,13 +517,19 @@ impl Publisher for YouTube {
                 notes.push(format!("YouTube applied {applied} instead of {sent_privacy}; an unaudited API project's uploads are locked private until Google's audit passes"));
             }
             tracing::debug!(platform = "youtube", bytes = len, "youtube upload sent");
+            let processing = youtube_processing(ctx, &token, &post_id).await;
+            match processing.as_str() {
+                "succeeded" => {}
+                "failed" | "rejected" => notes.push(format!("YouTube {processing} the upload; the link will not play")),
+                other => notes.push(format!("YouTube was still processing the video ({other}); the link plays once it finishes")),
+            }
             Ok(Published {
                 url: format!("https://www.youtube.com/watch?v={post_id}"),
                 post_id,
                 visibility: applied.clone(),
                 title,
                 notes,
-                extra: json!({"privacy_requested": requested, "privacy_status": applied}),
+                extra: json!({"privacy_requested": requested, "privacy_status": applied, "processing_status": processing}),
             })
         })
     }
@@ -820,6 +847,34 @@ async fn get_json(ctx: &SocialCtx, token: &str, url: &str) -> Result<Value, Stri
         return Err(format!("HTTP {status}: {}", google_error(text)));
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Poll the video's processing until YouTube says it succeeded or failed, so
+/// the post record carries a link that plays. Gives up after about two
+/// minutes at the live interval and returns the last status it read
+/// (`unreadable` when it could not read one).
+async fn youtube_processing(ctx: &SocialCtx, token: &str, video: &str) -> String {
+    let mut last = "unreadable".to_string();
+    for i in 0..24 {
+        if i > 0 {
+            tokio::time::sleep(ctx.poll_interval).await;
+        }
+        let Ok(v) = get_json(ctx, token, &format!("{}/videos?part=processingDetails,status&id={video}", ctx.youtube_api)).await else {
+            break;
+        };
+        let item = &v["items"][0];
+        let upload = item["status"]["uploadStatus"].as_str().unwrap_or("");
+        let processing = item["processingDetails"]["processingStatus"].as_str().unwrap_or("");
+        last = match (upload, processing) {
+            ("processed", _) | (_, "succeeded") => return "succeeded".into(),
+            ("failed", _) | (_, "failed") | (_, "terminated") => return "failed".into(),
+            ("rejected", _) => return "rejected".into(),
+            (u, "") if !u.is_empty() => u.to_string(),
+            (_, p) if !p.is_empty() => p.to_string(),
+            _ => last,
+        };
+    }
+    last
 }
 
 /// Data API counters (live) plus Analytics totals (which lag one to three days).

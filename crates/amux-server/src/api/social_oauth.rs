@@ -28,7 +28,8 @@
 //!
 //! Verdicts: `social_oauth_started`, `social_oauth_connected`,
 //! `social_oauth_exchange_failed`, `social_oauth_refreshed`,
-//! `social_oauth_refresh_failed`. No token value is ever logged or returned.
+//! `social_oauth_refresh_failed`, `social_token_expiring` (from [`sweep_in`]).
+//! No token value is ever logged or returned.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -500,6 +501,83 @@ pub(crate) async fn refresh_social_token(home: &std::path::Path, platform: &str,
     refresh_in(home, http, platform, account).await
 }
 
+/// Every stored social token and when it runs out: names and dates, never a
+/// value. With `refresh`, each token first goes through [`refresh_in`], so a
+/// daily schedule keeps Instagram's 60-day token and X's rotating refresh
+/// token alive between publishes. A token whose refresh failed, or that is
+/// expired or ends within a week with no way to refresh it, is listed under
+/// `warn` and logged as verdict `social_token_expiring`.
+pub(crate) async fn sweep_in(home: &std::path::Path, http: &dyn HttpTransport, refresh: bool) -> Value {
+    let before = parse_env_file(&home.join("server.env"));
+    let mut tokens = Vec::new();
+    let mut warn = Vec::new();
+    for s in SPECS {
+        let slugs: Vec<String> = before
+            .keys()
+            .filter_map(|k| {
+                if k == s.token_env {
+                    Some(String::new())
+                } else {
+                    k.strip_prefix(s.token_env).and_then(|r| r.strip_prefix('_')).filter(|r| !r.is_empty()).map(str::to_string)
+                }
+            })
+            .filter(|sl| env_val(&before, &keyed(s.token_env, sl)).is_some())
+            .collect();
+        for sl in slugs {
+            let account = sl.to_ascii_lowercase();
+            let result = if refresh { refresh_in(home, http, s.id, &account).await } else { Refresh::NotDue };
+            let after = parse_env_file(&home.join("server.env"));
+            let expires_at = env_val(&after, &keyed(s.expiry_env, &sl)).and_then(|v| v.trim().parse::<f64>().ok());
+            let refreshable = s.id == "instagram" || env_val(&after, &keyed(s.refresh_env, &sl)).is_some();
+            let days_left = expires_at.map(|e| ((e - now_ts()) / 8640.0).round() / 10.0);
+            let (outcome, mut problem) = match &result {
+                Refresh::Refreshed => ("refreshed", None),
+                Refresh::NotDue => (if refresh { "not_due" } else { "not_checked" }, None),
+                Refresh::NotApplicable => ("no_expiry_stored", None),
+                Refresh::Failed(why) => ("failed", Some(format!("refresh failed: {why}"))),
+            };
+            if problem.is_none() && !refreshable {
+                problem = match days_left {
+                    Some(d) if d <= 0.0 => Some("expired".to_string()),
+                    Some(d) if d < 7.0 => Some(format!("runs out in {d} days and has no refresh token")),
+                    _ => None,
+                };
+            }
+            let who = if account.is_empty() { "(default)".to_string() } else { account.clone() };
+            if let Some(p) = &problem {
+                tracing::warn!(platform = s.id, account = %who, problem = %p, verdict = "social_token_expiring", "social token needs a reconnect: POST /api/connectors/{}/auth", s.id);
+                warn.push(json!({
+                    "platform": s.id, "account": who, "problem": p,
+                    "reconnect": format!("POST /api/connectors/{}/auth{}", s.id, if account.is_empty() { String::new() } else { format!("?account={account}") }),
+                }));
+            }
+            tokens.push(json!({
+                "platform": s.id,
+                "account": who,
+                "key": keyed(s.token_env, &sl),
+                "expires_at": expires_at.and_then(|e| chrono::DateTime::from_timestamp(e as i64, 0)).map(|d| d.to_rfc3339()),
+                "days_left": days_left,
+                "refreshable": refreshable,
+                "result": outcome,
+            }));
+        }
+    }
+    json!({
+        "measured": true,
+        "n_considered": tokens.len(),
+        "refreshed": refresh,
+        "tokens": tokens,
+        "warn": warn,
+        "note": "Browser-granted x, linkedin and instagram tokens in server.env. A pasted token has no stored expiry (result no_expiry_stored). Google tokens (YouTube) are in GET /api/gmail/accounts health.",
+    })
+}
+
+/// [`sweep_in`] against the live providers.
+pub(crate) async fn sweep_social_tokens(home: &std::path::Path, refresh: bool) -> Value {
+    static HTTP: std::sync::OnceLock<ReqwestTransport> = std::sync::OnceLock::new();
+    sweep_in(home, HTTP.get_or_init(ReqwestTransport::new), refresh).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,6 +867,35 @@ mod tests {
         let last = seen.lock().unwrap().last().cloned().unwrap();
         assert_eq!(last.0, "/refresh_access_token");
         assert_eq!(last.2["grant_type"], "ig_refresh_token");
+    }
+
+    #[tokio::test]
+    async fn the_sweep_refreshes_due_tokens_and_warns_on_one_it_cannot_keep() {
+        let (base, _seen) = fake().await;
+        let soon = now_ts() as i64 + 60;
+        let li_soon = now_ts() as i64 + 3 * 86400;
+        let h = home(
+            &base,
+            &format!(
+                "X_ACCESS_TOKEN=x-old\nX_REFRESH_TOKEN=x-rt-1\nX_TOKEN_EXPIRES_AT={soon}\nLINKEDIN_ACCESS_TOKEN_AMUX=li\nLINKEDIN_TOKEN_EXPIRES_AT_AMUX={li_soon}\nINSTAGRAM_ACCESS_TOKEN=pasted\n"
+            ),
+        );
+        let http = ReqwestTransport::new();
+        let listed = sweep_in(h.path(), &http, false).await;
+        assert_eq!(listed["n_considered"], 3, "{listed}");
+        assert_eq!(env_of(h.path())["X_ACCESS_TOKEN"], "x-old", "a listing refreshes nothing");
+
+        let v = sweep_in(h.path(), &http, true).await;
+        let by = |p: &str| v["tokens"].as_array().unwrap().iter().find(|t| t["platform"] == p).cloned().unwrap();
+        assert_eq!(by("x")["result"], "refreshed");
+        assert_eq!(env_of(h.path())["X_ACCESS_TOKEN"], "x-at-2");
+        assert_eq!(by("linkedin")["account"], "amux");
+        assert_eq!(by("instagram")["result"], "no_expiry_stored");
+        let warn = v["warn"].as_array().unwrap();
+        assert_eq!(warn.len(), 1, "{v}");
+        assert_eq!(warn[0]["platform"], "linkedin");
+        assert_eq!(warn[0]["reconnect"], "POST /api/connectors/linkedin/auth?account=amux");
+        assert!(!v.to_string().contains("x-at-2"), "no token value is returned");
     }
 
     #[tokio::test]
