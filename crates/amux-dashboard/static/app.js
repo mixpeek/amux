@@ -1230,7 +1230,30 @@ const _LIST_VIEW_TAB_KEY = 'amux_list_view_v1:tab:';
 // tab with no default copies it. Both hold filters only, never search text.
 const _LIST_DEFAULT_KEY = 'amux_list_default_v1';
 const _LIST_LAST_TAB_KEY = 'amux_list_last_tab_key';
-const _listViewTabId = (() => { try { return new URLSearchParams(location.search).get('_tab'); } catch (e) { return null; } })();
+// WHICH TAB OF THE IN-PAGE BAR THIS PAGE IS, null for the page itself (owner,
+// 2026-12-04: after a server restart or a trial rebuild "all tabs get reset to
+// the last open worker"). A tab was known only by ?_tab=N in its address, and
+// half a dozen address writes rebuild the URL from location.pathname alone
+// (Files, leaving Files, board search, an issue link), which dropped it. The
+// next reload of that iframe (a deploy's version reload) then booted as the
+// whole app: it read the bar's state, which it shares with the page, and showed
+// a nested copy of the open tab, so every such tab showed the last selected
+// worker. The tab's iframe (#chrome-tab-frames iframe[data-tab-id]) now names
+// it when the address does not, the address gets ?_tab= back, and every later
+// history write in a tab keeps it. A tab that had lost it says so in
+// server-rs.log (kind=chrome-tab-identity), so a new path that drops it shows.
+function _chromeTabIdentity() {
+  let q = null;
+  try { q = new URLSearchParams(location.search).get('_tab'); } catch (e) { q = null; }
+  let f = null;
+  try {
+    const fe = window.frameElement;
+    if (fe && fe.dataset && fe.dataset.tabId && fe.parentElement && fe.parentElement.id === 'chrome-tab-frames') f = fe.dataset.tabId;
+  } catch (e) { f = null; }   // a cross-origin parent: not the tab bar
+  return { id: q || f || null, query: q, frame: f };
+}
+const _chromeTabWho = _chromeTabIdentity();
+const _listViewTabId = _chromeTabWho.id;
 // EVERY PAGE IS A TAB, NOT ONLY THE IN-PAGE BAR'S IFRAMES (owner, 2026-11-21:
 // "a tab should be a representation of a current work stream ... the fact that
 // filters change across tabs can make you very distraught when you pull out").
@@ -1374,6 +1397,32 @@ function _applyRestoredSearchInput() {
   if (logSearchMode) inp.placeholder = 'Search worker logs...';
 }
 _restoreListView();
+// A tab keeps ?_tab= in its address (see _chromeTabIdentity above). Here, past
+// the list view's restore, so that block stays free of history and fetch.
+function _chromeTabKeepQuery(url) {
+  if (!_listViewTabId || url === undefined || url === null) return url;
+  try {
+    const u = new URL(String(url), location.href);
+    if (u.origin !== location.origin || u.searchParams.get('_tab') === _listViewTabId) return url;
+    u.searchParams.set('_tab', _listViewTabId);
+    return u.pathname + u.search + u.hash;
+  } catch (e) { return url; }
+}
+if (_listViewTabId) {
+  for (const fn of ['replaceState', 'pushState']) {
+    const orig = history[fn].bind(history);
+    history[fn] = function (state, title, url) { return orig(state, title, _chromeTabKeepQuery(url)); };
+  }
+  if (_chromeTabWho.query !== _listViewTabId) {
+    try { history.replaceState(history.state, '', location.href); } catch (e) { console.warn('[tabs] could not put the tab id back in the address', e); }
+    console.warn('[amux] chrome_tab_identity: this tab\'s address had lost ?_tab=' + _listViewTabId + '; its iframe named it');
+    try {
+      fetch('/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'chrome-tab-identity', verdict: 'tab_query_lost_named_by_frame', measured: true, n_considered: 1,
+          query: _chromeTabWho.query || '', frame: _chromeTabWho.frame || '', hash: location.hash.slice(0, 40) }) }).catch(() => {});
+    } catch (e) { console.warn('[tabs] chrome_tab_identity beacon not sent', e); }
+  }
+}
 if (typeof document !== 'undefined' && document.addEventListener) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _applyRestoredSearchInput);
   else _applyRestoredSearchInput();
@@ -48298,7 +48347,8 @@ function statusStyle(id) {
 // Connectors and its prompt, then the restore reopened the last worker over
 // them.
 const _DEEPLINK_HASH_RE = /^#(?:peek|issue|menu|view|path|edit|browser|bq|task|reconnect)=/;
-const _isInTab = new URLSearchParams(location.search).has('_tab');
+// Named once, by the address or the tab's iframe (_chromeTabIdentity).
+const _isInTab = !!_listViewTabId;
 if (_isInTab) document.body.classList.add('in-tab');
 // A LINK OPENED IN A NEW BROWSER TAB IS A VIEWER, NOT A WINDOW (owner,
 // 2026-11-23: a middle-clicked path "shows the markdown under one of your
@@ -48331,7 +48381,7 @@ function _chromeTabSavedHash(id) {
   return h.charAt(0) === '#' ? h : '';
 }
 if (_isInTab) {
-  const _inTabId = new URLSearchParams(location.search).get('_tab');
+  const _inTabId = _listViewTabId;
   let _inTabLast = null;
   const _inTabRemember = () => {
     const h = location.hash || '';
@@ -48729,7 +48779,7 @@ function _linkViewerQuery() {
   if (s) q.set('_from', s);
   let tab = 0;
   try {
-    if (_isInTab) tab = parseInt(new URLSearchParams(location.search).get('_tab'), 10) || 0;
+    if (_isInTab) tab = parseInt(_listViewTabId, 10) || 0;
     else if (!_nativeTabs && _chromeTabs.length) tab = _chromeTabs[0].id;
   } catch (e) { console.warn('[amux] link_viewer: origin tab unreadable', e); }
   if (tab) q.set('_from_tab', String(tab));

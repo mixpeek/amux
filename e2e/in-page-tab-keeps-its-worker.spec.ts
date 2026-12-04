@@ -131,3 +131,66 @@ test('two amux windows keep separate tab bars', async ({page}, testInfo) => {
   await expect.poll(async () => (await tabFrame(page, ids[1])).evaluate('peekSession'), {timeout: 8000}).toBe('w-second');
   await other.close();
 });
+
+// Owner, 2026-12-04: after a server restart or a trial rebuild "all tabs get
+// reset to the last open worker". A tab is an iframe at /?_tab=N, and the Files
+// view, leaving Files and board search rewrote its address from
+// location.pathname alone, dropping ?_tab=. The deploy's version reload then
+// booted that iframe as the whole app, which drew its own tab bar from the
+// state it shares with the page and covered itself with a copy of the open tab.
+// What each tab SHOWS is asserted, not only its own peekSession: the broken
+// tabs kept the right peekSession under a nested iframe of another worker.
+async function tabShows(page: any, id: number) {
+  const f = await tabFrame(page, id);
+  return f.evaluate(`({fresh: !window.__beforeReload, peek: peekSession, inTab: _isInTab, search: location.search,
+    nested: document.querySelectorAll('#chrome-tab-frames iframe').length,
+    bar: !!document.querySelector('#chrome-tab-frames.active')})`);
+}
+test('reload-identity: a tab that passed through Files and board search comes back on its own worker after it reloads itself', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  test.setTimeout(90_000);
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  await page.goto('/');
+  await page.waitForFunction(READY);
+  await page.evaluate(() => (window as any).openPeek('w-first'));
+  const ids: number[] = [];
+  for (const w of ['w-second', 'w-third']) {
+    const id = await page.evaluate('_chromeAddTab(), _chromeActiveId') as number;
+    const f = await tabFrame(page, id);
+    await f.evaluate(() => (window as any).switchView('files'));
+    await f.waitForTimeout(800);
+    await f.evaluate(() => (window as any).switchView('board'));
+    await f.evaluate("boardSearchQuery = 'x'; _bfSyncHash(); boardSearchQuery = ''; _bfSyncHash()");   // a top-level let
+    await f.evaluate(() => (window as any).switchView('sessions'));
+    await f.evaluate((n: string) => (window as any).openPeek(n), w);
+    await expect.poll(() => f.evaluate('location.search'), {timeout: 5000}).toBe('?_tab=' + id);
+    ids.push(id);
+  }
+  // The deploy: every tab's own page reloads (the version reload), the last
+  // selected tab (w-third) open.
+  for (const id of ids) {
+    await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), id);
+    await (await tabFrame(page, id)).evaluate(() => { (window as any).__beforeReload = 1; location.reload(); });
+  }
+  for (const [i, w] of [[0, 'w-second'], [1, 'w-third']] as const) {
+    await page.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[i]);
+    await expect.poll(() => tabShows(page, ids[i]), {timeout: 10_000})
+      .toEqual({fresh: true, peek: w, inTab: true, search: '?_tab=' + ids[i], nested: 0, bar: false});
+  }
+});
+
+test('reload-identity: a tab whose address already lost ?_tab= is still that tab: its iframe names it', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  const ids = await threeTabs(page);   // w-third's tab is open
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[1]);
+  // A page from before this fix: the address with no tab id, then a reload.
+  const f = await tabFrame(page, ids[1]);
+  await f.evaluate(() => { (window as any).__beforeReload = 1; location.replace('/#peek=w-second'); });
+  await expect.poll(() => tabShows(page, ids[1]), {timeout: 10_000})
+    .toEqual({fresh: true, peek: 'w-second', inTab: true, search: '?_tab=' + ids[1], nested: 0, bar: false});
+  // The page's bar still has its three tabs, the third still on its worker.
+  expect(await page.evaluate('_chromeTabs.length')).toBe(3);
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[2]);
+  expect((await tabShows(page, ids[2])).peek).toBe('w-third');
+});
