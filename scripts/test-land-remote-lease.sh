@@ -289,7 +289,8 @@ commit a f m1-first; commit b g m2; echo 0 > "$H/gate-s"
 land a m1-first AMUX_LAND_REMOTE_LEASE_POLL_S=8 & pa1=$!
 for _ in $(seq 1 240); do [ -n "$(lease_now)" ] && break; sleep 0.25; done
 land b m2 AMUX_LAND_REMOTE_LEASE_POLL_S=8 & pb=$!
-for _ in $(seq 1 240); do [ -n "$(waiters)" ] && break; sleep 0.25; done
+# m2's own wait (see case 18): a bare waiter ref can be m1-first's own.
+for _ in $(seq 1 240); do grep -q 'verdict=land_remote_lease_wait:' "$H/m2.out" 2>/dev/null && [ -n "$(waiters)" ] && break; sleep 0.25; done
 [ -n "$(waiters)" ] && ok "a land waiting on the lease announces itself" || bad "11: m2 never announced: $(grep 'lease_' "$H/m2.out" | head -3)"
 git -C "$H/c" fetch -q origin 2>/dev/null || mk c
 git -C "$H/c" fetch -q origin; git -C "$H/c" reset -q --hard origin/main
@@ -366,7 +367,9 @@ echo race > "$H/c/h"; git -C "$H/c" add h; git -C "$H/c" commit -qm "h=race"
 land a e1 & pa=$!
 for _ in $(seq 1 240); do [ -n "$(lease_now)" ] && break; sleep 0.25; done
 land b e2 & pb=$!
-for _ in $(seq 1 240); do [ -n "$(waiters)" ] && break; sleep 0.25; done
+# e2's own wait, not any waiter ref: the holder announces itself while it
+# prepares (fbc432340), so a bare "a waiter ref exists" can be e1's own.
+for _ in $(seq 1 240); do grep -q 'verdict=land_remote_lease_wait:' "$H/e2.out" 2>/dev/null && [ -n "$(waiters)" ] && break; sleep 0.25; done
 # e1's gate ends with a push from c landing first: e1 must make a second attempt.
 : > "$H/race-once"; rm -f "$H/hold"
 wait "$pa"; ra=$?; wait "$pb"; rb=$?

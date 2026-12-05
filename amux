@@ -13929,8 +13929,10 @@ p.communicate(msg.encode())
     # Set by the first announcement: this land's place in the line. A holder
     # announced while it prepared keeps the place it took then.
     _LAND_RL_WAIT_SINCE="${_LAND_RL_PREP_SINCE:-}"; _LAND_RL_PREP_SINCE=""
-    # The preparing holder's beat keeps running through the wait below; the
-    # take or the exit stops it (_land_rl_unannounce).
+    # The preparing holder's beat stops here; the wait loop below starts its
+    # own once this land is really waiting on another's lease, and the take or
+    # the exit stops that one (_land_rl_unannounce).
+    _land_rl_prep_stop
     while :; do
       _now="$(date +%s)"
       if ! _cur="$(_land_rl_ls "$_r" "$_ref")"; then
