@@ -2318,13 +2318,27 @@ pub fn reconcile_shell_runs_at_startup(conn: &Connection) -> rusqlite::Result<Sh
             }
         }
     }
-    let keep: Vec<i64> = out.adopted.iter().map(|a| a.run_id).collect();
-    let swept = super::shell_detached::sweep_leftovers(&crate::config::amux_home().join("shell-runs"), &keep);
-    tracing::info!(adopted = out.adopted.len(), lost = out.lost.len(), watched = out.watched.len(), swept,
+    tracing::info!(adopted = out.adopted.len(), lost = out.lost.len(), watched = out.watched.len(),
         measured = true, n_considered = out.adopted.len() + out.lost.len() + out.watched.len(),
         verdict = "shell_runs_reconciled_at_startup",
         "startup: shell runs in flight at the restart were adopted, or recorded lost when their process was gone");
     Ok(out)
+}
+
+/// Remove the leftovers of shell runs nobody waits on, AFTER the startup
+/// reconcile's write has committed (disk and server RCA, 12-05). It used to run
+/// inside that write: a read of every run file under ~/.amux/shell-runs (802
+/// schedule dirs, ~14,000 entries) on a loaded disk held the store's one writer
+/// for 101 s after a restart, and every request that writes waited behind it,
+/// which the dashboard read as "the server is unreachable". The caller runs it
+/// before the scheduler's first tick, so no new run's files exist yet.
+pub fn sweep_after_reconcile(keep: &[i64]) -> usize {
+    let t0 = std::time::Instant::now();
+    let swept = super::shell_detached::sweep_leftovers(&crate::config::amux_home().join("shell-runs"), keep);
+    tracing::info!(swept, elapsed_ms = t0.elapsed().as_millis() as u64, measured = true, n_considered = swept,
+        verdict = "shell_runs_swept_at_startup",
+        "startup: leftover shell-run files swept, outside the store's write");
+    swept
 }
 
 /// Record an adopted shell run's real result on its row, once. Guarded on
@@ -3932,6 +3946,12 @@ pub async fn run_scheduler(
         }
         Err(e) => tracing::error!(error = %e, "scheduler could not reconcile orphaned runs"),
         _ => {}
+    }
+    // The sweep runs here, after the write and before the first tick, off the
+    // async runtime: it reads every run file on disk.
+    {
+        let keep: Vec<i64> = adoptions.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|a| a.run_id).collect();
+        let _ = tokio::task::spawn_blocking(move || sweep_after_reconcile(&keep)).await;
     }
     for a in std::mem::take(&mut *adoptions.lock().unwrap_or_else(|e| e.into_inner())) {
         tokio::spawn(complete_adopted_shell_run(store.clone(), deliverer.clone(), a));
@@ -5645,6 +5665,7 @@ mod tests {
             Ok(WriteOutcome { applied: true, events: vec![] })
         }).unwrap();
         let r = slot.lock().unwrap().take().unwrap();
+        sweep_after_reconcile(&r.adopted.iter().map(|a| a.run_id).collect::<Vec<_>>());
         r
     }
 
