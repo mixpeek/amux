@@ -14094,6 +14094,21 @@ p.communicate(msg.encode())
     _land_log "WARN HEAD moved to $(git rev-parse --short "$_h") while queued and the land precheck refused it; the ticket keeps $(git rev-parse --short "${_tk_ok:-$_h}"), the last checked commit verdict=land_head_rechecked result=refused"
     _pc_bad="$_h"; return 1
   }
+  # NOTHING TO LAND HERE (velocity 2026-12-05): a land whose commit is already
+  # on the remote branch when it queues has nothing of its own to push. It used
+  # to queue, then leave saying "landed in another holder's batch" with rc 0:
+  # amux ran a land at HEAD 714b1f57d (main's tip, its fix's parent) and read
+  # that as its fix shipping; the fix sat unlanded hours longer. Refuse, naming
+  # the checkout and HEAD, so a land from the wrong place cannot look clean.
+  if [ -z "${AMUX_LAND_ADOPT:-}" ]; then
+    git fetch -q "$remote" "$branch" 2>/dev/null || true
+    local _nl; _nl="${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}"
+    if git merge-base --is-ancestor "$_nl" "$remote/$branch" 2>/dev/null; then
+      _land_log "verdict=land_nothing_to_land: $(git rev-parse --short "$_nl") in $(pwd -P) is already on $remote/$branch, so this land has no commit of its own; nothing queued. Land from the checkout that holds your commit, or pass --sha <commit>"
+      echo "amux land: nothing to land: $(git rev-parse --short "$_nl") ($(pwd -P)) is already on $remote/$branch. Run it in the checkout that holds your commit, or pass --sha <commit>." >&2
+      return 3
+    fi
+  fi
   _land_ticket
   if [ "$priority" = 1 ]; then
     local _ord=0 _f

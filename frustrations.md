@@ -6759,3 +6759,14 @@ CARD: AF-1610
 SYMPTOM: mvs-infra created SCHED-2895 (once 2026-12-05T08:00) and SCHED-2964 (10:15) meaning UTC. The server reads an offset-less time as its own local time, so they were due at 13:00Z and 15:15Z. Seeing nothing fire at 08:00Z, mvs-infra disabled both as dropped (audit: api-patch by mvs-infra at 12:44Z and 11:20Z), and the report read it as the scheduler disabling unfired schedules. All 39 once-schedules due 12-01 to 12-05 that are disabled with no run were disabled by a named worker or the owner; none by a sweep or a default.
 COST: two owner-ordered follow-ups that never ran, and a hunt for a scheduler bug that did not exist.
 FIX: every schedule answer (create, get, list, patch) publishes next_run_utc and run_at_utc beside the local fields, and time_zone says what the plain fields are. A create whose once has no offset answers once_note with the UTC fire time and logs verdict=schedule_once_local_time; a trailing Z or an offset gets no note. Test: schedules::tests::a_wake_condition_is_validated_published_and_refused_on_shell; removing the UTC field or the note fails it.
+
+## A land with nothing beyond main says another holder landed it, and exits 0
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-05
+SESSION: amux-frustrations
+CARD: AF-1611
+SYMPTOM: the owner asked amux for a mobile layout fix (MSG-127023, 2026-12-04 19:34Z); amux committed it as 1c7250134 in its worktree. At 2026-12-05 09:34Z it ran a detached land whose ticket held 714b1f57d, main's tip and the fix's parent, so the land carried nothing of its own. The waiter logged "already on origin/main (714b1f57d landed in another holder's batch); leaving the queue, nothing left to land" and returned 0. The fix stayed off main with nothing saying so.
+COST: the owner's request 17.5 h without landing, 3.5 h of it after a land that read as clean.
+FIX: a land whose commit is already on the remote branch when it queues now refuses with rc 3 and verdict=land_nothing_to_land, naming the checkout and HEAD, and queues nothing. A commit that lands in another holder's batch while its ticket waits still leaves with rc 0. scripts/test-land-already-landed.sh: 5 new checks; with the refusal removed it reproduces the old line and rc 0.
