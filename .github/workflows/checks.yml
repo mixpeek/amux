@@ -1082,6 +1082,7 @@ jobs:
           python3 scripts/test-cargo-budget.py
           bash scripts/test-safe-cargo-sizing.sh
           bash scripts/test-safe-cargo-nice.sh
+          bash scripts/test-safe-cargo-env.sh
           bash scripts/test-safe-cargo-split.sh
           ./scripts/test-build-activation-authority.sh
           ./scripts/test-build-restamp.sh || exit 1

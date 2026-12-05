@@ -342,6 +342,33 @@ if [ "$_want" -gt "$_have" ]; then
   echo "safe-cargo.sh: cargo runs at nice $_want (was $_have; AMUX_CARGO_NICE=0 keeps the caller's) (verdict=cargo_niced)" >&2
 fi
 
+# TESTS RUN WITHOUT THE LANE'S AMUX SCOPE ENV, AS CI DOES (12-05). A lane's
+# scoped switches reach the tests through the process env: the amux lane runs
+# with its board off (AMUX_DISPATCH_BACKLOG_WHEN_IDLE=0, AMUX_BOARD_*=0,
+# AMUX_TASK_GUARD*), and 29 board and session tests failed in its land gates
+# (receipts 16045d64, 5dd30da7, 93e64388), passed in CI, and failed the same
+# way on origin/main here. Every AMUX_* is dropped for test and nextest except
+# this script's own (AMUX_CARGO_*, AMUX_TEST_*) and the target guard's
+# (AMUX_CLEANUP_SUPERSEDED_KEEP, AMUX_RS_DISK_CLEAR_ONLY).
+# AMUX_TEST_KEEP_ENV=1 keeps them all.
+case "${1:-}" in
+  test|nextest)
+    if [ "${AMUX_TEST_KEEP_ENV:-0}" != 1 ]; then
+      _sc_drop=()
+      while IFS= read -r _k; do
+        case "$_k" in
+          AMUX_CARGO_*|AMUX_TEST_*|AMUX_CLEANUP_SUPERSEDED_KEEP|AMUX_RS_DISK_CLEAR_ONLY) ;;
+          AMUX_*) _sc_drop+=(-u "$_k") ;;
+        esac
+      done < <(env | sed -n 's/^\(AMUX_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
+      if [ "${#_sc_drop[@]}" -gt 0 ]; then
+        CMD=(env "${_sc_drop[@]}" "${CMD[@]}")
+        echo "safe-cargo.sh: tests run without $(( ${#_sc_drop[@]} / 2 )) AMUX_* variable(s) of the caller's scope, as CI does (AMUX_TEST_KEEP_ENV=1 keeps them) (verdict=cargo_test_env_scrubbed n=$(( ${#_sc_drop[@]} / 2 )))" >&2
+      fi
+    fi
+    ;;
+esac
+
 # No more `exec` here (see the throttle comment above) -- the EXIT trap that
 # releases this invocation's concurrency slot has to actually run, and `exec`
 # would replace this process before it could.
