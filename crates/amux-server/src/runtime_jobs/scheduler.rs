@@ -2334,8 +2334,12 @@ pub fn reconcile_shell_runs_at_startup(conn: &Connection) -> rusqlite::Result<Sh
 /// before the scheduler's first tick, so no new run's files exist yet.
 pub fn sweep_after_reconcile(keep: &[i64]) -> usize {
     let t0 = std::time::Instant::now();
-    let swept = super::shell_detached::sweep_leftovers(&crate::config::amux_home().join("shell-runs"), keep);
-    tracing::info!(swept, elapsed_ms = t0.elapsed().as_millis() as u64, measured = true, n_considered = swept,
+    let root = crate::config::amux_home().join("shell-runs");
+    // What the sweep looked at, so a sweep that removed nothing still reads as
+    // run (land review F1): the schedule folders under the root.
+    let considered = std::fs::read_dir(&root).map(|d| d.count()).unwrap_or(0);
+    let swept = super::shell_detached::sweep_leftovers(&root, keep);
+    tracing::info!(swept, elapsed_ms = t0.elapsed().as_millis() as u64, measured = true, n_considered = considered,
         verdict = "shell_runs_swept_at_startup",
         "startup: leftover shell-run files swept, outside the store's write");
     swept
