@@ -30642,6 +30642,66 @@ pub(crate) fn ask_owner_for_refused_message(origin: &str, target: &str, refusal:
     }
 }
 
+/// AF-1621 (2026-12-05): an admin-group worker messages any worker, but the
+/// answer back crosses the same group boundary the other way and is refused.
+/// mixpeek-studio, mxp-tubescience and mxp-canvas-apps each answered
+/// mixpeek-meta-worker's 18:00Z sweep at 18:47Z; every answer was refused and
+/// sat on its own screen until meta read the panes three hours later.
+///
+/// The refused text stays refused. The admin worker is told, in a fixed
+/// sentence with none of the sender's words, that the sender tried and where to
+/// read it. An admin worker already reads any pane with owner reach, so the
+/// notice adds no information it could not reach; it only says when to look.
+/// One notice per sender and target per hour.
+pub(crate) fn refused_reply_notice(
+    origin: &str, target: &str, code: &str,
+    origin_groups: &std::collections::BTreeSet<String>,
+    target_groups: &std::collections::BTreeSet<String>,
+    at_unix: i64,
+) -> Option<(String, String)> {
+    if code != "worker_group_boundary" || origin.is_empty() || origin == target
+        || !target_groups.contains(ADMIN_GROUP) || origin_groups.contains(ADMIN_GROUP)
+    {
+        return None;
+    }
+    let when = chrono::DateTime::from_timestamp(at_unix, 0)
+        .map(|t| t.format("%H:%MZ").to_string())
+        .unwrap_or_default();
+    let text = format!(
+        "[amux] {origin} tried to message you at {when}, and the worker group boundary refused it \
+         (you share no group). Its words were not delivered. You have owner reach: read its pane \
+         with `amux peek {origin}` and answer it there. (verdict=admin_reply_refused)"
+    );
+    Some((text, format!("admin-reply-refused-{origin}-{target}-{}", at_unix / 3600)))
+}
+
+#[cfg(test)]
+mod admin_reply_notice_tests {
+    use super::refused_reply_notice;
+    fn g(xs: &[&str]) -> std::collections::BTreeSet<String> { xs.iter().map(|x| x.to_string()).collect() }
+
+    #[test]
+    fn a_refused_answer_to_an_admin_worker_names_the_sender_and_never_its_words() {
+        let (text, key) = refused_reply_notice("mixpeek-studio", "mixpeek-meta-worker", "worker_group_boundary",
+            &g(&["plg"]), &g(&["admin", "infra"]), 1_796_496_420).expect("admin target is told");
+        assert!(text.contains("mixpeek-studio tried to message you at 18:47Z"), "{text}");
+        assert!(text.contains("amux peek mixpeek-studio") && text.contains("verdict=admin_reply_refused"), "{text}");
+        assert_eq!(key, format!("admin-reply-refused-mixpeek-studio-mixpeek-meta-worker-{}", 1_796_496_420 / 3600));
+        let (_, same_hour) = refused_reply_notice("mixpeek-studio", "mixpeek-meta-worker", "worker_group_boundary",
+            &g(&["plg"]), &g(&["admin"]), 1_796_496_420 + 60).unwrap();
+        assert_eq!(key, same_hour, "a second try in the same hour is the same notice");
+    }
+
+    #[test]
+    fn nobody_else_is_told() {
+        let (plg, admin, ops) = (g(&["plg"]), g(&["admin"]), g(&["ops"]));
+        assert!(refused_reply_notice("a", "b", "worker_group_boundary", &plg, &ops, 0).is_none(), "target not admin");
+        assert!(refused_reply_notice("a", "b", "peer_receive_denied", &plg, &admin, 0).is_none(), "the receiver's own deny stays silent");
+        assert!(refused_reply_notice("", "b", "worker_group_boundary", &plg, &admin, 0).is_none(), "no origin");
+        assert!(refused_reply_notice("a", "b", "worker_group_boundary", &admin, &admin, 0).is_none(), "an admin sender is never refused this way");
+    }
+}
+
 /// Queue producers use an empty sender for system input and "owner" for saved
 /// owner rules. Internal producer names are explicit; a retired worker without
 /// an env file cannot turn its pending message into owner input.
@@ -31417,6 +31477,14 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         if let Some(refusal) = peer_input_refusal(&origin, name) {
             ask_owner_for_refused_message(&origin, name, &refusal);
             emit_event(state, name, "send.peer_input_refused", Some(json!({"origin":origin,"target":name,"code":refusal.code})), None, "group-scope").await;
+            if let Some((note, key)) = refused_reply_notice(&origin, name, refusal.code,
+                &lane_groups(&origin), &lane_groups(name), now_i64())
+            {
+                let told = steer_enqueue_idempotent(state, name, &note, "", "harness:admin-reply", &key).await;
+                tracing::info!(origin = %origin, target = name, told = told.is_ok(), verdict = "admin_reply_refused",
+                    measured = true, n_considered = 1,
+                    "a worker's message to an admin-group worker was refused; the admin worker was told who tried, without the text");
+            }
             return jresp(StatusCode::FORBIDDEN, json!({"ok":false,"code":refusal.code,"error":refusal.reason,"submitted":false}));
         }
     }
