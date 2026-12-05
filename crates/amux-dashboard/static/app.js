@@ -36234,6 +36234,8 @@ const _MDX_BLOCKS = [
   { k: 'callout', icon: 'callout', label: 'Callout', sub: _MDX_CALLOUTS.map(([t, l]) => ({ k: 'callout:' + t, icon: 'callout', label: l })) },
   { k: 'details', icon: 'details', label: 'Collapsible section' },
   { k: 'worker', icon: 'worker', label: 'Tag a worker' },
+  '|',
+  { k: 'shortcuts', mark: '⚡', label: 'Shortcuts…' },
 ];
 // A block on its own lines: a blank line before it unless the caret already starts one.
 function _mdxBlock(text, selOff, selLen) {
@@ -36281,6 +36283,8 @@ Object.assign(_mdxTools, {
 });
 // Run a block key from either menu: h1..h6, callout:KIND, or a tool name.
 function _mdxRunBlock(k) {
+  if (k.startsWith('sc:')) { _mdxScInsert(+k.slice(3)); return; }
+  if (k === 'shortcuts') { _mdxScEdit(); return; }
   const h = /^h([1-6])$/.exec(k);
   if (h) _mdxSetLevel(+h[1]);
   else if (k.startsWith('callout:')) _mdxTools.callout(k.slice(8));
@@ -36390,7 +36394,10 @@ function _mdxSlashItems(q) {
   for (const it of _mdxFlat(_MDX_BLOCKS)) { if (it.sub) all.push(...it.sub.map(s => it.k === 'callout' ? Object.assign({}, s, { label: 'Callout: ' + s.label }) : s)); else all.push(it); }
   q = q.toLowerCase();
   if (!q) return _MDX_BLOCKS;
-  return all.filter(it => it.label.toLowerCase().split(/[\s:]+/).some(w => w.startsWith(q)) || it.label.toLowerCase().startsWith(q) || it.k === q);
+  // Your shortcuts come first: /today puts in today's date.
+  const sc = (_mdxSc || []).map((x, i) => ({ k: 'sc:' + i, mark: '⚡', label: x.trigger + ' → ' + _mdxScExpand(x.text).text, trigger: String(x.trigger || '').toLowerCase() }))
+    .filter(x => x.trigger.startsWith(q));
+  return sc.concat(all.filter(it => it.label.toLowerCase().split(/[\s:]+/).some(w => w.startsWith(q)) || it.label.toLowerCase().startsWith(q) || it.k === q));
 }
 function _mdxSlashRender() {
   const ta = document.getElementById('file-edit-ta');
@@ -36468,11 +36475,151 @@ function _mdxSlashKey(e) {
   return false;
 }
 
+// ── Shortcuts (owner, 2026-12-05: "make it so that I can create shortcuts ...
+// I can type in Today, and I press enter, and it puts in the date, like I have
+// on the To-Do.md file in the vault") ──
+// A shortcut is a word and the text it becomes. Typing the word on its own
+// (at a line start or after a space) shows what it becomes at the caret;
+// Enter or Tab puts it in, Esc or carrying on typing leaves the word alone, so
+// a sentence that ends in "today" never changes by itself. /word in the block
+// menu does the same. Kept in the server's prefs (md_shortcuts), so every
+// device has the same list; managed from the + menu's "Shortcuts…".
+// Tokens: {YYYY} {YY} {M} {MM} {MMM} {MMMM} {D} {DD} {ddd} {dddd} {H} {HH}
+// {h} {mm} {A}, and {cursor} for where the caret lands.
+const _MDX_SC_PREF = 'md_shortcuts';
+// The vault's daily heading: [[2026-12-5]] (To-Do.md).
+const _MDX_SC_DEFAULT = [{ trigger: 'today', text: '[[{YYYY}-{M}-{D}]]' }];
+let _mdxSc = null;       // the list, once loaded
+let _mdxScOpen = null;   // { start, end, i }: a shortcut word before the caret, offered
+let _mdxScSkip = -1;     // the word's start the owner dismissed with Esc
+async function _mdxScLoad() {
+  try {
+    const r = await fetch(API + '/api/prefs?key=' + _MDX_SC_PREF, { headers: _authHeaders() });
+    const d = r.ok ? await r.json() : null;
+    const v = d && d.value ? JSON.parse(d.value) : null;
+    _mdxSc = Array.isArray(v) ? v.filter(x => x && x.trigger) : _MDX_SC_DEFAULT.slice();
+  } catch (e) {
+    if (!_mdxSc) _mdxSc = _MDX_SC_DEFAULT.slice();
+    _mdxBeacon('shortcuts_load_failed', { error: String(e && e.message || e) });
+  }
+  return _mdxSc;
+}
+function _mdxScExpand(tpl, now) {
+  const d = now || new Date(), z = n => String(n).padStart(2, '0');
+  const mon = d.toLocaleString(undefined, { month: 'long' }), wd = d.toLocaleString(undefined, { weekday: 'long' });
+  const h12 = d.getHours() % 12 || 12;
+  const map = { YYYY: d.getFullYear(), YY: z(d.getFullYear() % 100), MMMM: mon, MMM: mon.slice(0, 3), MM: z(d.getMonth() + 1), M: d.getMonth() + 1,
+    DD: z(d.getDate()), D: d.getDate(), dddd: wd, ddd: wd.slice(0, 3), HH: z(d.getHours()), H: d.getHours(), hh: z(h12), h: h12,
+    mm: z(d.getMinutes()), A: d.getHours() < 12 ? 'AM' : 'PM' };
+  let caret = -1;
+  const text = String(tpl || '').replace(/\{(YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|A|cursor)\}/g, (m, k, off) => k === 'cursor' ? '\u0000' : String(map[k]));
+  const i = text.indexOf('\u0000');
+  if (i >= 0) caret = i;
+  return { text: text.replace(/\u0000/g, ''), caret };
+}
+// The shortcut whose word sits right before the caret, alone.
+function _mdxScAt(ta) {
+  if (!_mdxSc || !_mdxSc.length || ta.selectionStart !== ta.selectionEnd) return null;
+  const a = ta.selectionStart, v = ta.value;
+  const m = /(^|\s)(\S+)$/.exec(v.slice(v.lastIndexOf('\n', a - 1) + 1, a));
+  if (!m) return null;
+  const word = m[2].toLowerCase();
+  const i = _mdxSc.findIndex(x => String(x.trigger).toLowerCase() === word);
+  return i < 0 ? null : { start: a - m[2].length, end: a, i };
+}
+function _mdxScClose() { _mdxScOpen = null; if (_mdxMenu && _mdxMenu.el.classList.contains('mdx-sc')) _mdxMenuClose(); }
+function _mdxScInput() {
+  const ta = document.getElementById('file-edit-ta');
+  if (_mdxSlash || ta.readOnly) return;
+  if (_mdxSc === null) { _mdxSc = []; _mdxScLoad(); return; }
+  const hit = _mdxScAt(ta);
+  if (!hit || hit.start === _mdxScSkip) { _mdxScClose(); return; }
+  _mdxScOpen = hit;
+  const c = _caretXY(ta), tr = _cssRect(ta), z = _uiZoomFactor();
+  const box = { left: tr.left + c.x / z, right: tr.left + c.x / z, top: tr.top + c.y / z, bottom: tr.top + (c.y + c.h) / z };
+  const x = _mdxSc[hit.i];
+  const m = _mdxMenuOpen([{ k: 'sc:' + hit.i, mark: '⚡', label: _mdxScExpand(x.text).text + '   ↵' }], box, { keepOn: ta, onPick: () => _mdxScPick() });
+  m.classList.add('mdx-slash', 'mdx-sc');
+  m.querySelector('[data-k]')?.classList.add('on');
+}
+// Put the offered shortcut in place of its word.
+function _mdxScPick() {
+  const s = _mdxScOpen;
+  _mdxScClose();
+  if (!s) return;
+  const x = (_mdxSc || [])[s.i];
+  if (!x) return;
+  const out = _mdxScExpand(x.text);
+  _mdxReplace(s.start, s.end, out.text, s.start + (out.caret >= 0 ? out.caret : out.text.length));
+  _mdxBeacon('shortcut', { trigger: x.trigger });
+}
+// From the + menu or /word: insert at the caret.
+function _mdxScInsert(i) {
+  const ta = document.getElementById('file-edit-ta');
+  const x = (_mdxSc || [])[i];
+  if (!ta || !x) return;
+  const out = _mdxScExpand(x.text), a = ta.selectionStart;
+  _mdxReplace(a, ta.selectionEnd, out.text, a + (out.caret >= 0 ? out.caret : out.text.length));
+  _mdxBeacon('shortcut', { trigger: x.trigger, via: 'menu' });
+}
+// From keydown; true when the offer took the key.
+function _mdxScKey(e) {
+  if (!_mdxScOpen) return false;
+  const ta = e.target;
+  const now = _mdxScAt(ta);
+  if (!now || now.start !== _mdxScOpen.start) { _mdxScClose(); return false; }
+  if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); _mdxScPick(); return true; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _mdxScSkip = _mdxScOpen.start; _mdxScClose(); return true; }
+  return false;
+}
+// Create, change and remove shortcuts.
+async function _mdxScEdit() {
+  const list = (await _mdxScLoad()).map(x => ({ trigger: x.trigger, text: x.text }));
+  const row = (x) => '<div class="mdx-sc-row"><input class="input mdx-sc-trig" aria-label="Type this" placeholder="today" value="' + esc(x.trigger || '') + '">'
+    + '<input class="input mdx-sc-text" aria-label="To put in" placeholder="[[{YYYY}-{M}-{D}]]" value="' + esc(x.text || '') + '">'
+    + '<button type="button" class="btn mdx-sc-del" aria-label="Remove shortcut">✕</button></div>';
+  const done = showConfirm('', 'Save shortcuts');
+  const msg = document.getElementById('modal-msg');
+  msg.classList.remove('modal-text');
+  document.querySelector('#modal-backdrop .modal-box')?.classList.add('modal-form');
+  msg.innerHTML = '<div class="mdx-sc-edit"><div class="mdx-sc-h">Shortcuts</div>'
+    + '<div class="mdx-sc-help">Type the word in a markdown file and press Enter to put in its text. '
+    + 'Dates: {YYYY} {M} {MM} {D} {DD} {MMM} {ddd}; time: {H}:{mm} or {h}:{mm} {A}; {cursor} is where the caret goes.</div>'
+    + '<div id="mdx-sc-rows">' + list.map(row).join('') + '</div>'
+    + '<button type="button" class="btn mdx-sc-add">Add shortcut</button></div>';
+  msg.querySelector('.mdx-sc-edit').addEventListener('click', e => {
+    const del = e.target.closest('.mdx-sc-del');
+    if (del) { del.closest('.mdx-sc-row').remove(); return; }
+    if (e.target.closest('.mdx-sc-add')) {
+      document.getElementById('mdx-sc-rows').insertAdjacentHTML('beforeend', row({}));
+      document.querySelector('#mdx-sc-rows .mdx-sc-row:last-child .mdx-sc-trig')?.focus();
+    }
+  });
+  if (!(await done)) return;
+  const next = [], seen = new Set();
+  for (const r of msg.querySelectorAll('.mdx-sc-row')) {
+    const trigger = r.querySelector('.mdx-sc-trig').value.trim(), text = r.querySelector('.mdx-sc-text').value;
+    if (!trigger && !text.trim()) continue;
+    if (!trigger || /\s/.test(trigger)) { showToast('A shortcut is one word with no spaces: "' + trigger + '"'); return; }
+    if (seen.has(trigger.toLowerCase())) { showToast('"' + trigger + '" is listed twice'); return; }
+    seen.add(trigger.toLowerCase());
+    next.push({ trigger, text });
+  }
+  try {
+    const r = await fetch(API + '/api/prefs', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: _MDX_SC_PREF, value: JSON.stringify(next) }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _mdxSc = next;
+    showToast(next.length + ' shortcut' + (next.length === 1 ? '' : 's') + ' saved');
+  } catch (e) { showToast('Shortcuts not saved: ' + e.message); }
+}
+
 // Enter carries a list on; Enter on an empty item ends it. Tab and ⇧Tab indent.
 function _mdxKeydown(e) {
   const ta = e.target;
   if (ta.readOnly) return;
   if (_mdxSlashKey(e)) return;
+  if (_mdxScKey(e)) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); _mdxHistStep(e.shiftKey ? 1 : -1); return; }
   if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); _mdxHistStep(1); return; }
@@ -36735,7 +36882,7 @@ function _mdxBind() {
   if (_mdxBound) return;
   _mdxBound = true;
   const ta = document.getElementById('file-edit-ta');
-  ta.addEventListener('input', e => { if (_mdxActive()) { if (e.isTrusted) _mdx.tickSaving = false; _mdxHistRecord(ta, e); _mdxChanged(); _mdxSlashInput(); } });
+  ta.addEventListener('input', e => { if (_mdxActive()) { if (e.isTrusted) _mdx.tickSaving = false; _mdxHistRecord(ta, e); _mdxChanged(); _mdxSlashInput(); _mdxScInput(); } });
   // The Mac app's Edit menu and a context menu's Undo reach the page as these.
   ta.addEventListener('beforeinput', e => {
     if (!_mdxActive() || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return;
@@ -36744,7 +36891,8 @@ function _mdxBind() {
   });
   ta.addEventListener('scroll', () => { if (_mdxActive()) _mdxSyncScroll(); });
   ['keyup', 'click', 'select'].forEach(ev => ta.addEventListener(ev, () => { if (_mdxActive()) { _mdxStatus(); _mdxLevelSync(); } }));
-  ta.addEventListener('blur', () => { if (_mdxSlash) _mdxSlashClose(); });
+  ta.addEventListener('blur', () => { if (_mdxSlash) _mdxSlashClose(); if (_mdxScOpen) _mdxScClose(); });
+  _mdxScLoad();
   _mdxToolbar();
   ta.addEventListener('keydown', e => { if (_mdxActive()) _mdxKeydown(e); });
   _atAttach(ta);   // @ offers the workers

@@ -1872,6 +1872,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | mdx-out-host | `e` | addEventListener |
 | app.js | mdx-tools | `e` | addEventListener |
 | app.js | menu | `e` | addEventListener |
+| app.js | msg.querySelector('.mdx-sc-edit') | `e` | addEventListener |
 | app.js | panel | `e` | addEventListener |
 | app.js | el | `ev` | addEventListener |
 | app.js | m | `ev` | addEventListener |

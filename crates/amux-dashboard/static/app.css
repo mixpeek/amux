@@ -12186,3 +12186,17 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .file-overlay.mdx-on #mdx-view-bar, .file-overlay.mdx-on #mdx-mode { display: none; }
   .file-overlay.mdx-on .file-title-wrap { min-width: 0; flex: 1 1 auto; }
 }
+
+/* Markdown shortcuts editor (app.js _mdxScEdit) */
+.mdx-sc-edit { display: flex; flex-direction: column; gap: var(--space-2); min-width: min(560px, 80vw); }
+.mdx-sc-h { font-weight: 700; font-size: var(--fs-lg); }
+.mdx-sc-help { color: var(--dim); font-size: var(--fs-sm); }
+.mdx-sc-row { display: flex; gap: var(--space-2); align-items: center; }
+.mdx-sc-row .mdx-sc-trig { flex: 0 0 28%; min-width: 0; }
+.mdx-sc-row .mdx-sc-text { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+.mdx-sc-row .mdx-sc-del { flex: 0 0 auto; }
+.mdx-sc-add { align-self: flex-start; }
+@media (max-width: 600px) {
+  .mdx-sc-edit { min-width: 0; }
+  .mdx-sc-row .mdx-sc-del, .mdx-sc-add { min-width: 44px; min-height: 44px; }
+}

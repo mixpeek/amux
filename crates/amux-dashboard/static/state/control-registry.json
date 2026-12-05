@@ -3714,6 +3714,42 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_mdxScEdit": {
+      "kind": "command._mdxScEdit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_mdxScInput": {
+      "kind": "command._mdxScInput",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_mdxScInsert": {
+      "kind": "command._mdxScInsert",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_mdxScKey": {
+      "kind": "command._mdxScKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_mdxScLoad": {
+      "kind": "command._mdxScLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_mdxScPick": {
+      "kind": "command._mdxScPick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mdxSetMode": {
       "kind": "command._mdxSetMode",
       "feedback_required": true,
