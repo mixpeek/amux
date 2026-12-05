@@ -18,6 +18,10 @@ export AMUX_SERVER_ENV=/dev/null AMUX_DEPLOY_PREBUILD=0
 # The same keys already in the environment: the builder runs this test in its
 # local gate with server.env's AMUX_CI_REQUIRED_WORKFLOWS=gate exported.
 unset AMUX_CI_REQUIRED_WORKFLOWS AMUX_DEPLOY_CI_GATE AMUX_DEPLOY_LOCAL_GATE AMUX_RS_ACTIVATION_REF AMUX_AUTHORITY_REPO
+# Every AMUX_CI_* too: the builder's plist sets AMUX_CI_VERDICT_CMD (a local
+# verdict, owner 2026-12-04), and the fake-GitHub cells then got its answer
+# (10 failed). Cells that need one set it inline.
+for _v in $(compgen -v AMUX_CI_); do unset "$_v"; done
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 AUTH="$TMP/authority"
