@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs AgentAPI (2026): AgentAPI Is Deprecated. What Now? | amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs AgentAPI compared after Coder deprecated AgentAPI and archived its repository: HTTP control of coding agents, many agents at once, status, phone access, where agents run, license and price. AgentAPI wrapped one coding agent per server in a four-endpoint HTTP API; amux runs a team of agents behind one REST API with a shared board, a scheduler and a phone app, self-hosted or on an always-on server we run for you.">
+  <meta name="keywords" content="agentapi alternative, coder agentapi deprecated, amux vs agentapi, http api for claude code, control claude code with an api, claude code rest api, run multiple coding agents api">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-agentapi/">
+  <meta property="og:title" content="amux vs AgentAPI (2026): AgentAPI Is Deprecated. What Now?">
+  <meta property="og:description" content="amux vs AgentAPI compared after Coder deprecated AgentAPI and archived its repository: HTTP control of coding agents, many agents at once, status, phone access, where agents run, license and price. AgentAPI wrapped one coding agent per server in a four-endpoint HTTP API; amux runs a team of agents behind one REST API with a shared board, a scheduler and a phone app, self-hosted or on an always-on server we run for you.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-agentapi/">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="amux vs AgentAPI (2026): AgentAPI Is Deprecated. What Now?">
+  <meta name="twitter:description" content="amux vs AgentAPI compared after Coder deprecated AgentAPI and archived its repository: HTTP control of coding agents, many agents at once, status, phone access, where agents run, license and price. AgentAPI wrapped one coding agent per server in a four-endpoint HTTP API; amux runs a team of agents behind one REST API with a shared board, a scheduler and a phone app, self-hosted or on an always-on server we run for you.">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs AgentAPI", "item": "https://amux.io/compare/amux-vs-agentapi/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs AgentAPI: What to Use Now That AgentAPI Is Deprecated", "description": "amux vs AgentAPI compared after Coder deprecated AgentAPI and archived its repository: HTTP control of coding agents, many agents at once, status, phone access, where agents run, license and price. AgentAPI wrapped one coding agent per server in a four-endpoint HTTP API; amux runs a team of agents behind one REST API with a shared board, a scheduler and a phone app, self-hosted or on an always-on server we run for you.", "url": "https://amux.io/compare/amux-vs-agentapi/", "datePublished": "2026-12-05", "dateModified": "2026-12-05", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-agentapi.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-agentapi/"}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is AgentAPI still maintained?", "acceptedAnswer": {"@type": "Answer", "text": "No. On September 13, 2026 Coder marked AgentAPI deprecated and no longer maintained in its README, and the GitHub repository is now archived. Coder recommends Coder Agents for its own agent harness, or the Coder Registry modules that no longer use AgentAPI. The last release is v0.12.2 from May 27, 2026."}}, {"@type": "Question", "name": "What did AgentAPI do?", "acceptedAnswer": {"@type": "Answer", "text": "AgentAPI (github.com/coder/agentapi, MIT) ran one coding agent, such as Claude Code, Codex, Gemini CLI, Goose, Aider, Amp or Cursor CLI, inside an in-memory terminal emulator and exposed it as an HTTP server on port 3284 with four endpoints: GET /messages, POST /message, GET /status and GET /events. It parsed the terminal output into separate messages and served a small chat web interface."}}, {"@type": "Question", "name": "Is amux an AgentAPI alternative?", "acceptedAnswer": {"@type": "Answer", "text": "For driving coding agents from code, yes. amux runs many Claude Code, Codex and Gemini CLI sessions behind one REST API: POST /api/sessions/<name>/send sends text, GET /api/sessions/<name>/peek returns the last lines of a session's terminal, GET /api/sessions lists every session's status, and GET /api/events streams updates. Unlike AgentAPI, amux returns terminal lines rather than parsed chat messages."}}, {"@type": "Question", "name": "Can I still use AgentAPI?", "acceptedAnswer": {"@type": "Answer", "text": "The binaries still download and the code is MIT, so you can run it or fork it. Nobody fixes bugs or updates the terminal parsing when Claude Code, Codex or the other agents change their output, which is the part most likely to break."}}, {"@type": "Question", "name": "How much do amux and AgentAPI cost?", "acceptedAnswer": {"@type": "Answer", "text": "AgentAPI is free under MIT. amux is free to self-host, and amux Cloud costs 39 dollars a month per server, 69 for Team and 129 for Max. Model usage is billed by your own provider in both cases."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-agentapi.jpg">
+  <meta property="og:image:alt" content="amux vs AgentAPI: What to Use Now That AgentAPI Is Deprecated">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agentapi.jpg">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/demos/" class="hide-mobile">demos</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs AgentAPI</span></div>
+
+    <h1>amux vs AgentAPI: What to Use Now That AgentAPI Is Deprecated</h1>
+    <p class="subtitle">Coder deprecated AgentAPI and archived its repository. This page compares it with amux on driving agents over HTTP, running many at once, status, phone access, where agents run, license and price, and says what to move to. Updated December 2026.</p>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your agents and their API run on your own always-on server at <code>yourname.amux.io</code>, over HTTPS with nothing to expose, and keep running when your laptop sleeps. From $39/mo, steered from your phone or your scripts.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=amux-vs-agentapi">Start amux Cloud</a>
+        <a class="btn" href="/pricing/">See pricing</a>
+      </div>
+      <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Freelancer, agency or small team? <a href="/start/?plan=team&amp;source=amux-vs-agentapi" style="color:var(--accent);">Cloud Team</a> is $69/mo with 8 vCPU and 16 GB RAM, one shared server your agents and teammates reach from any device, at a flat price per server instead of per seat.</p>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
+      <strong>Short answer:</strong> AgentAPI is deprecated, so plan to move off it. If you used it to send prompts to Claude Code or Codex from code and read the replies, <a href="#amux">amux</a> does that for many agents at once behind one REST API, and adds a shared board, a scheduler and a phone app. If you need parsed chat messages rather than terminal lines, or you run agents inside Coder workspaces, look at Coder Agents, which Coder recommends as the replacement.
+    </div>
+
+    <h2 id="what">What are amux and AgentAPI?</h2>
+    <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, notes, CRM, email, browser automation and a scheduler, all reachable over a REST API. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, and you can self-host it or rent an always-on server from amux Cloud.</p>
+    <p><strong><a href="https://github.com/coder/agentapi" target="_blank" rel="noopener">AgentAPI</a></strong> (coder/agentapi, MIT, about 1,500 GitHub stars, written in Go, last release v0.12.2 on May 27, 2026) wrapped one coding agent in an HTTP server. You ran <code>agentapi server -- claude</code>, and it started the agent in an in-memory terminal emulator, typed your messages in as keystrokes and parsed the screen back into messages. It supported Claude Code, Codex, Gemini CLI, Goose, Aider, Amp, Copilot, OpenCode, Amazon Q, Auggie and Cursor CLI. On September 13, 2026 Coder marked it deprecated and unmaintained, and the repository is now archived.</p>
+
+    <h2 id="table">amux vs AgentAPI comparison table</h2>
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table" style="font-size:0.85rem;">
+        <thead><tr><th style="min-width:150px;"></th><th>amux</th><th>AgentAPI</th></tr></thead>
+        <tbody>
+          <tr><td>Status</td><td>Actively developed; commits on main daily</td><td>Deprecated September 13, 2026; repository archived</td></tr>
+          <tr><td>Best for</td><td>Running a team of agents you drive from a dashboard, your phone or your scripts</td><td>Putting one coding agent behind a small HTTP API</td></tr>
+          <tr><td>Agents per server</td><td>Dozens, each a named session</td><td>One per server process, on its own port</td></tr>
+          <tr><td>Sending a prompt</td><td><code>POST /api/sessions/&lt;name&gt;/send</code> or <code>amux send</code></td><td><code>POST /message</code></td></tr>
+          <tr><td>Reading output</td><td><code>GET /api/sessions/&lt;name&gt;/peek</code>: the last lines of the terminal</td><td><code>GET /messages</code>: the terminal parsed into chat messages</td></tr>
+          <tr><td>Status and events</td><td><code>GET /api/sessions</code> for every session; <code>GET /api/events</code> SSE stream</td><td><code>GET /status</code> (stable or running); <code>GET /events</code> SSE stream</td></tr>
+          <tr><td>Agents supported</td><td>Claude Code, Codex, Gemini CLI, OpenCode, Ollama</td><td>Claude Code, Codex, Gemini CLI, Goose, Aider, Amp, Copilot, OpenCode, Amazon Q, Auggie, Cursor CLI</td></tr>
+          <tr><td>Task board</td><td>Shared kanban with atomic claiming (<code>POST /api/board/&lt;id&gt;/claim</code>)</td><td>None</td></tr>
+          <tr><td>Phone access</td><td>Native iPhone and iPad app; Android through the installable web app</td><td>A chat web page at <code>localhost:3284/chat</code></td></tr>
+          <tr><td>Scheduling</td><td>Built-in scheduler for overnight and recurring work</td><td>None</td></tr>
+          <tr><td>Where agents run</td><td>Your machine, or a dedicated amux Cloud server we keep on</td><td>Wherever you start the server, often a Coder workspace</td></tr>
+          <tr><td>License</td><td>MIT + Commons Clause, source on GitHub</td><td>MIT, source on GitHub</td></tr>
+          <tr><td>Price</td><td>Free to self-host; Cloud Solo $39, Team $69, Max $129 per month per server</td><td>Free</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="api">How does driving agents over HTTP compare?</h2>
+    <p>AgentAPI gave each agent four endpoints. <code>POST /message</code> typed a message into the agent and returned once the agent started working, <code>GET /messages</code> returned the conversation as separate user and agent messages, <code>GET /status</code> said whether the agent was stable or running, and <code>GET /events</code> streamed message and status changes. The parsing was the hard part: AgentAPI read the terminal screen and worked out where each reply began and ended, which broke whenever an agent changed how it drew its output.</p>
+    <p>amux exposes the terminal itself. <code>POST /api/sessions/&lt;name&gt;/send</code> types text into a session, <code>GET /api/sessions/&lt;name&gt;/peek?lines=100</code> returns its last lines, <code>GET /api/sessions</code> lists every session with its status and token use, and <code>GET /api/events</code> streams updates for the whole fleet. The same calls exist as commands (<code>amux send</code>, <code>amux peek</code>), and agents use them to brief each other. You get raw lines rather than parsed messages, so a script that needs a clean reply reads the session's output itself or has the agent write its result to a board card.</p>
+
+    <h2 id="team">Which one runs several agents at once?</h2>
+    <p>AgentAPI ran one agent per server. Ten agents meant ten processes on ten ports, and coordinating them was up to whatever called the API.</p>
+    <p>amux runs them as a team. Each worker is a named, long-lived Claude Code, Codex or Gemini CLI session, and work arrives as cards on one shared kanban board. Workers claim cards atomically, so two never grab the same task, and they hand work to each other with messages and @mentions. A scheduler starts overnight and recurring runs, and a worker that hits a usage limit picks up again when the limit resets.</p>
+
+    <h2 id="phone">Can you steer the agents from your phone?</h2>
+    <p>AgentAPI served a basic chat page on the same port as the API, for one agent at a time.</p>
+    <p>amux is built for the phone. Every worker is a card with its live terminal, and the same view works in a browser, in the iPhone and iPad app and in the Mac app. You answer questions, approve permission prompts, send instructions and move cards from wherever you are.</p>
+
+    <h2 id="where">Where do the agents run?</h2>
+    <p>AgentAPI ran wherever you started it, and was most often used inside Coder workspaces, where Coder's modules started it for you.</p>
+    <p>amux self-hosted installs on any Mac or Linux machine with <code>curl -fsSL https://amux.io/install.sh | bash</code>. <strong>amux Cloud</strong> provisions a dedicated server at <code>yourname.amux.io</code> in about three minutes, 4 vCPU and 8 GB on Solo or 8 vCPU and 16 GB on Team, with the API already on HTTPS. Your agents keep working overnight and you reach them from your phone or your scripts. You can export everything at any time (<a href="/own-your-data/">how</a>).</p>
+
+    <h2 id="migrate">How do you move off AgentAPI?</h2>
+    <ol>
+      <li>Install amux, or start amux Cloud, and register one worker per agent server you ran: <code>amux exec api --provider codex --dir ~/code/api</code>.</li>
+      <li>Replace <code>POST /message</code> calls with <code>POST /api/sessions/&lt;name&gt;/send</code>, and <code>GET /status</code> with the session's status from <code>GET /api/sessions</code>.</li>
+      <li>Replace <code>GET /messages</code> with <code>GET /api/sessions/&lt;name&gt;/peek</code>, or have the agent report its result on a board card you read with <code>GET /api/board</code>.</li>
+      <li>Replace <code>GET /events</code> with <code>GET /api/events</code>, which covers every session.</li>
+    </ol>
+
+    <h2 id="cost">How much do amux and AgentAPI cost?</h2>
+    <p>AgentAPI is free under MIT, and stays that way as an archived project.</p>
+    <p>amux is free to self-host with every feature, and the code is on GitHub. amux Cloud costs $39/mo for Solo, $69/mo for Team and $129/mo for Max. The price covers the server itself, models are billed by your own provider plan, and the cost does not grow with the number of agents or teammates on the box.</p>
+    <p>For freelancers and agencies running agents across several client repos, <a href="/start/?plan=team&amp;source=amux-vs-agentapi">Cloud Team</a> is one always-on server every teammate and script can reach, at $69 a month.</p>
+
+    <h2 id="choose">When should you choose amux, or something else?</h2>
+    <h3 id="amux">Choose amux if</h3>
+    <ul>
+      <li>You drove Claude Code, Codex or Gemini CLI through AgentAPI and want many agents behind one API.</li>
+      <li>You want a shared board, a scheduler and messages between agents, not only a transport.</li>
+      <li>You want to steer the same agents from your phone.</li>
+      <li>You want the API on an always-on server without running one: <a href="/start/?source=amux-vs-agentapi">amux Cloud</a> from $39/mo, or $69 for a team.</li>
+    </ul>
+    <h3 id="other">Choose something else if</h3>
+    <ul>
+      <li>You run agents inside Coder workspaces: Coder recommends <a href="https://coder.com/docs/ai-coder/agents" target="_blank" rel="noopener">Coder Agents</a>.</li>
+      <li>You need Goose, Aider, Amp or Cursor CLI behind an API: fork AgentAPI, since amux does not run those.</li>
+    </ul>
+    <p>Related: <a href="/compare/amux-vs-container-use/">amux vs container-use</a>, <a href="/compare/amux-vs-cc-switch/">amux vs CC Switch</a>, <a href="/guides/claude-code-headless/">running Claude Code headless</a>, <a href="/guides/best-ai-agent-multiplexers-2026/">best AI agent multiplexers</a>, <a href="/guides/best-claude-code-session-managers-2026/">best Claude Code session managers</a>.</p>
+
+    <p style="font-size:0.82rem;color:var(--fg-mute);">AgentAPI details from its <a href="https://github.com/coder/agentapi" target="_blank" rel="noopener">GitHub README</a> and the GitHub API, read December 5, 2026. Check its repository for the current state.</p>
+
+    <h2 id="faq">FAQ</h2>
+    <h3>Is AgentAPI still maintained?</h3>
+    <p>No. On September 13, 2026 Coder marked AgentAPI deprecated and no longer maintained in its README, and the GitHub repository is now archived. Coder recommends Coder Agents for its own agent harness, or the Coder Registry modules that no longer use AgentAPI. The last release is v0.12.2 from May 27, 2026.</p>
+    <h3>What did AgentAPI do?</h3>
+    <p>AgentAPI (github.com/coder/agentapi, MIT) ran one coding agent, such as Claude Code, Codex, Gemini CLI, Goose, Aider, Amp or Cursor CLI, inside an in-memory terminal emulator and exposed it as an HTTP server on port 3284 with four endpoints: GET /messages, POST /message, GET /status and GET /events. It parsed the terminal output into separate messages and served a small chat web interface.</p>
+    <h3>Is amux an AgentAPI alternative?</h3>
+    <p>For driving coding agents from code, yes. amux runs many Claude Code, Codex and Gemini CLI sessions behind one REST API: POST /api/sessions/&lt;name&gt;/send sends text, GET /api/sessions/&lt;name&gt;/peek returns the last lines of a session&#x27;s terminal, GET /api/sessions lists every session&#x27;s status, and GET /api/events streams updates. Unlike AgentAPI, amux returns terminal lines rather than parsed chat messages.</p>
+    <h3>Can I still use AgentAPI?</h3>
+    <p>The binaries still download and the code is MIT, so you can run it or fork it. Nobody fixes bugs or updates the terminal parsing when Claude Code, Codex or the other agents change their output, which is the part most likely to break.</p>
+    <h3>How much do amux and AgentAPI cost?</h3>
+    <p>AgentAPI is free under MIT. amux is free to self-host, and amux Cloud costs 39 dollars a month per server, 69 for Team and 129 for Max. Model usage is billed by your own provider in both cases.</p>
+  </main>
+
+
+
+
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+  <script>
+    // GitHub stars
+    fetch('https://api.github.com/repos/mixpeek/amux')
+      .then(r => r.json())
+      .then(d => {
+        const el = document.getElementById('gh-stars');
+        if (el && d.stargazers_count) {
+          const n = d.stargazers_count;
+          el.textContent = n >= 1000 ? (n/1000).toFixed(1) + 'k' : n;
+        }
+      }).catch(() => {});
+  </script>
+</body>
+</html>

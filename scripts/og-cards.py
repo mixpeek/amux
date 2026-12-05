@@ -4,8 +4,8 @@
 Every indexable site/**/index.html gets a 1200x630 card at site/og/<slug>.jpg
 showing the page's own headline, in the style of the concierge card
 (site/concierge/og-concierge.png), and its <head> is pointed at it: og:image
-with width, height and alt, twitter:image, any JSON-LD "image" that named the
-retired shared /og-image.png, plus any of og:title,
+with width, height and alt, twitter:image, any JSON-LD "image" naming the retired
+shared /og-image.png or another page's card, plus any of og:title,
 og:description, og:url, og:type, og:site_name, twitter:card, twitter:title and
 twitter:description that were missing, and a WebPage JSON-LD on pages with
 none.
@@ -190,12 +190,13 @@ def set_meta(head, attr, key, value, after=None):
     return head[:i] + "  " + tag + "\n" + head[i:]
 
 
-# JSON-LD "image" values naming the retired shared card; each page's card replaces them.
-OLD_IMAGE = re.compile(r'("image"\s*:\s*)"https://amux\.io/og-image\.png"')
+# JSON-LD "image" values naming the retired shared card or any page's card. On a
+# page copied from another one they name the source page's card.
+CARD_IMAGE = re.compile(r'("image"\s*:\s*)"(https://amux\.io/(?:og-image\.png|og/[^"]+\.jpg))"')
 
 
 def patch_head(src, url_path, img, alt):
-    src = OLD_IMAGE.sub(lambda m: m.group(1) + json.dumps(img), src)
+    src = CARD_IMAGE.sub(lambda m: m.group(1) + json.dumps(img), src)
     i = src.find("</head>")
     head, rest = src[: i + 7], src[i + 7:]
     canon = re.search(r'<link\s+rel="canonical"\s+href="([^"]+)"', head)
@@ -256,7 +257,7 @@ def main(argv):
         name = slug(url_path) + ".jpg"
         img = "https://amux.io/og/" + name
         own = (meta(head, "property", "og:image") == img and os.path.exists(os.path.join(OGDIR, name))
-               and not OLD_IMAGE.search(src))
+               and all(m.group(2) == img for m in CARD_IMAGE.finditer(src)))
         if not own:
             missing.append(url_path)
         if redo or not own:
