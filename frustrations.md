@@ -6770,3 +6770,14 @@ CARD: AF-1611
 SYMPTOM: the owner asked amux for a mobile layout fix (MSG-127023, 2026-12-04 19:34Z); amux committed it as 1c7250134 in its worktree. At 2026-12-05 09:34Z it ran a detached land whose ticket held 714b1f57d, main's tip and the fix's parent, so the land carried nothing of its own. The waiter logged "already on origin/main (714b1f57d landed in another holder's batch); leaving the queue, nothing left to land" and returned 0. The fix stayed off main with nothing saying so.
 COST: the owner's request 17.5 h without landing, 3.5 h of it after a land that read as clean.
 FIX: a land whose commit is already on the remote branch when it queues now refuses with rc 3 and verdict=land_nothing_to_land, naming the checkout and HEAD, and queues nothing. A commit that lands in another holder's batch while its ticket waits still leaves with rc 0. scripts/test-land-already-landed.sh: 5 new checks; with the refusal removed it reproduces the old line and rc 0.
+
+## An owner ask filed as board add then needsyou lands on another card when intake folds the add
+AREA: board
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-05
+SESSION: mixpeek-meta-worker
+CARD: AF-1614
+SYMPTOM: mvs-infra filed two owner decisions on expiry rules as `amux board add "<title>"` then `amux board needsyou <id>`. The add carried no structure, so semantic intake folded each into the open card MI-6149 (card log 12:11: action=append target=MI-6149) and answered with MI-6149's id. The CLI printed that id the way it prints a new card, so the needsyou that followed rewrote MI-6149's ask and moved it to needsyou until mvs-infra moved it back. `board add` had no way to carry the ask, so the lane could not file the asks at all.
+COST: two owner asks never became cards; mixpeek-meta-worker carried them to the owner by hand, and MI-6149 sat in the owner's queue with someone else's question.
+FIX: `amux board add --actor --ask --question --unblocks` creates the card in needsyou with its typed ask in one POST. ask_* are structured keys, so intake never compares it, and the server's needsyou create gate validates the four fields in that request. Every create answered card_created=false now prints "NOT a new card", the target id and intake's reason, with verdict=board_create_folded. The server already logs the fold as "semantic intake: action=append" on the card and in server-rs.log. scripts/test-board-add-owner-ask.sh: 12 checks; dropping the warning fails 3, filing the ask as todo fails 1.

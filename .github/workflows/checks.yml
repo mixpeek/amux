@@ -978,6 +978,7 @@ jobs:
         run: |
           set -uo pipefail
           ./scripts/test-board-add-flags.sh
+          ./scripts/test-board-add-owner-ask.sh
           ./scripts/test-amux-url.sh
           ./scripts/test-discard-folded-into-help.sh
           ./scripts/test-send-fallback-atomic.sh

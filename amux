@@ -4140,6 +4140,12 @@ Usage: amux board add <title>
 Optional:
   --desc <text> | --desc-stdin | --desc-file <path>    card body
   --type <type>                                        the GATE is derived from this
+  --actor <who> --ask <type> --question <q?> --unblocks <text>
+                                                       file it as an owner ask: created
+                                                       in needsyou with its typed ask,
+                                                       one write that board intake never
+                                                       folds into another card. Use this,
+                                                       not add then needsyou <id>.
   --depends-on <ISSUE-ID>                              link the new card to one it
                                                        depends on (repeatable).
                                                        BLOCKS the claim until the
@@ -4331,6 +4337,21 @@ if ok:
     # misread, then routed around a working command with a raw PATCH.
     label = (_argv[2] if len(_argv) > 2 else "") or d.get("status") or d.get("title") or "ok"
     print(d.get("id", "?"), "\u2192", label)
+    # AF-1614. A create that intake FOLDED into an open card answers 200 with
+    # that card id and card_created false. Printed like a create, the next verb
+    # a caller runs on "its" id acts on someone elses card: mvs-infra ran
+    # needsyou on MI-6149 that way and rewrote its ask. stderr, exit 0: the
+    # request was stored, just not as a new card.
+    if d.get("card_created") is False:
+        it = d.get("intake") or {}
+        why = ((it.get("comparison") or {}).get("decision") or {}).get("reason") or "no reason given"
+        sys.stderr.write(
+            "warning: NOT a new card. Board intake %s your request to the existing card %s (%s).\n"
+            "  Anything you run next on %s changes that card. If this is separate work, file it "
+            "with structure intake never folds (--depends-on, --due, or for an owner ask "
+            "--actor/--ask/--question/--unblocks). verdict=board_create_folded\n"
+            % ("merged" if it.get("action") == "update" else "appended", d.get("id", "?"), why,
+               d.get("id", "?")))
     # DIVERTED is not IGNORED, and the difference is what the caller does next
     # (AMUX-3791). Ignored means "set it somewhere else"; diverted means "it IS
     # set, stop looking in the field you named". `board backlog --trigger` on an
@@ -5580,9 +5601,28 @@ print(json.dumps(b))')
       # the mistake natural. `retitle` already had these flags; `add`, the verb
       # you reach first, had none and said so nowhere reachable.
       local title="" desc="" itype="" due="" _src=""
+      local a_actor="" a_type="" a_q="" a_unblocks=""
       local -a deps=()
       while [[ $# -gt 0 ]]; do
         case "$1" in
+          # AF-1614. An owner ask filed as `board add` then `board needsyou <id>`
+          # is two writes, and the first one is unstructured, so semantic intake
+          # may fold it into an open card and hand back THAT card's id. The
+          # needsyou that follows then rewrites the other card's ask and moves it
+          # to needsyou. mvs-infra lost two owner decisions that way on MI-6149
+          # (2026-12-05). These flags make the ask part of the create: ask_* are
+          # structured keys, so intake never compares it, and the server's
+          # needsyou create gate validates the four fields in the same request.
+          --actor)       [[ -n "${2:-}" ]] || die "usage: amux board add --actor <who can answer>"
+                         a_actor="$2"; shift 2 ;;
+          --ask)         [[ -n "${2:-}" ]] || die "usage: amux board add --ask <ask type>"
+                         a_type="$2"; shift 2 ;;
+          --question)    [[ -n "${2:-}" ]] || die "usage: amux board add --question <one direct question?>"
+                         a_q="$2"; shift 2 ;;
+          --question-file) [[ -n "${2:-}" && -r "${2:-}" ]] || die "usage: amux board add --question-file <path>"
+                         a_q=$(cat "$2"); shift 2 ;;
+          --unblocks)    [[ -n "${2:-}" ]] || die "usage: amux board add --unblocks <what ends the block>"
+                         a_unblocks="$2"; shift 2 ;;
           --stdin|-)     title=$(cat); _src=1; shift ;;
           --file)        [[ -n "${2:-}" && -r "${2:-}" ]] || die "usage: amux board add --file <path>"
                          title=$(cat "$2"); _src=1; shift 2 ;;
@@ -5621,17 +5661,29 @@ never-due rather than failing loudly."
                          due="$2"; shift 2 ;;
           --help|-h)     _board_add_usage; return 0 ;;
           --*)           _board_bad_flag add "$1" \
-                           "--stdin --file <p> --desc <text> --desc-stdin --desc-file <p> --type <t> --depends-on <ID> --due <YYYY-MM-DD> --help" ;;
+                           "--stdin --file <p> --desc <text> --desc-stdin --desc-file <p> --type <t> --depends-on <ID> --due <YYYY-MM-DD> --actor <who> --ask <type> --question <q?> --question-file <p> --unblocks <text> --help" ;;
           *)             title="${title:+$title }$1"; _src=1; shift ;;
         esac
       done
       _board_apply_piped_split "board add"
       [[ -n "$title" ]] || die "$(_board_add_usage)"
+      if [[ -n "$a_actor$a_type$a_q$a_unblocks" ]]; then
+        [[ -n "$a_actor" && -n "$a_type" && -n "$a_q" && -n "$a_unblocks" ]] \
+          || die "amux board add: an owner ask needs all four of --actor, --ask, --question and --unblocks.
+  amux board add \"<title>\" --actor Ethan --ask decision --question \"...?\" --unblocks \"...\""
+        _needsyou_types_or_die "$a_type" "(new card)"
+      fi
       local body result
       local _deps_joined=""
       [[ ${#deps[@]} -gt 0 ]] && _deps_joined=$(printf '%s\n' "${deps[@]}")
-      body=$(T="$title" S="${AMUX_SESSION:-}" D="$desc" TY="$itype" DEP="$_deps_joined" DUE="$due" python3 -c 'import json,os
+      body=$(T="$title" S="${AMUX_SESSION:-}" D="$desc" TY="$itype" DEP="$_deps_joined" DUE="$due" \
+        AA="$a_actor" AT="$a_type" AQ="$a_q" AU="$a_unblocks" python3 -c 'import json,os
 b = {"title": os.environ["T"].strip(), "status": "todo", "session": os.environ["S"]}
+# AF-1614: an owner ask is created IN needsyou, with its typed ask, in one write.
+if os.environ.get("AQ", "").strip():
+    b["status"] = "needsyou"
+    b.update({"ask_actor": os.environ["AA"], "ask_type": os.environ["AT"],
+              "ask_question": os.environ["AQ"].strip(), "ask_unblocks": os.environ["AU"].strip()})
 d = os.environ.get("D", "")
 if d.strip(): b["desc"] = d
 t = os.environ.get("TY", "").strip()
