@@ -760,6 +760,7 @@ async fn async_main() {
     // AMUX-5240: one daily owner digest of pending outbound-email approvals.
     drop(runtime_jobs::email_approval_digest::spawn(state.clone()));
     drop(runtime_jobs::email_scheduled_send::spawn(state.clone()));
+    drop(runtime_jobs::outbound_sender::spawn(state.clone()));
     // Z15: daily digest of needsyou cards, dry run until the owner opts in.
     drop(runtime_jobs::decision_digest::spawn(state.clone()));
     drop(runtime_jobs::directive::spawn(state.clone()));
@@ -810,6 +811,7 @@ async fn async_main() {
     drop(bridge::adapters::spawn_discord(state.clone()));
     // The owner's WhatsApp self chat, read from the WhatsApp app on this Mac.
     drop(bridge::whatsapp_app::spawn(state.clone()));
+    bridge::whatsapp_native::spawn();
     // The owner's own iMessage thread and email to themselves (bridge/self_chat.rs).
     drop(bridge::imessage::spawn(state.clone()));
     drop(bridge::email::spawn(state.clone()));

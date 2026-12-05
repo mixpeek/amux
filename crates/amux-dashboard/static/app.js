@@ -84523,7 +84523,12 @@ function _obEnter() {
 }
 function _obLeave() { if (_obTimer) { clearInterval(_obTimer); _obTimer = null; } }
 
+// Whether amux is linked to the owner's WhatsApp (GET /api/whatsapp/status).
+let _obWa = null;
+
 async function _obLoad(quiet) {
+  if (!quiet || !_obWa) fetch(API + '/api/whatsapp/status', { headers: _authHeaders() })
+    .then(r => r.ok ? r.json() : null).then(w => { _obWa = w; if (w && !_obEditing && activeView === 'outbound') _obRender(); }).catch(() => {});
   try {
     const [r, rc] = await Promise.all([
       fetch(API + '/api/outbound/feed', { headers: _authHeaders() }),
@@ -84587,6 +84592,13 @@ function _obWhen(it) {
 function _obRoute(it) {
   if (it.via === 'browser') return { ok: true, text: 'Typed by ' + (it.worker || 'the worker') + ' in the amux browser after you approve (the site has no API)', kind: 'browser' };
   if (it.via === 'mac_app') return { ok: true, text: 'Sent through ' + (it.connector_label || 'the app on this Mac'), kind: 'mac_app' };
+  if (it.connector === 'whatsapp-native') {
+    const w = _obWa;
+    const linked = !!(w && (w.logged_in || (w.linked_on_disk && !w.logged_out)));
+    return { ok: w ? linked : null, kind: 'whatsapp',
+      text: linked ? 'Sent by amux from your WhatsApp account (a linked device), so it goes out while the Mac is locked'
+        : 'amux is not linked to your WhatsApp yet, so this would be typed into the WhatsApp app, which cannot happen while the Mac is locked' };
+  }
   if (!it.connector) return { ok: true, text: 'Sent by API', kind: 'api' };
   const c = _obConnectors[it.connector];
   if (!c) return { ok: null, text: 'Sent with the ' + (it.connector_label || it.connector) + ' connector', kind: 'api' };
@@ -84669,7 +84681,7 @@ function _obRenderList() {
       + '<span class="ob-row-when">' + esc(_obWhen(it)) + '</span></div>'
       + '<div class="ob-row-title">' + esc((it.action ? it.action.charAt(0).toUpperCase() + it.action.slice(1) + ': ' : '') + _obTitle(it)) + '</div>'
       + '<div class="ob-row-to">' + esc((it.account ? it.account + ' → ' : '') + _obWho(it))
-      + (route.ok === false ? ' <span class="ob-warn" title="' + esc(route.text) + '">connector missing</span>' : '')
+      + (route.ok === false ? ' <span class="ob-warn" title="' + esc(route.text) + '">' + (route.kind === 'whatsapp' ? 'not linked' : 'connector missing') + '</span>' : '')
       + (it.state !== 'needs' && _obState === 'all' ? ' <span class="cx-pill ' + pill[0] + '">' + esc(pill[1]) + '</span>' : '')
       + '</div></div></div>';
   }).join('');
@@ -84722,9 +84734,13 @@ function _obRenderDetail() {
   if (it.decidable) {
     actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\')">'
         + (_obBusy.has(it.ref) ? 'Working…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
-      + (it.kind === 'email' ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>'
+      + (it.kind === 'email' || it.editable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>'
         + '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref)">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
       + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
+  } else if (it.cancellable) {
+    // A WhatsApp, iMessage or SMS message amux sends itself, approved or
+    // scheduled and not yet out: the owner can still call it off.
+    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref)">Cancel send</button>';
   }
   const parent = it.parent && (it.parent.text || it.parent.author) ? it.parent : null;
   const thread = Array.isArray(it.thread) ? it.thread : [];
@@ -84754,6 +84770,7 @@ function _obRenderDetail() {
     + '<div class="ob-tags"><span class="ob-tag">' + esc(ico + ' ' + chName) + '</span>'
       + (it.worker ? '<button class="ob-tag ob-tag-link" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Worker: ' + esc(it.worker) + '</button>' : '')
       + (it.card ? '<span class="ob-tag">Card ' + esc(it.card) + '</span>' : '') + '</div>'
+    + (it.draft_text ? '<details class="ob-section"><summary class="ob-section-h">' + esc(it.worker || 'The worker') + '\'s draft, before your edit</summary><div class="ob-quote">' + esc(it.draft_text) + '</div></details>' : '')
     + (it.reason ? '<div class="ob-section"><div class="ob-section-h">Why ' + esc(it.worker || 'the worker') + ' is sending it</div><div class="ob-section-b">' + esc(it.reason) + '</div></div>' : '')
     + (parent ? '<div class="ob-section"><div class="ob-section-h">What it answers</div><div class="ob-quote">'
         + (parent.author ? '<div class="ob-quote-who">' + esc(parent.author) + (parent.subject ? ' · ' + esc(parent.subject) : '') + '</div>' : '')
@@ -84801,7 +84818,8 @@ function _obRenderSide(it) {
   }
   html += '<div class="ob-card"><div class="ob-card-h">How it goes out</div>'
     + '<div class="ob-route' + (route.ok === false ? ' bad' : '') + '">' + esc(route.text) + '</div>'
-    + (route.ok === false ? '<button class="btn ob-card-btn" onclick="switchView(\'connectors\')">Connect it</button>' : '')
+    + (route.ok === false && route.kind === 'whatsapp' ? '<button class="btn ob-card-btn" onclick="_obWaLink()">Link WhatsApp</button>'
+      : (route.ok === false ? '<button class="btn ob-card-btn" onclick="switchView(\'connectors\')">Connect it</button>' : ''))
     + (it.via === 'browser' && it.state === 'approved' && it.window_until ? '<div class="ob-dim">The worker may post until ' + esc(new Date(it.window_until * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</div>' : '')
     + '</div>';
   html += '<div class="ob-card"><div class="ob-card-h">Worker</div>'
@@ -84851,6 +84869,14 @@ async function _obScheduleConfirm(ref, btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
   const body = { send_at: when.getTime() / 1000 };
   if (_obEditing === ref) body.body = _obEditText;
+  if (it.kind !== 'email') {
+    // A message amux sends itself: the approval carries the time and any edit.
+    const err = await _obDecideOne(it, 'approve', '', body);
+    if (!err) { _obEditing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
+    else showToast('Not scheduled: ' + err);
+    await _obLoad();
+    return;
+  }
   const r = await _obEmailRelease(it.id, body);
   if (r.ok && r.d.scheduled) { _obEditing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
   else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
@@ -84867,7 +84893,7 @@ async function _obEmailRelease(id, body) {
 }
 
 // One decision through the item's own path. Returns '' on success, else why not.
-async function _obDecideOne(it, verb, reason) {
+async function _obDecideOne(it, verb, reason, extra) {
   // A CRM touch is decided with the CRM's own approve and skip, the same calls
   // the CRM tab's Outbound view makes (owner, 2026-11-30: drafted touches were
   // missing from this flow).
@@ -84891,9 +84917,13 @@ async function _obDecideOne(it, verb, reason) {
     const d = await r.json().catch(() => ({}));
     return r.ok ? '' : (d.error || ('HTTP ' + r.status));
   }
+  // A message amux sends itself takes the owner's edit (and a time, from
+  // Schedule) with the approval; outbound.rs decide_with applies them.
+  const edit = verb === 'approve' && it.editable ? { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...(extra || {}) } : {};
   const r = await fetch(API + '/api/approvals/decide', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined }),
+    // The kind's own fields travel in `body` (approval_cards DecideBody).
+    body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined, body: Object.keys(edit).length ? edit : undefined }),
   });
   const d = await r.json().catch(() => ({}));
   return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
@@ -84929,6 +84959,36 @@ async function _obDecide(ref, verb) {
     _obSettleUntil = Date.now() + _OB_SETTLE_MS;
     setTimeout(() => { if (activeView === 'outbound' && !_obEditing) _obRenderDetail(); }, _OB_SETTLE_MS + 30);
   }
+  await _obLoad();
+}
+
+// Link amux to the owner's WhatsApp as a device: WhatsApp issues a code the
+// owner types on the phone (Linked devices > Link with phone number instead).
+async function _obWaLink() {
+  const phone = await showPrompt('Your WhatsApp phone number, with country code. WhatsApp will give you a code to type on your phone.', '+1 555 123 4567');
+  if (phone === null || !String(phone).trim()) return;
+  const r = await fetch(API + '/api/whatsapp/link', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: String(phone).trim() }) });
+  const d = await r.json().catch(() => ({}));
+  const code = d.status && d.status.pair_code;
+  if (code) await showConfirm('On your phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, then type ' + code + '.', 'Done', false);
+  else showToast('No code yet: ' + ((d.status && d.status.pair_error) || d.error || ('HTTP ' + r.status)));
+  _obWa = null; await _obLoad();
+}
+
+// Call off a scheduled (or approved, not yet sent) WhatsApp, iMessage or SMS
+// message. Nothing goes out and the worker is told.
+async function _obCancel(ref) {
+  const it = _obItem(ref);
+  if (!it || _obBusy.has(ref)) return;
+  const ok = await showConfirm('Cancel this ' + _obChan(it.channel)[1] + ' message? Nothing is sent.', 'Cancel send', true);
+  if (!ok) return;
+  _obBusy.add(ref); _obRenderDetail();
+  const r = await fetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
+    method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
+  });
+  const d = await r.json().catch(() => ({}));
+  _obBusy.delete(ref);
+  showToast(r.ok ? 'Cancelled. Nothing was sent.' : 'Not cancelled: ' + (d.error || d.code || ('HTTP ' + r.status)));
   await _obLoad();
 }
 

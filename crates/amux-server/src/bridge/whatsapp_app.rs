@@ -11,8 +11,9 @@
 //!   owner's note to self and is left alone.
 //! - Only answers to what the chat started come back (`self_chat::pending`),
 //!   never the channel's chatter.
-//! - Send: `~/.amux/whatsapp/send-whatsapp.sh` pastes into the app and
-//!   confirms the message landed in its database. It can only type while the
+//! - Send: the linked device (`whatsapp_native`) when amux is linked, which
+//!   works while the Mac is locked; else `~/.amux/whatsapp/send-whatsapp.sh`
+//!   pastes into the app and confirms the message landed in its database. It can only type while the
 //!   Mac is unlocked and idle, so a locked or busy Mac is a WAIT, not a failed
 //!   attempt: the answer goes out when the Mac is free.
 //!
@@ -255,6 +256,17 @@ pub async fn send(text: &str) -> Result<String, String> {
 /// ([`send`]), only the CRM sender calls this, for a touch the owner approved
 /// (runtime_jobs/crm_sender.rs). The same `wait:` and `final:` meanings.
 pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
+    // The linked device first: it needs no screen, so a locked Mac is no
+    // longer a wait (owner, 2026-12-05). Only when it cannot send at all does
+    // the app path below type into WhatsApp.
+    match super::whatsapp_native::send_to(phone, text).await {
+        Ok(id) => {
+            remember_sent(text);
+            return Ok(id);
+        }
+        Err(e) if !e.starts_with("unavailable:") => return Err(e),
+        Err(_) => {}
+    }
     static WAITED: Mutex<Option<Instant>> = Mutex::new(None);
     if WAITED.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < WAIT_BACKOFF) {
         return Err("wait: the last try found the Mac locked or in use".into());
@@ -263,7 +275,9 @@ pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
     if phone.is_empty() {
         return Err("final: no phone number".into());
     }
-    let run = tokio::process::Command::new(script()).arg(&phone).arg(text).kill_on_drop(true).output();
+    // AMUX_WHATSAPP_DIRECT: the script's own first step asks this server to
+    // send; from here it must type into the app, or it would loop.
+    let run = tokio::process::Command::new(script()).arg(&phone).arg(text).env("AMUX_WHATSAPP_DIRECT", "1").kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(240), run).await
         .map_err(|_| "send-whatsapp.sh took over 240 s".to_string())?.map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&out.stdout).to_string();
@@ -272,6 +286,13 @@ pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
         *g = matches!(&r, Err(e) if e.starts_with("wait:")).then(Instant::now);
     }
     r?;
+    remember_sent(text);
+    Ok(format!("app:{}", super::now_ms()))
+}
+
+/// What amux sent, so the self-chat reader does not take its own answer as
+/// the owner's command.
+fn remember_sent(text: &str) {
     if let Ok(mut s) = sent_recently().lock() {
         s.push(text.trim().to_string());
         let len = s.len();
@@ -279,7 +300,6 @@ pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
             s.drain(..len - 50);
         }
     }
-    Ok(format!("app:{}", super::now_ms()))
 }
 
 #[cfg(test)]

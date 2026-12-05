@@ -1029,6 +1029,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0193_ledger_checkpoint_ml_dsa",
         sql: include_str!("../../migrations/0193_ledger_checkpoint_ml_dsa.sql"),
     },
+    Migration {
+        version: 194,
+        name: "0194_outbound_server_send",
+        sql: include_str!("../../migrations/0194_outbound_server_send.sql"),
+    },
 ];
 
 /// The migration that drops `interaction_log`. Before it runs,

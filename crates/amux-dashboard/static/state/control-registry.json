@@ -4038,6 +4038,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obCancel": {
+      "kind": "command._obCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obDecide": {
       "kind": "command._obDecide",
       "feedback_required": true,
@@ -4058,6 +4064,12 @@
     },
     "_obScheduleConfirm": {
       "kind": "command._obScheduleConfirm",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obWaLink": {
+      "kind": "command._obWaLink",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

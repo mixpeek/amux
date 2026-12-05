@@ -1259,6 +1259,9 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("outbound_requests", "decided_at", false),
     ("outbound_requests", "window_until", false),
     ("outbound_requests", "done_at", false),
+    // 0194: the scheduled send time and the next retry, epoch seconds.
+    ("outbound_requests", "send_at", false),
+    ("outbound_requests", "next_try_at", false),
     // api/history.rs (pin_message) writes epoch milliseconds.
     ("message_pins", "pinned_at", true),
     // api/palette_history.rs writes Date-style epoch milliseconds (now_ms).

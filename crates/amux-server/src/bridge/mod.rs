@@ -36,6 +36,7 @@ pub mod email;
 pub mod imessage;
 pub mod self_chat;
 pub mod whatsapp_app;
+pub mod whatsapp_native;
 
 use crate::api::AppState;
 use rusqlite::{params, OptionalExtension};

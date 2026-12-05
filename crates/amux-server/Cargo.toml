@@ -65,6 +65,13 @@ hmac.workspace = true
 # Ed25519 signing of ledger checkpoints (governance PR 10). Already in the
 # tree through rustls, jsonwebtoken and rcgen at this version.
 ring = "0.17"
+# WhatsApp from the owner's own account with no screen (owner, 2026-12-05:
+# sends failed while the Mac was locked because the old path typed into the
+# app). A linked device over the WhatsApp Web protocol; its SQLite store links
+# the same libsqlite3-sys as rusqlite 0.42. bridge/whatsapp_native.rs.
+whatsapp-rust = "0.8"
+# The pairing QR as SVG for the dashboard. Pure Rust, svg only.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # ML-DSA-65 for ledger checkpoints; the same aws-lc-rs rustls uses (tls.rs).
 aws-lc-rs = "1.18"
 base64.workspace = true

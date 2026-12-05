@@ -764,9 +764,15 @@ mod connection_tests {
     }
 
     #[test]
+    // rustls 0.23.48 deprecates ring's provider for lacking post-quantum
+    // groups, which is exactly the classical peer this test stands in for.
+    #[allow(deprecated)]
     fn a_classical_client_still_connects() {
-        // ring has no post-quantum group: an older peer keeps working.
-        assert_eq!(handshake(rustls::crypto::ring::default_provider()), Some(rustls::NamedGroup::X25519));
+        // ring has no post-quantum group: an older peer keeps working, on
+        // whichever classical group it prefers (X25519 before rustls 0.23.48,
+        // secp384r1 since).
+        let g = handshake(rustls::crypto::ring::default_provider());
+        assert!(matches!(g, Some(rustls::NamedGroup::X25519 | rustls::NamedGroup::secp256r1 | rustls::NamedGroup::secp384r1)), "{g:?}");
     }
 
     use super::*;

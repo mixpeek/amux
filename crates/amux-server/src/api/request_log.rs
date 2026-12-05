@@ -4735,6 +4735,26 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/outbound/{id}/cancel",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/whatsapp/status",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/whatsapp/link",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/whatsapp/link/qr.svg",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/whatsapp/send",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/outbound/{id}/done",
         methods: &["POST"],
     },

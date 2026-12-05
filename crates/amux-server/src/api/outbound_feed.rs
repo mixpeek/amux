@@ -56,6 +56,8 @@ pub fn route_of(kind: &str, channel: &str) -> (&'static str, &'static str, &'sta
         ("chat", "telegram") => ("api", "telegram", "Telegram bot"),
         ("chat", "discord") => ("api", "discord", "Discord bot"),
         ("chat", "whatsapp") => ("api", "whatsapp", "WhatsApp Cloud API"),
+        ("outbound", "whatsapp") => ("api", "whatsapp-native", "WhatsApp from your own account (amux's linked device, works while the Mac is locked)"),
+        ("outbound", "imessage") | ("outbound", "sms") => ("mac_app", "", "Messages on this Mac"),
         ("chat", "email") => ("api", "google-gmail", "Gmail"),
         ("chat", _) => ("mac_app", "", "the app on this Mac"),
         ("crm", "email") => ("api", "google-gmail", "Gmail, from the campaign's mailbox pool"),
@@ -146,7 +148,8 @@ fn add(t: &mut Totals, state: &'static str, n: u64) {
 fn browser_state(st: &str) -> &'static str {
     match st {
         "held" => "needs",
-        "approved" => "approved",
+        "scheduled" => "scheduled",
+        "approved" | "sending" => "approved",
         "sent" | "posted" | "done" => "sent",
         "rejected" | "cancelled" => "declined",
         _ => "failed",
@@ -298,7 +301,7 @@ fn email_item(doc: &Value, id: &str, state: &str, decided: Option<f64>, links: &
 fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
     let Ok(mut st) = conn.prepare(
         "SELECT id, worker, channel, action, account, recipient, target_url, host, body, state, created_at, decided_at,
-                done_at, result_url, result_note, window_until, decision_note
+                done_at, result_url, result_note, window_until, decision_note, send_at, draft_body
          FROM outbound_requests ORDER BY (state='held') DESC, id DESC LIMIT ?1",
     ) else {
         return;
@@ -308,10 +311,10 @@ fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Ve
             r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?,
             r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get::<_, i64>(10)?, r.get::<_, Option<i64>>(11)?,
             r.get::<_, Option<i64>>(12)?, r.get::<_, String>(13)?, r.get::<_, String>(14)?, r.get::<_, Option<i64>>(15)?,
-            r.get::<_, String>(16)?))
+            r.get::<_, String>(16)?, r.get::<_, Option<i64>>(17)?, r.get::<_, String>(18)?))
     });
     let Ok(rows) = rows else { return };
-    for (id, worker, channel, action, account, to, target, host, body, st_, created, decided, done, url, note, window, dnote) in rows.flatten() {
+    for (id, worker, channel, action, account, to, target, host, body, st_, created, decided, done, url, note, window, dnote, send_at, draft) in rows.flatten() {
         let label = crate::api::outbound::id_label(id);
         let state = browser_state(&st_);
         let mut m = item("outbound", &label, &channel, state, &worker, created as f64, &body, links);
@@ -335,6 +338,23 @@ fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Ve
         }
         if !dnote.is_empty() && m.get("decision_reason").is_none_or(Value::is_null) {
             m.insert("decision_reason".into(), json!(dnote));
+        }
+        // A message the server sends itself takes the email primitives: the
+        // owner may edit and schedule it before approving, and cancel it
+        // while it is scheduled.
+        let direct = crate::api::outbound::server_sends(&channel);
+        m.insert("server_sends".into(), json!(direct));
+        m.insert("editable".into(), json!(direct && state == "needs"));
+        m.insert("schedulable".into(), json!(direct && state == "needs"));
+        m.insert("cancellable".into(), json!(direct && (st_ == "scheduled" || (st_ == "approved" && direct))));
+        if let Some(t) = send_at {
+            m.insert("scheduled_at".into(), json!(t));
+        }
+        if !draft.is_empty() {
+            m.insert("draft_text".into(), json!(draft));
+        }
+        if state == "failed" && !note.is_empty() {
+            m.insert("error".into(), json!(note));
         }
         out.push(Value::Object(m));
     }

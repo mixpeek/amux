@@ -156,6 +156,7 @@ pub mod ids {
     pub const CAPTURE_RECONCILE: &str = "capture-reconcile";
     pub const EMAIL_APPROVAL_DIGEST: &str = "email-approval-digest";
     pub const EMAIL_SCHEDULED_SEND: &str = "email-scheduled-send";
+    pub const OUTBOUND_SENDER: &str = "outbound-sender";
     pub const DECISION_DIGEST: &str = "decision-digest";
     pub const DIRECTIVE: &str = "directive";
     pub const NEEDS_INPUT_AUTO: &str = "needs-input-auto";
@@ -236,6 +237,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CAPTURE_RECONCILE,
     ids::EMAIL_APPROVAL_DIGEST,
     ids::EMAIL_SCHEDULED_SEND,
+    ids::OUTBOUND_SENDER,
     ids::DECISION_DIGEST,
     ids::DIRECTIVE,
     ids::NEEDS_INPUT_AUTO,
@@ -1288,6 +1290,14 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/email/approvals"),
+    },
+    Doc {
+        id: ids::OUTBOUND_SENDER,
+        name: "Outbound WhatsApp, iMessage and SMS sender",
+        purpose: "Every 15 seconds (and at once on an approval), sends each WhatsApp, iMessage or SMS message the owner approved in Outbound, at the time they scheduled, from the owner's own account; WhatsApp goes through the linked device, so a locked Mac does not stop it. A channel that cannot take it is retried each minute for a day; a send cut off by a restart is marked failed, never resent.",
+        env: &[EnvControl { var: "AMUX_OUTBOUND_SENDER_SECS", effect: "seconds between passes, default 15; 0 stops the sender", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/outbound/feed"),
     },
     Doc {
         id: ids::NEEDS_INPUT_AUTO,
