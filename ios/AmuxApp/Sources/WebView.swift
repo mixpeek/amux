@@ -458,9 +458,32 @@ struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // A link the page marked to download (download attribute, a blob
+            // export) is saved to Files, not navigated to (Downloads.swift).
+            if navigationAction.shouldPerformDownload {
+                decisionHandler(.download)
+                return
+            }
             // Allow all navigations — OAuth is handled in-place via the gateway JS
             // (window.open override converts popup OAuth to same-window navigation)
             decisionHandler(parent.onNavigationAction(navigationAction))
+        }
+
+        // A response the server sends as an attachment, or one the web view
+        // cannot show, is a download too.
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            let cd = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+            let save = DownloadPlacement.isAttachment(contentDisposition: cd, canShow: navigationResponse.canShowMIMEType)
+            decisionHandler(save ? .download : .allow)
+        }
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            DownloadSaver.shared.take(download, from: webView)
+        }
+
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+            DownloadSaver.shared.take(download, from: webView)
         }
 
         // Camera and microphone for the configured server (teleprompter
