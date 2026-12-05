@@ -5668,7 +5668,9 @@ never-due rather than failing loudly."
       _board_apply_piped_split "board add"
       [[ -n "$title" ]] || die "$(_board_add_usage)"
       if [[ -n "$a_actor$a_type$a_q$a_unblocks" ]]; then
-        [[ -n "$a_actor" && -n "$a_type" && -n "$a_q" && -n "$a_unblocks" ]] \
+        # Blank counts as missing: the body builder strips these, so a question
+        # of spaces would otherwise file a plain todo with no ask.
+        [[ -n "${a_actor// /}" && -n "${a_type// /}" && -n "${a_q//[[:space:]]/}" && -n "${a_unblocks//[[:space:]]/}" ]] \
           || die "amux board add: an owner ask needs all four of --actor, --ask, --question and --unblocks.
   amux board add \"<title>\" --actor Ethan --ask decision --question \"...?\" --unblocks \"...\""
         _needsyou_types_or_die "$a_type" "(new card)"

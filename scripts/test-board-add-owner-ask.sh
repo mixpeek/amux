@@ -85,6 +85,10 @@ run_add create "Half an ask" --actor Ethan --question "Ship it?"
 [ "$POSTS" = 0 ] && ok "no POST" || bad "no POST" "posts=$POSTS"
 case "$OUT" in *"all four"*) ok "names the four flags" ;; *) bad "names the four flags" "$OUT" ;; esac
 
+echo "a blank question is refused, not filed as a plain todo"
+run_add create "Blank ask" --actor Ethan --ask decision --question "   " --unblocks "x"
+[ "$RC" != 0 ] && [ "$POSTS" = 0 ] && ok "refused before any POST" || bad "refused before any POST" "rc=$RC posts=$POSTS $LAST"
+
 echo "a folded create says so"
 run_add fold "Second owner decision on expiry"
 case "$OUT" in *"NOT a new card"*"MI-6149"*) ok "warns and names the target" ;; *) bad "warns and names the target" "$OUT" ;; esac
