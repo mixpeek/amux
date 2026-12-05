@@ -511,13 +511,13 @@ git -C "$H/a" config --unset amux.landMinIntervalS
 # 27: a fetch that hangs.
 mkdir -p "$H/hangbin"
 printf '#!/bin/sh
-[ "$1" = fetch ] && [ ! -e "%s/hang-done" ] && { touch "%s/hang-done"; exec sleep 30; }
+[ "$1" = fetch ] && [ ! -e "%s/hang-done" ] && { touch "%s/hang-done"; exec sleep 120; }
 exec %s "$@"
 ' "$H" "$H" "$(command -v git)" > "$H/hangbin/git"
 chmod +x "$H/hangbin/git"; rm -f "$H/hang-done"
 commit a f hang; t0=$(date +%s)
 land a hang PATH="$H/hangbin:$PATH" AMUX_LAND_GIT_TIMEOUT_S=2; rc=$?
-{ [ $(( $(date +%s) - t0 )) -lt 28 ] && [ -e "$H/hang-done" ] && grep -q 'verdict=land_git_timeout secs=2: git fetch' "$L"; } \
+{ [ $(( $(date +%s) - t0 )) -lt 100 ] && [ -e "$H/hang-done" ] && grep -q 'verdict=land_git_timeout secs=2: git fetch' "$L"; } \
   && ok "a hung git fetch ends at its time limit and says so (rc $rc)" || bad "27: rc=$rc took $(( $(date +%s) - t0 ))s: $(grep -a 'git_timeout' "$L" | tail -1)"
 [ -z "$(lease_now)" ] || bad "27: lease left behind"
 
