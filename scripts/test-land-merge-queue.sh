@@ -765,7 +765,9 @@ done_case
 # branch plus this land's commit) and main stays at the holder's (othermac).
 setup; queue_on; commit_file h x; LL="$H/.amux/logs/land.log"
 OC="$(other_ahead)"
-lc="$(printf 'amux land lease\n\nholder=othermac:4242\nholder_start=x\nlane=other-machine\nhead=abc\ntaken_at=%s\nexpires_at=%s\n' "$(date +%s)" $(( $(date +%s) + 15 )) | git commit-tree "$(git mktree </dev/null)")"
+# 45 s, not 15: the holder now prepares (announced) before it reaches the
+# lease, and on a loaded box that outlasted a 15 s lease, so it never waited.
+lc="$(printf 'amux land lease\n\nholder=othermac:4242\nholder_start=x\nlane=other-machine\nhead=abc\ntaken_at=%s\nexpires_at=%s\n' "$(date +%s)" $(( $(date +%s) + 45 )) | git commit-tree "$(git mktree </dev/null)")"
 git push -q origin "$lc:refs/amux/land-lock/main" 2>/dev/null
 AMUX_LAND_REMOTE_LEASE_POLL_S=1 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 land; rc=$?
 lw="$(grep -n "verdict=land_ahead_pushed host=$ME .*candidate= " "$LL" | head -1 | cut -d: -f1)"
