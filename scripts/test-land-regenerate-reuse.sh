@@ -10,6 +10,9 @@ set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
 H="$(mktemp -d "${TMPDIR:-/tmp}/lrr.XXXXXX")"; mkdir -p "$H/.amux/logs/land" "$H/tmp"
+# The extract root already exists, as on any machine that has landed before:
+# a first land under a new key must still make (and reuse) its extract.
+mkdir -p "$H/regen"
 cd "$H" || exit 1
 git init -q --bare --initial-branch=main origin.git
 git clone -q origin.git lane 2>/dev/null; cd lane || exit 1

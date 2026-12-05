@@ -9675,7 +9675,9 @@ _land_regen_prune() {
   local root="$1" mine="$2" days="${AMUX_LAND_REGEN_KEEP_DAYS:-2}" d n=0 kb=0 k pid
   case "$days" in ''|*[!0-9]*) days=2 ;; esac
   [ "$days" -gt 0 ] && [ -d "$root" ] || return 0
-  touch "$mine" 2>/dev/null || true
+  # Only an extract that exists: touching a missing one made a regular file
+  # where the directory goes, and reuse broke for that key (land review F1).
+  [ -d "$mine" ] && { touch "$mine" 2>/dev/null || true; }
   while IFS= read -r d; do
     [ -n "$d" ] && [ "$d" != "$mine" ] || continue
     pid="$(cat "$d.lock/pid" 2>/dev/null || true)"
