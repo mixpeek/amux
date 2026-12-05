@@ -12899,8 +12899,14 @@ _land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured -
   while :; do
     tok=""
     [ -x "$HOME/.amux/github-app/get-token.sh" ] && tok="$("$HOME/.amux/github-app/get-token.sh" --min-remaining 600 --raw 2>/dev/null || true)"
-    rc=0
+    rc=0; local _tp=""
+    # A check still running is progress: the stall release must not take the
+    # lease from a land waiting on its verdict.
+    if [ -n "${_LAND_PROGRESS:-}" ]; then
+      ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _tp=$!
+    fi
     out="$(AMUX_LAND_BASE="$2" AMUX_LAND_TIP="$3" AMUX_LAND_MQ_REF="refs/heads/mq/$1" GH_TOKEN="${tok:-${GH_TOKEN:-}}" bash -c "$cmd" 2>&1)" || rc=$?
+    [ -z "$_tp" ] || { kill "$_tp" 2>/dev/null; wait "$_tp" 2>/dev/null; } || true
     _land_log "fast check: exit $rc after $(( $(date +%s) - t0 ))s$( [ -n "$out" ] && printf ': %s' "$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)") (verdict=land_fast_verdict rc=$rc secs=$(( $(date +%s) - t0 )))"
     case "$rc" in
       0) _land_mq_keep "$1"; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=green run=fast what="${4:-}"
