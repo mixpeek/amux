@@ -189,6 +189,24 @@ land; rc=$?
 { [ "$rc" = 0 ] && main_has g1 && [ ! -f "$H/gh.log" ]; } && ok "off: lands directly and never calls gh" || bad "off rc=$rc gh=$(cat "$H/gh.log" 2>/dev/null)"
 done_case
 
+# --- a --priority holder batches the ordinary waiters behind it, unless
+# AMUX_LAND_PRIORITY_BATCH=0 (mixpeek-cicd, 12-05: 12 of 14 holds landed alone).
+for pb in 1 0; do
+  setup; commit_file h x
+  key="$(printf '%s %s' "$(git remote get-url origin)" main | shasum | cut -c1-16)"
+  q="$H/.amux/locks/land-$key.q"; mkdir -p "$q"; PIDS=""
+  plant w1 w1
+  AMUX_LAND_PRIORITY_PATHS="h" AMUX_LAND_PRIORITY_BATCH=$([ "$pb" = 1 ] && echo 1 || echo 0) land --priority --reason "grant: test"; rc=$?
+  if [ "$pb" = 1 ]; then
+    { [ "$rc" = 0 ] && main_has h && main_has w1 && grep -q 'verdict=land_priority_batches' "$H/.amux/logs/land.log"; } \
+      && ok "priority: the holder batches the ordinary waiter behind it" || bad "priority batch rc=$rc w1=$(main_has w1 && echo y): $(tail -3 "$H/out")"
+  else
+    { [ "$rc" = 0 ] && main_has h && ! main_has w1; } \
+      && ok "priority: AMUX_LAND_PRIORITY_BATCH=0 lands the holder alone" || bad "priority alone rc=$rc w1=$(main_has w1 && echo y): $(tail -3 "$H/out")"
+  fi
+  kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+done
+
 # --- AMUX_LAND_MERGE_QUEUE=off on a repository that runs the queue: the holder
 # lands alone and the waiter keeps its ticket (mixpeek, 2026-12-02: such a
 # holder batched 14 waiters and the push hook refused the batch).

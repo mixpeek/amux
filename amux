@@ -15240,11 +15240,20 @@ $f"
     _land_log "merge queue: $_mq ($(_land_mq_cfg Workflow) on $(_land_mq_slug))"
     _land_mq_sweep
   fi
-  # A --priority holder lands alone again (mixpeek-override, 2026-10-02: the
-  # granted one-line Fast Checks fix batched six lanes, 23 min into the gate,
-  # and any one of them could refuse it). AMUX_LAND_PRIORITY_BATCH=1 restores
-  # MO-4077's batching for a holder that wants it.
-  [ "$priority" = 1 ] && [ "${AMUX_LAND_PRIORITY_BATCH:-0}" != 1 ] && solo=1
+  # A --priority HOLDER BATCHES ORDINARY WAITERS AGAIN (mixpeek-cicd, for
+  # Ethan's queue RCA, 12-05). It landed alone from 2026-10-02 (mixpeek-override:
+  # a granted one-line Fast Checks fix batched six lanes and any of them could
+  # refuse it). That reason no longer holds: a red batch now bisects and lands
+  # its green prefix, and prefix 0 is the holder's own change, so a batch costs
+  # the grant at most one more gate run. Alone, it cost the queue a full cycle:
+  # on 12-05 12 of 14 Mac holds since 12:00Z landed alone (5 of them priority)
+  # while 83 waited, the oldest 811 min. AMUX_LAND_PRIORITY_BATCH=0 keeps a
+  # priority holder alone. Priority TICKETS are still never taken into another
+  # holder's batch.
+  if [ "$priority" = 1 ]; then
+    if [ "${AMUX_LAND_PRIORITY_BATCH:-1}" = 0 ]; then solo=1
+    else _land_log "a --priority holder batches ordinary waiters behind it (AMUX_LAND_PRIORITY_BATCH=0 lands it alone) (verdict=land_priority_batches)"; fi
+  fi
   # A holder that turned off, for itself, a merge queue the repository runs
   # lands alone too. Its batch reaches the push hook with no candidate booted
   # ahead, so a hook that requires one refuses it, and every waiter it took is
@@ -15340,8 +15349,9 @@ $f"
     # a batch carries other lanes' risk. Measured 2026-10-01: gs12-gates'
     # priority push batched three lanes at 15:05Z, a planes schema test in one
     # of them refused the batch at 15:54Z, and the priority push started over.
-    # MO-4077 made a --priority holder batch again; 2026-10-02 reverted that
-    # to the default above (AMUX_LAND_PRIORITY_BATCH=1 opts back in).
+    # MO-4077 made a --priority holder batch again; 2026-10-02 reverted that;
+    # 12-05 made batching the default again (see above;
+    # AMUX_LAND_PRIORITY_BATCH=0 keeps it alone).
     # Priority TICKETS are never taken into another holder's batch.
     # Holder-time guards on this lane's own replayed commits: a freeze may have
     # landed while it waited.
