@@ -52,6 +52,13 @@ MIT + Commons Clause (https://github.com/mixpeek/amux/blob/main/LICENSE). You ma
 - amux Cloud servers can join your tailnet from the dashboard; nothing about your tailnet passes through amux Cloud.
 - Guide: https://amux.io/guides/remote-access-tailscale/
 
+## System of record and outside agents
+
+- amux is the system of record for agent work on your own server: every request has an MSG id (GET /api/history/MSG-<id>), every board card records its author, commits cite their request with an Amux-Request trailer, and amux audit <worker> lists a worker's actions.
+- Any agent that can reach your amux server can file cards, message workers and read answers. Three ways in: the /muse skill (Muse, through a file inbox on its paired Mac), the MCP connector at /mcp with OAuth and owner-approved connections (ChatGPT, Dots, other MCP clients; six tools, none delete), and the REST API over Tailscale with the bearer token (Instinct, scripts, any agent on your tailnet).
+- The /codex skill lets amux workers list, read, search and message Codex threads and start new named ones.
+- Guide: https://amux.io/guides/amux-system-of-record/
+
 ## Key Links
 
 - FAQ: https://amux.io/faq/
@@ -94,6 +101,8 @@ amux Concierge builds and runs workflow automation for non-technical business ow
 - [AI Coding Agent Cost Calculator](https://amux.io/tools/ai-agent-cost-calculator/): Interactive calculator for estimating AI coding agent costs. Compare Claude Code Max plans ($100-200/mo) vs API keys (pay-per-token), adjust parallel agent count (1-50), hours per day, model mix (Opus vs Sonnet), and waste percentage. Shows monthly cost, daily cost, Max vs API breakeven, per-component cost breakdown, token efficiency visualization, and model routing savings (50-65%). Includes presets for solo developer, small team, agent fleet, and overnight batch workflows. Based on April 2026 Anthropic pricing.
 
 ## Guides
+
+- [Use amux as the System of Record for AI Agents](https://amux.io/guides/amux-system-of-record/): Connect Muse, ChatGPT and Dots, Instinct and Codex to one board and message log through skills, an MCP connector or the API over Tailscale.
 
 - [AI Coding Tools Compared (updated November 2026)](https://amux.io/guides/ai-coding-tools-compared-2026/): Antigravity, Claude Code, Cursor, Copilot, Codex, Windsurf, JetBrains Air and more compared on features, pricing, background agents and multi-agent orchestration (May 2026 tables), with a November 2026 section on the four kinds of tool for running several agents at once: built-in session lists (Claude Code agent view), free desktop workspaces (T3 Code, super.engineering, Jean), hosted team workspaces (Superconductor) and agent team control planes (amux).
 - [Harness Engineering: Building AI Agent Harnesses (2026)](https://amux.io/guides/harness-engineering/): What harness engineering is (Agent = Model + Harness), the guides-and-sensors framework, the ratchet principle, and how to build a harness with Claude Code, CLAUDE.md, hooks, MCP and multi-agent orchestration.
