@@ -9667,13 +9667,43 @@ _land_regen_unlock() {
   [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] && rm -rf -- "${lk:?}"
   return 0
 }
+# _land_regen_prune <root> <this run's dir>: remove kept extracts nobody has
+# used for AMUX_LAND_REGEN_KEEP_DAYS (default 2; 0 keeps all), never one whose
+# lock names a live pid, and say how much came back
+# (verdict=land_regen_extract_pruned). Their index files go with them.
+_land_regen_prune() {
+  local root="$1" mine="$2" days="${AMUX_LAND_REGEN_KEEP_DAYS:-2}" d n=0 kb=0 k pid
+  case "$days" in ''|*[!0-9]*) days=2 ;; esac
+  [ "$days" -gt 0 ] && [ -d "$root" ] || return 0
+  touch "$mine" 2>/dev/null || true
+  while IFS= read -r d; do
+    [ -n "$d" ] && [ "$d" != "$mine" ] || continue
+    pid="$(cat "$d.lock/pid" 2>/dev/null || true)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && continue
+    k="$(du -sk "$d" 2>/dev/null | cut -f1)"; case "$k" in ''|*[!0-9]*) k=0 ;; esac
+    rm -rf -- "${d:?}" "$d.index" "$d.lock" 2>/dev/null && { n=$((n + 1)); kb=$((kb + k)); }
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '*.lock' -mtime +"$days" 2>/dev/null)
+  [ "$n" = 0 ] || _land_log "regenerate extract: removed $n kept extract(s) unused for over ${days} day(s), $(( kb / 1024 )) MB (verdict=land_regen_extract_pruned n=$n mb=$(( kb / 1024 )))"
+  return 0
+}
 _land_regen_extract() {
   local tip="$1" inputs="$2" key dir idx fidx tidx T
   [ "${AMUX_LAND_REGEN_REUSE:-1}" = 1 ] || return 1
   [ -n "$inputs" ] || return 1
-  key="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | git hash-object --stdin | cut -c1-12)" || return 1
-  dir="${AMUX_LAND_REGEN_ROOT:-$HOME/.amux/land-regen}/$key-$(printf '%s' "${branch:-main}" | tr '/' '_')"
+  # KEYED ON THE OBJECT STORE, FOLLOWED THROUGH ALTERNATES (disk RCA
+  # 20261205-161558). It was keyed on git-common-dir, so every clone and
+  # worktree a repository lands from made its own extract, and none was ever
+  # removed: 110 under ~/.amux/land-regen, 36 GB, about one an hour. Clones that
+  # borrow one repository's objects now share its extract.
+  local objs alt root
+  objs="$(git rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || return 1
+  alt="$(head -1 "$objs/info/alternates" 2>/dev/null || true)"
+  [ -n "$alt" ] && [ -d "$alt" ] && objs="$(cd "$alt" 2>/dev/null && pwd -P || printf '%s' "$objs")"
+  key="$(printf '%s' "$objs" | git hash-object --stdin | cut -c1-12)" || return 1
+  root="${AMUX_LAND_REGEN_ROOT:-$HOME/.amux/land-regen}"
+  dir="$root/$key-$(printf '%s' "${branch:-main}" | tr '/' '_')"
   idx="$dir.index"
+  _land_regen_prune "$root" "$dir"
   # ONE RUN AT A TIME (mixpeek-dev, 2026-11-17 12:56Z: a land's regenerate
   # commit deleted docs/api-reference/openapi.json). The extract is shared by
   # every land on this machine for this repository and branch, so a second
