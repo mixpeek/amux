@@ -78,6 +78,9 @@
     }
   </style>
   <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "Service", "name": "amux Concierge for Property management", "serviceType": "Done-for-you workflow automation", "provider": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "audience": {"@type": "BusinessAudience", "name": "Property management companies"}, "url": "https://amux.io/solutions/property-management/", "description": "amux Concierge sets up a coordinator and one worker per area for property managers: collections, work orders, renewals and turns, leasing, payables, controller support and investor reporting. Workers draft and track; nothing reaches a tenant or vendor, or moves money, without your approval.", "offers": [{"@type": "Offer", "name": "Onboarding", "price": "5000", "priceCurrency": "USD"}, {"@type": "Offer", "name": "Monthly support and new automations", "priceCurrency": "USD", "priceSpecification": {"@type": "UnitPriceSpecification", "price": "5000", "priceCurrency": "USD", "unitText": "MONTH"}}]}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do we need to change our property management software?", "acceptedAnswer": {"@type": "Answer", "text": "No. amux works in the systems you already use, through your own logins, the way your staff would. Workers keep the record in your property software rather than in side spreadsheets."}}, {"@type": "Question", "name": "Can a worker message a tenant or pay a vendor on its own?", "acceptedAnswer": {"@type": "Answer", "text": "Not unless you say so. Notices, tenant and vendor messages, ledger changes and payment runs wait in your approvals inbox. You can give a standing approval for a routine step, such as a rent reminder, within limits you set. Payments always come to a person, and we can set amux so approvers sign in with a second factor."}}, {"@type": "Question", "name": "Where does our data live?", "acceptedAnswer": {"@type": "Answer", "text": "On a computer you own. Your logins sit in a vault the workers can use but not read. When AI reads a document, it goes to a model provider under its business terms, and we can walk you through exactly what leaves the building."}}, {"@type": "Question", "name": "What should we start with?", "acceptedAnswer": {"@type": "Answer", "text": "The area that takes your team the most hours each week and follows the same steps every time. Invoice intake and delinquency are common first picks. The coordinator and more workers come after the first one runs."}}]}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Solutions", "item": "https://amux.io/solutions/"}, {"@type": "ListItem", "position": 3, "name": "Property management", "item": "https://amux.io/solutions/property-management/"}]}]</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Weekly delinquency pass, run by amux workers (sample)", "description": "A property manager's weekly delinquency pass in amux: aging report from Yardi, late notices drafted, sent through the resident portal only after the owner approves.", "thumbnailUrl": "https://amux.io/solutions/property-management/workflow-desktop.jpg", "contentUrl": "https://amux.io/solutions/property-management/workflow-desktop.mp4", "uploadDate": "2026-12-05", "duration": "PT39S"}</script>
+  <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
+  <script defer src="/lightbox.js?v=224481c0"></script>
   <script src="/site.js?v=20261108"></script>
 </head>
 <body class="sol">
@@ -120,6 +123,21 @@
     <p class="sol-lede">Collections, work orders, renewals, invoices and investor reports each get a worker with its own rules. They pull the data, draft and keep track. You approve anything that goes to a tenant, a vendor or the bank.</p>
     <div data-cta-loc="sol-top"><a class="sol-btn" href="/concierge/?source=solutions-property-management#schedule">Talk to us about Concierge &rarr;</a></div>
     <p class="sol-note">We build it, run it and maintain it. You approve what matters from your phone.</p>
+
+    <figure class="sv" aria-label="Weekly delinquency pass: a sample run in amux">
+      <div class="sv-stage">
+        <div class="sv-browser">
+          <div class="sv-bar" aria-hidden="true"><i></i><i></i><i></i><span class="sv-url">yourname.amux.io</span></div>
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/property-management/workflow-desktop.jpg" data-src="/solutions/property-management/workflow-desktop.mp4" title="Weekly delinquency pass in the amux dashboard"><track kind="captions" srclang="en" label="English" src="/solutions/property-management/workflow-desktop.vtt"></video>
+        </div>
+        <div class="sv-phone">
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/property-management/workflow-phone.jpg" data-src="/solutions/property-management/workflow-phone.mp4" title="Weekly delinquency pass, approved from a phone"><track kind="captions" srclang="en" label="English" src="/solutions/property-management/workflow-phone.vtt"></video>
+        </div>
+      </div>
+      <button type="button" class="sv-sound" aria-pressed="false">Sound on</button>
+      <figcaption class="sv-cap"><b>Weekly delinquency pass.</b> The collections worker pulls the aging report from Yardi, sorts every past-due ledger by its lease, drafts the late notices and payment-plan offers, and sends them only after the owner taps Approve.<small>Sample data. A typical setup, not a customer recording.</small></figcaption>
+      <details class="sv-tr"><summary>Transcript</summary><p>Here&#x27;s a weekly delinquency pass, run by amux. Harbor Property Group has a worker for each part of the job. The collections worker opens Yardi under the office login and pulls the aged receivables. It checks every past-due ledger against the lease. Late notices, payment plans, and the accounts over ninety days. Nothing goes to a resident without approval. So it stops and asks. One tap to approve. It posts the notices through the resident portal and notes each ledger. The summary and the drafts are waiting in Artifacts.</p></details>
+    </figure>
 
     <h2>What changes for your business</h2>
     <div class="ocards">
@@ -224,5 +242,6 @@
 </footer>
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script src="/solutions/stage.js?v=1"></script>
 </body>
 </html>

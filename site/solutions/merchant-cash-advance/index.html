@@ -76,6 +76,9 @@
     }
   </style>
   <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "Service", "name": "amux Concierge for Merchant cash advance funders", "serviceType": "Done-for-you workflow automation", "provider": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "audience": {"@type": "BusinessAudience", "name": "Merchant cash advance funders"}, "url": "https://amux.io/solutions/merchant-cash-advance/", "description": "amux Concierge automates broker submission triage, bank statement review, decision packets and compliance records for merchant cash advance funders. Done for you, with underwriters approving every decision.", "offers": [{"@type": "Offer", "name": "Onboarding", "price": "5000", "priceCurrency": "USD"}, {"@type": "Offer", "name": "Monthly support and new automations", "priceCurrency": "USD", "priceSpecification": {"@type": "UnitPriceSpecification", "price": "5000", "priceCurrency": "USD", "unitText": "MONTH"}}]}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does it make credit decisions?", "acceptedAnswer": {"@type": "Answer", "text": "No. It prepares the analysis and the paperwork. Your underwriters decide."}}, {"@type": "Question", "name": "Can it follow our own credit box and pricing?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. We write your rules down with you during onboarding, and amux applies them the same way every time."}}, {"@type": "Question", "name": "Where do bank statements and deal files live?", "acceptedAnswer": {"@type": "Answer", "text": "On a computer you own, under your logins. We walk you through exactly what is sent to the AI provider when it reads a document."}}]}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Solutions", "item": "https://amux.io/solutions/"}, {"@type": "ListItem", "position": 3, "name": "Merchant cash advance funders", "item": "https://amux.io/solutions/merchant-cash-advance/"}]}]</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Broker submission to underwriting, run by amux workers (sample)", "description": "An MCA funder's broker submission triage in amux: statements read, positions found, the counteroffer sent only after the underwriter approves.", "thumbnailUrl": "https://amux.io/solutions/merchant-cash-advance/workflow-desktop.jpg", "contentUrl": "https://amux.io/solutions/merchant-cash-advance/workflow-desktop.mp4", "uploadDate": "2026-12-05", "duration": "PT36S"}</script>
+  <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
+  <script defer src="/lightbox.js?v=224481c0"></script>
   <script src="/site.js?v=20261108"></script>
 </head>
 <body class="sol">
@@ -118,6 +121,21 @@
     <p class="sol-lede">Deals arrive as emails with bank statements attached, and speed wins the broker. We automate the intake, the first read and the paperwork so underwriters spend their time deciding.</p>
     <div data-cta-loc="sol-top"><a class="sol-btn" href="/concierge/?source=solutions-merchant-cash-advance">Talk to us about Concierge &rarr;</a></div>
     <p class="sol-note">We build it, run it and maintain it. You approve what matters from your phone.</p>
+
+    <figure class="sv" aria-label="Broker submission to underwriting: a sample run in amux">
+      <div class="sv-stage">
+        <div class="sv-browser">
+          <div class="sv-bar" aria-hidden="true"><i></i><i></i><i></i><span class="sv-url">yourname.amux.io</span></div>
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/merchant-cash-advance/workflow-desktop.jpg" data-src="/solutions/merchant-cash-advance/workflow-desktop.mp4" title="Broker submission to underwriting in the amux dashboard"><track kind="captions" srclang="en" label="English" src="/solutions/merchant-cash-advance/workflow-desktop.vtt"></video>
+        </div>
+        <div class="sv-phone">
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/merchant-cash-advance/workflow-phone.jpg" data-src="/solutions/merchant-cash-advance/workflow-phone.mp4" title="Broker submission to underwriting, approved from a phone"><track kind="captions" srclang="en" label="English" src="/solutions/merchant-cash-advance/workflow-phone.vtt"></video>
+        </div>
+      </div>
+      <button type="button" class="sv-sound" aria-pressed="false">Sound on</button>
+      <figcaption class="sv-cap"><b>Broker submission to underwriting.</b> The submissions worker reads four months of bank statements, finds existing positions, and the counteroffer to the broker waits for the underwriter.<small>Sample data. A typical setup, not a customer recording.</small></figcaption>
+      <details class="sv-tr"><summary>Transcript</summary><p>Here&#x27;s a broker submission, triaged by amux. Summit Line Capital has a worker for each part of underwriting. The submissions worker opens the deal from the underwriting inbox. It reads four months of bank statements and finds two existing positions. Any offer to a broker waits for the underwriter. So it asks. One tap to approve. It replies to the broker and logs the offer in Salesforce. The deal file is in Artifacts.</p></details>
+    </figure>
 
     <h2>What changes for your business</h2>
     <div class="ocards">
@@ -196,5 +214,6 @@
 </footer>
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script src="/solutions/stage.js?v=1"></script>
 </body>
 </html>

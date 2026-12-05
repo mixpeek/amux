@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.401 --> 00:00:03.521
+Here's a broker submission, triaged by amux.
+
+00:00:03.724 --> 00:00:07.394
+Summit Line Capital has a worker for each part of underwriting.
+
+00:00:08.153 --> 00:00:11.873
+The submissions worker opens the deal from the underwriting inbox.
+
+00:00:13.156 --> 00:00:17.666
+It reads four months of bank statements and finds two existing positions.
+
+00:00:18.116 --> 00:00:21.946
+Any offer to a broker waits for the underwriter. So it asks.
+
+00:00:22.570 --> 00:00:24.310
+One tap to approve.
+
+00:00:25.900 --> 00:00:29.570
+It replies to the broker and logs the offer in Salesforce.
+
+00:00:30.862 --> 00:00:33.252
+The deal file is in Artifacts.
