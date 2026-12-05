@@ -230,6 +230,39 @@ async fn handle_line(state: &AppState, line: &str) {
     }
 }
 
+/// The watchers this server started before it last re-executed itself in place
+/// (a deploy keeps the pid and resets this module's state, and `kill_on_drop`
+/// never runs across an exec): its own `osascript` children running the
+/// watcher script. 12-05: ten were alive under one server pid, one per deploy.
+pub(crate) fn stale_watchers(ps: &str, own: u32) -> Vec<u32> {
+    ps.lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let (pid, ppid) = (f.next()?.parse::<u32>().ok()?, f.next()?.parse::<u32>().ok()?);
+            let cmd: Vec<&str> = f.collect();
+            let cmd = cmd.join(" ");
+            (ppid == own && cmd.contains("osascript") && cmd.contains("NSPasteboard.generalPasteboard")).then_some(pid)
+        })
+        .collect()
+}
+
+/// Stop the earlier watchers before starting one, so one watcher runs.
+async fn stop_stale_watchers() -> usize {
+    let own = std::process::id();
+    let Ok(out) = tokio::process::Command::new("/bin/ps").args(["-Ao", "pid=,ppid=,command="]).output().await else {
+        return 0;
+    };
+    let pids = stale_watchers(&String::from_utf8_lossy(&out.stdout), own);
+    for p in &pids {
+        unsafe { libc::kill(*p as i32, libc::SIGTERM) };
+    }
+    if !pids.is_empty() {
+        tracing::warn!(target: "amux::clipboard", n = pids.len(), measured = true, n_considered = pids.len(),
+            "verdict=clipboard_watch_stale_stopped: stopped {} watcher(s) left from before this server re-executed in place", pids.len());
+    }
+    pids.len()
+}
+
 async fn ensure_watching(state: AppState) {
     if let Err(why) = enabled() {
         if let Ok(mut g) = LAST_ERROR.lock() {
@@ -240,6 +273,7 @@ async fn ensure_watching(state: AppState) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
+    stop_stale_watchers().await;
     let script = WATCHER_JS.replace("MAX", &MAX_CHARS.to_string());
     let child = tokio::process::Command::new(OSASCRIPT)
         .args(["-l", "JavaScript", "-e", &script])
@@ -353,6 +387,29 @@ mod tests {
             .collect();
         texts.sort();
         assert_eq!(texts, vec!["b", "c", "old pinned"]);
+    }
+
+    #[test]
+    fn stale_watchers_are_this_servers_own_watcher_children_only() {
+        let ps = "  100   42 /usr/bin/osascript -l JavaScript -e ObjC.import('AppKit'); const pb = $.NSPasteboard.generalPasteboard;\n\
+                    101   42 /usr/bin/osascript -l JavaScript -e something else\n\
+                    102   43 /usr/bin/osascript -l JavaScript -e const pb = $.NSPasteboard.generalPasteboard;\n\
+                    103   42 /bin/bash -c echo NSPasteboard.generalPasteboard\n";
+        assert_eq!(stale_watchers(ps, 42), vec![100], "only our own osascript children running the watcher");
+    }
+
+    #[tokio::test]
+    async fn a_watcher_left_from_before_an_exec_is_stopped() {
+        // A child of this process whose command line looks like a watcher.
+        let mut child = tokio::process::Command::new("/bin/sh")
+            // `; true` keeps sh from exec-ing sleep, so its argv (with the
+            // watcher's markers as extra arguments) stays in the process list.
+            .args(["-c", "sleep 30; true", "osascript", "NSPasteboard.generalPasteboard"])
+            .spawn().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(stop_stale_watchers().await >= 1, "the stale watcher was found");
+        let st = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await.expect("it stopped").unwrap();
+        assert!(!st.success(), "stopped by a signal");
     }
 
     #[test]
