@@ -91,3 +91,43 @@ test('a field that does not keep its value is reported with lengths, never the v
   assert.ok(!JSON.stringify(r).includes(VALUES.number), 'the card number never comes back');
   assert.ok(!r.filled.includes('number'));
 });
+
+// AF-1617: Stripe Checkout on a merchant's own domain (the Payment Element, in
+// its js.stripe.com frame) lists payment methods and mounts no card field until
+// "Card" is chosen. The fixture copies that shape: two radios, and the card
+// fields appear 300 ms after Card is picked.
+const accordion = (opener) => `<div id="methods">${opener}
+  <label><input type="radio" name="pm" value="us_bank_account"> Bank</label></div>
+<div id="slot"></div>
+<script>
+  const mount = () => setTimeout(() => {
+    document.getElementById('slot').innerHTML =
+      '<input name="number" autocomplete="cc-number"><input name="expiry" autocomplete="cc-exp">' +
+      '<input name="cvc" autocomplete="cc-csc"><input name="name" autocomplete="cc-name">';
+  }, 300);
+  document.querySelectorAll('[data-card]').forEach(el => el.addEventListener('click', mount));
+</script>`;
+const CARD_ONLY = { number: VALUES.number, exp: VALUES.exp, cvc: VALUES.cvc, name: VALUES.name };
+
+test('a payment-method list with no card field shown: Card is chosen, then its fields fill', async () => {
+  for (const opener of [
+    '<label><input type="radio" name="pm" value="card" data-card> Card</label>',
+    '<button type="button" aria-expanded="false" data-card>Card</button>',
+  ]) {
+    const { r, fields } = await run(accordion(opener), CARD_ONLY);
+    assert.equal(r.revealed, 'card', opener + ' ' + JSON.stringify(r));
+    assert.deepEqual(r.filled.sort(), ['cvc', 'exp', 'name', 'number'], opener + ' ' + JSON.stringify(r));
+    assert.equal(fields.number.replace(/\D/g, ''), VALUES.number);
+  }
+});
+
+test('nothing is clicked when no card is wanted, a card field already shows, or no control says card', async () => {
+  const opener = '<label><input type="radio" name="pm" value="card" data-card> Card</label>';
+  let { r } = await run(accordion(opener), { email: VALUES.email });
+  assert.equal(r.revealed, null, JSON.stringify(r));
+  ({ r } = await run('<input autocomplete="cc-number">' + accordion(opener), CARD_ONLY));
+  assert.equal(r.revealed, null, JSON.stringify(r));
+  ({ r } = await run(accordion('<button type="button" aria-expanded="false" data-card>Gift card balance</button>'), CARD_ONLY));
+  assert.equal(r.revealed, null, JSON.stringify(r));
+  assert.deepEqual(r.filled, []);
+});

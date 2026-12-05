@@ -727,7 +727,7 @@ pub(crate) fn merge_frame_fills(top: &Value, frames: &[(String, Value)], skipped
     out["filled"] = json!(filled);
     out["mismatched"] = json!(mismatched);
     out["not_found"] = json!(not_found);
-    out["frames"] = json!(frames.iter().map(|(h, r)| json!({"host": h, "filled": r["filled"]})).collect::<Vec<_>>());
+    out["frames"] = json!(frames.iter().map(|(h, r)| json!({"host": h, "filled": r["filled"], "revealed": r["revealed"]})).collect::<Vec<_>>());
     out["frames_skipped"] = json!(skipped);
     out
 }
@@ -798,8 +798,13 @@ pub(crate) async fn fill_with_frames(
         frames.push((host, r));
     }
     let merged = merge_frame_fills(&top, &frames, &skipped);
+    // AF-1617: which frame had to choose its card payment method first.
+    let revealed: Vec<String> = std::iter::once(("page".to_string(), &top))
+        .chain(frames.iter().map(|(h, r)| (h.clone(), r)))
+        .filter_map(|(h, r)| r["revealed"].as_str().map(|x| format!("{h}:{x}")))
+        .collect();
     tracing::info!(attached = attached.len(), reached = frames.len(), skipped = ?skipped,
-        filled = %merged["filled"], measured = true, n_considered = attached.len(),
+        filled = %merged["filled"], revealed = ?revealed, measured = true, n_considered = attached.len(),
         verdict = "vault_fill_frames", "filled card fields inside payment iframes (values not logged)");
     Ok(merged)
 }

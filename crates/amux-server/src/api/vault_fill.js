@@ -113,6 +113,25 @@
     const el = pick(F[v.__check.key] || []);
     return { took: !!el && took(el, v.__check.key, String(v.__check.val)) };
   }
+  // AF-1617 (2026-12-05): Stripe Checkout on a merchant's own domain shows its
+  // Payment Element as a list of payment methods (Card, Bank, ...) and mounts no
+  // card field until one is chosen, so every field read not_found. When a card
+  // is wanted and none is on show, choose the card method the way a person
+  // does, then wait for its fields. Only a payment-method control is clicked:
+  // a radio or tab whose value is "card", or a radio, tab, label or expandable
+  // button whose whole text is "Card" ("Credit card", "Debit card").
+  let revealed = null;
+  if (v.number != null && v.number !== '' && !pick(F.number)) {
+    const CARD_TEXT = /^\s*((credit|debit)( or (credit|debit))? )?card\s*$/i;
+    const opener = [...document.querySelectorAll('input[type="radio"][value="card" i], [role="tab"][data-value="card" i], [role="radio"][data-value="card" i]')].find(el => !el.disabled)
+      || [...document.querySelectorAll('[role="tab"], [role="radio"], label, button[aria-expanded="false"], button[aria-controls]')]
+        .find(el => visible(el) && CARD_TEXT.test(el.innerText || el.textContent || ''));
+    if (opener) {
+      opener.click();
+      for (let i = 0; i < 50 && !pick(F.number); i++) await new Promise(r => setTimeout(r, 100));
+      revealed = pick(F.number) ? 'card' : 'card_clicked_no_fields';
+    }
+  }
   const filled = [], not_found = [], mismatched = [], used = new Set();
   const wantsSplit = !pick(F.exp);
   for (const [k, sels] of Object.entries(F)) {
@@ -136,5 +155,5 @@
       selected_index: el.tagName === 'SELECT' ? el.selectedIndex : undefined });
   }
   const iframes = [...document.querySelectorAll('iframe')].filter(f => /stripe|braintree|adyen|checkout|payment|card/i.test(f.src || f.name || '')).length;
-  return { filled, not_found, mismatched, payment_iframes: iframes, url: location.href };
+  return { filled, not_found, mismatched, payment_iframes: iframes, revealed, url: location.href };
 })()
