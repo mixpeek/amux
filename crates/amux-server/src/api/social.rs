@@ -19,6 +19,9 @@
 //!   posting times; `scheduled_at: "next"` queues into the next free one.
 //! - `GET  /api/social/analytics`: stored windows summed per account
 //!   (api/social_slots.rs).
+//! - `GET  /api/social/{platform}/analytics`: the platform's accounts (followers
+//!   and the rest, with their change over 24h, 72h and 7d) beside its posts'
+//!   windows (api/social_account.rs).
 //!
 //! `POST /api/social/posts` with `scheduled_at`, or with several `platforms`,
 //! queues instead of publishing now (api/social_publish.rs). Each platform is a
@@ -199,6 +202,7 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/analytics", axum::routing::get(super::social_slots::analytics_route))
         .route("/tokens", axum::routing::get(tokens_list))
         .route("/tokens/refresh", axum::routing::post(tokens_refresh))
+        .route("/{platform}/analytics", axum::routing::get(super::social_account::route))
         .route("/{platform}/{verb}", axum::routing::post(super::social_verbs::verb_route))
         .layer(Extension(Arc::new(ctx)))
 }

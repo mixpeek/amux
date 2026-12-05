@@ -1,4 +1,5 @@
-//! Snapshot each social post's results at 24h, 72h and 7d (api/social.rs).
+//! Snapshot each social post's results at 24h, 72h and 7d (api/social.rs), and
+//! each account's figures once a day (api/social_account.rs).
 use crate::api::social::{snapshot_pass, SocialCtx};
 use crate::api::AppState;
 
@@ -15,6 +16,7 @@ pub fn spawn(state: AppState) -> super::PeriodicTask {
         let (ctx, state) = (ctx.clone(), state.clone());
         async move {
             snapshot_pass(&ctx, &state).await;
+            crate::api::social_account::account_pass(&ctx, &state).await;
         }
     })
 }

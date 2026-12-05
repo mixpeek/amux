@@ -174,7 +174,7 @@ fn base_of(p: &Platform) -> String {
     env(&format!("AMUX_SOCIAL_API_BASE_{}", p.id.to_ascii_uppercase())).unwrap_or_else(|| p.base.to_string())
 }
 
-fn cred_keys(c: &Cred) -> Vec<&'static str> {
+pub(crate) fn cred_keys(c: &Cred) -> Vec<&'static str> {
     match c {
         Cred::Bearer(k) => vec![k],
         Cred::Bluesky { handle, password } => vec![handle, password],
@@ -203,6 +203,12 @@ async fn guide(Path(id): Path<String>) -> Response {
 
 /// The bearer for one call: the env token, or a fresh session token.
 async fn bearer(http: &reqwest::Client, p: &Platform, base: &str) -> Result<String, String> {
+    bearer_with(http, p, base, &env).await
+}
+
+/// [`bearer`] with the credential lookup supplied, so a caller can read an
+/// account's own `<KEY>_<ACCOUNT>` first (api/social_account.rs).
+pub(crate) async fn bearer_with(http: &reqwest::Client, p: &Platform, base: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> Result<String, String> {
     match p.cred {
         Cred::Bearer(k) => env(k).ok_or_else(|| format!("{k} is not set")),
         Cred::Bluesky { handle, password } => {

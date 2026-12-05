@@ -130,6 +130,7 @@ pub mod launch_context;
 pub mod layout_presets;
 pub mod social;
 pub mod social_browser;
+pub mod social_account;
 pub mod social_api;
 pub mod social_verbs;
 pub mod social_devto;
