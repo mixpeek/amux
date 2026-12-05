@@ -15,6 +15,13 @@ LAUNCHER="$ROOT/scripts/rust-auto-build-authority.sh"
 # Never this machine's settings or a real prebuild: the launcher reads deploy
 # keys from ~/.amux/server.env and may start a background compile.
 export AMUX_SERVER_ENV=/dev/null AMUX_DEPLOY_PREBUILD=0
+# The same keys already in the environment: the builder runs this test in its
+# local gate with server.env's AMUX_CI_REQUIRED_WORKFLOWS=gate exported.
+unset AMUX_CI_REQUIRED_WORKFLOWS AMUX_DEPLOY_CI_GATE AMUX_DEPLOY_LOCAL_GATE AMUX_RS_ACTIVATION_REF AMUX_AUTHORITY_REPO
+# Every AMUX_CI_* too: the builder's plist sets AMUX_CI_VERDICT_CMD (a local
+# verdict, owner 2026-12-04), and the fake-GitHub cells then got its answer
+# (10 failed). Cells that need one set it inline.
+for _v in $(compgen -v AMUX_CI_); do unset "$_v"; done
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 AUTH="$TMP/authority"
@@ -320,6 +327,66 @@ expect grep -q "verdict=ci_gate_unmeasured" "$LOG"
 # Already identical: nothing to do.
 : > "$LOG"; rm -f "$SELF.heal-tried"; heal_run true
 expect test "$(grep -c 'SELF-HEAL' "$LOG")" = 0
+
+# A PENDING TIP ON A HOST THAT NEVER PREBUILT (2026-12-04). With the prebuild
+# on and no ~/.amux/prebuild-done, early_prebuild's `cat` failed under set -e
+# and every pass died silently. The pass must go on to elect the newest green
+# commit, and a pass that does die must say so.
+( cd "$AUTH"; printf '#!/usr/bin/env bash\nexit 0\n' > scripts/rust-prebuild.sh; chmod +x scripts/rust-prebuild.sh
+  git add -A; git -c user.name=test -c user.email=test@example.com commit -qm prebuild-script )
+PB_GREEN=$(git -C "$AUTH" rev-parse HEAD)
+# One green pass first, so the activation worktree holds rust-prebuild.sh as
+# it does on a live host (early_prebuild returns before the `cat` without it).
+git -C "$AUTH" update-ref refs/remotes/origin/main "$PB_GREEN"
+git -C "$STALE" fetch -q origin main
+run_launcher
+expect test -f "$WORK/scripts/rust-prebuild.sh"
+PB_TIP=$(commit_next never-prebuilt)
+git -C "$AUTH" update-ref refs/remotes/origin/main "$PB_TIP"
+git -C "$STALE" fetch -q origin main
+echo "$PB_TIP none" >> "$VERDICTS"
+echo "{\"commit_full\":\"$ELECTED\"}" > "$TMP/health.json"
+mkdir -p "$TMP/home"; : > "$LOG"; : > "$TRACE"
+pb_rc=0
+HOME="$TMP/home" AMUX_DEPLOY_PREBUILD=1 run_launcher || pb_rc=$?
+expect test "$pb_rc" = 0
+expect test ! -e "$TMP/home/.amux/prebuild-done"
+expect grep -q "repo=$WORK sha=$PB_GREEN" "$TRACE"
+expect test "$(grep -c 'verdict=authority_launcher_died' "$LOG")" = 0
+# The log signal: a pass that fails before the builder names it.
+: > "$LOG"
+AMUX_AUTHORITY_REPO="$TMP/no-such-repo" AMUX_AUTHORITY_LOG="$LOG" AMUX_RS_ACTIVATION_REF=origin/main \
+  AMUX_AUTHORITY_WORKTREE="$WORK" AMUX_AUTHORITY_MARKER="$MARKER" bash "$LAUNCHER" >/dev/null 2>&1 || true
+expect grep -q "REFUSED" "$LOG"
+expect test "$(grep -c 'verdict=authority_launcher_died' "$LOG")" = 0
+
+# A LOCAL-ONLY TIP IS NEVER ASKED ABOUT (2026-12-04). A commit on no remote
+# branch (the trial ref) has no GitHub runs; asking every pass spent the
+# anonymous quota and every pass refused as unmeasured. The verdict command
+# stands in for GitHub here and must not hear about it, while a pushed commit
+# still goes to it.
+LO_PARENT=$(git -C "$STALE" rev-parse origin/main)
+( cd "$STALE"; git checkout -q --detach "$LO_PARENT"; printf 'local only\n' > lo.txt; git add -A
+  git -c user.name=test -c user.email=test@example.com commit -qm local-only )
+LO_TIP=$(git -C "$STALE" rev-parse HEAD)
+git -C "$STALE" update-ref refs/amux/test-trial "$LO_TIP"
+git -C "$STALE" checkout -q stale/local
+printf '#!/usr/bin/env bash\necho "$1" >> "%s"\necho green\n' "$TMP/asked" > "$TMP/verdict-asked"; chmod +x "$TMP/verdict-asked"
+: > "$TMP/asked"; : > "$LOG"; : > "$TRACE"
+echo "{\"commit_full\":\"$ELECTED\"}" > "$TMP/health.json"
+lo_run() { AMUX_AUTHORITY_REPO="$STALE" AMUX_AUTHORITY_WORKTREE="$WORK" AMUX_AUTHORITY_MARKER="$MARKER" \
+  AMUX_AUTHORITY_LOG="$LOG" AMUX_RS_ACTIVATION_REF=refs/amux/test-trial AMUX_CI_VERDICT_CMD="$TMP/verdict-asked" \
+  AMUX_CI_VERDICT_CACHE="$TMP/ci-cache" AMUX_RS_HEALTH_URL="file://$TMP/health.json" bash "$LAUNCHER"; }
+lo_run; lo_run
+expect test "$(grep -c -x "$LO_TIP" "$TMP/asked")" = 0
+expect grep -q -x "$LO_PARENT" "$TMP/asked"
+expect test "$(grep -c "$LO_TIP is on no remote branch.*verdict=ci_gate_local_only" "$LOG")" = 1
+expect grep -q "repo=$WORK sha=$LO_PARENT" "$TRACE"
+# Once the local gate has passed it, it is green without asking anyone.
+echo green > "$TMP/ci-cache/checks/$LO_TIP"; : > "$TRACE"; : > "$TMP/asked"
+lo_run
+expect grep -q "repo=$WORK sha=$LO_TIP" "$TRACE"
+expect test "$(grep -c -x "$LO_TIP" "$TMP/asked")" = 0
 
 echo "test-build-activation-launcher: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

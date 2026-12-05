@@ -11,6 +11,16 @@ set -euo pipefail
 # The deploy target directory comes from the environment (server.env reaches
 # every process the server starts); a test's fake cargo must never write there.
 unset AMUX_DEPLOY_TARGET_DIR
+# Nor may the host's activation settings reach the fixtures: the builder runs the
+# local gate (this test among it) with its plist's AMUX_RS_ACTIVATION_REF, and a
+# worker's shell carries AMUX_URL/AMUX_RS_PORT. With refs/amux/trial set, 45 of
+# 57 cells failed and every trial commit touching the builder was held back
+# (2026-12-04). Cells that need one set it inline.
+unset AMUX_RS_ACTIVATION_REF AMUX_AUTHORITY_REPO AMUX_URL AMUX_API AMUX_RS_PORT AMUX_RS_HEALTH_URL
+# Every AMUX_CI_* too: the builder's plist sets AMUX_CI_VERDICT_CMD (a local
+# verdict, owner 2026-12-04), and the fake-GitHub cells then got its answer
+# (10 failed). Cells that need one set it inline.
+for _v in $(compgen -v AMUX_CI_); do unset "$_v"; done
 # Their fake cargo writes a few-byte stand-in; the builder refuses those by default.
 export AMUX_DEPLOY_MIN_BIN_BYTES=0
 # Never the real amux on this machine: its in-flight shell schedules would defer
