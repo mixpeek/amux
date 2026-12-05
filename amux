@@ -12488,6 +12488,40 @@ _land_exit_note() { # <rc> <last command>
   _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"
   echo "amux land: ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200) (verdict=land_exit_status)" >&2
 }
+# A HOLDER THAT ENDS WITHOUT LANDING PUTS ITS TICKET BACK (mixpeek-meta-worker,
+# 12-04: mvs-infra's priority 8fd49d00498, queued 14:19Z, and ef1b449b5e9
+# vanished with holder 78172 at 15:31Z). A holder takes its ticket out of the
+# queue when it takes the lock, so a holder that ended rc != 0 left its lane
+# with nothing queued and no word. From the EXIT trap: the ticket saved at the
+# lock goes back under its old name prefix (its arrival, so its place), owned
+# by the detached wrapper's pid so no waiter sweeps it as dead, and the
+# wrapper re-runs the land adopting it and messages the lane. Only a detached
+# land has a process to carry it. AMUX_LAND_REQUEUE_MAX (default 2) bounds
+# the retries of one ticket, so a land that fails the same way stops.
+_land_requeue() { # <rc> <lock dir> <queue dir>
+  local t pre n max nt
+  t="$(cat "$2/tname" 2>/dev/null || true)"; pre="${t%-*}"
+  [ -n "$t" ] && [ -s "$2/ticket" ] || return 0
+  if [ "$1" = 0 ]; then rm -f -- "$3/.requeued-$pre"; return 0; fi
+  [ -n "${AMUX_LAND_WRAPPER_PID:-}" ] || return 0
+  [ "$(cat "$2/pid" 2>/dev/null)" = "$$" ] || return 0
+  [ ! -f "$2/cancelled" ] || return 0
+  max="${AMUX_LAND_REQUEUE_MAX:-2}"; case "$max" in ''|*[!0-9]*) max=2 ;; esac
+  n="$(cat "$3/.requeued-$pre" 2>/dev/null || true)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -ge "$max" ]; then
+    _land_ahead_say "WARN verdict=land_ticket_requeue_exhausted rc=$1: ticket $t already went back $n time(s) (AMUX_LAND_REQUEUE_MAX=$max); not queued again"
+    return 0
+  fi
+  nt="$pre-$AMUX_LAND_WRAPPER_PID"
+  if cp -- "$2/ticket" "$3/$nt" 2>/dev/null; then
+    echo $(( n + 1 )) > "$3/.requeued-$pre"
+    mkdir -p "$HOME/.amux/locks/detached"
+    printf '%s\n%s\n' "$nt" "$1" > "$HOME/.amux/locks/detached/$AMUX_LAND_WRAPPER_PID.requeue"
+    _land_ahead_say "verdict=land_ticket_requeued rc=$1 ticket=$nt: the holder ended without landing; its ticket is back at its place (try $(( n + 1 )) of $max)"
+  else
+    _land_ahead_say "WARN verdict=land_ticket_requeue_failed rc=$1: could not write $3/$nt"
+  fi
+}
 _land_ahead_say() { # land.log only: also called from the EXIT trap, where land's locals are gone
   printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${_LAND_RL_ME:-${me:-?}}" "$1" "${_LAND_RL_KEY:-${key:-}}" >> "${_LAND_RL_LOG:-${log:-/dev/null}}" 2>/dev/null || true
 }
@@ -13515,8 +13549,34 @@ print(json.dumps(d))' "$_q_sha" "$priority" "$prio_reason" "${AMUX_LAND_ALLOW_RE
 import os, sys, subprocess
 os.setsid()
 me, dlog, amux = os.environ["AMUX_LAND_ME"], os.environ["AMUX_LAND_DLOG"], os.environ["AMUX_LAND_SELF"]
-with open(dlog, "ab") as out:
-    rc = subprocess.call(["bash", amux, "land"] + sys.argv[1:], stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+# A holder that ends without landing puts its ticket back under this pid
+# (_land_requeue) and leaves <pid>.requeue: tell the lane, then land again
+# adopting that ticket at its place.
+os.environ["AMUX_LAND_WRAPPER_PID"] = str(os.getpid())
+rq = os.path.expanduser(f"~/.amux/locks/detached/{os.getpid()}.requeue")
+env = dict(os.environ)
+try:
+    rounds = int(os.environ.get("AMUX_LAND_REQUEUE_MAX") or 2) + 1
+except ValueError:
+    rounds = 3
+for _round in range(rounds):
+    with open(dlog, "ab") as out:
+        rc = subprocess.call(["bash", amux, "land"] + sys.argv[1:], stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=env)
+    try:
+        tname = open(rq).read().split()[0]
+        os.remove(rq)
+    except (OSError, IndexError):
+        break
+    if rc == 0:
+        break
+    why = [l for l in open(dlog, errors="replace").read().splitlines() if l.startswith("amux land:")][-2:]
+    note = (f"amux land (detached) ended with rc {rc} without landing:\n" + "\n".join(why)
+            + f"\nIts ticket is back in the queue at its old place ({tname}) and this land runs again for it "
+            + f"(verdict=land_ticket_requeued). Stop it with: amux land --cancel {os.getpid()}\nFull output: {dlog}")
+    if (os.environ.get("AMUX_LAND_NOTIFY") or "failures").strip().lower() != "0":
+        p = subprocess.Popen(["bash", amux, "send", me, "--stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p.communicate(note.encode())
+    env = dict(os.environ, AMUX_LAND_ADOPT=tname)
 tail = [l for l in open(dlog, errors="replace").read().splitlines() if l.startswith("amux land:")][-3:]
 msg = f"amux land (detached) finished with rc {rc}:\n" + "\n".join(tail) + f"\nFull output: {dlog}"
 try:
@@ -14118,7 +14178,8 @@ p.communicate(msg.encode())
   # 19:21Z, it committed 4637b51e34 and 0a318ffbdd while waiting, and another
   # holder's 20:53Z batch replayed them unchecked into two red CI runs of an
   # 8-lane batch (mixpeek-dev, 2026-11-24). _land_recheck_head moves _tk_ok.
-  _land_ticket() { printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" > "${q:?}/${tname:?}"; }
+  _land_ticket_to() { printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" > "$1"; }
+  _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
     # arrival time, so its place) and only swapping the pid suffix.
@@ -14513,6 +14574,8 @@ p.communicate(msg.encode())
     done
     waited=$((waited + _slept))
   done
+  cp -- "${q:?}/${tname:?}" "$lock/ticket" 2>/dev/null || _land_ticket_to "$lock/ticket"
+  echo "$tname" > "$lock/tname"
   rm -f -- "${q:?}/${tname:?}"
   echo $$ > "$lock/pid"; date +%s > "$lock/since"; echo "$me" > "$lock/who"
   ps -o lstart= -p $$ 2>/dev/null | tr -s ' ' > "$lock/start" || true
@@ -14523,7 +14586,7 @@ p.communicate(msg.encode())
   # A hold cancelled by another lane (--cancel-for) names who and why in the
   # holder's OWN output: gs12-compute's detached log ended at "batching ..."
   # with neither, and it read as a crash (2026-10-02 20:31Z).
-  trap "_land_exit_note \$? \"\$BASH_COMMAND\"; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
   # LANDING WINDOW (Ethan, 2026-10-04 15:31 ET, harness efficiency): with
   # `git config amux.landMinIntervalS N`, a holder whose branch was pushed less
