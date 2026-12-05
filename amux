@@ -9463,7 +9463,10 @@ $SIG{ALRM} = sub {
   for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
   if (kill 0, -$pid) { print STDERR "amux land: the precheck group outlived its ${g}s grace; KILL (verdict=land_precheck_budget_kill)\n"; kill "KILL", -$pid }
   waitpid($pid, 0); exit 142 };
-alarm $t; waitpid($pid, 0); alarm 0;
+alarm $t;
+my $p = $ENV{AMUX_LAND_PROGRESS_FILE};
+while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(undef, undef, $p) if $p; sleep 5 }
+alarm 0;
 exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));'
 
 # _land_precheck_resolve <remote/branch>: sets _pc_chk (command to run) and
@@ -12419,6 +12422,7 @@ _land_mq_slug() {
 _land_mq_gh() {
   local tok=""
   [ -x "$HOME/.amux/github-app/get-token.sh" ] && tok="$("$HOME/.amux/github-app/get-token.sh" --min-remaining 600 --raw 2>/dev/null || true)"
+  [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
   GH_TOKEN="${tok:-${GH_TOKEN:-}}" "${AMUX_LAND_MQ_GH:-gh}" "$@"
 }
 _land_mq_ledger() { # key=value ...
@@ -13082,6 +13086,37 @@ _land_scrub_git_config_env() {
 }
 
 cmd_land() {
+  # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
+  # mvs-infra's holder 6839 held main's lease 103 min while `git fetch -q
+  # origin main` hung 44 min (its clone's alternates named a deleted clone).
+  # fetch, ls-remote and a hookless push end after AMUX_LAND_GIT_TIMEOUT_S
+  # (default 300; 0 turns it off) with rc 142 and verdict=land_git_timeout.
+  # A push that runs the gate hook is not bounded here: it keeps the progress
+  # stamp fresh instead, so the stall release below never takes its lease.
+  git() {
+    local _t="${AMUX_LAND_GIT_TIMEOUT_S:-300}" _rc=0 _tp=""
+    case "$1" in
+      fetch|ls-remote) ;;
+      push) case " $* " in *" --no-verify "*) ;; *)
+        if [ -n "${_LAND_PROGRESS:-}" ]; then
+          ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _tp=$!
+        fi
+        command git "$@" || _rc=$?
+        [ -z "$_tp" ] || { kill "$_tp" 2>/dev/null; wait "$_tp" 2>/dev/null; } || true
+        return "$_rc" ;; esac ;;
+      *) command git "$@"; return ;;
+    esac
+    # The lease's own beats (heartbeat, prep announce) set _LAND_NO_PROGRESS:
+    # their git is not the holder moving, and counted it hid every stall.
+    [ -n "${_LAND_NO_PROGRESS:-}" ] || [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
+    case "$_t" in ''|0|*[!0-9]*) command git "$@"; return ;; esac
+    perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127' "$_t" git "$@" || _rc=$?
+    if [ "$_rc" = 142 ]; then
+      printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${me:-?}" "WARN verdict=land_git_timeout secs=$_t: git $1 $(printf '%s ' "${@:2}" | cut -c1-120)ended at its ${_t}s limit" "${key:-}" >> "${log:-$HOME/.amux/logs/land.log}" 2>/dev/null || true
+    fi
+    [ -n "${_LAND_NO_PROGRESS:-}" ] || [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
+    return "$_rc"
+  }
   # amux land [--remote origin] [--branch main] [--tries 8] [--max-hold 3600] [--no-batch] [--batch-max N] [--priority] [--detach] [--sha <commit>] [--json] | --cancel | --status
   #
   # Rebase this checkout onto the remote branch and push HEAD there, holding a
@@ -13621,7 +13656,8 @@ p.communicate(msg.encode())
   fi
   # Each line ends with the repository's lock key, so per-repository readings
   # (--status's median hold) are not mixed with other repositories' lands.
-  _land_log() { printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "$me" "$*" "$key" >> "$log"; echo "amux land: $*" >&2; }
+  _land_log() { printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "$me" "$*" "$key" >> "$log"; echo "amux land: $*" >&2
+    [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true; }
   # No GH_TOKEN/GITHUB_TOKEN for the whole land, the way its push already runs
   # (MO-4077). gh's git credential helper prefers an exported token over its
   # stored login, and an App token minted before a land queued expires within
@@ -13706,7 +13742,9 @@ p.communicate(msg.encode())
   }
   _land_rl_announce() { # <remote> <branch> <now>: say on the remote that this land waits
     local _poll="${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" _exp _c
-    _exp="$(cat "$_LAND_RL_DIR/rl-wait" 2>/dev/null)"; case "$_exp" in ''|*[!0-9]*) _exp=0 ;; esac
+    # `|| true`: no rl-wait yet is the first announcement, and under set -e a
+    # failing read here ended a land called outside an `||` list.
+    _exp="$(cat "$_LAND_RL_DIR/rl-wait" 2>/dev/null || true)"; case "$_exp" in ''|*[!0-9]*) _exp=0 ;; esac
     [ $(( _exp - $3 )) -ge $(( _poll * 2 )) ] && return 0
     _exp=$(( $3 + _poll * 4 )); [ -n "${_LAND_RL_WAIT_SINCE:-}" ] || _LAND_RL_WAIT_SINCE="$3"   # its place in line
     if _c="$(_land_rl_commit "$_exp")" && git push --no-verify --porcelain --force "$1" "$_c:$(_land_rl_wref "$2")" >/dev/null 2>&1; then
@@ -13718,6 +13756,7 @@ p.communicate(msg.encode())
     fi
   }
   _land_rl_unannounce() { # <remote> <branch>: delete this land's waiter ref, if it pushed one
+    _land_rl_prep_stop
     [ -n "${_LAND_RL_DIR:-}" ] && [ -e "$_LAND_RL_DIR/rl-wait" ] || return 0
     rm -f -- "$_LAND_RL_DIR/rl-wait"
     git push --no-verify --porcelain "$1" ":$(_land_rl_wref "$2")" >/dev/null 2>&1 || true
@@ -13762,23 +13801,63 @@ p.communicate(msg.encode())
     done <<< "$_ls"
     return 1
   }
+  _land_rl_init() { # <lock dir>: this land's lease identity, and its state dir beside the lock
+    _LAND_RL_LOCK="$1"; [ -n "${_LAND_RL_DIR:-}" ] || _LAND_RL_DIR="$1.rl.$$"; mkdir -p "$_LAND_RL_DIR"
+    _LAND_RL_ID="$(hostname -s 2>/dev/null || hostname):$$"
+    _LAND_RL_START="$(ps -o lstart= -p $$ 2>/dev/null | tr -s ' ')"
+    _LAND_RL_ME="$me"; _LAND_RL_LOG="$log"; _LAND_RL_KEY="$key"
+    _LAND_RL_HEAD="$(git rev-parse --short HEAD 2>/dev/null)"
+    _LAND_RL_TAKEN="${_LAND_RL_TAKEN:-}"; _LAND_RL_WAIT_SINCE="${_LAND_RL_WAIT_SINCE:-}"
+    _LAND_RL_PRIO="${priority:-0}"   # land's --priority; announced, and it decides whom this land yields to
+    _LAND_RL_REVERT="$(_land_is_revert "${priority:-0}" "${prio_reason:-}" && echo 1 || echo 0)"
+  }
+  # A HOLDER IS ANNOUNCED WHILE IT PREPARES (mixpeek-meta-worker, 12-04). The
+  # Mac's holder announced itself only inside the take's wait loop, so while
+  # it composed, regenerated (~80 s) and prechecked (~413 s) after main moved
+  # it was invisible: mixpeek-dev's land.log has 410 no_yield and 0 priority
+  # passes against 21 takes from 14:00Z to 17:50Z, while the Mac's holder
+  # waited. From the moment a holder holds its local lock, its waiter ref is
+  # pushed and refreshed every POLL_S by a background beat until the take
+  # (which keeps the place taken here) or the exit.
+  _land_rl_prep_start() { # <remote> <branch> <lock dir>
+    [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
+    [ "${AMUX_LAND_ANNOUNCE_PREP:-1}" = 1 ] || return 0
+    _land_rl_init "$3"
+    _land_rl_announce "$1" "$2" "$(date +%s)"
+    [ -e "$_LAND_RL_DIR/rl-wait" ] || return 0
+    _LAND_RL_PREP_SINCE="$_LAND_RL_WAIT_SINCE"
+    _land_rl_say "verdict=land_remote_lease_announce_preparing: announced at $(_land_rl_wref "$2") while this holder prepares, so the other machine yields to it"
+    (
+      _LAND_NO_PROGRESS=1
+      trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+      while kill -0 $$ 2>/dev/null; do
+        sleep "${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" & wait $! || exit 0
+        [ -e "$_LAND_RL_DIR/rl-wait" ] || exit 0
+        _land_rl_announce "$1" "$2" "$(date +%s)"
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$_LAND_RL_DIR/rl-prep.pid"
+  }
+  _land_rl_prep_stop() {
+    local _p; _p="$(cat "${_LAND_RL_DIR:-/nonexistent}/rl-prep.pid" 2>/dev/null || true)"
+    [ -n "$_p" ] || return 0
+    rm -f -- "$_LAND_RL_DIR/rl-prep.pid"
+    kill "$_p" 2>/dev/null || true; wait "$_p" 2>/dev/null || true
+  }
   _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
     [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
     local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0
     # The lease state lives BESIDE the local lock, per process: a local
     # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
     # old holder's heartbeat exited and its lease stopped renewing (review item 1).
-    _ref="$(_land_rl_ref "$2")"; _LAND_RL_LOCK="$3"; _LAND_RL_DIR="$3.rl.$$"; mkdir -p "$_LAND_RL_DIR"
+    _ref="$(_land_rl_ref "$2")"; _land_rl_init "$3"
     _ttl="${AMUX_LAND_REMOTE_LEASE_TTL_S:-1200}"; _cap="${AMUX_LAND_REMOTE_LEASE_WAIT_S:-14400}"
     _skew="${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120}"
-    _LAND_RL_ID="$(hostname -s 2>/dev/null || hostname):$$"
-    _LAND_RL_START="$(ps -o lstart= -p $$ 2>/dev/null | tr -s ' ')"
-    _LAND_RL_ME="$me"; _LAND_RL_LOG="$log"; _LAND_RL_KEY="$key"
-    _LAND_RL_HEAD="$(git rev-parse --short HEAD 2>/dev/null)"
     _LAND_RL_TAKEN=""   # set when taken; a waiter's announcement is written before that (set -u)
-    _LAND_RL_WAIT_SINCE=""   # set by the first announcement: this land's place in the line
-    _LAND_RL_PRIO="${priority:-0}"   # land's --priority; announced, and it decides whom this land yields to
-    _LAND_RL_REVERT="$(_land_is_revert "${priority:-0}" "${prio_reason:-}" && echo 1 || echo 0)"
+    # Set by the first announcement: this land's place in the line. A holder
+    # announced while it prepared keeps the place it took then.
+    _LAND_RL_WAIT_SINCE="${_LAND_RL_PREP_SINCE:-}"; _LAND_RL_PREP_SINCE=""
+    _land_rl_prep_stop
     while :; do
       _now="$(date +%s)"
       if ! _cur="$(_land_rl_ls "$_r" "$_ref")"; then
@@ -13826,7 +13905,7 @@ p.communicate(msg.encode())
       if [ -z "${_yielded:-}" ]; then
         _yielded=1
         if _waiter="$(_land_rl_other_waiter "$_r" "$2" "$(_land_rl_prio_only)")"; then
-          local _ymax="${AMUX_LAND_REMOTE_LEASE_YIELD_S:-${AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S:-$(( _poll * 15 ))}}" _ys=0 _step _yend _ycur
+          local _ymax="${AMUX_LAND_REMOTE_LEASE_YIELD_S:-${AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S:-900}}" _ys=0 _step _yend _ycur
           _land_rl_say "verdict=land_remote_lease_yield: this machine released the lease $(( _now - _rel ))s ago and $_waiter waits; yielding until it takes the lease (at most ${_ymax}s)"
           _yend="still waits, so this land takes it,"
           while [ "$_ys" -lt "$_ymax" ]; do
@@ -13852,6 +13931,9 @@ p.communicate(msg.encode())
         # must not wait on the heartbeat.
         _land_rl_heartbeat "$_r" "$_ref" </dev/null >/dev/null &
         echo $! > "$_LAND_RL_DIR/rl-hb.pid"
+        # Its wait is over: holding, it hands over to any waiter (the
+        # between-attempts handover), not only to one that came before it.
+        _LAND_RL_WAIT_SINCE=""
         return 0
       fi
       # Lost the compare-and-swap, or the push failed with the ref unchanged:
@@ -13868,6 +13950,7 @@ p.communicate(msg.encode())
   }
   _land_rl_heartbeat() { # <remote> <ref>: renew by CAS while the land lives; a lost CAS stops its push
     local _parent=$$ _cur _new _nap=""
+    _LAND_NO_PROGRESS=1
     # The nap is a child this shell waits on and kills on TERM: a bare
     # `sleep 300` outlived the release's kill by up to five minutes, holding
     # whatever descriptors it inherited. `jobs -p`, not $_nap: a TERM between
@@ -13879,6 +13962,28 @@ p.communicate(msg.encode())
       _nap=""
       kill -0 "$_parent" 2>/dev/null || exit 0
       _cur="$(cat "$_LAND_RL_DIR/rl-sha" 2>/dev/null)"; [ -n "$_cur" ] || exit 0
+      # A HOLDER THAT MAKES NO PROGRESS GIVES THE LEASE BACK (mixpeek-meta-worker,
+      # 12-05): 6839's hung fetch held main 103 min while this beat renewed it.
+      # Every logged step, network git call and gh poll touches $lock/progress,
+      # and bounded steps keep it fresh while they run; past AMUX_LAND_STALL_S
+      # (default 600, 0 off) with no touch the lease is deleted and rl-lost
+      # set, so this land pushes nothing.
+      local _st="${AMUX_LAND_STALL_S:-600}" _pm _idle
+      case "$_st" in ''|*[!0-9]*) _st=600 ;; esac
+      if [ "$_st" -gt 0 ] && _pm="$(perl -e 'my @s = stat shift or exit 1; print $s[9]' "$_LAND_RL_LOCK/progress" 2>/dev/null)" && [ -n "$_pm" ]; then
+        _idle=$(( $(date +%s) - _pm ))
+        if [ "$_idle" -gt "$_st" ]; then
+          : > "$_LAND_RL_DIR/rl-lost"
+          if _land_rl_push "$1" "$2" "$_cur" ""; then
+            _land_rl_say "ERROR verdict=land_remote_lease_stalled_released: no progress for ${_idle}s (AMUX_LAND_STALL_S=$_st); released $2 so the queue moves; this land pushes nothing"
+          else
+            _land_rl_say "ERROR verdict=land_remote_lease_stalled_release_failed: no progress for ${_idle}s; could not delete $2, it expires on its own"
+          fi
+          local _sp; _sp="$(cat "$_LAND_RL_LOCK/push.pid" 2>/dev/null || true)"
+          [ -n "$_sp" ] && kill -TERM "$_sp" 2>/dev/null
+          exit 0
+        fi
+      fi
       _new="$(_land_rl_commit $(( $(date +%s) + ${AMUX_LAND_REMOTE_LEASE_TTL_S:-1200} )))" || continue
       if _land_rl_push "$1" "$2" "$_cur" "$_new"; then echo "$_new" > "$_LAND_RL_DIR/rl-sha"; continue; fi
       # Lost only on a READ that answers with another value. An unreadable
@@ -14578,6 +14683,8 @@ p.communicate(msg.encode())
   echo "$tname" > "$lock/tname"
   rm -f -- "${q:?}/${tname:?}"
   echo $$ > "$lock/pid"; date +%s > "$lock/since"; echo "$me" > "$lock/who"
+  _LAND_PROGRESS="$lock/progress"; touch "$_LAND_PROGRESS" 2>/dev/null || true
+  export AMUX_LAND_PROGRESS_FILE="$_LAND_PROGRESS"   # bounded steps (_LAND_PC_TIMEOUT_PL) keep it fresh
   ps -o lstart= -p $$ 2>/dev/null | tr -s ' ' > "$lock/start" || true
   # shellcheck disable=SC2064  # $lock is a local: it must be expanded when the trap is set
   # Remove the lock only while this process still owns it. An unconditional
@@ -14588,6 +14695,8 @@ p.communicate(msg.encode())
   # with neither, and it read as a crash (2026-10-02 20:31Z).
   trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
+  _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
+  _land_rl_prep_start "$remote" "$branch" "$lock" || true
   # LANDING WINDOW (Ethan, 2026-10-04 15:31 ET, harness efficiency): with
   # `git config amux.landMinIntervalS N`, a holder whose branch was pushed less
   # than N seconds ago keeps the lock until N has passed, so waiters that
@@ -15556,9 +15665,15 @@ $f"
     # heartbeat declared lost while this loop slept (land gate review, F1/F2).
     _land_rl_check || return 7
     # The push runs in the background with its pid on file, so a heartbeat
-    # that loses the lease can stop it before it updates the branch.
+    # that loses the lease can stop it before it updates the branch. Its gate
+    # hook runs for minutes, which is progress: a beat keeps the stamp fresh.
+    local _ptp=""
+    if [ -n "${_LAND_PROGRESS:-}" ]; then
+      ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _ptp=$!
+    fi
     rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; wait $!; } \
       | AMUX_TL="$_tl" perl -MTime::HiRes=time -ne 'BEGIN{$|=1; $t0=time; open($o,">>",$ENV{AMUX_TL}) or die} printf $o "%8.1fs %s", time-$t0, $_; print')" || rc=$?
+    [ -z "$_ptp" ] || { kill "$_ptp" 2>/dev/null; wait "$_ptp" 2>/dev/null; } || true
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
     _land_heal_core_worktree "the push and its hook (rc $rc)"
     if [ $rc -ne 0 ] && printf '%s\n' "$out" | _grep_all -q 'closed by remote host'; then

@@ -60,6 +60,14 @@
 #      the lease and lands: gh's credential helper prefers the env token, so a
 #      detached land that outwaited it failed rc 7 at the head of the queue
 #      (mixpeek-meta-worker, 2026-12-03, 3.7 h lost)
+#  26. a holder is announced from its local lock on, while it prepares (here
+#      its landing window), and the other machine's land yields to it instead
+#      of taking the lease (mixpeek-meta-worker, 12-04: 410 no_yield on
+#      mixpeek-dev while the Mac's holder prepared, unannounced)
+#  27. a hung git fetch ends at AMUX_LAND_GIT_TIMEOUT_S (land_git_timeout)
+#  28. a holder that makes no progress under the lease gives it back
+#      (land_remote_lease_stalled_released; 12-05: mvs-infra's 6839 held main
+#      103 min in a hung fetch) and pushes nothing in that attempt
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -476,6 +484,45 @@ land a lserr PATH="$H/errbin:$PATH" AMUX_LAND_REMOTE_LEASE_RETRY_S=0; rc=$?
   && grep -q 'land_remote_lease_read_error: .*https://\*\*\*@github.com' "$H/.amux/logs/land.log" 2>/dev/null; r1=$?
 [ "$r1" = 0 ] && ok "a lease read that fails names git's error, credential masked, in the output and land.log" \
   || bad "25: rc=$rc: $(grep -E 'lease_' "$H/lserr.out" | head -3)"
+
+# 26: a's landing window (main was pushed a moment ago) is its preparation.
+commit a g prep-a; commit b h prep-b
+git -C "$H/a" config amux.landMinIntervalS 8
+( land a prep-a ) & pa=$!
+seen=""; for _ in $(seq 1 40); do [ -n "$(waiters)" ] && { seen=1; break; }; sleep 0.2; done
+land b prep-b AMUX_LAND_REMOTE_LEASE_YIELD_S=40; rb=$?
+wait "$pa"; ra=$?
+git -C "$H/a" config --unset amux.landMinIntervalS
+{ [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$seen" ] && grep -q 'verdict=land_remote_lease_announce_preparing' "$H/prep-a.out" \
+  && grep -q 'verdict=land_remote_lease_yield: .*(prep-a) waits' "$H/prep-b.out" && [ "$(main_has g)" = prep-a ] && [ "$(main_has h)" = prep-b ] \
+  && [ -z "$(waiters)" ] && [ -z "$(lease_now)" ]; } \
+  && ok "a holder is announced while it prepares, and the other machine yields to it" \
+  || bad "26: ra=$ra rb=$rb seen=$seen: a: $(grep -E 'lease_|window' "$H/prep-a.out" | head -3) b: $(grep 'lease_' "$H/prep-b.out" | head -3) waiters: $(waiters)"
+
+# 27: a fetch that hangs.
+mkdir -p "$H/hangbin"
+printf '#!/bin/sh
+[ "$1" = fetch ] && [ ! -e "%s/hang-done" ] && { touch "%s/hang-done"; exec sleep 30; }
+exec %s "$@"
+' "$H" "$H" "$(command -v git)" > "$H/hangbin/git"
+chmod +x "$H/hangbin/git"; rm -f "$H/hang-done"
+commit a f hang; t0=$(date +%s)
+land a hang PATH="$H/hangbin:$PATH" AMUX_LAND_GIT_TIMEOUT_S=2; rc=$?
+{ [ $(( $(date +%s) - t0 )) -lt 28 ] && [ -e "$H/hang-done" ] && grep -q 'verdict=land_git_timeout secs=2: git fetch' "$L"; } \
+  && ok "a hung git fetch ends at its time limit and says so (rc $rc)" || bad "27: rc=$rc took $(( $(date +%s) - t0 ))s: $(grep -a 'git_timeout' "$L" | tail -1)"
+[ -z "$(lease_now)" ] || bad "27: lease left behind"
+
+# 28: the gate hook holds, and nothing touches the progress stamp.
+commit a f stall; touch "$H/hold"; before="$(main_has f)"
+# The hold ends once the stall release is logged (or after 60 s), not on a
+# fixed delay: a loaded box spent 14 s preparing and the hold was gone first.
+( for _ in $(seq 1 120); do grep -q 'verdict=land_remote_lease_stalled_released' "$L" 2>/dev/null && break; sleep 0.5; done; rm -f "$H/hold" ) & ph=$!
+land a stall AMUX_LAND_STALL_S=2 AMUX_LAND_REMOTE_LEASE_RENEW_S=1; rc=$?
+wait "$ph" 2>/dev/null
+{ grep -q 'verdict=land_remote_lease_stalled_released: no progress' "$H/stall.out" && [ -z "$(lease_now)" ]; } \
+  && ok "a holder with no progress gives the lease back (rc $rc, main f=$(main_has f), was $before)" \
+  || bad "28: rc=$rc: $(grep -E 'lease_' "$H/stall.out" | head -4)"
+rm -f "$H/hold"
 
 # 7
 commit a f off
