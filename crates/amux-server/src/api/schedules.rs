@@ -844,23 +844,53 @@ pub(crate) fn cadence_class(expr: Option<&str>, sched_type: &str) -> (&'static s
 /// another zone read them as its own local time, so a cloud server in UTC showed
 /// an every-minute schedule as due in "3h 59m" to a customer in New York (amux
 /// Cloud e2e, 2026-10-18). Publish the same instants as epoch milliseconds.
+///
+/// The same instant in UTC (`next_run_utc`, `run_at_utc`) and the zone the
+/// plain fields are in (mixpeek-meta-worker, 2026-12-05): mvs-infra wrote two
+/// once times meaning UTC, read `next_run` "2026-12-05T08:00" back as 08:00Z,
+/// saw nothing fire at 08:00Z and disabled both as dropped, 20 min before the
+/// first was due at 13:00Z.
 fn expose_instants(v: &mut Value) {
     let Some(o) = v.as_object_mut() else { return };
-    for (field, ms_field) in [("next_run", "next_run_ms"), ("run_at", "run_at_ms")] {
-        let ms = o
-            .get(field)
-            .and_then(Value::as_str)
-            .and_then(scheduler::parse_minute)
-            .map(|t| json!(t.timestamp_millis()))
-            .unwrap_or(Value::Null);
-        o.insert(ms_field.into(), ms);
+    for (field, ms_field, utc_field) in [("next_run", "next_run_ms", "next_run_utc"), ("run_at", "run_at_ms", "run_at_utc")] {
+        let t = o.get(field).and_then(Value::as_str).and_then(scheduler::parse_minute);
+        o.insert(ms_field.into(), t.map(|t| json!(t.timestamp_millis())).unwrap_or(Value::Null));
+        o.insert(
+            utc_field.into(),
+            t.map(|t| json!(t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%MZ").to_string())).unwrap_or(Value::Null),
+        );
     }
+    o.insert("time_zone".into(), json!(local_zone_note()));
     // The wake condition under the API's own field names (stored as
     // `when_check`/`when_once`).
     let when = o.get("when_check").cloned().filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())).unwrap_or(Value::Null);
     let once = o.get("when_once").and_then(Value::as_i64).map(|n| n != 0).unwrap_or(true);
     o.insert("when".into(), when);
     o.insert("when_once".into(), json!(once));
+}
+
+/// What `next_run` and `run_at` are written in: this server's local time.
+fn local_zone_note() -> String {
+    format!("next_run and run_at are this server's local time (UTC{}); next_run_utc and run_at_utc are the same instants in UTC",
+        Local::now().format("%:z"))
+}
+
+/// A `once` given as a wall-clock time with no offset ("2026-12-05T08:00") is
+/// read as this server's local time. Says so with the UTC fire time; None for
+/// a delay or a time that carries its own offset.
+fn once_zone_note(once: &str, next_run: &str) -> Option<String> {
+    let o = once.trim();
+    let wall_clock = o.len() >= 16 && o.as_bytes().get(10) == Some(&b'T') && o[..10].bytes().filter(|c| *c == b'-').count() == 2;
+    let has_offset = o.ends_with('Z') || o.ends_with('z') || o[16.min(o.len())..].contains(['+', '-']);
+    if !wall_clock || has_offset {
+        return None;
+    }
+    let t = scheduler::parse_minute(next_run)?;
+    let note = format!(
+        "once '{o}' has no offset, so it is this server's local time (UTC{}): it fires at {}. Write a trailing Z or an offset to mean UTC.",
+        t.format("%:z"), t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%MZ"));
+    tracing::info!(target: "amux::scheduler", once = %o, verdict = "schedule_once_local_time", measured = true, n_considered = 1, "{note}");
+    Some(note)
 }
 
 pub async fn get_one(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -1220,6 +1250,7 @@ pub async fn create(
     let creator = super::schedule_authority::creator_of(&crate::config::amux_home(), &headers);
     let now = Local::now();
     let now_ts = chrono::Utc::now().timestamp();
+    let once_in = body.once.clone();
     let bounds_in = match parse_bounds(&body, now) {
         Ok(b) => b,
         Err(e) => return bounds_refusal(e),
@@ -1470,6 +1501,12 @@ pub async fn create(
             // Same absolute instants the list publishes, so a client can show "Next run" from
             // the create answer without parsing the server's zone-less wall clock.
             expose_instants(&mut body);
+            if let (Some(once), Value::Object(o)) = (once_in.as_deref(), &mut body) {
+                let nr = o.get("next_run").and_then(Value::as_str).unwrap_or("").to_string();
+                if let Some(n) = once_zone_note(once, &nr) {
+                    o.insert("once_note".into(), json!(n));
+                }
+            }
             (StatusCode::CREATED, Json(body)).into_response()
         }
         Err(e) => internal(e),
@@ -3093,6 +3130,26 @@ mod tests {
             Some(json!({ "title": "later", "command": "look", "once": "in 20" })), &SES).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
         assert!(r["accepted"]["once"].as_str().unwrap().contains("in 20m"), "{r}");
+
+        // A once with no offset is local time, and the answer says when that is
+        // in UTC (mixpeek-meta-worker, 2026-12-05). A Z means UTC, with no note.
+        let day = (Local::now() + chrono::Duration::days(2)).format("%Y-%m-%d").to_string();
+        let (st, o) = send(&app, "POST", "/api/schedules",
+            Some(json!({ "title": "at eight", "command": "look", "session": "lane", "once": format!("{day}T08:00") })), &SES).await;
+        assert_eq!(st, StatusCode::CREATED, "{o}");
+        let want = crate::runtime_jobs::scheduler::parse_minute(&format!("{day}T08:00")).unwrap()
+            .with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%MZ").to_string();
+        assert_eq!(o["next_run_utc"].as_str(), Some(want.as_str()), "{o}");
+        let note = o["once_note"].as_str().unwrap_or("");
+        assert!(note.contains("no offset") && note.contains(&want), "{o}");
+        assert!(o["time_zone"].as_str().unwrap_or("").contains("local time (UTC"), "{o}");
+        let (st, z) = send(&app, "POST", "/api/schedules",
+            Some(json!({ "title": "at eight utc", "command": "look", "session": "lane", "once": format!("{day}T08:00:00Z") })), &SES).await;
+        assert_eq!(st, StatusCode::CREATED, "{z}");
+        assert_eq!(z["next_run_utc"].as_str(), Some(format!("{day}T08:00Z").as_str()), "{z}");
+        assert!(z.get("once_note").is_none(), "a Z needs no note: {z}");
+        let (_, g) = send(&app, "GET", &format!("/api/schedules/{}", o["id"].as_str().unwrap()), None, &[]).await;
+        assert_eq!(g["next_run_utc"], o["next_run_utc"], "the GET publishes it too: {g}");
     }
 
     #[tokio::test]

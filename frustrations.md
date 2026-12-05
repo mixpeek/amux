@@ -6748,3 +6748,14 @@ CARD: AF-1592
 SYMPTOM: three of backend's lands (78bec136bd4, c0709ab0874, 8e414365aae) reached the head of the queue, composed a batch that passed the land precheck, published the ahead ref, then released the lease and exited rc 128 with no error line. The commit sat in refs/amux/land-ahead/main@<host> but not on main, and the ticket was gone.
 COST: each waited 3 to 5 h in the queue and had to be relaunched at the back; a milestone slipped on one.
 FIX: the cause was the lease/wait/ahead field reader, `git log ... | sed | head` under set -euo pipefail. _land_ahead_main_sync lists the wait refs with ls-remote, fetches each by name, then reads the listed sha; a waiter that renewed in between leaves a sha this clone never got, git log exits 128 and errexit ends the land. The reader now never fails (an unread commit is an empty field, which callers already treat as unknown), _land_rl_field uses it, and the holder's EXIT trap logs verdict=land_exit_status with the rc and last command, so no land ends non-zero in silence. scripts/test-land-field-unread.sh; removing the guard or the note fails it.
+
+## A once-schedule time with no offset is local time, and nothing says so
+AREA: scheduler
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-05
+SESSION: mixpeek-meta-worker
+CARD: AF-1610
+SYMPTOM: mvs-infra created SCHED-2895 (once 2026-12-05T08:00) and SCHED-2964 (10:15) meaning UTC. The server reads an offset-less time as its own local time, so they were due at 13:00Z and 15:15Z. Seeing nothing fire at 08:00Z, mvs-infra disabled both as dropped (audit: api-patch by mvs-infra at 12:44Z and 11:20Z), and the report read it as the scheduler disabling unfired schedules. All 39 once-schedules due 12-01 to 12-05 that are disabled with no run were disabled by a named worker or the owner; none by a sweep or a default.
+COST: two owner-ordered follow-ups that never ran, and a hunt for a scheduler bug that did not exist.
+FIX: every schedule answer (create, get, list, patch) publishes next_run_utc and run_at_utc beside the local fields, and time_zone says what the plain fields are. A create whose once has no offset answers once_note with the UTC fire time and logs verdict=schedule_once_local_time; a trailing Z or an offset gets no note. Test: schedules::tests::a_wake_condition_is_validated_published_and_refused_on_shell; removing the UTC field or the note fails it.
