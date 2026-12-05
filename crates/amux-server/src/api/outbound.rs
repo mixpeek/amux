@@ -777,7 +777,6 @@ async fn text_gate(State(state): State<AppState>, headers: HeaderMap, Json(b): J
                 "outbound: another send spent this approval first; this one is not sent");
             return bad(StatusCode::CONFLICT, "approval_spent", format!("{id} was already used to send this text; nothing more is sent"));
         }
-        let _ = &worker;
         tracing::info!(id = %id, worker = %worker, channel = %channel, measured = true, n_considered = 1, verdict = "outbound_text_released",
             "outbound: an approved text to this exact recipient with this exact text is sent once");
         return Json(json!({"ok": true, "allowed": true, "id": id, "why": "the owner approved this exact text"})).into_response();

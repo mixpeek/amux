@@ -929,7 +929,10 @@ fn apply_worker_files(home: &std::path::Path, p: &WorkerPlan) -> Vec<Value> {
     let mut errors = Vec::new();
     for (path, text) in &p.writes {
         if let Some(d) = path.parent() {
-            let _ = std::fs::create_dir_all(d);
+            if let Err(e) = std::fs::create_dir_all(d) {
+                errors.push(json!({"item": d.display().to_string(), "error": e.to_string()}));
+                continue;
+            }
         }
         if let Err(e) = std::fs::write(path, text) {
             errors.push(json!({"item": path.display().to_string(), "error": e.to_string()}));
@@ -937,7 +940,9 @@ fn apply_worker_files(home: &std::path::Path, p: &WorkerPlan) -> Vec<Value> {
     }
     if !p.env_added.is_empty() {
         let f = home.join("sessions").join(format!("{}.env", p.name));
-        let _ = std::fs::create_dir_all(home.join("sessions"));
+        if let Err(e) = std::fs::create_dir_all(home.join("sessions")) {
+            errors.push(json!({"item": home.join("sessions").display().to_string(), "error": e.to_string()}));
+        }
         let mut text = std::fs::read_to_string(&f).unwrap_or_default();
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -949,7 +954,10 @@ fn apply_worker_files(home: &std::path::Path, p: &WorkerPlan) -> Vec<Value> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
+            if let Err(e) = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)) {
+                tracing::warn!(file = %f.display(), error = %e, verdict = "move_worker_env_mode_unset",
+                    "move import: could not make the worker's env file owner-only (0600)");
+            }
         }
         if let Err(e) = res {
             errors.push(json!({"item": f.display().to_string(), "error": e.to_string()}));
