@@ -5890,6 +5890,99 @@ mod chat_default_tests {
     }
 }
 
+/// The groups a create request names, or `None` when it names none. Accepts
+/// the array the dashboard and API send and the comma string older clients
+/// send (AMUX-3114). `Some([])` is an explicit "no groups".
+fn requested_tags(body: &serde_json::Value) -> Option<Vec<String>> {
+    let clean = |s: &str| s.trim().trim_matches('"').trim().to_string();
+    match body.get("tags")? {
+        serde_json::Value::Array(items) => Some(
+            items.iter().filter_map(|x| x.as_str()).map(clean).filter(|s| !s.is_empty()).collect(),
+        ),
+        serde_json::Value::String(s) => Some(s.split(',').map(clean).filter(|s| !s.is_empty()).collect()),
+        serde_json::Value::Null => None,
+        _ => Some(Vec::new()),
+    }
+}
+
+/// The worker behind a create request, or `None` for a person (the owner's
+/// dashboard, a signed-in local member). Same owner-vs-worker split as
+/// `membership_patch_refusal`.
+fn spawning_worker(headers: &HeaderMap) -> Option<String> {
+    if crate::api::org::local_member_actor(headers).is_some() {
+        return None;
+    }
+    Some(crate::api::groups::hdr_worker(headers)).filter(|w| !w.is_empty())
+}
+
+/// Whether `creator`'s new workers inherit its groups:
+/// `AMUX_SPAWN_INHERIT_GROUPS` over its worker > group > global scope. On
+/// unless set to an off value.
+fn spawn_inherit_on(creator: &str) -> bool {
+    crate::environment::resolve(crate::environment::Scope::Lane(creator), "AMUX_SPAWN_INHERIT_GROUPS")
+        .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+}
+
+/// What a worker-created worker's groups become.
+#[derive(Debug, PartialEq, Eq)]
+enum SpawnGroups {
+    /// Use the groups the request named (or none).
+    Requested,
+    /// The request named none: start in the creator's groups.
+    Inherited(Vec<String>),
+    /// The request named none and the creator's `AMUX_SPAWN_INHERIT_GROUPS`
+    /// is off: start in no group.
+    InheritOff,
+    /// The request named groups the creator is not in.
+    Refused(Vec<String>),
+}
+
+/// WHY A NEW WORKER JOINS ITS CREATOR'S GROUPS (owner, 2026-12-04: "Without it
+/// it doesn't allow for the workers that are spawned off to communicate back
+/// to the worker who created the task"). Messaging reach is shared groups, and
+/// a worker may not edit membership (`membership_patch_refusal`), so a worker
+/// that created a helper had no sanctioned way to put it where it could
+/// report back: the child landed in no group and every send between the two
+/// was refused. Inheriting the creator's own groups grants nothing the creator
+/// does not already hold.
+///
+/// The same reasoning bounds an explicit request. Groups decide reach and
+/// scope layers, so a worker naming a group it is not in would widen
+/// authority through create, which the PATCH path already refuses. An
+/// owner-equivalent creator (a chat, an admin-group worker) may name any.
+///
+/// `admin` is never inherited: owner reach is the owner's to hand out, so an
+/// admin creator that wants an admin child names it explicitly.
+///
+/// The owner turns inheritance off with `AMUX_SPAWN_INHERIT_GROUPS=0` at
+/// worker, group or global scope (the creator's scope).
+fn spawn_groups(
+    creator_groups: &std::collections::BTreeSet<String>,
+    requested: Option<&[String]>,
+    owner_equivalent: bool,
+    inherit: bool,
+) -> SpawnGroups {
+    match requested {
+        None if !inherit => SpawnGroups::InheritOff,
+        None => SpawnGroups::Inherited(
+            creator_groups
+                .iter()
+                .filter(|g| g.as_str() != crate::api::session_verbs::ADMIN_GROUP)
+                .cloned()
+                .collect(),
+        ),
+        Some(_) if owner_equivalent => SpawnGroups::Requested,
+        Some(req) => {
+            let outside: Vec<String> = req
+                .iter()
+                .filter(|g| !creator_groups.contains(&g.to_lowercase()))
+                .cloned()
+                .collect();
+            if outside.is_empty() { SpawnGroups::Requested } else { SpawnGroups::Refused(outside) }
+        }
+    }
+}
+
 pub async fn create_session_legacy(
     State(_state): State<AppState>,
     headers: HeaderMap,
@@ -5960,6 +6053,35 @@ pub async fn create_session_legacy(
         return (
             StatusCode::CONFLICT,
             Json(json!({"error": format!("session '{name}' already exists")})),
+        )
+            .into_response();
+    }
+    // A WORKER'S NEW WORKER STARTS IN ITS GROUPS (amux-spawn-group, 2026-12-04).
+    // Decided before anything is written; see `spawn_groups`.
+    let requested_tags = requested_tags(&body);
+    let spawner = spawning_worker(&headers);
+    let spawn = match spawner.as_deref() {
+        None => SpawnGroups::Requested,
+        Some(c) => spawn_groups(
+            &crate::api::session_verbs::lane_groups(c),
+            requested_tags.as_deref(),
+            crate::api::session_verbs::speaks_for_owner(c),
+            spawn_inherit_on(c),
+        ),
+    };
+    if let SpawnGroups::Refused(outside) = &spawn {
+        let creator = spawner.as_deref().unwrap_or("");
+        tracing::warn!(creator, worker = %name, groups = %outside.join(","), measured = true, n_considered = 1,
+            verdict = "spawn_groups_refused",
+            "a worker asked to create a worker in groups it is not in");
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "code": "worker_group_membership_refused",
+                "groups": outside,
+                "error": format!(
+                    "a worker can create a worker only in its own groups; {creator} is not in {}. \
+                     Omit tags to inherit {creator}'s groups, or ask the owner to add the groups.",
+                    outside.join(", "))})),
         )
             .into_response();
     }
@@ -6118,17 +6240,29 @@ pub async fn create_session_legacy(
     // (AMUX-3114). `s("tags")` only matched a STRING, so `{"tags":["gtm"]}` read
     // "" and the worker was created with NO groups, the same silent drop the
     // PATCH handler was already fixed for.
-    let tags = match body.get("tags") {
-        Some(serde_json::Value::Array(items)) => items
-            .iter()
-            .filter_map(|x| x.as_str().map(str::trim))
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(","),
-        _ => s("tags"),
+    let tags = match &spawn {
+        SpawnGroups::Inherited(groups) => {
+            tracing::info!(creator = spawner.as_deref().unwrap_or(""), worker = %name,
+                groups = %groups.join(","), n_considered = groups.len(), measured = true,
+                verdict = "spawn_groups_inherited", "a worker's new worker joined its groups");
+            groups.join(",")
+        }
+        SpawnGroups::InheritOff => {
+            tracing::info!(creator = spawner.as_deref().unwrap_or(""), worker = %name, measured = true,
+                n_considered = 1, verdict = "spawn_groups_inherit_off",
+                "AMUX_SPAWN_INHERIT_GROUPS=0 for the creator: its new worker starts in no group");
+            String::new()
+        }
+        _ => requested_tags.clone().unwrap_or_default().join(","),
     };
     if !tags.is_empty() {
         pairs.push(("CC_TAGS", tags.clone()));
+    }
+    // Who created it, so the lineage is readable in its env file.
+    // Not CC_PARENT: that key means a fan-out child to the orchestration,
+    // retirement and board-drive code.
+    if let Some(c) = spawner.as_deref() {
+        pairs.push(("CC_SPAWNED_BY", c.to_string()));
     }
     let desc = s("desc");
     if !desc.is_empty() {
@@ -12170,5 +12304,114 @@ mod subagent_scan_cache_tests {
         assert_eq!(subagent_cache_step(t, 0.0, false), SubagentCacheStep::Scan, "an empty cache scans");
         // The walk takes seconds under load; a 10s TTL kept it running.
         const { assert!(SUBAGENT_SCAN_TTL_S >= 30.0) };
+    }
+}
+
+#[cfg(test)]
+mod spawn_group_tests {
+    use super::*;
+
+    fn set(gs: &[&str]) -> std::collections::BTreeSet<String> {
+        gs.iter().map(|g| g.to_string()).collect()
+    }
+
+    /// The rule alone: inherit when none named (never `admin`), allow a
+    /// subset, refuse a group the creator is not in unless it speaks for the owner.
+    #[test]
+    fn spawn_groups_inherits_allows_a_subset_and_refuses_a_wider_set() {
+        let boss = set(&["admin", "amux", "ops"]);
+        assert_eq!(spawn_groups(&boss, None, false, true), SpawnGroups::Inherited(vec!["amux".into(), "ops".into()]));
+        assert_eq!(spawn_groups(&boss, Some(&["Ops".into()]), false, true), SpawnGroups::Requested);
+        assert_eq!(spawn_groups(&boss, Some(&[]), false, true), SpawnGroups::Requested, "explicit none is an opt-out");
+        assert_eq!(spawn_groups(&boss, Some(&["ops".into(), "gtm".into()]), false, true),
+            SpawnGroups::Refused(vec!["gtm".into()]));
+        assert_eq!(spawn_groups(&boss, Some(&["gtm".into()]), true, true), SpawnGroups::Requested);
+        assert_eq!(spawn_groups(&set(&[]), None, false, true), SpawnGroups::Inherited(vec![]));
+        // The owner's off switch: nothing inherited, an explicit subset still allowed.
+        assert_eq!(spawn_groups(&boss, None, false, false), SpawnGroups::InheritOff);
+        assert_eq!(spawn_groups(&boss, Some(&["ops".into()]), false, false), SpawnGroups::Requested);
+    }
+
+    #[test]
+    fn requested_tags_reads_arrays_strings_and_absence() {
+        assert_eq!(requested_tags(&json!({})), None);
+        assert_eq!(requested_tags(&json!({"tags": null})), None);
+        assert_eq!(requested_tags(&json!({"tags": ["a", " b ", ""]})), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(requested_tags(&json!({"tags": "a, b"})), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(requested_tags(&json!({"tags": []})), Some(vec![]));
+    }
+
+    async fn create(headers: &[(&str, &str)], body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        let mut h = HeaderMap::new();
+        for (k, v) in headers {
+            h.insert(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap());
+        }
+        let st = crate::api::standing_approvals::tests::test_state();
+        let resp = create_session_legacy(State(st), h, Some(Json(body))).await;
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    /// The shipped handler: a worker's new worker lands in its groups and can
+    /// be told apart from the owner's; a wider request is refused before any
+    /// file is written.
+    #[tokio::test]
+    async fn a_worker_created_worker_joins_its_creators_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("boss.env"), "CC_TAGS=amux,admin,ops\n").unwrap();
+        std::fs::write(sessions.join("lead.env"), "CC_TAGS=amux,ops\n").unwrap();
+        let wd = dir.path().join("work");
+        let wd = wd.to_string_lossy();
+        let groups_of = |n: &str| crate::api::session_verbs::lane_groups(n);
+        let env_of = |n: &str| std::fs::read_to_string(sessions.join(format!("{n}.env"))).unwrap_or_default();
+
+        let (s, b) = create(&[("x-amux-session", "boss")], json!({"name": "kid", "dir": wd, "start": false})).await;
+        assert!(s.is_success(), "{s} {b}");
+        assert_eq!(groups_of("kid"), set(&["amux", "ops"]), "inherits, never admin");
+        assert!(env_of("kid").contains("CC_SPAWNED_BY=\"boss\"") || env_of("kid").contains("CC_SPAWNED_BY=boss"),
+            "{}", env_of("kid"));
+
+        let (s, _) = create(&[("x-amux-session", "boss")], json!({"name": "solo", "dir": wd, "start": false, "tags": []})).await;
+        assert!(s.is_success());
+        assert!(groups_of("solo").is_empty(), "explicit [] opts out");
+
+        let (s, b) = create(&[("x-amux-session", "lead")],
+            json!({"name": "wide", "dir": wd, "start": false, "tags": ["ops", "gtm"]})).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+        assert_eq!(b["code"], "worker_group_membership_refused");
+        assert_eq!(b["groups"], json!(["gtm"]));
+        assert!(!sessions.join("wide.env").exists(), "refused before anything is written");
+        let (s, _) = create(&[("x-amux-session", "lead")],
+            json!({"name": "narrow", "dir": wd, "start": false, "tags": ["OPS"]})).await;
+        assert!(s.is_success(), "a subset of the creator's groups is allowed");
+        // An admin-group worker speaks for the owner and may name any group.
+        let (s, _) = create(&[("x-amux-session", "boss")],
+            json!({"name": "adminkid", "dir": wd, "start": false, "tags": ["gtm"]})).await;
+        assert!(s.is_success());
+        assert_eq!(groups_of("adminkid"), set(&["gtm"]));
+
+        // The owner's switch, set at GROUP scope (~/.amux/env/<group>.env), is
+        // read for the creator through the real resolver.
+        std::fs::create_dir_all(dir.path().join("env")).unwrap();
+        std::fs::write(dir.path().join("env/ops.env"), "AMUX_SPAWN_INHERIT_GROUPS=0\n").unwrap();
+        let (s, _) = create(&[("x-amux-session", "lead")], json!({"name": "offkid", "dir": wd, "start": false})).await;
+        assert!(s.is_success());
+        assert!(groups_of("offkid").is_empty(), "group-scope off switch: {}", env_of("offkid"));
+        assert!(env_of("offkid").contains("CC_SPAWNED_BY"), "lineage is still recorded");
+        // A worker-scope 1 beats the group's 0.
+        std::fs::write(sessions.join("lead.env"), "CC_TAGS=amux,ops\nAMUX_SPAWN_INHERIT_GROUPS=1\n").unwrap();
+        let (s, _) = create(&[("x-amux-session", "lead")], json!({"name": "onkid", "dir": wd, "start": false})).await;
+        assert!(s.is_success());
+        assert_eq!(groups_of("onkid"), set(&["amux", "ops"]));
+
+        // The owner (no worker header) names any group and is not a creator.
+        let (s, _) = create(&[], json!({"name": "mine", "dir": wd, "start": false, "tags": ["gtm"]})).await;
+        assert!(s.is_success());
+        assert_eq!(groups_of("mine"), set(&["gtm"]));
+        assert!(!env_of("mine").contains("CC_SPAWNED_BY"));
     }
 }
