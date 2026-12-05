@@ -241,9 +241,12 @@ test('file actions stay beside the breadcrumb at phone width', async ({ page }, 
   await page.evaluate(() => (window as any).openExplore('/Users/example/Vault/Self', 'self'));
   await expect(page.locator('#files-body')).toContainText('Journal');
   const layout = await page.locator('#files-view > .fe-toolbar').evaluate(el => {
-    const first = el.querySelector('#files-back-session-btn')!.getBoundingClientRect();
+    // At phone width the back button lives in the ⋯ menu (one row of controls):
+    // measure the row's first visible control.
+    const first = [...el.querySelectorAll('button,a,select,input')].find(c => c.getClientRects().length)!.getBoundingClientRect();
     const more = el.querySelector('#files-overflow-btn')!.getBoundingClientRect();
-    return { delta: Math.abs(first.top - more.top), right: more.right, edge: el.getBoundingClientRect().right, overflow: el.scrollWidth > el.clientWidth + 1 };
+    // Centres, not tops: the row's controls differ in height.
+    return { delta: Math.abs((first.top + first.height / 2) - (more.top + more.height / 2)), right: more.right, edge: el.getBoundingClientRect().right, overflow: el.scrollWidth > el.clientWidth + 1 };
   });
   expect(layout.delta).toBeLessThan(4);
   expect(layout.right).toBeLessThanOrEqual(layout.edge);
