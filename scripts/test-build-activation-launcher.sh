@@ -15,6 +15,9 @@ LAUNCHER="$ROOT/scripts/rust-auto-build-authority.sh"
 # Never this machine's settings or a real prebuild: the launcher reads deploy
 # keys from ~/.amux/server.env and may start a background compile.
 export AMUX_SERVER_ENV=/dev/null AMUX_DEPLOY_PREBUILD=0
+# The same keys already in the environment: the builder runs this test in its
+# local gate with server.env's AMUX_CI_REQUIRED_WORKFLOWS=gate exported.
+unset AMUX_CI_REQUIRED_WORKFLOWS AMUX_DEPLOY_CI_GATE AMUX_DEPLOY_LOCAL_GATE AMUX_RS_ACTIVATION_REF AMUX_AUTHORITY_REPO
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 AUTH="$TMP/authority"
