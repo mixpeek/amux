@@ -232,7 +232,27 @@ fn load_skips(store: &crate::db::SharedStore) -> std::collections::HashSet<PathB
         .iter()
         .map(|r| home.join(r).to_string_lossy().into_owned())
         .collect();
+    // Reported, not loaded: the walk steps over these by code (it reads them
+    // when the owner names one as a root), and the rows are what makes the
+    // gap visible in GET /api/reclaim/skipped rather than a silent hole.
+    let privacy: Vec<String> = crate::macos_privacy::GUARDED_HOME_DIRS
+        .iter()
+        .filter(|r| !PROVIDER_ROOTS.contains(r))
+        .map(|r| home.join(r).to_string_lossy().into_owned())
+        .collect();
     let _ = store.write(move |c| {
+        for p in &privacy {
+            c.execute(
+                "INSERT OR IGNORE INTO reclaim_skipped
+                   (path, reason, detail, first_seen, last_seen, hits)
+                 VALUES (?1,'privacy',?2,?3,?3,0)",
+                rusqlite::params![
+                    p,
+                    "macOS asks the owner before any process reads this folder; scan it by naming it as a root",
+                    now
+                ],
+            )?;
+        }
         for p in &seed {
             c.execute(
                 "INSERT OR IGNORE INTO reclaim_skipped
@@ -713,6 +733,10 @@ struct ScanCfg {
     /// lock, took every other lane's `cargo test` hostage with them. A test
     /// that silently scans the whole machine is not a unit test.
     include_devtools: bool,
+    /// The home the macOS privacy guard measures from (`macos_privacy`). A
+    /// field rather than `$HOME` so a test can stand a fake home in for the
+    /// real one without the test itself being the prompt.
+    home: PathBuf,
 }
 
 /// Ask the kernel to treat this thread's reads as background work.
@@ -933,11 +957,16 @@ fn walk(
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     // Shared across roots: a hardlink spanning two roots must still count once.
     let mut seen = SeenInodes::default();
+    let home = &cfg.home;
 
     for root in &cfg.roots {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        // A root the owner named explicitly is read even when macOS guards
+        // it: then the prompt is the question they expect. Only the default
+        // walk steps over the guarded folders.
+        let explicit = crate::macos_privacy::guarded_root(root, home).is_some();
         let root_dev = match std::fs::symlink_metadata(root) {
             Ok(m) => {
                 use std::os::unix::fs::MetadataExt;
@@ -956,6 +985,14 @@ fn walk(
                 break;
             }
             if skip.contains(&dir) {
+                out.skipped.push(dir);
+                continue;
+            }
+            // A folder macOS guards (Documents, Downloads, Movies/TV, other
+            // apps' Containers) is a privacy prompt naming amux-server-rs, and
+            // the watchdog below used to read the unanswered prompt as a hung
+            // directory (2026-12-04: ~/Movies/TV "quiet_s=60, stepped over").
+            if !explicit && crate::macos_privacy::guarded_root(&dir, home).is_some() {
                 out.skipped.push(dir);
                 continue;
             }
@@ -1372,6 +1409,7 @@ async fn begin_scan(state: &AppState, body: StartScan, session: &str) -> Result<
         large_file_floor: body.large_file_mb.unwrap_or(500) * 1024 * 1024,
         stale_age_secs: body.stale_days.unwrap_or(90) * 86400,
         include_devtools: true,
+        home: home_dir(),
     };
 
     let (free, total) = df_bytes(&home_dir()).unwrap_or((0, 0));
@@ -2923,7 +2961,40 @@ mod tests {
             // Never true in a test. See the field's own comment: this is what
             // made two of these tests walk the whole machine.
             include_devtools: false,
+            home: home_dir(),
         }
+    }
+
+    /// The default walk starts at home and listed ~/Movies/TV and an app's
+    /// Container, each a macOS prompt naming amux-server-rs; the stall
+    /// watchdog then read the unanswered prompt as a hung directory. A fake
+    /// home stands in for the real one so this test is not the prompt.
+    #[test]
+    fn a_walk_steps_over_folders_macos_guards_unless_named_as_a_root() {
+        let home = tempfile::tempdir().expect("tempdir");
+        for d in ["Dev/repo", "Documents/notes", "Movies/TV", "Library/Containers/com.x/Data"] {
+            std::fs::create_dir_all(home.path().join(d)).expect("mkdir");
+            std::fs::write(home.path().join(d).join("f.bin"), vec![0u8; 512]).expect("write");
+        }
+        let pos = ScanPos::new();
+        let cancel = AtomicBool::new(false);
+        let skip = std::collections::HashSet::new();
+        let mut noop = |_: u64, _: u64, _: u64, _: &FsPath, _: &mut Vec<Finding>| {};
+        let mut cfg = cfg_for(home.path());
+        cfg.home = home.path().to_path_buf();
+        let out = walk(&cfg, &cancel, &pos, &skip, &mut noop);
+        for g in ["Documents", "Movies", "Library/Containers"] {
+            assert!(out.skipped.contains(&home.path().join(g)), "{g} was walked: {:?}", out.skipped);
+        }
+        assert!(!out.skipped.contains(&home.path().join("Dev")), "an ordinary folder was skipped");
+        assert_eq!(out.files, 1, "only Dev/repo/f.bin is counted: {} files", out.files);
+
+        // Named as a root, a guarded folder is read: the owner asked.
+        let mut cfg = cfg_for(&home.path().join("Documents"));
+        cfg.home = home.path().to_path_buf();
+        let out = walk(&cfg, &cancel, &pos, &skip, &mut noop);
+        assert!(out.skipped.is_empty(), "an explicit root was refused: {:?}", out.skipped);
+        assert_eq!(out.files, 1, "Documents/notes/f.bin is counted");
     }
 
     /// A walk must stay inside the roots it was given.
@@ -3131,6 +3202,17 @@ mod tests {
         let again = load_skips(&store);
         assert_eq!(skips.len(), again.len(), "seeding must be idempotent");
 
+        let rows = |store: &crate::db::SharedStore| -> usize {
+            let conn = store.read().expect("read");
+            conn.query_row("SELECT COUNT(*) FROM reclaim_skipped", [], |r| r.get::<_, i64>(0))
+                .expect("count") as usize
+        };
+        // Privacy rows are reported in the table but not loaded as skips (the
+        // walk applies them by code), so count rows before and after rather
+        // than against the loaded set.
+        let before = rows(&store);
+        assert!(before >= skips.len(), "every loaded skip has a row");
+
         let p = icloud.to_string_lossy().into_owned();
         store
             .write(move |c| {
@@ -3141,15 +3223,7 @@ mod tests {
                 })
             })
             .expect("delete");
-        let conn = store.read().expect("read");
-        let n: i64 = conn
-            .query_row("SELECT COUNT(*) FROM reclaim_skipped", [], |r| r.get(0))
-            .expect("count");
-        assert_eq!(
-            n as usize,
-            skips.len() - 1,
-            "clearing a skip must remove exactly one"
-        );
+        assert_eq!(rows(&store), before - 1, "clearing a skip must remove exactly one");
     }
 
     /// A learned skip records WHY, so a future reader can tell an intentional

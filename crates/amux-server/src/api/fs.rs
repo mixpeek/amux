@@ -2554,7 +2554,8 @@ fn name_search_roots() -> Vec<PathBuf> {
         "src",
         "code",
         "Code",
-        "Documents",
+        // Not ~/Documents (or Desktop, Downloads): macOS asks the owner before
+        // anything lists them, and this runs per keystroke (macos_privacy).
         "repos",
     ] {
         let p = home.join(c);
@@ -2586,7 +2587,64 @@ fn name_search_roots() -> Vec<PathBuf> {
 /// was complete rather than letting a truncated scan read as "nothing matched"
 /// (ethos rule 4).
 fn dirs_matching_name(needle: &str, roots: &[PathBuf], limit: usize) -> (Vec<String>, bool) {
-    dirs_matching_name_budgeted(needle, roots, limit, SCAN_BUDGET, SCAN_TIME_BUDGET)
+    let guard = WalkGuard::new(home_dir());
+    let found = dirs_matching_name_budgeted(needle, roots, limit, SCAN_BUDGET, SCAN_TIME_BUDGET, &guard);
+    guard.report();
+    found
+}
+
+/// How many folders the name search stepped over because macOS guards them,
+/// since this process started. Read by the once-per-process INFO line below.
+static NAME_SEARCH_GUARDED_SKIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NAME_SEARCH_GUARD_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a walk the owner did not aim must not enter: folders macOS guards with
+/// a privacy prompt, other filesystems (an NFS or SMB mount under home), and
+/// symlinks (`~/Google Drive` points into CloudStorage). Before this the name
+/// search listed ~/Documents, ~/Downloads, ~/Desktop, Google Drive and the
+/// ~/OrbStack NFS mount on every keystroke in the new-worker folder field, and
+/// each was a macOS prompt naming amux-server-rs (2026-12-05).
+struct WalkGuard {
+    home: PathBuf,
+    mounts: std::collections::HashSet<PathBuf>,
+    skipped: std::cell::RefCell<Vec<PathBuf>>,
+}
+
+impl WalkGuard {
+    fn new(home: PathBuf) -> Self {
+        Self { home, mounts: crate::macos_privacy::mount_points(), skipped: Default::default() }
+    }
+
+    /// Why `p` must not be entered, if it must not. Called BEFORE any stat of
+    /// `p`: a stat of a network mount point is already a network-volume read.
+    fn refuse(&self, p: &std::path::Path) -> Option<&'static str> {
+        if crate::macos_privacy::guarded_root(p, &self.home).is_some() {
+            self.skipped.borrow_mut().push(p.to_path_buf());
+            return Some("macos_privacy");
+        }
+        if self.mounts.contains(p) {
+            self.skipped.borrow_mut().push(p.to_path_buf());
+            return Some("mount");
+        }
+        None
+    }
+
+    /// One INFO line per process the first time a search steps over a folder,
+    /// then a running count, so a walk that starts reading them again is a
+    /// missing line rather than a prompt on the owner's screen.
+    fn report(&self) {
+        use std::sync::atomic::Ordering;
+        let n = self.skipped.borrow().len() as u64;
+        if n == 0 {
+            return;
+        }
+        let total = NAME_SEARCH_GUARDED_SKIPS.fetch_add(n, Ordering::Relaxed) + n;
+        if !NAME_SEARCH_GUARD_LOGGED.swap(true, Ordering::Relaxed) {
+            tracing::info!(target: "amux::fs", skipped = ?self.skipped.borrow(), total,
+                measured = true, n_considered = n, verdict = "name_search_guarded_skipped",
+                "directory name search stepped over folders macOS guards with a privacy prompt, and other mounts");
+        }
+    }
 }
 
 /// `dirs_matching_name` with the entry budget as an ARGUMENT.
@@ -2603,6 +2661,7 @@ fn dirs_matching_name_budgeted(
     limit: usize,
     mut budget: usize,
     time_budget: std::time::Duration,
+    guard: &WalkGuard,
 ) -> (Vec<String>, bool) {
     let started = std::time::Instant::now();
     let needle = needle.to_lowercase();
@@ -2610,7 +2669,7 @@ fn dirs_matching_name_budgeted(
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     // Breadth-first, so a match two levels down never waits behind a deep
     // subtree: the shallow candidates are the likely ones.
-    let mut frontier: Vec<PathBuf> = roots.to_vec();
+    let mut frontier: Vec<PathBuf> = roots.iter().filter(|r| guard.refuse(r).is_none()).cloned().collect();
     let mut depth = 0usize;
     while depth < 3 && !frontier.is_empty() && out.len() < limit {
         let mut next: Vec<PathBuf> = Vec::new();
@@ -2650,7 +2709,11 @@ fn dirs_matching_name_budgeted(
                                 .unwrap_or(false)
                         })
                         .take(limit.saturating_sub(out.len()))
-                        .filter(|i| i.is_dir() && is_path_allowed(i))
+                        .filter(|i| {
+                            guard.refuse(i).is_none()
+                                && std::fs::symlink_metadata(i).map(|m| m.is_dir()).unwrap_or(false)
+                                && is_path_allowed(i)
+                        })
                         .map(|i| format!("{}/", pystr(i))),
                 );
                 return (out, true);
@@ -2672,7 +2735,11 @@ fn dirs_matching_name_budgeted(
                 if name.starts_with('.') || SCAN_SKIP.contains(&lower.as_str()) {
                     continue;
                 }
-                if !item.is_dir() || !is_path_allowed(&item) {
+                if guard.refuse(&item).is_some() {
+                    continue;
+                }
+                // lstat, not stat: a symlink is not followed into wherever it points.
+                if !std::fs::symlink_metadata(&item).map(|m| m.is_dir()).unwrap_or(false) || !is_path_allowed(&item) {
                     continue;
                 }
                 if lower.contains(&needle) && seen.insert(item.clone()) {
@@ -2770,12 +2837,12 @@ mod name_search_tests {
         let roots = [d.path().to_path_buf()];
         // TRUNCATED: the scan gave up before it could have seen everything.
         let (hits, exhausted) =
-            dirs_matching_name_budgeted("zzzz", &roots, 10, 5, SCAN_TIME_BUDGET);
+            dirs_matching_name_budgeted("zzzz", &roots, 10, 5, SCAN_TIME_BUDGET, &WalkGuard::new(home_dir()));
         assert!(hits.is_empty());
         assert!(exhausted, "a scan that ran out of budget must say so");
         // COMPLETE: same tree, same query, budget that covers it.
         let (hits, exhausted) =
-            dirs_matching_name_budgeted("zzzz", &roots, 10, 6000, SCAN_TIME_BUDGET);
+            dirs_matching_name_budgeted("zzzz", &roots, 10, 6000, SCAN_TIME_BUDGET, &WalkGuard::new(home_dir()));
         assert!(hits.is_empty());
         assert!(
             !exhausted,
@@ -2949,7 +3016,7 @@ mod name_search_tests {
         let roots = name_search_roots();
         let t0 = std::time::Instant::now();
         let (hits, exhausted) =
-            dirs_matching_name_budgeted("amux", &roots, 10, SCAN_BUDGET, std::time::Duration::ZERO);
+            dirs_matching_name_budgeted("amux", &roots, 10, SCAN_BUDGET, std::time::Duration::ZERO, &WalkGuard::new(home_dir()));
         let ms = t0.elapsed().as_millis();
         assert!(
             exhausted,
@@ -2980,6 +3047,7 @@ mod name_search_tests {
                 10,
                 SCAN_BUDGET,
                 SCAN_TIME_BUDGET,
+                &WalkGuard::new(home_dir()),
             ));
         });
         match rx.recv_timeout(std::time::Duration::from_secs(20)) {
@@ -3005,6 +3073,83 @@ mod name_search_tests {
             roots.iter().all(|r| r.is_dir()),
             "a root that does not exist was kept: {roots:?}"
         );
+        let home = home_dir();
+        assert!(
+            roots.iter().all(|r| crate::macos_privacy::guarded_root(r, &home).is_none()),
+            "a root macOS guards with a privacy prompt would be listed per keystroke: {roots:?}"
+        );
+    }
+
+    /// The new-worker folder field ran this walk per keystroke over the real
+    /// home and listed ~/Documents, ~/Downloads and ~/Desktop, each a macOS
+    /// prompt naming amux-server-rs. A fake home stands in for the real one so
+    /// this test is not itself the prompt.
+    #[test]
+    fn the_walk_does_not_enter_folders_macos_guards() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        for p in ["Dev/amux-gtm", "Documents/amux-gtm-doc", "Downloads/x/amux-gtm-dl", "Desktop/amux-gtm-desk"] {
+            std::fs::create_dir_all(r.join(p)).unwrap();
+        }
+        let guard = WalkGuard::new(r.to_path_buf());
+        let (hits, _) =
+            dirs_matching_name_budgeted("amux-gtm", &[r.to_path_buf()], 10, SCAN_BUDGET, SCAN_TIME_BUDGET, &guard);
+        assert_eq!(hits, vec![format!("{}/", pystr(&r.join("Dev/amux-gtm")))], "only the unguarded match");
+        let skipped = guard.skipped.borrow().clone();
+        for g in ["Documents", "Downloads", "Desktop"] {
+            assert!(skipped.contains(&r.join(g)), "{g} was not stepped over: {skipped:?}");
+        }
+        // A guarded ROOT is not entered either.
+        let guard = WalkGuard::new(r.to_path_buf());
+        let (hits, _) = dirs_matching_name_budgeted(
+            "amux-gtm",
+            &[r.join("Documents")],
+            10,
+            SCAN_BUDGET,
+            SCAN_TIME_BUDGET,
+            &guard,
+        );
+        assert!(hits.is_empty(), "a guarded root was walked: {hits:?}");
+    }
+
+    /// `~/Google Drive` is a symlink into CloudStorage; following it read the
+    /// provider and could force downloads.
+    #[test]
+    fn the_walk_does_not_follow_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("amux-gtm-linked")).unwrap();
+        std::fs::create_dir_all(d.path().join("Dev")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), d.path().join("Dev/cloud")).unwrap();
+        let guard = WalkGuard::new(d.path().to_path_buf());
+        let (hits, _) = dirs_matching_name_budgeted(
+            "amux-gtm",
+            &[d.path().to_path_buf()],
+            10,
+            SCAN_BUDGET,
+            SCAN_TIME_BUDGET,
+            &guard,
+        );
+        assert!(hits.is_empty(), "the walk followed a symlink: {hits:?}");
+    }
+
+    /// A mount point (~/OrbStack is NFS) is refused before it is statted.
+    #[test]
+    fn the_walk_does_not_cross_into_a_mount() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Mnt/amux-gtm-net")).unwrap();
+        let mut guard = WalkGuard::new(d.path().to_path_buf());
+        guard.mounts.insert(d.path().join("Mnt"));
+        let (hits, _) = dirs_matching_name_budgeted(
+            "amux-gtm",
+            &[d.path().to_path_buf()],
+            10,
+            SCAN_BUDGET,
+            SCAN_TIME_BUDGET,
+            &guard,
+        );
+        assert!(hits.is_empty(), "the walk crossed into a mount: {hits:?}");
+        assert_eq!(guard.skipped.borrow().clone(), vec![d.path().join("Mnt")]);
     }
 }
 
