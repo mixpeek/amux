@@ -494,9 +494,11 @@ land b prep-b AMUX_LAND_REMOTE_LEASE_YIELD_S=40; rb=$?
 wait "$pa"; ra=$?
 git -C "$H/a" config --unset amux.landMinIntervalS
 { [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$seen" ] && grep -q 'verdict=land_remote_lease_announce_preparing' "$H/prep-a.out" \
-  && grep -q 'verdict=land_remote_lease_yield: .*(prep-a) waits' "$H/prep-b.out" && [ "$(main_has g)" = prep-a ] && [ "$(main_has h)" = prep-b ] \
+  && ! grep -q 'verdict=land_remote_lease_no_yield' "$H/prep-b.out" \
+  && grep -qE 'verdict=land_remote_lease_(yield: .*\(prep-a\) waits|wait: main is being landed elsewhere by [^ ]+ \(prep-a)' "$H/prep-b.out" \
+  && [ "$(main_has h)" = prep-b ] && [ "$(git -C "$H/a" log -2 --format=%s origin/main 2>/dev/null | tr '\n' ' ')" = "h=prep-b g=prep-a " ] \
   && [ -z "$(waiters)" ] && [ -z "$(lease_now)" ]; } \
-  && ok "a holder is announced while it prepares, and the other machine yields to it" \
+  && ok "a holder is announced while it prepares, and the other machine goes after it, never jumping it" \
   || bad "26: ra=$ra rb=$rb seen=$seen: a: $(grep -E 'lease_|window' "$H/prep-a.out" | head -3) b: $(grep 'lease_' "$H/prep-b.out" | head -3) waiters: $(waiters)"
 
 # 27: a fetch that hangs.
