@@ -32,4 +32,6 @@ out="$(bash -c 'set -euo pipefail; source "$1"; _LAND_RL_LOG="$2"; _LAND_RL_ME=t
 
 grep -q '_land_rl_field() { _land_ahead_field "\$@"; }' "$AM" && ok "the lease's field reader is the same safe one" || bad "5: _land_rl_field is not _land_ahead_field"
 grep -q 'trap "_land_exit_note \\\$? \\"\\\$BASH_COMMAND\\"; _land_mq_release_kept' "$AM" && ok "the holder's EXIT trap calls the exit note first" || bad "6: the holder's EXIT trap does not call _land_exit_note"
+grep -q 'land_ahead_publish_failed rc=' "$AM" && grep -B3 'land_ahead_publish_failed rc=' "$AM" | grep -q '_land_ahead_publish "\$stack_tip"' \
+  && ok "a landed change's ahead publish cannot fail the land (it warns instead)" || bad "7: the post-land _land_ahead_publish is not guarded"
 exit $fail

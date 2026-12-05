@@ -15353,8 +15353,12 @@ $f"
       printf '%s\n' "$out" | tail -3
       date +%s > "$lock.lastpush" 2>/dev/null || true
       _AHEAD_START=""; _AHEAD_MINE=""
+      # The push has landed; what follows is bookkeeping and must not turn a
+      # landed change into a failed exit (backend, 2026-12-05: b730a929939 was
+      # on main and the land exited 128 from the ahead sync after it).
       # shellcheck disable=SC2046  # the tickets this push carried, one per word
-      _land_ahead_publish "$stack_tip" "" $(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')
+      _land_ahead_publish "$stack_tip" "" $(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}') \
+        || _land_log "WARN verdict=land_ahead_publish_failed rc=$?: $(git rev-parse --short "$stack_tip") is on $branch; the ahead ref was not updated after it"
       # Land never moves this checkout's branch, so say how far behind it is.
       local _lb; _lb="$(git rev-list --count "HEAD..$stack_tip" 2>/dev/null || echo 0)"
       [ "${_lb:-0}" -gt 0 ] && _land_log "verdict=checkout_left_behind behind=$_lb: this checkout's $branch still points at the pre-land HEAD. amux sync-checkout advances it when that loses nothing"
