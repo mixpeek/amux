@@ -171,7 +171,13 @@ if [ "$_host_mb" -gt 0 ]; then
   # 12.9 GB and was killed (pre-commit, 2026-11-17), refusing three commits as
   # an unattributable "clippy failure". A sixth of the host, two builds at a
   # time, is a third of RAM at most.
-  _ceil=$(( _host_mb / 6 )); [ "$_ceil" -ge 12288 ] || _ceil=12288
+  #
+  # A QUARTER, not a sixth (12-05): an amux-server test build now peaks at
+  # 17-20 GB by this budget's count, so the sixth (16 GB on this Mac) stopped
+  # every amux-server land gate as rust_unmeasured (14 receipts since 11-24,
+  # "cargo_budget_stopped" reason=memory), and no amux-server change could be
+  # judged. Two builds at a time are now half of RAM at most.
+  _ceil=$(( _host_mb / 4 )); [ "$_ceil" -ge 12288 ] || _ceil=12288
   _host_cap=$(( _host_mb * 70 / 100 ))
   [ "$_host_cap" -le "$_ceil" ] || _host_cap=$_ceil
   export AMUX_CARGO_MAX_RSS_MB="${AMUX_CARGO_MAX_RSS_MB:-$_host_cap}"
