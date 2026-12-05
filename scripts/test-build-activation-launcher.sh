@@ -321,5 +321,37 @@ expect grep -q "verdict=ci_gate_unmeasured" "$LOG"
 : > "$LOG"; rm -f "$SELF.heal-tried"; heal_run true
 expect test "$(grep -c 'SELF-HEAL' "$LOG")" = 0
 
+# A PENDING TIP ON A HOST THAT NEVER PREBUILT (2026-12-04). With the prebuild
+# on and no ~/.amux/prebuild-done, early_prebuild's `cat` failed under set -e
+# and every pass died silently. The pass must go on to elect the newest green
+# commit, and a pass that does die must say so.
+( cd "$AUTH"; printf '#!/usr/bin/env bash\nexit 0\n' > scripts/rust-prebuild.sh; chmod +x scripts/rust-prebuild.sh
+  git add -A; git -c user.name=test -c user.email=test@example.com commit -qm prebuild-script )
+PB_GREEN=$(git -C "$AUTH" rev-parse HEAD)
+# One green pass first, so the activation worktree holds rust-prebuild.sh as
+# it does on a live host (early_prebuild returns before the `cat` without it).
+git -C "$AUTH" update-ref refs/remotes/origin/main "$PB_GREEN"
+git -C "$STALE" fetch -q origin main
+run_launcher
+expect test -f "$WORK/scripts/rust-prebuild.sh"
+PB_TIP=$(commit_next never-prebuilt)
+git -C "$AUTH" update-ref refs/remotes/origin/main "$PB_TIP"
+git -C "$STALE" fetch -q origin main
+echo "$PB_TIP none" >> "$VERDICTS"
+echo "{\"commit_full\":\"$ELECTED\"}" > "$TMP/health.json"
+mkdir -p "$TMP/home"; : > "$LOG"; : > "$TRACE"
+pb_rc=0
+HOME="$TMP/home" AMUX_DEPLOY_PREBUILD=1 run_launcher || pb_rc=$?
+expect test "$pb_rc" = 0
+expect test ! -e "$TMP/home/.amux/prebuild-done"
+expect grep -q "repo=$WORK sha=$PB_GREEN" "$TRACE"
+expect test "$(grep -c 'verdict=authority_launcher_died' "$LOG")" = 0
+# The log signal: a pass that fails before the builder names it.
+: > "$LOG"
+AMUX_AUTHORITY_REPO="$TMP/no-such-repo" AMUX_AUTHORITY_LOG="$LOG" AMUX_RS_ACTIVATION_REF=origin/main \
+  AMUX_AUTHORITY_WORKTREE="$WORK" AMUX_AUTHORITY_MARKER="$MARKER" bash "$LAUNCHER" >/dev/null 2>&1 || true
+expect grep -q "REFUSED" "$LOG"
+expect test "$(grep -c 'verdict=authority_launcher_died' "$LOG")" = 0
+
 echo "test-build-activation-launcher: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
