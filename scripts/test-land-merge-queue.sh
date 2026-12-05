@@ -45,6 +45,9 @@
 #   revert handover  a --priority revert queued while the holder's candidate
 #             runs: the run is cancelled, the revert lands first on the lent
 #             lock, and the holder re-composes on it and lands
+#   fast check  amux.landFastVerdictCheck judges the candidate instead of a CI
+#             run: green lands with no dispatch, red pushes nothing, unknown
+#             past the bound pushes nothing, a slow check is never killed
 #   flake check  a bisect's red read as unrelated reruns that prefix: green
 #             lands with nobody ejected; red again ejects; read as related
 #             ejects at once; with no check set nothing changes
@@ -872,6 +875,37 @@ grep -q 'verdict=land_revert_handover' "$L" && grep -q 'verdict=land_revert_hand
 grep -q '^run cancel' "$H/gh.log" && ok "revert handover: the holder's candidate run is cancelled" || bad "the candidate run was not cancelled: $(cat "$H/gh.log" | head -5)"
 [ "$(git --git-dir="$H/origin.git" log --format=%s main | head -2 | tail -1)" = revert ] && ok "revert handover: the revert is under the holder's change on main" || bad "main order: $(git --git-dir="$H/origin.git" log --format=%s main | head -3 | tr '\n' ' ')"
 kill $PIDS 2>/dev/null; wait 2>/dev/null; done_case
+# --- fast check (SA-9, cicd-p90's contract): the repository's verdict command
+# judges the candidate on its mq ref; no CI run is dispatched before the land.
+fast_case() { # <exit code or script body> -> rc in $rc, the check's env in $H/fast-env
+  setup; queue_on; commit_file fc x
+  cat > "$H/check.sh" <<CHK
+#!/usr/bin/env bash
+git --git-dir="$H/origin.git" rev-parse -q --verify "\$AMUX_LAND_MQ_REF" >/dev/null && ok=ref || ok=noref
+printf 'base=%s tip=%s ref=%s %s\n' "\$AMUX_LAND_BASE" "\$AMUX_LAND_TIP" "\$AMUX_LAND_MQ_REF" "\$ok" >> "$H/fast-env"
+$1
+CHK
+  chmod +x "$H/check.sh"
+  git config amux.landFastVerdictCheck "$H/check.sh"
+  AMUX_LAND_FAST_VERDICT_POLL_S=1 land; rc=$?
+}
+fast_case 'exit 0'
+{ [ "$rc" = 0 ] && main_has fc && [ "$(dispatches)" = 0 ] && grep -q ' ref$' "$H/fast-env" && grep -q "tip=$(git --git-dir="$H/origin.git" rev-parse main) " "$H/fast-env"; } \
+  && ok "fast check 0: lands with no CI dispatch; the check saw its mq ref, and main is the tip it judged" || bad "fast green rc=$rc; $(cat "$H/fast-env" 2>/dev/null); $(tail -3 "$H/out")"
+grep -q 'verdict=land_fast_verdict rc=0' "$H/.amux/logs/land.log" && ok "fast check: its verdict is logged" || bad "no land_fast_verdict line"
+done_case
+
+fast_case 'exit 1'
+{ [ "$rc" != 0 ] && ! main_has fc && [ "$(dispatches)" = 0 ]; } && ok "fast check 1: red, nothing pushed" || bad "fast red rc=$rc main_has=$(main_has fc && echo y)"
+done_case
+
+AMUX_LAND_FAST_VERDICT_WAIT_S=2 fast_case 'exit 2'
+{ ! main_has fc && grep -q 'verdict=land_fast_verdict_unknown' "$H/.amux/logs/land.log"; } && ok "fast check 2: unknown past the bound, nothing pushed" || bad "fast unknown rc=$rc; $(grep -a 'fast check' "$H/.amux/logs/land.log" | tail -2)"
+done_case
+
+AMUX_LAND_FAST_VERDICT_WAIT_S=1 fast_case 'sleep 3; exit 0'
+{ [ "$rc" = 0 ] && main_has fc; } && ok "fast check: a check still running at the bound finishes, and its exit is followed" || bad "slow check rc=$rc; $(tail -3 "$H/out")"
+done_case
 fi
 
 exit $fail
