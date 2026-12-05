@@ -737,6 +737,23 @@ AMUX_LAND_REMOTE_LEASE_POLL_S=1 AMUX_LAND_REMOTE_LEASE_YIELD_S=1 land; rc=$?
 not_symref && ok "per-host ahead: still a plain ref after the deletes" || bad "land-ahead/main became a symref"
 done_case
 
+# Another host's composition with no lease and no waiter behind it, older than
+# the bound: main does not follow it (verdict=land_ahead_host_stale); a fresh
+# one is still followed.
+setup; queue_on; commit_file g2 x; LL="$H/.amux/logs/land.log"
+OC="$(other_ahead)"
+AMUX_LAND_AHEAD_HOST_STALE_S=600 land; rc=$?
+{ [ "$rc" = 0 ] && [ "$(oref refs/amux/land-ahead/main)" != "$OC" ] && grep -q 'verdict=land_ahead_host_stale host=othermac age_s=[0-9]* bound_s=600' "$LL"; } \
+  && ok "per-host ahead: another host's leftover composition past the bound is skipped (land_ahead_host_stale)" || bad "stale host rc=$rc main=$(oref refs/amux/land-ahead/main) other=$OC: $(grep -a 'ahead' "$LL" | tail -3)"
+done_case
+setup; queue_on; commit_file g3 x; LL="$H/.amux/logs/land.log"
+FC="$(printf 'amux land ahead\n\nbase=x\ncandidate=\ncandidate_sha=\ncomposed_at=%s\ntickets=\nlanes=other-machine\nhost=othermac\n' "$(date +%s)" | git commit-tree "$(git mktree </dev/null)")"
+git push -q origin "$FC:refs/amux/land-ahead/main@othermac" 2>/dev/null
+AMUX_LAND_AHEAD_HOST_STALE_S=600 land; rc=$?
+{ [ "$rc" = 0 ] && [ "$(oref refs/amux/land-ahead/main)" = "$FC" ] && ! grep -q 'verdict=land_ahead_host_stale' "$LL"; } \
+  && ok "per-host ahead: a fresh composition from another host is still followed" || bad "fresh host rc=$rc main=$(oref refs/amux/land-ahead/main) want $FC: $(grep -a 'ahead' "$LL" | tail -3)"
+done_case
+
 # While this land waits for othermac's lease, main@$ME is published (the
 # branch plus this land's commit) and main stays at the holder's (othermac).
 setup; queue_on; commit_file h x; LL="$H/.amux/logs/land.log"

@@ -12527,9 +12527,24 @@ _land_ahead_main_sync() { # <remote> <branch>: point refs/amux/land-ahead/<branc
   done <<< "$(printf '%s' "$wl" | sort -k1,1n -k2,2)"
   # Nobody holds or waits: a host that still has a composition (its local queue).
   for h in "$me_h" $(printf '%s' "$hosts" | tr ' ' '\n' | sed -n 's/=.*//p' | sort); do order="$order composition:$h"; done
+  # ANOTHER HOST'S LEFTOVER COMPOSITION EXPIRES. A host with no lease and no
+  # live waiter that stopped landing (the dev box being retired, 12-09) left
+  # its ref behind, and main kept following it. Holders and waiters carry
+  # their own expiry; this bounds the third case by composed_at, so a dead
+  # host's batch is never what deployd boots.
+  local stale_s="${AMUX_LAND_AHEAD_HOST_STALE_S:-1800}" cs ca
   for h in $order; do
     case "$hosts" in *" ${h#*:}="*) ;; *) continue ;; esac
-    tsha="${hosts#*" ${h#*:}="}"; tsha="${tsha%% *}"; why="${h%%:*}"; h="${h#*:}"; break
+    cs="${hosts#*" ${h#*:}="}"; cs="${cs%% *}"
+    if [ "${h%%:*}" = composition ] && [ "${h#*:}" != "$me_h" ] && [ "$stale_s" -gt 0 ] 2>/dev/null; then
+      git cat-file -e "$cs^{commit}" 2>/dev/null || git fetch -q --no-tags "$r" "+$pre@${h#*:}:refs/amux/land-ahead-seen/$b@${h#*:}" 2>/dev/null || true
+      ca="$(_land_ahead_field "$cs" composed_at)"; case "$ca" in ''|*[!0-9]*) ca=0 ;; esac
+      if [ $(( now - ca )) -gt "$stale_s" ]; then
+        _land_ahead_say "ahead ref $pre@${h#*:} skipped: composed $(( now - ca ))s ago, past the ${stale_s}s bound, with no lease or live waiter from that host (verdict=land_ahead_host_stale host=${h#*:} age_s=$(( now - ca )) bound_s=$stale_s)"
+        continue
+      fi
+    fi
+    tsha="$cs"; why="${h%%:*}"; h="${h#*:}"; break
   done
   if [ -z "$tsha" ]; then
     [ -n "$cur" ] || return 0
