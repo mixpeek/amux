@@ -162,6 +162,10 @@ queue_on() { # [mode]
   git config amux.landMergeQueueLostJob 'retry after a lost runner'
 }
 land() { # extra args...
+  # A fake waiter never takes the lease, so a yield to it lasts its whole cap:
+  # keep the cap these cases were written against (POLL_S x 15), not the
+  # 900 s default, unless a case sets one.
+  AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S="${AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S:-15}" \
   HOME="$H" FAKE_GH_HOME="$H" AMUX_LAND_MQ_GH="$H/bin/gh" AMUX_LAND_MQ_POLL_S=0 AMUX_LAND_NET_BACKOFF_S=0 \
     AMUX_LAND_NOTIFY=0 AMUX_WORKER=lmq bash "$AM" land --tries 6 "$@" > "$H/out" 2>&1
 }
