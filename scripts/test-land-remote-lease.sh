@@ -68,6 +68,10 @@
 #  28. a holder that makes no progress under the lease gives it back
 #      (land_remote_lease_stalled_released; 12-05: mvs-infra's 6839 held main
 #      103 min in a hung fetch) and pushes nothing in that attempt
+#  29. a waiter whose wait-loop step outruns its ref's expiry keeps the ref
+#      alive through a background beat, so another machine never reads it as
+#      stale (mixpeek-cicd's CI-queue-silent-drop item 4, 12-05: mvs-infra's
+#      78172 had its live ref deleted three times)
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -525,6 +529,26 @@ wait "$ph" 2>/dev/null
   && ok "a holder with no progress gives the lease back (rc $rc, main f=$(main_has f), was $before)" \
   || bad "28: rc=$rc: $(grep -E 'lease_' "$H/stall.out" | head -4)"
 rm -f "$H/hold"
+
+# 29: another machine holds the lease; this land's wait-loop steps take 20 s,
+# five times its ref's 4 s life at a 1 s poll.
+commit a f wbeat
+theirs="$(other_lease vm-host:4242 $(( $(date +%s) + 600 )))"
+# The prep beat is off so this case is the wait loop's own beat; the wait
+# cap counts polls, so 2 here is two 21 s steps.
+( land a wbeat AMUX_LAND_ANNOUNCE_PREP=0 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 AMUX_LAND_TEST_WAIT_STEP_S=20 AMUX_LAND_REMOTE_LEASE_WAIT_S=2 ) & pw=$!
+wr=""; for _ in $(seq 1 120); do wr="$(waiters | awk '{print $2}' | head -1)"; [ -n "$wr" ] && break; sleep 0.25; done
+# 12 s in: without the beat the ref expired 8 s ago (one push, life 4 s);
+# with it, it lags now by at most a beat or two on a loaded box.
+sleep 12; tread=$(date +%s)
+git -C "$H/a" fetch -q origin "+$wr:refs/wbeat-seen" 2>/dev/null
+wexp="$(git -C "$H/a" log -1 --format=%B refs/wbeat-seen 2>/dev/null | sed -n 's/^expires_at=//p')"
+alive=0; [ -n "$wexp" ] && [ "$wexp" -ge $(( tread - 3 )) ] && alive=1
+wait "$pw" 2>/dev/null
+{ [ -n "$wr" ] && [ "$alive" = 1 ] && grep -q 'verdict=land_remote_lease_wait_beat' "$H/wbeat.out" && [ -z "$(waiters)" ] && [ "$(lease_now)" = "$theirs" ]; } \
+  && ok "a waiter with a slow wait step keeps its ref unexpired, and removes it when it gives up" \
+  || bad "29: ref=$wr expires_at=$wexp read_at=$tread waiters=$(waiters | tr '\n' ' '): $(grep -E 'lease_|beat' "$H/wbeat.out" | head -4)"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
 
 # 7
 commit a f off

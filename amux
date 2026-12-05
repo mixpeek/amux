@@ -13886,6 +13886,19 @@ p.communicate(msg.encode())
     [ -e "$_LAND_RL_DIR/rl-wait" ] || return 0
     _LAND_RL_PREP_SINCE="$_LAND_RL_WAIT_SINCE"
     _land_rl_say "verdict=land_remote_lease_announce_preparing: announced at $(_land_rl_wref "$2") while this holder prepares, so the other machine yields to it"
+    _land_rl_beat_start "$1" "$2"
+  }
+  # THE BEAT KEEPS A WAITER'S REF ALIVE WHATEVER THE MAIN PATH IS DOING
+  # (mixpeek-cicd's CI-queue-silent-drop, item 4, 12-05). The ref expires 4
+  # polls after its last push, and the take's wait loop pushed it only between
+  # its own steps, so a step longer than that plus the skew left a live waiter
+  # that another machine deleted as stale (mvs-infra's 78172, three times on
+  # 12-05) and that never noticed. One background beat, started while the
+  # holder prepares or when the take starts waiting, re-announces every
+  # POLL_S until the lease is taken or the land exits (_land_rl_unannounce).
+  _land_rl_beat_start() { # <remote> <branch>
+    local _p; _p="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"
+    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0
     (
       _LAND_NO_PROGRESS=1
       trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
@@ -13905,7 +13918,7 @@ p.communicate(msg.encode())
   }
   _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
     [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
-    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0
+    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _p_b=""
     # The lease state lives BESIDE the local lock, per process: a local
     # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
     # old holder's heartbeat exited and its lease stopped renewing (review item 1).
@@ -13916,7 +13929,8 @@ p.communicate(msg.encode())
     # Set by the first announcement: this land's place in the line. A holder
     # announced while it prepared keeps the place it took then.
     _LAND_RL_WAIT_SINCE="${_LAND_RL_PREP_SINCE:-}"; _LAND_RL_PREP_SINCE=""
-    _land_rl_prep_stop
+    # The preparing holder's beat keeps running through the wait below; the
+    # take or the exit stops it (_land_rl_unannounce).
     while :; do
       _now="$(date +%s)"
       if ! _cur="$(_land_rl_ls "$_r" "$_ref")"; then
@@ -13942,6 +13956,12 @@ p.communicate(msg.encode())
           date +%s > "$_LAND_RL_LOCK/since" 2>/dev/null || true
           [ "$_said" = "$_cur" ] || _land_rl_say "verdict=land_remote_lease_wait: $2 is being landed elsewhere by $_who, lease age $_age, expires $(( _exp - _now ))s from now; waiting"
           _land_rl_announce "$_r" "$2" "$_now"
+          if [ -e "$_LAND_RL_DIR/rl-wait" ] && ! { _p_b="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"; [ -n "$_p_b" ] && kill -0 "$_p_b" 2>/dev/null; }; then
+            _land_rl_beat_start "$_r" "$2"
+            _land_rl_say "verdict=land_remote_lease_wait_beat: $(_land_rl_wref "$2") is refreshed every ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}s in the background while this land waits"
+          fi
+          # A test seam: a slow step in the wait loop (cicd's item 4).
+          case "${AMUX_LAND_TEST_WAIT_STEP_S:-}" in ''|*[!0-9]*) ;; *) sleep "$AMUX_LAND_TEST_WAIT_STEP_S" ;; esac
           if declare -F _land_ahead_wait_tick >/dev/null; then _land_ahead_wait_tick >/dev/null 2>&1 || true; fi
           _said="$_cur"; sleep "${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}"; _w=$(( _w + ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20} )); continue
         fi
