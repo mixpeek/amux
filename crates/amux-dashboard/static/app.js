@@ -20111,6 +20111,18 @@ function _offlineCacheInfo() {
   return { n, kb };
 }
 
+// The server answered something in the last 25 s: its event stream pings
+// every 10 s, so silence that long means the connection, not one request.
+function _peekServerAlive() {
+  return typeof _lastDataTime === 'number' && _lastDataTime > 0 && Date.now() - _lastDataTime < 25000;
+}
+function _peekSlowText(alive) {
+  return alive
+    ? 'No saved copy of this worker on this device yet. The server is up but slow to send it '
+      + '(the machine is busy); still trying. Messages you send now go through as usual.'
+    : 'No saved copy of this worker on this device yet (a worker is saved each time you open it online). '
+      + 'The server is unreachable and retrying; messages you send now are kept and delivered in order when it returns.';
+}
 function _paintCachedPeek(cached) {
   if (!cached || (!cached.output && !cached.history)) return false;
   // A saved TERMINAL frame. The chat renderer keeps its own history, and it
@@ -24965,7 +24977,11 @@ async function _refreshPeekFrame(liveOnly, request) {
   const _peekAc = request.controller;
   // Headers are not a completed frame. Keep the deadline armed through body
   // consumption; otherwise a half-open response strands the awaited poll loop.
-  const _peekTimeout = setTimeout(() => _peekAc.abort(), liveOnly ? 3000 : 15000);
+  // A worker this device has never shown waits longer for its first frame: on
+  // a loaded Mac the peek route answered in 15-200 s while everything else
+  // still answered (12-05, 18:33Z), and a 15 s abort left an empty view.
+  const _peekFirstFrame = !liveOnly && (!lastPeekHTML || lastPeekHTML.includes('Loading...'));
+  const _peekTimeout = setTimeout(() => _peekAc.abort(), liveOnly ? 3000 : _peekFirstFrame ? 45000 : 15000);
   let phase = 'headers';
   try {
     // Codex history comes from its rollout, not tmux scrollback. Match the
@@ -25190,10 +25206,16 @@ async function _refreshPeekFrame(liveOnly, request) {
         // ~11s). Say so — the poll keeps retrying and heals within seconds; a
         // silent EMPTY terminal here read as a broken peek.
         // Offline-first: say what this device holds, and that sending works.
-        body.innerHTML = '<span style="color:var(--dim)">No saved copy of this worker on this device yet '
-          + '(a worker is saved each time you open it online). The server is unreachable and retrying; '
-          + 'messages you send now are kept and delivered in order when it returns.</span>';
-        statusEl.textContent = 'Reconnecting…';
+        // UNREACHABLE ONLY WHEN IT IS (owner, 12-05: "This keeps happening fix
+        // it"). The server's event stream pings every 10 s; if it spoke in the
+        // last 25 s the server is up and this one request was slow, which the
+        // old text called unreachable. _peekSlowText says which, and the
+        // beacon carries it so a sweep can count both.
+        const slow = _peekServerAlive();
+        body.innerHTML = '<span style="color:var(--dim)">' + _peekSlowText(slow) + '</span>';
+        statusEl.textContent = slow ? 'Loading… the server is busy' : 'Reconnecting…';
+        _peekPollBeacon('first-frame-missing', name, { phase, verdict: slow ? 'peek_slow_server_alive' : 'peek_server_unreachable',
+          reason: _peekAc.signal.aborted ? 'timeout' : 'request_or_render_error', measured: true, n_considered: 1 });
       }
     }
   } finally { clearTimeout(_peekTimeout); }
