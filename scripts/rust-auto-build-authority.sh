@@ -151,6 +151,20 @@ print("green")'
 }
 ci_verdict() {   # green | red | pending | none | unmeasured
   local sha="$1" cached
+  # A COMMIT ON NO REMOTE BRANCH HAS NO GITHUB RUNS (2026-12-04). A local ref
+  # such as refs/amux/trial (main plus unpushed fork branches, merged here) is
+  # never pushed, so asking GitHub about it only spends the anonymous quota:
+  # one read per pass took it from 60 to 0 within minutes, and every pass then
+  # refused as unmeasured before the local gate could run. Answer from what we
+  # know: green once the local gate passed it, else none, which runs the gate.
+  if ! git -C "$REPO" for-each-ref --contains "$sha" --count=1 --format=x refs/remotes 2>/dev/null | grep -q x; then
+    if [ ! -e "$CI_CACHE/$sha.localonly" ]; then
+      mkdir -p "$CI_CACHE" && : > "$CI_CACHE/$sha.localonly"
+      say "CI-GATE $sha is on no remote branch, so GitHub has no runs for it; the local gate decides verdict=ci_gate_local_only"
+    fi
+    grep -x green "$CI_CACHE/$sha" 2>/dev/null || echo none
+    return
+  fi
   if [ -n "${AMUX_CI_VERDICT_CMD:-}" ]; then "$AMUX_CI_VERDICT_CMD" "$sha"; return; fi
   cached=$(cat "$CI_CACHE/$sha" 2>/dev/null || true)
   case "$cached" in

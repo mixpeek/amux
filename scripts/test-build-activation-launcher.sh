@@ -356,5 +356,33 @@ AMUX_AUTHORITY_REPO="$TMP/no-such-repo" AMUX_AUTHORITY_LOG="$LOG" AMUX_RS_ACTIVA
 expect grep -q "REFUSED" "$LOG"
 expect test "$(grep -c 'verdict=authority_launcher_died' "$LOG")" = 0
 
+# A LOCAL-ONLY TIP IS NEVER ASKED ABOUT (2026-12-04). A commit on no remote
+# branch (the trial ref) has no GitHub runs; asking every pass spent the
+# anonymous quota and every pass refused as unmeasured. The verdict command
+# stands in for GitHub here and must not hear about it, while a pushed commit
+# still goes to it.
+LO_PARENT=$(git -C "$STALE" rev-parse origin/main)
+( cd "$STALE"; git checkout -q --detach "$LO_PARENT"; printf 'local only\n' > lo.txt; git add -A
+  git -c user.name=test -c user.email=test@example.com commit -qm local-only )
+LO_TIP=$(git -C "$STALE" rev-parse HEAD)
+git -C "$STALE" update-ref refs/amux/test-trial "$LO_TIP"
+git -C "$STALE" checkout -q stale/local
+printf '#!/usr/bin/env bash\necho "$1" >> "%s"\necho green\n' "$TMP/asked" > "$TMP/verdict-asked"; chmod +x "$TMP/verdict-asked"
+: > "$TMP/asked"; : > "$LOG"; : > "$TRACE"
+echo "{\"commit_full\":\"$ELECTED\"}" > "$TMP/health.json"
+lo_run() { AMUX_AUTHORITY_REPO="$STALE" AMUX_AUTHORITY_WORKTREE="$WORK" AMUX_AUTHORITY_MARKER="$MARKER" \
+  AMUX_AUTHORITY_LOG="$LOG" AMUX_RS_ACTIVATION_REF=refs/amux/test-trial AMUX_CI_VERDICT_CMD="$TMP/verdict-asked" \
+  AMUX_CI_VERDICT_CACHE="$TMP/ci-cache" AMUX_RS_HEALTH_URL="file://$TMP/health.json" bash "$LAUNCHER"; }
+lo_run; lo_run
+expect test "$(grep -c -x "$LO_TIP" "$TMP/asked")" = 0
+expect grep -q -x "$LO_PARENT" "$TMP/asked"
+expect test "$(grep -c "$LO_TIP is on no remote branch.*verdict=ci_gate_local_only" "$LOG")" = 1
+expect grep -q "repo=$WORK sha=$LO_PARENT" "$TRACE"
+# Once the local gate has passed it, it is green without asking anyone.
+echo green > "$TMP/ci-cache/checks/$LO_TIP"; : > "$TRACE"; : > "$TMP/asked"
+lo_run
+expect grep -q "repo=$WORK sha=$LO_TIP" "$TRACE"
+expect test "$(grep -c -x "$LO_TIP" "$TMP/asked")" = 0
+
 echo "test-build-activation-launcher: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
