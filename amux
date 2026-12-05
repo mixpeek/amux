@@ -12907,6 +12907,14 @@ _land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured -
          echo "green - mq/$1"; return 0 ;;
       1) _land_mq_drop_ref "$1" || true; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=red run=fast what="${4:-}"
          echo "red - mq/$1"; return 0 ;;
+      2) ;;
+      # Any other exit is the check failing to run (127 not found, 126 not
+      # executable, a crash), not "ask again": retrying it held the lease for
+      # the whole wait with the same line every poll (land review, 12-05).
+      *) _land_mq_drop_ref "$1" || true
+         _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=unmeasured run=fast what="${4:-}"
+         _land_log "WARN fast check: exit $rc is neither a verdict (0 green, 1 red) nor 2 (ask again): the check did not run; nothing pushed (verdict=land_fast_verdict_check_broken rc=$rc)"
+         echo "unmeasured - mq/$1 fast_check_broken"; return 0 ;;
     esac
     if [ $(( $(date +%s) - t0 )) -ge "$wait" ]; then
       _land_mq_drop_ref "$1" || true

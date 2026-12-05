@@ -903,6 +903,12 @@ AMUX_LAND_FAST_VERDICT_WAIT_S=2 fast_case 'exit 2'
 { ! main_has fc && grep -q 'verdict=land_fast_verdict_unknown' "$H/.amux/logs/land.log"; } && ok "fast check 2: unknown past the bound, nothing pushed" || bad "fast unknown rc=$rc; $(grep -a 'fast check' "$H/.amux/logs/land.log" | tail -2)"
 done_case
 
+AMUX_LAND_FAST_VERDICT_WAIT_S=600 fast_case '/no/such/verdict-check'
+{ ! main_has fc && grep -q 'verdict=land_fast_verdict_check_broken rc=127' "$H/.amux/logs/land.log" \
+  && [ "$(grep -c 'verdict=land_fast_verdict rc=127' "$H/.amux/logs/land.log")" = 1 ]; } \
+  && ok "fast check 127: a check that cannot run is unmeasured at once, not retried for the wait" || bad "broken check rc=$rc; $(grep -a 'fast check' "$H/.amux/logs/land.log" | tail -2)"
+done_case
+
 AMUX_LAND_FAST_VERDICT_WAIT_S=1 fast_case 'sleep 3; exit 0'
 { [ "$rc" = 0 ] && main_has fc; } && ok "fast check: a check still running at the bound finishes, and its exit is followed" || bad "slow check rc=$rc; $(tail -3 "$H/out")"
 done_case
