@@ -347,7 +347,12 @@ owner's help (owner, 2026-12-04).
   the creator's groups, and record `CC_SPAWNED_BY=<creator>` in its env file. Log verdict: `spawn_groups_inherited`.
 - **Never `admin`.** Owner reach is the owner's to hand out. An admin creator
   that wants an admin child names it explicitly.
-- **Opt out:** `"tags": []`, or `amux register --no-inherit-groups`.
+- **Owner switch:** `AMUX_SPAWN_INHERIT_GROUPS=0` in the Scope tab (worker,
+  group or global) turns inheritance off for that creator's new workers, which
+  then start in no group unless the request names some. It is read from the
+  creator's scope, worker over group over global. Verdict:
+  `spawn_groups_inherit_off`.
+- **Per create:** `"tags": []`, or `amux register --no-inherit-groups`.
 - **Narrower is fine, wider is refused.** A worker may name a subset of its own
   groups. A group it is not in is refused with 403 `worker_group_membership_refused`
   (verdict `spawn_groups_refused`), the same rule the membership PATCH enforces.
