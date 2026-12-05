@@ -50,7 +50,10 @@ rm -rf -- "${T:?}"
 # 4. Another live land holds the persistent extract: this run uses a fresh one.
 setup 'echo api > gen/openapi.json'
 sleep 300 & holder=$!
-key="$(git rev-parse --path-format=absolute --git-common-dir | git hash-object --stdin | cut -c1-12)"
+# The extract's key: the object store, followed through alternates (0a7700ff1).
+objs="$(git rev-parse --path-format=absolute --git-path objects)"; alt="$(head -1 "$objs/info/alternates" 2>/dev/null || true)"
+[ -n "$alt" ] && [ -d "$alt" ] && objs="$(cd "$alt" && pwd -P)"
+key="$(printf '%s' "$objs" | git hash-object --stdin | cut -c1-12)"
 mkdir -p "$HOME/.amux/land-regen/$key-main.lock"; echo "$holder" > "$HOME/.amux/land-regen/$key-main.lock/pid"
 land; rc=$?
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
