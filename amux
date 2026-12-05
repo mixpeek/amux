@@ -6520,20 +6520,25 @@ USAGE
 # allowlist. Import only ADDS rows (existing ones are left as they are) and
 # always shows a dry run first.
 cmd_export() {
-  local out="" from="${AMUX_API:-https://localhost:8824}"
+  local out="" from="${AMUX_API:-https://localhost:8824}" worker=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --from) from="${2:?--from needs a URL}"; shift 2 ;;
+      --worker) worker="${2:?--worker needs a worker name}"; shift 2 ;;
       -h|--help)
-        echo "usage: amux export [file] [--from <url>]"
+        echo "usage: amux export [file] [--from <url>] [--worker <name>]"
         echo "  writes the move bundle (default amux-<host>-<YYYYMMDD>.amuxmove.json)"
+        echo "  --worker  one worker only: its open cards, schedules, memory, scope env"
+        echo "            (credential-shaped keys stay behind, listed by name) and /goal"
         echo "  then: amux import <file> --to https://<you>.amux.io"
         return 0 ;;
       -*) die "amux export: unknown option '$1'" ;;
       *) out="$1"; shift ;;
     esac
   done
-  [[ -n "$out" ]] || out="amux-$(hostname -s 2>/dev/null || hostname)-$(date +%Y%m%d).amuxmove.json"
+  [[ -n "$out" ]] || out="amux-$(hostname -s 2>/dev/null || hostname)${worker:+-$worker}-$(date +%Y%m%d).amuxmove.json"
+  local q=""
+  [[ -n "$worker" ]] && q="?worker=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$worker")"
   local dir tmp code
   dir="$(dirname "$out")"
   [[ -d "$dir" ]] || die "amux export: directory $dir does not exist"
@@ -6541,7 +6546,7 @@ cmd_export() {
   # truncated bundle under the real name. 0600: it holds your cards and contacts.
   tmp="$(mktemp "$dir/.amuxmove.XXXXXX")" || die "amux export: cannot write in $dir"
   chmod 600 "$tmp"
-  code=$(_curl -sk --max-time 600 -o "$tmp" -w '%{http_code}' "${from%/}/api/move/export") || code="000"
+  code=$(_curl -sk --max-time 600 -o "$tmp" -w '%{http_code}' "${from%/}/api/move/export$q") || code="000"
   if [[ "$code" != "200" ]]; then
     local why; why=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("error",""))' "$tmp" 2>/dev/null) || why=""
     [[ "$code" == "000" ]] && why="could not reach the server"
@@ -6560,7 +6565,16 @@ print("exported %d rows (schema %s, commit %s)" % (total, d.get("schema_version"
 for k, v in sorted(counts.items()):
     if v:
         print("  %-20s %d" % (k, v))
-print("  %-20s %d workers, %d columns" % ("config", len(cfg.get("workers") or []), len(cfg.get("columns") or [])))
+w = d.get("worker")
+if w:
+    goal = (w.get("goal") or {}).get("condition")
+    print("  worker %s: memory %s, rules %s, %d env keys, goal %s" % (
+        w.get("name"), "yes" if w.get("memory") else "none", "yes" if w.get("rules") else "none",
+        len(w.get("env") or {}), "yes" if goal else "none"))
+    if w.get("env_withheld"):
+        print("  left behind (credential-shaped, carry by hand): " + ", ".join(w["env_withheld"]))
+else:
+    print("  %-20s %d workers, %d columns" % ("config", len(cfg.get("workers") or []), len(cfg.get("columns") or [])))
 PY
   mv "$tmp" "$out"
   echo "wrote $out"
@@ -6568,10 +6582,11 @@ PY
 }
 
 cmd_import() {
-  local file="" to="" user="" yes=0
+  local file="" to="" user="" yes=0 wdir=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --to) to="${2:?--to needs a URL}"; shift 2 ;;
+      --dir) wdir="${2:?--dir needs a path}"; shift 2 ;;
       --user) user="${2:?--user needs an email}"; shift 2 ;;
       -y|--yes) yes=1; shift ;;
       -h|--help)
@@ -6582,6 +6597,11 @@ usage: amux import <file> [--to <url>] [--user <email>] [--yes]
   --to    another amux server, e.g. https://<you>.amux.io (default: this one)
   --user  account email for an amux Cloud server; the password is read from
           AMUX_IMPORT_PASSWORD or prompted for (never passed on the command line)
+  --dir   worker bundles: the worker's directory on the target, used when the
+          source's CC_DIR does not exist there
+  A worker bundle (amux export --worker) MERGES into that worker: memory is
+  appended once, env keys the target already sets keep the target's value.
+  The owner or the worker itself may apply it; a peer session may not.
 USAGE
         return 0 ;;
       -*) die "amux import: unknown option '$1'" ;;
@@ -6619,8 +6639,10 @@ USAGE
   _move_post() {  # $1 = dry_run value
     printf '%s\n' "$authcfg" | _curl -sk --max-time 1800 -K - -o "$resp" -w '%{http_code}' \
       -X POST -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' --data-binary "@$gz" \
-      "$base/api/move/import?dry_run=$1"
+      "$base/api/move/import?dry_run=$1$dirq"
   }
+  local dirq=""
+  [[ -n "$wdir" ]] && dirq="&dir=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$wdir")"
   code=$(_move_post 1) || code="000"
   case "$code" in
     200) ;;
@@ -6644,6 +6666,23 @@ changes = cfg.get("changed") or []
 print("  config: %s" % cfg.get("summary", ""), file=sys.stderr)
 for c in changes:
     print("    would change %s" % c, file=sys.stderr)
+w = d.get("worker") or {}
+if w:
+    env = w.get("env") or {}
+    print("  worker %s (%s here):" % (w.get("name"), "declared" if w.get("declared_here") else "new"), file=sys.stderr)
+    for k, a in sorted((w.get("files") or {}).items()):
+        print("    %-8s %s" % (k, a), file=sys.stderr)
+        if a != "unchanged":
+            new += 1
+    print("    env      %d to add, %d same" % (len(env.get("added") or []), env.get("unchanged", 0)), file=sys.stderr)
+    new += len(env.get("added") or [])
+    for c in env.get("conflicts_kept_target") or []:
+        print("      kept this server's %s" % c.get("key"), file=sys.stderr)
+    for c in env.get("skipped") or []:
+        print("      skipped %s: %s" % (c.get("key"), c.get("reason")), file=sys.stderr)
+    if w.get("goal"):
+        print("    goal     %s" % w["goal"], file=sys.stderr)
+        new += 1
 if d.get("note"):
     print("  " + d["note"], file=sys.stderr)
 print(new + len(changes))
@@ -6677,6 +6716,16 @@ cfg = d.get("config") or {}
 print("  config: %s" % cfg.get("summary", ""))
 for e in cfg.get("errors") or []:
     print("    ERROR %s: %s" % (e.get("item"), e.get("error")))
+w = d.get("worker") or {}
+if w:
+    print("  worker %s: %s; env added %s" % (w.get("name"),
+        ", ".join("%s %s" % kv for kv in sorted((w.get("files") or {}).items())) or "no files",
+        ", ".join((w.get("env") or {}).get("added") or []) or "nothing"))
+    for e in w.get("errors") or []:
+        print("    ERROR %s: %s" % (e.get("item"), e.get("error")))
+    g = w.get("goal") or {}
+    if g:
+        print("  goal: %s%s" % (g.get("action"), (": " + g["next"]) if g.get("next") else ""))
 if d.get("note"):
     print(d["note"])
 PY

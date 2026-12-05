@@ -315,3 +315,81 @@ async fn a_gzipped_bundle_past_100_mb_imports_with_schedules_paused() {
     assert_eq!(sched["title"], "nightly");
     assert_eq!(sched["enabled"], 0, "imported schedule must arrive paused: {sched}");
 }
+
+/// One worker moves (dev-box retirement, 2026-12-05): `?worker=` carries its
+/// open cards, memory and scope env (credentials left behind by name); import
+/// merges into the same worker on the target without overwriting anything,
+/// a peer session may not apply it, and a second apply changes nothing.
+#[tokio::test]
+async fn a_worker_bundle_merges_one_worker_and_nothing_else() {
+    let (a, _da) = server();
+    let home = std::path::PathBuf::from(std::env::var("AMUX_HOME").unwrap());
+    let sessions = home.join("sessions");
+    let memory = home.join("memory");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::create_dir_all(&memory).unwrap();
+    let wdir = tempfile::tempdir().unwrap();
+    std::fs::write(sessions.join("mover.env"), format!(
+        "CC_DIR={}\nCC_TAGS=devbox\nMOVER_FLAG=on\nGH_TOKEN=not-for-travel\n", wdir.path().display())).unwrap();
+    std::fs::write(memory.join("mover.md"), "devbox memory line\n").unwrap();
+    for (title, session, status) in
+        [("open card", "mover", "todo"), ("finished card", "mover", "done"), ("peer card", "peer", "todo")]
+    {
+        let body = json!({"title": title, "type": "chore", "status": status, "session": session}).to_string();
+        let (st, _, v) = send(&a, "POST", "/api/board", Some(body), &[]).await;
+        assert!(st.is_success(), "{v}");
+    }
+
+    let (st, _, bundle) = send(&a, "GET", "/api/move/export?worker=mover", None, &[]).await;
+    assert_eq!(st, StatusCode::OK, "{bundle}");
+    let titles: Vec<&str> = bundle["tables"]["issues"].as_array().unwrap().iter()
+        .map(|r| r["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["open card"], "only the worker's open card travels");
+    assert!(bundle["tables"].get("crm_contacts").is_none());
+    assert_eq!(bundle["worker"]["memory"], "devbox memory line\n");
+    assert_eq!(bundle["worker"]["env"]["MOVER_FLAG"], "on");
+    assert!(bundle["worker"]["env"].get("GH_TOKEN").is_none(), "credentials stay behind");
+    assert_eq!(bundle["worker"]["env_withheld"], json!(["GH_TOKEN"]));
+    let (st, _, v) = send(&a, "GET", "/api/move/export?worker=nobody", None, &[]).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+
+    // The target already knows this worker a little: its own memory and a
+    // different tag. Both must survive.
+    std::fs::write(sessions.join("mover.env"), "CC_TAGS=mac\n").unwrap();
+    std::fs::write(memory.join("mover.md"), "mac memory line\n").unwrap();
+    let (b, _db) = server();
+    let body = bundle.to_string();
+
+    let (st, _, dry) = send(&b, "POST", "/api/move/import", Some(body.clone()), &[]).await;
+    assert_eq!(st, StatusCode::OK, "{dry}");
+    assert_eq!(dry["worker"]["files"]["memory"], "appended");
+    assert_eq!(std::fs::read_to_string(memory.join("mover.md")).unwrap(), "mac memory line\n", "dry run writes nothing");
+
+    let (st, _, v) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body.clone()),
+        &[("x-amux-session", "peer")]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "a peer may not move another worker: {v}");
+
+    let (st, _, applied) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body.clone()),
+        &[("x-amux-session", "mover")]).await;
+    assert_eq!(st, StatusCode::OK, "the worker may move itself: {applied}");
+    assert_eq!(total(&applied, "new"), 1, "{applied}");
+    let mem = std::fs::read_to_string(memory.join("mover.md")).unwrap();
+    assert!(mem.starts_with("mac memory line\n") && mem.contains("devbox memory line"), "{mem}");
+    let env = std::fs::read_to_string(sessions.join("mover.env")).unwrap();
+    assert!(env.starts_with("CC_TAGS=mac\n"), "target's value kept: {env}");
+    assert!(env.contains("MOVER_FLAG=on") && env.contains("CC_DIR=") && !env.contains("GH_TOKEN"), "{env}");
+    assert_eq!(applied["worker"]["env"]["conflicts_kept_target"][0]["key"], "CC_TAGS");
+
+    let (st, _, again) = send(&b, "POST", "/api/move/import?dry_run=0", Some(body),
+        &[("x-amux-session", "mover")]).await;
+    assert_eq!(st, StatusCode::OK, "{again}");
+    assert_eq!(total(&again, "new"), 0);
+    assert_eq!(std::fs::read_to_string(memory.join("mover.md")).unwrap(), mem, "second import changes nothing");
+    assert_eq!(std::fs::read_to_string(sessions.join("mover.env")).unwrap(), env);
+
+    // A "worker" bundle cannot smuggle another worker's card.
+    let mut forged = bundle.clone();
+    forged["tables"]["issues"][0]["session"] = json!("peer");
+    let (st, _, v) = send(&b, "POST", "/api/move/import", Some(forged.to_string()), &[]).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+}

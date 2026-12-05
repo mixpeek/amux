@@ -597,7 +597,7 @@ async fn park(state: &AppState, name: &str) -> Result<String, String> {
         .map(|msg| format!("interrupted={interrupted}; {msg}"))
 }
 
-async fn deliver_goal_command(state: &AppState, name: &str, cmd: &str, want: impl Fn(&str) -> bool) -> Result<String, String> {
+pub(crate) async fn deliver_goal_command(state: &AppState, name: &str, cmd: &str, want: impl Fn(&str) -> bool) -> Result<String, String> {
     let sent_at = crate::config::now_f64() - 1.0;
     let (ok, msg) = sv::send_text(state, name, cmd, false, sv::SendOrigin::Automation).await;
     if !ok {

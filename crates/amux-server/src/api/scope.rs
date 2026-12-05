@@ -1259,7 +1259,7 @@ const OWNER_ONLY_ENV_PREFIXES: &[&str] = &[
     "AMUX_SCIM_",
 ];
 
-fn is_owner_only_env_key(k: &str) -> bool {
+pub(crate) fn is_owner_only_env_key(k: &str) -> bool {
     OWNER_ONLY_ENV_PREFIXES.iter().any(|p| k.starts_with(p))
 }
 

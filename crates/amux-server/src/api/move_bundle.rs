@@ -156,15 +156,25 @@ fn json_to_sql(v: &Value) -> SqlValue {
 }
 
 fn dump_table(conn: &rusqlite::Connection, table: &str) -> Result<Vec<Value>, String> {
+    dump_rows(conn, table, None)
+}
+
+/// Every row of `table`, or only those matching `filter` (a WHERE clause whose
+/// one parameter `?1` is the given value).
+fn dump_rows(conn: &rusqlite::Connection, table: &str, filter: Option<(&str, &str)>) -> Result<Vec<Value>, String> {
     let cols = table_columns(conn, table);
     if cols.is_empty() {
         return Ok(Vec::new()); // table absent on this schema: nothing to carry
     }
+    let (where_sql, params): (String, Vec<&str>) = match filter {
+        Some((w, p)) => (format!(" WHERE {w}"), vec![p]),
+        None => (String::new(), vec![]),
+    };
     let mut st = conn
-        .prepare(&format!("SELECT * FROM \"{table}\""))
+        .prepare(&format!("SELECT * FROM \"{table}\"{where_sql}"))
         .map_err(|e| format!("{table}: {e}"))?;
     let rows = st
-        .query_map([], |r| {
+        .query_map(rusqlite::params_from_iter(params), |r| {
             let mut m = Map::new();
             for (i, c) in cols.iter().enumerate() {
                 m.insert(c.clone(), sql_to_json(r.get::<_, SqlValue>(i)?));
@@ -175,8 +185,17 @@ fn dump_table(conn: &rusqlite::Connection, table: &str) -> Result<Vec<Value>, St
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("{table}: {e}"))
 }
 
-/// The whole server as one document.
-pub async fn export(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+#[derive(serde::Deserialize, Default)]
+pub struct ExportQuery {
+    /// Export one worker instead of the whole server (see [`export_worker`]).
+    pub worker: Option<String>,
+}
+
+/// The whole server as one document, or one worker with `?worker=<name>`.
+pub async fn export(State(state): State<AppState>, Query(q): Query<ExportQuery>) -> (StatusCode, Json<Value>) {
+    if let Some(name) = q.worker.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+        return export_worker(&state, name);
+    }
     let config = match super::config_iac::export_doc(&state) {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -219,6 +238,9 @@ pub async fn export(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
 pub struct ImportQuery {
     /// Default true: an import that has not been asked to apply only reports.
     pub dry_run: Option<String>,
+    /// Worker bundles only: the worker's directory on THIS host, used when the
+    /// source's CC_DIR does not exist here (a Linux path arriving on a Mac).
+    pub dir: Option<String>,
 }
 
 /// A table's plan: which rows are new on the target, which already exist.
@@ -456,10 +478,23 @@ pub async fn import(
         }
     };
     drop(body);
+    let worker = match worker_of(&bundle) {
+        Ok(w) => w.cloned(),
+        Err(e) => {
+            tracing::warn!(verdict = "move_import_refused", reason = %e, "move import refused");
+            return err(StatusCode::BAD_REQUEST, e);
+        }
+    };
+    let worker_name = worker.as_ref().and_then(|w| w["name"].as_str()).map(String::from);
     let dry_run = !matches!(q.dry_run.as_deref(), Some("0" | "false" | "no"));
     if !dry_run {
-        if let Some(e) = super::config_iac::agent_write_refusal(&headers, "import a move bundle") {
-            tracing::warn!(verdict = "move_import_refused", reason = "agent_session", "move import refused");
+        let refusal = match &worker_name {
+            Some(name) => worker_write_refusal(&headers, name),
+            None => super::config_iac::agent_write_refusal(&headers, "import a move bundle"),
+        };
+        if let Some(e) = refusal {
+            tracing::warn!(verdict = "move_import_refused", reason = "agent_session",
+                worker = worker_name.as_deref().unwrap_or(""), "move import refused");
             return err(StatusCode::FORBIDDEN, e);
         }
     }
@@ -469,7 +504,9 @@ pub async fn import(
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("store unreadable: {e}")),
         };
         let target_schema = schema_version(&conn);
-        let tables = match validate(&bundle, target_schema) {
+        let tables = match validate(&bundle, target_schema)
+            .and_then(|t| worker_name.as_deref().map_or(Ok(()), |n| worker_rows_ok(t, n)).map(|_| t))
+        {
             Ok(t) => t,
             Err(e) => {
                 tracing::warn!(verdict = "move_import_refused", reason = %e, "move import refused");
@@ -485,6 +522,17 @@ pub async fn import(
         }
     };
     let config = bundle.get("config").filter(|c| c.is_object());
+    let home = super::session_verbs::home();
+    let worker_plan = worker.as_ref().map(|w| {
+        let actor = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let stamp = format!(
+            "imported from {} ({}) by amux import, {}",
+            bundle["source_host"].as_str().unwrap_or("another server"),
+            bundle["created_at"].as_str().unwrap_or("unknown time"),
+            chrono::Utc::now().format("%Y-%m-%d"),
+        );
+        plan_worker(&home, w, &stamp, !actor.is_empty(), q.dir.as_deref().filter(|d| !d.trim().is_empty()))
+    });
     let new_total: usize = plans.iter().map(|p| p.new_rows.len()).sum();
     let existing_total: usize = plans.iter().map(|p| p.existing).sum();
 
@@ -494,19 +542,20 @@ pub async fn import(
             None => json!({"summary": "bundle carries no config"}),
         };
         tracing::info!(verdict = "move_import_dry_run", new = new_total, existing = existing_total,
-            "move bundle dry run");
-        return (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "dry_run": true,
-                "schema_version": target_schema,
-                "tables": table_report(&plans),
-                "config": config_report,
-                "summary": format!("{new_total} rows would be imported, {existing_total} already here"),
-                "note": SCHEDULES_NOTE,
-            })),
-        );
+            worker = worker_name.as_deref().unwrap_or(""), "move bundle dry run");
+        let mut out = json!({
+            "ok": true,
+            "dry_run": true,
+            "schema_version": target_schema,
+            "tables": table_report(&plans),
+            "config": config_report,
+            "summary": format!("{new_total} rows would be imported, {existing_total} already here"),
+            "note": SCHEDULES_NOTE,
+        });
+        if let Some(wp) = &worker_plan {
+            out["worker"] = wp.report.clone();
+        }
+        return (StatusCode::OK, Json(out));
     }
 
     // Plan again inside the write so a row added between the dry run above and
@@ -540,21 +589,397 @@ pub async fn import(
         Some(c) => super::config_iac::apply_doc(&state, c, false).await,
         None => (true, json!({"summary": "bundle carries no config"})),
     };
+    // A worker bundle's files go after the rows commit: a rolled-back import
+    // must not leave a memory or env file behind.
+    let mut worker_ok = true;
+    let worker_report = match &worker_plan {
+        None => Value::Null,
+        Some(wp) => {
+            let errors = apply_worker_files(&home, wp);
+            worker_ok = errors.is_empty();
+            let mut r = wp.report.clone();
+            r["errors"] = json!(errors);
+            r["goal"] = match &wp.goal {
+                Some(g) => apply_worker_goal(&state, &wp.name, g).await,
+                None => Value::Null,
+            };
+            tracing::warn!(verdict = "move_worker_import_applied", worker = %wp.name, imported, existing,
+                files = %r["files"], env_added = %r["env"]["added"],
+                env_conflicts = r["env"]["conflicts_kept_target"].as_array().map_or(0, Vec::len),
+                goal = %r["goal"]["action"], errors = errors.len(),
+                "worker bundle merged (rows and env keys added, memory appended, nothing overwritten)");
+            r
+        }
+    };
     tracing::warn!(verdict = "move_import_applied", imported, existing, config_ok,
         tables = %serde_json::to_string(&report).unwrap_or_default(),
         "move bundle imported (rows added, none overwritten)");
+    let ok = config_ok && worker_ok;
+    let mut out = json!({
+        "ok": ok,
+        "dry_run": false,
+        "schema_version": target_schema,
+        "tables": report,
+        "config": config_report,
+        "summary": format!("{imported} rows imported, {existing} already here (skipped, not overwritten)"),
+        "note": format!("workers are declared, not started: `amux workers start <name>`. {SCHEDULES_NOTE}"),
+    });
+    if !worker_report.is_null() {
+        out["worker"] = worker_report;
+    }
+    (if ok { StatusCode::OK } else { StatusCode::MULTI_STATUS }, Json(out))
+}
+
+// ── One worker's bundle (dev-box retirement, 2026-12-05) ────────────────────
+//
+// `?worker=<name>` exports what a lane needs to keep working on another host:
+// its open cards (with their tags and files), its schedules, its memory and
+// rules files, its scope env, and its Claude Code `/goal` text. Import MERGES
+// into the same worker here: rows only add, a memory file the target already
+// has gets the source's text appended once, an env key the target already
+// sets keeps the target's value and is reported as a conflict. Nothing is
+// overwritten, and a second import of the same bundle changes nothing.
+
+/// The tables a worker bundle may carry. Anything else in one is refused, so a
+/// "worker" bundle cannot slip CRM or other lanes' cards past the owner gate.
+const WORKER_TABLES: &[&str] = &["issues", "issue_tags", "issue_files", "schedules"];
+
+/// A card the lane still has to do: not terminal, not archived, not deleted.
+/// A finished card's history stays on the server where it was made.
+const OPEN_CARDS: &str = "session = ?1 AND (deleted IS NULL OR deleted = 0) \
+    AND COALESCE(archived, 0) = 0 AND COALESCE(status, '') NOT IN ('done', 'verified', 'discarded')";
+
+fn worker_filter(table: &str) -> Option<String> {
+    match table {
+        "issues" => Some(OPEN_CARDS.into()),
+        "issue_tags" | "issue_files" => Some(format!("issue_id IN (SELECT id FROM issues WHERE {OPEN_CARDS})")),
+        "schedules" => Some("session = ?1 AND (deleted IS NULL OR deleted = 0)".into()),
+        _ => None,
+    }
+}
+
+/// A card's lease belongs to the host that granted it; on the target the card
+/// starts unleased.
+const LEASE_COLUMNS: &[&str] =
+    &["lease_owner", "lease_acquired_at", "lease_heartbeat_at", "lease_expires_at", "lease_generation"];
+
+/// Env keys that look like credentials stay behind and are listed by NAME,
+/// so the owner can carry them by hand. Same promise as the whole-server
+/// bundle: no secrets travel.
+fn env_withheld(key: &str) -> bool {
+    const SECRETISH: &[&str] =
+        &["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "OAUTH", "COOKIE", "PRIVATE"];
+    let k = key.to_ascii_uppercase();
+    SECRETISH.iter().any(|s| k.contains(s))
+}
+
+fn source_host() -> String {
+    std::process::Command::new("hostname")
+        .arg("-s")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "unknown-host".into())
+}
+
+/// The worker's `/goal`, when one is set and not met. A transcript that cannot
+/// be read says why rather than reading as "no goal".
+fn worker_goal(name: &str) -> Value {
+    use crate::runtime_jobs::goal_keeper::cached_goal;
+    match super::session_verbs::session_jsonl_path(name).map(|p| cached_goal(&p)) {
+        Some(Ok(Some(g))) if !g.met && g.cleared.is_none() && !g.condition.trim().is_empty() => {
+            json!({"condition": g.condition, "set_at": g.ts})
+        }
+        Some(Err(why)) => json!({"condition": null, "unread": why}),
+        _ => Value::Null,
+    }
+}
+
+fn worker_files(home: &std::path::Path, name: &str) -> Value {
+    let read = |f: String| {
+        std::fs::read_to_string(home.join("memory").join(f)).ok().filter(|s| !s.trim().is_empty())
+    };
+    let env = crate::config::parse_env_file(&home.join("sessions").join(format!("{name}.env")));
+    let (withheld, kept): (Vec<_>, Vec<_>) = env.into_iter().partition(|(k, _)| env_withheld(k));
+    json!({
+        "name": name,
+        "memory": read(format!("{name}.md")),
+        "rules": read(format!("{name}.rules.md")),
+        "env": kept.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<Map<String, Value>>(),
+        "env_withheld": withheld.into_iter().map(|(k, _)| k).collect::<Vec<_>>(),
+        "goal": worker_goal(name),
+    })
+}
+
+/// `GET /api/move/export?worker=<name>`.
+fn export_worker(state: &AppState, name: &str) -> (StatusCode, Json<Value>) {
+    if !super::session_verbs::valid_session_name(name) {
+        return err(StatusCode::BAD_REQUEST, format!("'{name}' is not a worker name"));
+    }
+    let home = super::session_verbs::home();
+    if !home.join("sessions").join(format!("{name}.env")).exists() {
+        return err(StatusCode::NOT_FOUND, format!("no worker named '{name}' on this server"));
+    }
+    let (tables, counts, schema) = {
+        let conn = match state.store.read() {
+            Ok(c) => c,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("store unreadable: {e}")),
+        };
+        let mut tables = Map::new();
+        let mut counts = Map::new();
+        for t in ALLOWLIST {
+            let Some(filter) = worker_filter(t.name) else { continue };
+            match dump_rows(&conn, t.name, Some((&filter, name))) {
+                Ok(mut rows) => {
+                    if t.name == "issues" {
+                        for r in rows.iter_mut().filter_map(Value::as_object_mut) {
+                            LEASE_COLUMNS.iter().for_each(|c| {
+                                r.remove(*c);
+                            });
+                        }
+                    }
+                    counts.insert(t.name.into(), json!(rows.len()));
+                    tables.insert(t.name.into(), Value::Array(rows));
+                }
+                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+            }
+        }
+        (tables, counts, schema_version(&conn))
+    };
+    let worker = worker_files(&home, name);
+    tracing::info!(verdict = "move_worker_export", worker = %name, schema_version = schema,
+        tables = %serde_json::to_string(&counts).unwrap_or_default(),
+        memory = worker["memory"].is_string(), goal = worker["goal"]["condition"].is_string(),
+        env_keys = worker["env"].as_object().map_or(0, Map::len),
+        env_withheld = worker["env_withheld"].as_array().map_or(0, Vec::len),
+        "worker bundle exported");
     (
-        if config_ok { StatusCode::OK } else { StatusCode::MULTI_STATUS },
+        StatusCode::OK,
         Json(json!({
-            "ok": config_ok,
-            "dry_run": false,
-            "schema_version": target_schema,
-            "tables": report,
-            "config": config_report,
-            "summary": format!("{imported} rows imported, {existing} already here (skipped, not overwritten)"),
-            "note": format!("workers are declared, not started: `amux workers start <name>`. {SCHEDULES_NOTE}"),
+            "format": FORMAT,
+            "version": VERSION,
+            "schema_version": schema,
+            "source_commit": crate::activation::served().short,
+            "source_host": source_host(),
+            "created_at": chrono::Utc::now().to_rfc3339(),
+            "counts": counts,
+            "config": Value::Null,
+            "worker": worker,
+            "tables": tables,
         })),
     )
+}
+
+/// The worker a bundle is scoped to, if it is a worker bundle.
+fn worker_of(bundle: &Value) -> Result<Option<&Map<String, Value>>, String> {
+    match bundle.get("worker") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(w)) => {
+            let name = w.get("name").and_then(Value::as_str).unwrap_or("");
+            if !super::session_verbs::valid_session_name(name) {
+                return Err(format!("worker bundle names no valid worker ('{name}')"));
+            }
+            Ok(Some(w))
+        }
+        Some(_) => Err("worker must be an object".into()),
+    }
+}
+
+/// A worker bundle carries only that worker's rows.
+fn worker_rows_ok(tables: &Map<String, Value>, name: &str) -> Result<(), String> {
+    if let Some(t) = tables.keys().find(|k| !WORKER_TABLES.contains(&k.as_str())) {
+        return Err(format!("a worker bundle may not carry table '{t}'"));
+    }
+    for t in ["issues", "schedules"] {
+        let rows = tables.get(t).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+        if let Some(r) = rows.iter().find(|r| r.get("session").and_then(Value::as_str) != Some(name)) {
+            return Err(format!(
+                "worker bundle for '{name}' carries a {t} row of another worker ({})",
+                r.get("id").cloned().unwrap_or(Value::Null)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Who may apply a worker bundle: the human, the worker itself (a lane moving
+/// its own layer), or any session when AMUX_SCOPE_WRITE_AGENTS=1. The same
+/// policy `/api/scope` applies to a worker's layer.
+fn worker_write_refusal(headers: &HeaderMap, name: &str) -> Option<String> {
+    let actor = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let open = std::env::var("AMUX_SCOPE_WRITE_AGENTS")
+        .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+    (!actor.is_empty() && actor != name && !open).then(|| {
+        format!("session '{actor}' may not import worker '{name}': a session moving a peer is a \
+                 human's call. Run it from the owner's terminal, or as '{name}' itself.")
+    })
+}
+
+/// Append `source` to `target` once. `None` means nothing to change.
+fn merge_text(target: &str, source: &str, stamp: &str) -> Option<String> {
+    let src = source.trim();
+    if src.is_empty() || target.contains(src) {
+        return None;
+    }
+    if target.trim().is_empty() {
+        return Some(format!("{src}\n"));
+    }
+    Some(format!("{}\n\n<!-- {stamp} -->\n{src}\n", target.trim_end()))
+}
+
+/// What applying a worker bundle's files would do on this host.
+struct WorkerPlan {
+    name: String,
+    writes: Vec<(std::path::PathBuf, String)>,
+    env_added: Vec<(String, String)>,
+    goal: Option<String>,
+    report: Value,
+}
+
+fn plan_worker(
+    home: &std::path::Path,
+    w: &Map<String, Value>,
+    stamp: &str,
+    agent: bool,
+    dir_override: Option<&str>,
+) -> WorkerPlan {
+    let name = w["name"].as_str().unwrap_or_default().to_string();
+    let mut writes = Vec::new();
+    let mut files = Map::new();
+    for (key, file) in [("memory", format!("{name}.md")), ("rules", format!("{name}.rules.md"))] {
+        let Some(src) = w.get(key).and_then(Value::as_str) else { continue };
+        let path = home.join("memory").join(file);
+        let target = std::fs::read_to_string(&path).unwrap_or_default();
+        let action = match merge_text(&target, src, stamp) {
+            None => "unchanged",
+            Some(text) => {
+                writes.push((path, text));
+                if target.trim().is_empty() { "created" } else { "appended" }
+            }
+        };
+        files.insert(key.into(), json!(action));
+    }
+
+    let env_path = home.join("sessions").join(format!("{name}.env"));
+    let target = crate::config::parse_env_file(&env_path);
+    let (mut added, mut same, mut conflicts, mut skipped) = (Vec::new(), 0usize, Vec::new(), Vec::new());
+    let src_env = w.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+    for (k, v) in &src_env {
+        let mut v = match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        if env_withheld(k) {
+            skipped.push(json!({"key": k, "reason": "looks like a credential; carry it by hand"}));
+            continue;
+        }
+        if agent && super::scope::is_owner_only_env_key(k) {
+            skipped.push(json!({"key": k, "reason": "owner-only key; only the owner may set it"}));
+            continue;
+        }
+        if k == "CC_DIR" {
+            if let Some(d) = dir_override {
+                v = d.to_string();
+            }
+            if !target.contains_key(k) && !std::path::Path::new(&v).is_dir() {
+                skipped.push(json!({"key": k, "value": v,
+                    "reason": "this directory does not exist on this host; re-run with --dir <path>"}));
+                continue;
+            }
+        }
+        match target.get(k) {
+            None => added.push((k.clone(), v)),
+            Some(t) if *t == v => same += 1,
+            Some(t) => conflicts.push(json!({"key": k, "kept": t, "source": v})),
+        }
+    }
+    if let Some(d) = dir_override {
+        if !src_env.contains_key("CC_DIR") && !target.contains_key("CC_DIR") {
+            added.push(("CC_DIR".into(), d.to_string()));
+        }
+    }
+    let withheld = w.get("env_withheld").cloned().unwrap_or_else(|| json!([]));
+    let goal = w.get("goal").and_then(|g| g.get("condition")).and_then(Value::as_str)
+        .map(str::trim).filter(|g| !g.is_empty()).map(String::from);
+    WorkerPlan {
+        report: json!({
+            "name": name,
+            "declared_here": env_path.exists(),
+            "files": files,
+            "env": {
+                "added": added.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+                "unchanged": same,
+                "conflicts_kept_target": conflicts,
+                "skipped": skipped,
+                "withheld_at_source": withheld,
+            },
+            "goal": goal,
+        }),
+        name,
+        writes,
+        env_added: added,
+        goal,
+    }
+}
+
+/// Write the planned files. Env keys are appended, never rewritten, so the
+/// target's own lines (and comments) stay exactly as they were.
+fn apply_worker_files(home: &std::path::Path, p: &WorkerPlan) -> Vec<Value> {
+    let mut errors = Vec::new();
+    for (path, text) in &p.writes {
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Err(e) = std::fs::write(path, text) {
+            errors.push(json!({"item": path.display().to_string(), "error": e.to_string()}));
+        }
+    }
+    if !p.env_added.is_empty() {
+        let f = home.join("sessions").join(format!("{}.env", p.name));
+        let _ = std::fs::create_dir_all(home.join("sessions"));
+        let mut text = std::fs::read_to_string(&f).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        for (k, v) in &p.env_added {
+            text.push_str(&format!("{k}={v}\n"));
+        }
+        let res = std::fs::write(&f, text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
+        }
+        if let Err(e) = res {
+            errors.push(json!({"item": f.display().to_string(), "error": e.to_string()}));
+        }
+    }
+    errors
+}
+
+/// Put the source's `/goal` on the worker here. Delivered only to a running
+/// worker with no goal of its own; otherwise the report carries the command.
+async fn apply_worker_goal(state: &AppState, name: &str, goal: &str) -> Value {
+    use crate::runtime_jobs::goal_keeper::cached_goal;
+    let cmd = format!("/goal {goal}");
+    let want = goal.trim().to_lowercase();
+    let current = super::session_verbs::session_jsonl_path(name)
+        .and_then(|p| cached_goal(&p).ok().flatten())
+        .filter(|g| !g.met && g.cleared.is_none());
+    if let Some(g) = current {
+        let same = g.condition.trim().to_lowercase() == want;
+        return json!({"action": if same { "already_set" } else { "kept_target_goal" },
+            "target_goal": g.condition, "command": cmd});
+    }
+    if !super::session_verbs::is_running(name).await {
+        return json!({"action": "not_running",
+            "next": format!("after `amux workers start {name}`, send it: {cmd}"), "command": cmd});
+    }
+    match super::goal_loop::deliver_goal_command(state, name, &cmd, |a| a.trim().to_lowercase() == want).await {
+        Ok(msg) => json!({"action": "delivered", "detail": msg}),
+        Err(e) => json!({"action": "delivery_failed", "error": e, "command": cmd}),
+    }
 }
 
 #[cfg(test)]
@@ -634,5 +1059,116 @@ mod tests {
         assert!(validate(&wrong, 5).is_err());
         let v2 = json!({"format": FORMAT, "version": 2, "schema_version": 1});
         assert!(validate(&v2, 5).unwrap_err().contains("version 2"));
+    }
+
+    /// A worker bundle carries that worker's OPEN cards (with their tags) and
+    /// its live schedules, and nothing of another worker's.
+    #[test]
+    fn worker_filter_picks_only_that_workers_open_cards_and_schedules() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("move.db")).unwrap();
+        {
+            let conn = rusqlite::Connection::open(dir.path().join("move.db")).unwrap();
+            for (id, sess, status, archived) in [
+                ("W-1", "w", "todo", 0),
+                ("W-2", "w", "done", 0),
+                ("W-3", "w", "doing", 1),
+                ("W-4", "other", "todo", 0),
+                ("W-5", "w", "backlog", 0),
+            ] {
+                conn.execute(
+                    "INSERT INTO issues (id, title, status, session, archived, created, updated) VALUES (?1, 't', ?2, ?3, ?4, 1, 1)",
+                    rusqlite::params![id, status, sess, archived],
+                ).unwrap();
+                conn.execute("INSERT INTO issue_tags (issue_id, tag) VALUES (?1, 'x')", [id]).unwrap();
+            }
+            for (id, sess) in [("SCHED-1", "w"), ("SCHED-2", "other")] {
+                conn.execute(
+                    "INSERT INTO schedules (id, title, session, command, schedule_expr, created, updated) VALUES (?1, 't', ?2, 'c', 'every 1h', 1, 1)",
+                    rusqlite::params![id, sess],
+                ).unwrap();
+            }
+        }
+        let conn = store.read().unwrap();
+        let ids = |table: &str, col: &str| -> Vec<String> {
+            let f = worker_filter(table).unwrap();
+            let mut v: Vec<String> = dump_rows(&conn, table, Some((&f, "w"))).unwrap().iter()
+                .map(|r| r[col].as_str().unwrap().to_string()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids("issues", "id"), ["W-1", "W-5"]);
+        assert_eq!(ids("issue_tags", "issue_id"), ["W-1", "W-5"]);
+        assert_eq!(ids("schedules", "id"), ["SCHED-1"]);
+        assert!(worker_filter("crm_contacts").is_none());
+    }
+
+    #[test]
+    fn merge_text_appends_once_and_never_rewrites() {
+        assert_eq!(merge_text("", "a\n", "s").as_deref(), Some("a\n"));
+        assert_eq!(merge_text("keep\nall\n", "all", "s"), None, "already contained");
+        let once = merge_text("mine\n", "theirs\n", "from devbox").unwrap();
+        assert!(once.starts_with("mine\n") && once.ends_with("theirs\n"), "{once}");
+        assert!(once.contains("<!-- from devbox -->"));
+        assert_eq!(merge_text(&once, "theirs\n", "again"), None, "a second import changes nothing");
+        assert_eq!(merge_text("x", "  \n", "s"), None);
+    }
+
+    /// Env merges by key: new keys are added, the target's values win and are
+    /// reported, credentials never travel, a missing CC_DIR waits for --dir.
+    #[test]
+    fn plan_worker_merges_env_without_overwriting() {
+        let home = tempfile::tempdir().unwrap();
+        let cc = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/w.env"), "CC_TAGS=mac\nSAME=1\n").unwrap();
+        let w = json!({"name": "w", "memory": "remember this", "env": {
+            "CC_TAGS": "devbox", "SAME": "1", "NEW": "yes", "GH_TOKEN": "x",
+            "AMUX_CAP_PAY": "1", "CC_DIR": "/home/nobody/does-not-exist"},
+            "goal": {"condition": "ship it"}});
+        let w = w.as_object().unwrap();
+        let p = plan_worker(home.path(), w, "s", true, None);
+        let added: Vec<&str> = p.env_added.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(added, ["NEW"]);
+        assert_eq!(p.report["env"]["unchanged"], 1);
+        assert_eq!(p.report["env"]["conflicts_kept_target"][0]["kept"], "mac");
+        let skipped: Vec<&str> = p.report["env"]["skipped"].as_array().unwrap().iter()
+            .map(|s| s["key"].as_str().unwrap()).collect();
+        assert!(skipped.contains(&"GH_TOKEN") && skipped.contains(&"AMUX_CAP_PAY") && skipped.contains(&"CC_DIR"), "{skipped:?}");
+        assert_eq!(p.report["files"]["memory"], "created");
+        assert_eq!(p.goal.as_deref(), Some("ship it"));
+
+        // The owner (no session header) may carry an owner-only key; --dir
+        // supplies a directory that exists here.
+        let d = cc.path().to_str().unwrap();
+        let p = plan_worker(home.path(), w, "s", false, Some(d));
+        assert!(p.env_added.iter().any(|(k, v)| k == "CC_DIR" && v == d));
+        assert!(p.env_added.iter().any(|(k, _)| k == "AMUX_CAP_PAY"));
+        assert!(!p.env_added.iter().any(|(k, _)| k == "GH_TOKEN"));
+
+        // Applied, then planned again: nothing left to do.
+        assert!(apply_worker_files(home.path(), &p).is_empty());
+        let again = plan_worker(home.path(), w, "s", false, Some(d));
+        assert!(again.env_added.is_empty() && again.writes.is_empty(), "{:?}", again.report);
+        let env = std::fs::read_to_string(home.path().join("sessions/w.env")).unwrap();
+        assert!(env.starts_with("CC_TAGS=mac\nSAME=1\n"), "target lines kept: {env}");
+    }
+
+    #[test]
+    fn worker_bundle_refuses_other_tables_rows_and_peers() {
+        let t = json!({"issues": [{"id": "A-1", "session": "w"}], "schedules": []});
+        assert!(worker_rows_ok(t.as_object().unwrap(), "w").is_ok());
+        let t = json!({"issues": [{"id": "A-1", "session": "peer"}]});
+        assert!(worker_rows_ok(t.as_object().unwrap(), "w").unwrap_err().contains("another worker"));
+        let t = json!({"crm_contacts": []});
+        assert!(worker_rows_ok(t.as_object().unwrap(), "w").unwrap_err().contains("crm_contacts"));
+
+        let mut h = HeaderMap::new();
+        assert!(worker_write_refusal(&h, "w").is_none(), "the owner");
+        h.insert("x-amux-session", "w".parse().unwrap());
+        assert!(worker_write_refusal(&h, "w").is_none(), "the worker itself");
+        h.insert("x-amux-session", "peer".parse().unwrap());
+        assert!(worker_write_refusal(&h, "w").is_some(), "a peer");
+        assert!(worker_of(&json!({"worker": {"name": "../x"}})).is_err());
     }
 }
