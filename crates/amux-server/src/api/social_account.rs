@@ -152,7 +152,9 @@ fn parse_shown(s: &str) -> Option<i64> {
 pub(crate) fn from_page_text(text: &str) -> Map<String, Value> {
     let mut out = Map::new();
     for (name, word) in [("followers", "followers"), ("following", "following")] {
-        let re = regex::Regex::new(&format!(r"(?i)([0-9][0-9.,]*\s?[KMB]?)\s+{word}\b")).expect("static regex");
+        let Ok(re) = regex::Regex::new(&format!(r"(?i)([0-9][0-9.,]*\s?[KMB]?)\s+{word}\b")) else {
+            continue;
+        };
         if let Some(n) = re.captures(text).and_then(|c| parse_shown(&c[1])) {
             out.insert(name.into(), json!(n));
         }
@@ -278,7 +280,7 @@ async fn store(state: &AppState, platform: &str, account: &str, res: &Result<Rea
             verdict = "social_account_snapshot_failed", "account read failed; stored unmeasured and tried again later"),
     }
     let (p, a) = (platform.to_string(), account.to_string());
-    let _ = state
+    let stored = state
         .store
         .write_async(move |conn| {
             conn.execute(
@@ -289,6 +291,10 @@ async fn store(state: &AppState, platform: &str, account: &str, res: &Result<Rea
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
         })
         .await;
+    if let Err(e) = stored {
+        tracing::warn!(target: "amux::social", platform, account, error = %e,
+            verdict = "social_account_snapshot_store_failed", "account snapshot not stored");
+    }
 }
 
 /// The accounts to snapshot: every (platform, account) that has posted, plus
