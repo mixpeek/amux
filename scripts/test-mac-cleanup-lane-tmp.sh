@@ -66,6 +66,21 @@ out7="$(env -u LANE_TMP_KEEP_DIR_KB LANE_TMP_ROOT="$R" LANE_TMP_IDLE_MIN=1440 ba
 [ -f "$R/lane7/s1-blast/annotated.json" ] && echo "ok   a few results files over 1 MB in a small dir are kept" || { echo "FAIL results dir reaped: $out7"; fail=1; }
 [ ! -e "$R/lane7/extract" ] && echo "ok   a dir past 64 MB is still reaped" || { echo "FAIL big extract kept"; fail=1; }
 printf '%s' "$out7" | grep -q 'under 65536K in all' && echo "ok   the log states the directory keep" || { echo "FAIL keep wording: $out7"; fail=1; }
+# mxp-decomp, 2026-12-05: data only READ (matrix-data) and a venv run between
+# runs looked idle. An entry a process has a file open in, or names in its
+# arguments, is kept; the same entry with neither is still reaped.
+mkdir -p "$R/lane8/readonly" "$R/lane8/venv" "$R/lane8/idle"
+for d in readonly venv idle; do head -c 2000000 /dev/zero > "$R/lane8/$d/blob"; touch -t 202609300000 "$R/lane8/$d/blob" "$R/lane8/$d"; done
+( exec 3< "$R/lane8/readonly/blob"; exec sleep 600 ) >/dev/null 2>&1 & rdr=$!
+perl -e 'sleep 600' "$R/lane8/venv/bin/python" >/dev/null 2>&1 & arg=$!
+trap 'kill "$holder" "$rdr" "$arg" 2>/dev/null' EXIT
+sleep 1
+out8="$(LANE_TMP_ROOT="$R" LANE_TMP_IDLE_MIN=1440 bash -c ". '$F'; reap_lane_tmp 0")"
+[ -d "$R/lane8/readonly" ] && echo "ok   an idle entry a process holds a file open in is kept" || { echo "FAIL open-file entry reaped: $out8"; fail=1; }
+[ -d "$R/lane8/venv" ] && echo "ok   an idle entry a running command names is kept" || { echo "FAIL argv-named entry reaped: $out8"; fail=1; }
+[ ! -e "$R/lane8/idle" ] && echo "ok   the same entry with neither is reaped" || { echo "FAIL idle lane8 kept"; fail=1; }
+printf '%s' "$out8" | grep -q '2 open or named by a running process' && echo "ok   the in-use keeps are counted" || { echo "FAIL in-use count: $out8"; fail=1; }
+kill "$rdr" "$arg" 2>/dev/null
 mkdir -p "$R/lane5/old"; touch -t 202609300000 "$R/lane5/old"
 # DESKT-95: lsof that cannot run must remove NOTHING. An empty in-use list used
 # to read as "nothing is in use" and lane2/inuse was deleted.
@@ -108,8 +123,11 @@ PATH="$STUB:$PATH" SLOW_FIND_S=2 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_I
 # dSLOW's two finds take 4s each: the old pass spent 8s+ on it, now about 5s.
 R7b="$T/root7b"; ST7b="$T/state7b"; mkdir -p "$R7b/lane/dSLOW/x"; head -c 2000000 /dev/zero > "$R7b/lane/dSLOW/x/big"
 touch -t 202609300000 "$R7b/lane/dSLOW/x/big" "$R7b/lane/dSLOW/x" "$R7b/lane/dSLOW"
+# The timing is the step floor's, so a stub lsof keeps the full open-file scan
+# (about 1s on a busy Mac) out of it.
+printf '#!/bin/sh\nprintf "p1\\nn/\\n"\n' > "$T/fast-lsof"; chmod +x "$T/fast-lsof"
 s7b=$SECONDS
-out7b="$(PATH="$STUB:$PATH" SLOW_FIND_S=4 STATE_DIR="$ST7b" LANE_TMP_ROOT="$R7b" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=5 bash -c ". '$F'; reap_lane_tmp 0")"
+out7b="$(LSOF_BIN="$T/fast-lsof" PATH="$STUB:$PATH" SLOW_FIND_S=4 STATE_DIR="$ST7b" LANE_TMP_ROOT="$R7b" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=5 bash -c ". '$F'; reap_lane_tmp 0")"
 e7b=$(( SECONDS - s7b ))
 [ "$e7b" -le 6 ] && echo "ok   past its budget, the entry in progress gets one step floor in all, not one per step (${e7b}s)" || { echo "FAIL step floor: ${e7b}s for one slow entry; $(printf '%s' "$out7b" | tail -1 | cut -c1-200)"; fail=1; }
 # backend, 2026-11-03: hand labels beside big embeddings were removed with only
