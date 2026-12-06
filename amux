@@ -9623,6 +9623,34 @@ _land_queue_head() {
   return 0
 }
 
+# _land_committed_hooks <ref>: <ref>'s committed .githooks, extracted to a
+# scratch dir whose path is printed, for a push from a checkout whose own
+# copies are stale. A shared checkout's working tree moves only when someone
+# checks a commit out, so its .githooks can lag origin's for days; under the
+# fast gate land then ran <ref>'s whole land precheck on the stack inside the
+# hold, up to 444 s a land and 68 min of holding main on 2026-12-05 across 32
+# Mac holds, while a checkout with current hooks ran none. Pushing with the
+# committed hooks gives the stale checkout the fresh one's push. rc 1, and
+# nothing printed, when that can't stand in for its hooks: the checkout's
+# core.hooksPath isn't its own .githooks, <ref> commits no pre-push, the
+# extract fails, or AMUX_LAND_PUSH_COMMITTED_HOOKS=0. Modes are git's, as a
+# checkout of <ref> would have them.
+_land_committed_hooks() {
+  local ref="$1" top hp dir
+  [ "${AMUX_LAND_PUSH_COMMITTED_HOOKS:-1}" = 0 ] && return 1
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  hp="$(git config --get core.hooksPath 2>/dev/null)" || return 1
+  case "${hp%/}" in .githooks|./.githooks|"$top/.githooks") ;; *) return 1 ;; esac
+  git cat-file -e "$ref:.githooks/pre-push" 2>/dev/null || return 1
+  dir="${TMPDIR:-/tmp}/amux-land-hooks.$$"
+  rm -rf -- "${dir:?}"
+  mkdir -p "$dir" || return 1
+  if ! (set -o pipefail; git archive "$ref" .githooks 2>/dev/null | tar -x -C "$dir" 2>/dev/null) || [ ! -f "$dir/.githooks/pre-push" ]; then
+    rm -rf -- "${dir:?}"; return 1
+  fi
+  printf '%s\n' "$dir/.githooks"
+}
+
 # _land_precheck_verdict <rc> <output>: pass | refuse | unmeasured.
 # The alarm that bounds the check survives its exec, so it covers the check's
 # cleanup too: at load 30-40 the legs finished, the verdict was printed, and
@@ -15828,11 +15856,18 @@ $f"
     # after this block skipped the batch precheck. Skip only when the checkout's
     # hooks are the branch's committed hooks; otherwise run the committed
     # precheck on the stack here, solo or batched.
-    local _hooks_fresh=1
+    local _hooks_fresh=1 _hooks_push=""
     git diff --quiet "$remote/$branch" -- .githooks 2>/dev/null || _hooks_fresh=0
+    # Stale hooks with the committed ones to hand: the push runs those, as a
+    # fresh checkout's does, and nothing runs in the hold (_land_committed_hooks).
+    if [ "$_fg_on" = 1 ] && [ "$_hooks_fresh" = 0 ] && _hooks_push="$(_land_committed_hooks "$remote/$branch")"; then
+      _land_log "WARN verdict=land_hooks_stale push=committed: this checkout's .githooks differ from $remote/$branch's, so the push runs $remote/$branch's committed hooks ($(git rev-parse --short "$remote/$branch")) in their place, as a fresh checkout's push would, and no precheck runs in the hold (AMUX_LAND_PUSH_COMMITTED_HOOKS=0 runs $remote/$branch's land precheck on the stack instead)"
+    else
+      _hooks_push=""
+    fi
     local _pc_run=0
     if [ "${AMUX_LAND_PRECHECK_BATCH:-1}" = 1 ]; then
-      if [ "$_fg_on" = 1 ] && [ "$_hooks_fresh" = 0 ]; then
+      if [ "$_fg_on" = 1 ] && [ "$_hooks_fresh" = 0 ] && [ -z "$_hooks_push" ]; then
         _land_log "WARN verdict=land_hooks_stale: this checkout's .githooks differ from $remote/$branch's, so the push hook would not run the committed checks; running $remote/$branch's land precheck on the stack first"
         _pc_run=1
       elif [ -n "$lanes" ] && [ "$_fg_on" = 1 ]; then
@@ -16134,11 +16169,12 @@ $f"
     # The push runs in the background with its pid on file, so a heartbeat
     # that loses the lease can stop it before it updates the branch. Its gate
     # hook runs for minutes, which is progress: a beat keeps the stamp fresh.
-    local _ptp=""
+    local _ptp="" _hp=()
+    [ -z "${_hooks_push:-}" ] || _hp=(-c "core.hooksPath=$_hooks_push")
     if [ -n "${_LAND_PROGRESS:-}" ]; then
       ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _ptp=$!
     fi
-    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; wait $!; } \
+    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git ${_hp[@]+"${_hp[@]}"} push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; wait $!; } \
       | AMUX_TL="$_tl" perl -MTime::HiRes=time -ne 'BEGIN{$|=1; $t0=time; open($o,">>",$ENV{AMUX_TL}) or die} printf $o "%8.1fs %s", time-$t0, $_; print')" || rc=$?
     [ -z "$_ptp" ] || { kill "$_ptp" 2>/dev/null; wait "$_ptp" 2>/dev/null; } || true
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
@@ -16154,6 +16190,7 @@ $f"
     fi
     break
     done
+    [ -z "${_hooks_push:-}" ] || rm -rf -- "${_hooks_push%/.githooks}"
     # Keep the whole hook output for EVERY attempt, landed or refused
     # (gs12-spend, 2026-10-01: the deciding line sits above the ERROR list, so
     # a tail lost it; gs12-gates, 2026-10-02: a batch landed a stale
