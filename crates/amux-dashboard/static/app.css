@@ -7634,8 +7634,10 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 /* No second title on a phone (Ethan, 2026-12-06: "eliminate redundant headers").
    The tab row already says Board, so the heading's text goes and its + rides at
    the right end of the control row, the one + a phone sees without scrolling
-   (the row's own "+ New issue" sits past the right edge). Saves a 58px row. */
-@media (max-width:600px){#board-view{position:relative}#board-view .board-page-heading{position:absolute;top:0;right:0;padding:1px 2px 0 6px;z-index:2;background:var(--bg);min-height:0}#board-view .board-page-heading>div{display:none}#board-view .board-page-heading>button{width:44px;height:44px;min-height:44px}#board-view .board-control-row{padding-right:52px}}
+   (the row's own "+ New issue" sits past the right edge). Saves a 58px row.
+   The size rule names .btn.primary so it outranks the 42px and 38px rules for
+   this button that come later in the file. */
+@media (max-width:600px){#board-view{position:relative}#board-view .board-page-heading{position:absolute;top:0;right:0;padding:1px 2px 0 6px;z-index:2;background:var(--bg);min-height:0}#board-view .board-page-heading>div{display:none}#board-view .board-page-heading>button.btn.primary{width:44px;height:44px;min-height:44px}#board-view .board-control-row{padding-right:52px}}
 #board-view .board-page-heading>button{width:42px;height:42px;min-height:42px;font-size:var(--fs-4xl);border-radius:var(--radius-2xl);flex:0 0 auto}
 #board-view .board-control-row{display:flex;align-items:center;gap:var(--space-2);overflow-x:auto;overflow-y:visible;white-space:nowrap;padding:var(--space-0-5) 0 var(--space-2);scrollbar-width:thin;-webkit-overflow-scrolling:touch}
 #board-view .board-control-row>*{flex:0 0 auto}
