@@ -3955,7 +3955,10 @@ pub async fn run_scheduler(
     // async runtime: it reads every run file on disk.
     {
         let keep: Vec<i64> = adoptions.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|a| a.run_id).collect();
-        let _ = tokio::task::spawn_blocking(move || sweep_after_reconcile(&keep)).await;
+        if let Err(e) = tokio::task::spawn_blocking(move || sweep_after_reconcile(&keep)).await {
+            tracing::warn!(error = %e, verdict = "shell_runs_sweep_failed",
+                "startup: the leftover shell-run sweep did not finish; the next restart sweeps again");
+        }
     }
     for a in std::mem::take(&mut *adoptions.lock().unwrap_or_else(|e| e.into_inner())) {
         tokio::spawn(complete_adopted_shell_run(store.clone(), deliverer.clone(), a));
