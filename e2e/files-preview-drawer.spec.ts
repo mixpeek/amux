@@ -78,6 +78,9 @@ test('desktop: a click on an image selects it and shows it in a resizable drawer
 
     // Resize by the left edge; the width is kept for the next visit on this device.
     await row(page, shown[0]).click();
+    // The drawer reopened (Esc closed it above) and slides in; measure the grip
+    // once it stops, or the drag starts beside it (seen once in a land gate run).
+    await expect.poll(() => drawer(page).evaluate(el => el.getAnimations().length)).toBe(0);
     const w0 = await width(page);
     const grip = (await page.locator('#fe-drawer-grip').boundingBox())!;
     const gy = grip.y + grip.height / 2;
