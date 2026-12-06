@@ -38260,6 +38260,7 @@ async function _openXlsxPreview(path) {
   const subEl = document.getElementById('file-subpath');
   if (subEl) { const dir = path.slice(0, path.lastIndexOf('/')) || '/'; subEl.textContent = dir; subEl.title = path; }
   document.getElementById('file-overlay').dataset.path = path;
+  _fnavRender(path);
   _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);
@@ -38489,6 +38490,7 @@ async function openFilePreview(path, options = {}) {
   // The path the open file is saved under (Mac app restore, tab URLs): the
   // title can read as the markdown heading or carry a "cached" suffix.
   document.getElementById('file-overlay').dataset.path = path;
+  _fnavRender(path);
   _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);   // the last file's label is not this one's
@@ -38750,6 +38752,7 @@ function closeFilePreview() {
   _cTitleEl.onkeydown = null;
   delete _cTitleEl.dataset.spEditable;
   document.getElementById('file-overlay').classList.remove('active');
+  _fnavRender(null);
   _fileHashSync(null);
   _fileFresh(null);
   document.getElementById('file-download-btn').style.display = 'none'; _presentSetup(null);
@@ -38792,6 +38795,68 @@ function _fileBootLinkClose() {
   console.info('[amux] file_link_close', { verdict: 'address_cleared' });
   amuxTrack('file_link_close', { verdict: 'address_cleared', measured: true, n_considered: 1 });
   switchView('sessions');
+}
+
+// ── PREVIOUS / NEXT IN THE FOLDER (owner, 2026-12-05: "after opening an image,
+// Left and Right should go to the previous and next item in the folder, so I
+// can sort through them"). The list is the Files view's rows as shown, read
+// when the key is pressed, so it follows the current sort, filter and search.
+// Only images and videos step: text, PDF and the editor keep their arrow keys.
+const _FNAV_MEDIA = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?|mp4|m4v|mov|webm|ogv)$/i;
+const _FNAV_IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?)$/i;
+function _fnavDir(p) { return String(p || '').slice(0, String(p || '').lastIndexOf('/')); }
+// The media files beside `path` in the Files list, in the order shown. Empty
+// when the file did not come from the list that is showing.
+function _fnavList(path) {
+  if (!path || !_FNAV_MEDIA.test(path) || activeView !== 'files') return [];
+  const body = document.getElementById('files-body');
+  if (!body) return [];
+  const dir = _fnavDir(path), out = [];
+  for (const r of body.querySelectorAll('.fe-row[data-type="file"]')) {
+    const p = r.dataset.path || '';
+    if (_fnavDir(p) === dir && _FNAV_MEDIA.test(p)) out.push(p);
+  }
+  return out.includes(path) ? out : [];
+}
+function _fnavCurrent() {
+  const ov = document.getElementById('file-overlay');
+  return ov && ov.classList.contains('active') ? (ov.dataset.path || '') : '';
+}
+// The ‹ › buttons and the "3 / 40" count for the open file (null: hide them).
+function _fnavRender(path) {
+  const list = path ? _fnavList(path) : [];
+  const i = list.indexOf(path), on = list.length > 1;
+  const prev = document.getElementById('file-nav-prev'), next = document.getElementById('file-nav-next');
+  const count = document.getElementById('file-nav-count');
+  if (prev) { prev.hidden = !on; prev.disabled = i <= 0; }
+  if (next) { next.hidden = !on; next.disabled = i < 0 || i >= list.length - 1; }
+  if (count) { count.hidden = !on; count.textContent = on ? (i + 1) + ' / ' + list.length : ''; }
+}
+// Step the viewer by `delta` through the folder. True when the step was ours
+// to take (it may sit at an end). It stops at either end rather than wrapping,
+// as Quick Look does.
+function _fnavStep(delta) {
+  const cur = _fnavCurrent();
+  const list = _fnavList(cur), i = list.indexOf(cur);
+  if (i < 0 || list.length < 2) return false;
+  const j = i + delta;
+  if (j < 0 || j >= list.length) {
+    amuxTrack('file_step', { verdict: 'at_end', measured: true, n_considered: list.length });
+    return true;
+  }
+  const next = list[j];
+  // The row follows the file when the opened file was the one selection (a
+  // double-click selects it), so closing lands on the last file viewed. A
+  // multi-selection is left alone; a tap on a phone selects nothing.
+  const body = document.getElementById('files-body');
+  if (_fsel.root === body && _fsel.paths.size === 1 && _fsel.paths.has(cur)) {
+    _fsel.paths = new Set([next]); _fsel.anchor = next; _fselApply();
+  }
+  const row = body && Array.from(body.querySelectorAll('.fe-row')).find(r => r.dataset.path === next);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  openFilePreview(next);
+  amuxTrack('file_step', { verdict: delta < 0 ? 'prev' : 'next', measured: true, n_considered: list.length });
+  return true;
 }
 
 async function _downloadFileBytes(url, filename) {
@@ -44649,11 +44714,25 @@ function _exploreSearchFilter(q) {
   const _SWIPE_MIN = 24;      // px before any visual follow starts
   const _SWIPE_CLOSE = 120;   // px of horizontal travel required to dismiss
   const _SWIPE_RATIO = 2;     // dx must be >= 2x dy: clearly sideways, not diagonal
+  const _SWIPE_NAV = 60;      // px of sideways travel that steps to the next image
   let sx = 0, sy = 0, tracking = false;
+  // PHOTO MODE (owner, 2026-12-05: sort through a folder's images on the
+  // phone). An unzoomed image in a folder with more than one: sideways swipes
+  // step through them (_fnavStep) and a swipe DOWN closes, as in a photo app.
+  // Every other file keeps swipe-right-to-close.
+  let photo = false;
+  const body = () => document.getElementById('file-body');
+  const _photoMode = () => {
+    const cur = _fnavCurrent();
+    if (!_FNAV_IMAGE.test(cur) || _fnavList(cur).length < 2) return false;
+    const wrap = document.querySelector('#file-body .img-zoom-wrap');
+    return !!wrap && !wrap.classList.contains('zoomed');
+  };
   const _cancel = () => {
     if (!tracking) return;
     tracking = false;
     el.style.transform = ''; el.style.transition = '';
+    const b = body(); if (b) { b.style.transform = ''; b.style.transition = ''; }
   };
   // True while the page is pinch-zoomed: panning a zoomed image is a pan, not a
   // dismiss, and closing the viewer under it loses the user's zoom.
@@ -44665,6 +44744,8 @@ function _exploreSearchFilter(q) {
     if (e.touches.length > 1 || _zoomed()) { _cancel(); return; }
     sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true;
     el.style.transition = 'none';
+    photo = _photoMode();
+    if (photo) { const b = body(); if (b) b.style.transition = 'none'; }
   }, {passive: true});
   el.addEventListener('touchmove', e => {
     // A second finger landing MID-gesture is the common case: the pinch starts
@@ -44674,6 +44755,14 @@ function _exploreSearchFilter(q) {
     const dx = e.touches[0].clientX - sx;
     const dyRaw = e.touches[0].clientY - sy;
     const dy = Math.abs(dyRaw);
+    if (photo) {
+      if (Math.abs(dx) >= _SWIPE_MIN && Math.abs(dx) >= dy * _SWIPE_RATIO) {
+        const b = body(); if (b) b.style.transform = 'translateX(' + (dx - Math.sign(dx) * _SWIPE_MIN) + 'px)';
+      } else if (dyRaw >= _SWIPE_MIN && dyRaw >= Math.abs(dx) * _SWIPE_RATIO) {
+        el.style.transform = 'translateY(' + (dyRaw - _SWIPE_MIN) + 'px)';
+      }
+      return;
+    }
     if (dy > 30 && dx < 30) { _cancel(); return; }
     // Require the motion to be clearly HORIZONTAL before it looks like a
     // dismiss. Zooming and ordinary scrolling both drift sideways a little, and
@@ -44690,6 +44779,23 @@ function _exploreSearchFilter(q) {
     const dx = e.changedTouches[0].clientX - sx;
     el.style.transition = 'transform 0.25s cubic-bezier(.4,0,.2,1)';
     const dyEnd = Math.abs(e.changedTouches[0].clientY - sy);
+    if (photo) {
+      photo = false;
+      const b = body(), dyDown = e.changedTouches[0].clientY - sy;
+      if (b) { b.style.transition = el.style.transition; b.style.transform = ''; }
+      if (Math.abs(dx) > _SWIPE_NAV && Math.abs(dx) > dyEnd * _SWIPE_RATIO) {
+        el.style.transform = '';
+        _fnavStep(dx < 0 ? 1 : -1);
+      } else if (dyDown > _SWIPE_CLOSE && dyDown > Math.abs(dx) * _SWIPE_RATIO) {
+        el.style.transform = 'translateY(100%)';
+        setTimeout(() => { dismissFilePreview(); el.style.transform = ''; el.style.transition = ''; }, 260);
+        return;
+      } else {
+        el.style.transform = '';
+      }
+      setTimeout(() => { el.style.transition = ''; if (b) b.style.transition = ''; }, 260);
+      return;
+    }
     if (dx > _SWIPE_CLOSE && dx > dyEnd * _SWIPE_RATIO) {
       el.style.transform = 'translateX(100%)';
       setTimeout(() => { dismissFilePreview(); el.style.transform = ''; el.style.transition = ''; }, 260);
@@ -46253,6 +46359,13 @@ document.addEventListener('keydown', (e) => {
       // (closing on Escape threw away a half-typed cell, 2026-10-26). The ✕ closes.
       if (_xlsxEd) return;
       dismissFilePreview();
+      return;
+    }
+    // Left and Right step through the folder's images and videos (_fnavStep).
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const t = e.target;
+      const typing = t && (/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(t.tagName) || t.isContentEditable);
+      if (!typing && _fnavStep(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
     }
     return;
   }
