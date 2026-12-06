@@ -33894,10 +33894,29 @@ let _fileViewMode = 'preview';
 // (ctrl+wheel on Chrome, gesture events on Safari), wheel-pan when zoomed, and
 // double-tap/click to toggle. Element-level transform (the PWA viewport locks
 // page zoom, so we can't rely on the browser's own pinch).
-function _attachImageZoom(wrap, img) {
+// opts.full (the Files viewer and its drawer, owner 2026-12-05: "intuitive
+// zoom", and no visible controls over the preview): the plain scroll wheel
+// zooms around the cursor too, a mouse drags to pan when zoomed, a "150%"
+// label shows for a second while the zoom changes and never at rest, and
+// wrap._zoom takes the + − 0 keys. Without it (split pane, diagrams) the wheel
+// zooms only with Ctrl, as before.
+function _attachImageZoom(wrap, img, opts) {
+  opts = opts || {};
   let scale = 1, tx = 0, ty = 0;
   const MIN = 1, MAX = 8, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  function apply() { img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')'; wrap.classList.toggle('zoomed', scale > 1.01); }
+  let label = null, labelTimer = 0, shown = 1;
+  function apply() {
+    img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+    wrap.classList.toggle('zoomed', scale > 1.01);
+    // The level, briefly, only when it changed: not a control, never at rest.
+    if (label && Math.abs(scale - shown) > 0.001) {
+      shown = scale;
+      label.textContent = Math.round(scale * 100) + '%';
+      label.classList.add('show');
+      clearTimeout(labelTimer);
+      labelTimer = setTimeout(() => label.classList.remove('show'), 1000);
+    }
+  }
   function clampPan() {
     const r = wrap.getBoundingClientRect();
     const maxX = Math.max(0, (img.offsetWidth * scale - r.width) / 2);
@@ -33914,12 +33933,48 @@ function _attachImageZoom(wrap, img) {
     clampPan(); apply();
   }
   const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
-  // Desktop: trackpad pinch (ctrl+wheel) zooms; plain wheel pans when zoomed.
-  wrap.addEventListener('wheel', e => {
+  const center = () => { const r = wrap.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const zoomBy = (f) => { const [cx, cy] = center(); zoomAt(f, cx, cy); };
+  // Desktop: trackpad pinch (ctrl+wheel) zooms; plain wheel pans when zoomed,
+  // or zooms too with opts.full. A mouse notch is ~100px of delta (or 3 lines):
+  // unclamped it jumped ~2.7x per notch with Ctrl, which read as the browser
+  // zooming. Each event is clamped so a notch is one ~20% step, while a
+  // trackpad's small pinch deltas pass through as before.
+  const onWheel = e => {
     e.preventDefault();
-    if (e.ctrlKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);
+    const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    if (e.ctrlKey) zoomAt(Math.exp(-clamp(dy, -25, 25) * 0.01), e.clientX, e.clientY);
+    else if (opts.full) zoomAt(Math.exp(-clamp(dy, -100, 100) * 0.002), e.clientX, e.clientY);
     else if (scale > 1) { tx -= e.deltaX; ty -= e.deltaY; clampPan(); apply(); }
-  }, { passive: false });
+  };
+  wrap.addEventListener('wheel', onWheel, { passive: false });
+  if (opts.full) {
+    // A mouse drags the zoomed image. Touch keeps its own pan below.
+    let drag = null;
+    wrap.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || scale <= 1) return;
+      e.preventDefault();
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone already */ }
+      wrap.classList.add('panning');
+    });
+    wrap.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      tx += e.clientX - drag.x; ty += e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      clampPan(); apply();
+    });
+    const endDrag = e => { if (!drag || e.pointerId !== drag.id) return; drag = null; wrap.classList.remove('panning'); };
+    wrap.addEventListener('pointerup', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
+    label = document.createElement('div');
+    label.className = 'img-zoom-level';
+    label.setAttribute('role', 'status');
+    label.setAttribute('aria-live', 'polite');
+    wrap.appendChild(label);
+    wrap.classList.add('img-zoom-full');
+    apply();
+  }
   // Safari desktop trackpad pinch (non-standard gesture events).
   let gScale = 1;
   wrap.addEventListener('gesturestart', e => { e.preventDefault(); gScale = scale; }, { passive: false });
@@ -33952,7 +34007,24 @@ function _attachImageZoom(wrap, img) {
     }
   }, { passive: false });
   wrap.addEventListener('touchend', e => { if (e.touches.length < 2) { lastDist = 0; lastMid = null; } });
-  return { zoomAt, reset };
+  const api = { zoomAt, reset, zoomBy, wheel: onWheel, scale: () => scale };
+  wrap._zoom = api;
+  return api;
+}
+// The + − 0 keys for a zoomable image in `root` (the viewer body or the drawer).
+// True when the key was a zoom key and there was an image to zoom.
+function _imgZoomKey(e, root) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const wrap = root && root.querySelector('.img-zoom-wrap.img-zoom-full');
+  const z = wrap && wrap._zoom;
+  if (!z) return false;
+  const k = e.key;
+  if (k === '+' || k === '=') z.zoomBy(1.5);
+  else if (k === '-' || k === '_') z.zoomBy(1 / 1.5);
+  else if (k === '0') z.reset();
+  else return false;
+  e.preventDefault();
+  return true;
 }
 
 // Mobile file-preview header: collapse all actions into a ⋮ dropdown so the title
@@ -35177,7 +35249,7 @@ async function _renderBinaryPreview(data, body) {
         const img = document.createElement('img');
         img.className = 'img-zoomable';
         img.alt = fname;
-        img.onload = () => { if (!live()) return ok(); main.replaceChildren(wrap); _attachImageZoom(wrap, img); ok(); };
+        img.onload = () => { if (!live()) return ok(); main.replaceChildren(wrap); _attachImageZoom(wrap, img, { full: true }); ok(); };
         img.onerror = () => fail(new Error(kind === 'quicklook' ? 'Quick Look could not draw it' : 'no tool here could convert it'));
         wrap.appendChild(img);
         img.src = _authUrl(_binPrevUrl('preview-image', data));
@@ -35477,7 +35549,7 @@ function _renderFileBody(data, mode) {
     img.className = 'img-zoomable';
     wrap.appendChild(img);
     body.appendChild(wrap);
-    _attachImageZoom(wrap, img);
+    _attachImageZoom(wrap, img, { full: true });
     return;
   }
   if (data.is_pdf) {
@@ -38491,6 +38563,7 @@ async function openFilePreview(path, options = {}) {
   // title can read as the markdown heading or carry a "cached" suffix.
   document.getElementById('file-overlay').dataset.path = path;
   _fnavRender(path);
+  _fnavPrefetchAround(path, false);
   _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);   // the last file's label is not this one's
@@ -38505,10 +38578,11 @@ async function openFilePreview(path, options = {}) {
   // saved-offline sat on "Loading..." while the server was unreachable,
   // because a hung request never reached the cache in the catch below).
   const gen = ++_filePreviewGen;
-  let fresh = false;
+  let fresh = false, cachedShown = null;
   if (!options.readOnly) {
     _idb.getFile(path).then(cached => {
       if (gen !== _filePreviewGen || fresh || !cached || cached.type !== 'file') return;
+      cachedShown = cached.data;
       _fileShowCached(path, cached);
     }).catch(() => {});
   }
@@ -38581,7 +38655,10 @@ async function openFilePreview(path, options = {}) {
     dlBtn.dataset.url = API + '/api/file/raw?path=' + encodeURIComponent(data.path);
     dlBtn.dataset.filename = data.path.split('/').pop();
     dlBtn.style.display = '';
-    _renderFileBody(data, _fileViewMode);
+    // The same picture already shown from this device's copy (a prefetched
+    // neighbour) is not drawn again: that would reset a zoom begun meanwhile.
+    const sameImage = data.is_image && data.data_url && cachedShown && cachedShown.data_url === data.data_url;
+    if (!sameImage) _renderFileBody(data, _fileViewMode);
     _spSetupEditableTitle(path, data);
     if (data.source === 'git') {
       const banner = document.createElement('div');
@@ -38836,6 +38913,33 @@ function _fnavRender(path) {
   if (next) { next.hidden = !on; next.disabled = i < 0 || i >= list.length - 1; }
   if (count) { count.hidden = !on; count.textContent = on ? (i + 1) + ' / ' + list.length : ''; }
 }
+// LOAD THE NEIGHBOURS AHEAD (owner, 2026-12-05: "Left and Right should feel
+// instant"). The viewer opens cache-first from this device's file store, so the
+// previous and next images are fetched into it (and decoded) while the current
+// one is looked at; the drawer, which shows the raw image, warms the browser's
+// image cache the same way. One fetch per file a minute, images only.
+const _fnavPrefetched = new Map();
+function _fnavPrefetchAround(path, forDrawer) {
+  const list = _fnavList(path, _FNAV_IMAGE), i = list.indexOf(path);
+  if (i < 0) return;
+  if (_fnavPrefetched.size > 500) _fnavPrefetched.clear();
+  for (const p of [list[i + 1], list[i - 1]]) {
+    if (!p) continue;
+    const key = (forDrawer ? 'raw:' : 'file:') + p, t = _fnavPrefetched.get(key);
+    if (t && Date.now() - t < 60000) continue;
+    _fnavPrefetched.set(key, Date.now());
+    if (forDrawer) { const im = new Image(); im.decoding = 'async'; im.src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(p)); continue; }
+    fetch(API + '/api/file?path=' + encodeURIComponent(p), { signal: AbortSignal.timeout(15000) })
+      .then(r => r.json())
+      .then(data => {
+        if (!data || data.error || !data.is_image) return;
+        const n = data.data_url ? data.data_url.length : 0;
+        if (n > 0 && n <= _FILE_CACHE_MAX) { _idb.setFile(p, { type: 'file', data }); const im = new Image(); im.src = data.data_url; }
+        else if (data.raw_url) { const im = new Image(); im.src = _authUrl(API + data.raw_url); }
+      })
+      .catch(e => { _fnavPrefetched.delete(key); console.warn('[files] prefetch of the next image failed', e); });
+  }
+}
 // Step the viewer by `delta` through the folder. True when the step was ours
 // to take (it may sit at an end). It stops at either end rather than wrapping,
 // as Quick Look does.
@@ -38858,8 +38962,9 @@ function _fnavStep(delta) {
   }
   const row = body && Array.from(body.querySelectorAll('.fe-row')).find(r => r.dataset.path === next);
   if (row) row.scrollIntoView({ block: 'nearest' });
+  const prefetched = _fnavPrefetched.has('file:' + next);
   openFilePreview(next);
-  amuxTrack('file_step', { verdict: delta < 0 ? 'prev' : 'next', measured: true, n_considered: list.length });
+  amuxTrack('file_step', { verdict: delta < 0 ? 'prev' : 'next', prefetched, measured: true, n_considered: list.length });
   return true;
 }
 
@@ -38937,8 +39042,10 @@ function _fdShow(path) {
   document.getElementById('fe-drawer-next').disabled = i < 0 || i >= list.length - 1;
   const body = document.getElementById('fe-drawer-body');
   body.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'img-zoom-wrap';
   const img = document.createElement('img');
-  img.className = 'fe-drawer-img';
+  img.className = 'img-zoomable fe-drawer-img';
   img.alt = path.split('/').pop();
   img.decoding = 'async';
   // Offline, or the server gone: the copy saved on this device, if there is one.
@@ -38954,12 +39061,14 @@ function _fdShow(path) {
     }).catch(() => {});
   };
   img.src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(path));
-  img.ondblclick = () => _fdOpenFull();
-  body.appendChild(img);
+  wrap.appendChild(img);
+  body.appendChild(wrap);
+  _attachImageZoom(wrap, img, { full: true });
   const row = Array.from(document.querySelectorAll('#files-body .fe-row')).find(r => r.dataset.path === path);
   const size = row ? (row.querySelector('.fe-cell-size') || {}).textContent : '';
   const mod = row ? (row.querySelector('.fe-cell-date') || {}).textContent : '';
   document.getElementById('fe-drawer-meta').textContent = [size, mod && ('modified ' + mod)].filter(Boolean).join(' · ');
+  _fnavPrefetchAround(path, true);
   if (opening) amuxTrack('files_drawer', { verdict: 'opened', measured: true, n_considered: list.length });
 }
 function _fdClose() {
@@ -38995,10 +39104,24 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
   if (t && t.id === 'fe-drawer-grip') return;   // the grip's own arrows resize
+  if (_imgZoomKey(e, document.getElementById('fe-drawer-body'))) return;
   const k = e.key;
   if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); _fdStep(-1); }
   else if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); _fdStep(1); }
   else if (k === 'Enter') { e.preventDefault(); _fdOpenFull(); }
+});
+// Ctrl+wheel (a trackpad pinch) anywhere over the viewer or the drawer zooms
+// the image, never the page: past the image's own frame (the header, the
+// margins) the browser used to take it as page zoom.
+['file-overlay', 'fe-drawer'].forEach(id => {
+  const host = document.getElementById(id);
+  if (!host) return;
+  host.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    const w = host.querySelector('.img-zoom-wrap.img-zoom-full');
+    if (!w || !w._zoom || w.contains(e.target)) return;
+    w._zoom.wheel(e);
+  }, { passive: false });
 });
 // Resize by dragging the left edge; double-click resets; arrows on the focused
 // grip move it by 24px for keyboard users.
@@ -46548,6 +46671,10 @@ document.addEventListener('keydown', (e) => {
       if (_xlsxEd) return;
       dismissFilePreview();
       return;
+    }
+    {
+      const t = e.target;
+      if (!(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) && _imgZoomKey(e, document.getElementById('file-body'))) return;
     }
     // Left and Right step through the folder's images and videos (_fnavStep).
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
