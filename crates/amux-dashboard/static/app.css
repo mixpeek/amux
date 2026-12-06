@@ -1728,16 +1728,27 @@
   /* ONE scroll container for header + rows (both axes) with a STICKY header —
      header and rows share the exact same horizontal scroll, so columns can
      never desync (the two-container version misaligned on iOS). */
-  .fe-scroll { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+  /* scroll-padding: a row stepped to from below lands clear of the sticky header. */
+  .fe-scroll { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; scroll-padding-top: var(--space-8); }
   /* The list and the image preview drawer beside it (app.js _fd*, owner
      2026-12-05). The drawer is part of the page, not an overlay: the list
      narrows and stays usable. Desktop only; a phone opens the full viewer. */
   .fe-split { display: flex; flex: 1; min-height: 0; min-width: 0; }
   .fe-split > .fe-scroll { min-width: 0; }
-  /* The page scrolls, not the list, so the drawer is sticky and app.js
-     (_fdFit) sizes it from where it sits to the bottom of the window. */
-  .fe-drawer { position: sticky; top: var(--chrome-tab-h, 0px); align-self: flex-start; flex: none;
-    display: flex; flex-direction: column; min-height: 240px; height: 60vh;
+  /* ONE scroll on desktop (owner, 2026-12-06: "there isn't a double scroll with
+     the outer container and then the preview container ... make the file
+     explorer table take up the full view height and then the preview should
+     also follow"). The view ends at the bottom of the window (app.js _filesFit
+     measures --files-top), the list scrolls inside .fe-scroll, and the drawer
+     is the list's full height beside it. A phone keeps the page scroll: it has
+     no drawer, and its toolbars scroll away with the list. */
+  /* A window too short for the toolbars and a few rows keeps a 360px view and
+     lets the page scroll the rest (max(): the element's inline min-height is 0). */
+  @media (min-width: 601px) {
+    #files-view { height: max(360px, calc(100dvh - var(--files-top, 160px) - var(--files-pad, var(--space-4)))); }
+  }
+  .fe-drawer { position: relative; align-self: stretch; flex: none;
+    display: flex; flex-direction: column; min-height: 0;
     width: 40%; border-left: 1px solid var(--border); background: var(--card); }
   .fe-drawer[hidden] { display: none; }
   .fe-drawer.fe-drawer-in { animation: fe-drawer-in .18s cubic-bezier(.2,.8,.2,1); }

@@ -39084,18 +39084,32 @@ function _fdDefaultWidth() {
   return Math.round((split ? split.clientWidth : innerWidth) * 0.4);
 }
 // From the drawer's top (or the sticky line once scrolled) to the window's bottom.
-function _fdFit() {
-  const el = document.getElementById('fe-drawer'), split = document.getElementById('fe-split');
-  if (!el || el.hidden || !split) return;
-  const stick = parseFloat(getComputedStyle(el).top) || 0;
-  const top = Math.max(split.getBoundingClientRect().top, stick);
-  el.style.height = Math.max(240, Math.round(innerHeight - top - 12)) + 'px';
+// The Files view ends at the bottom of the window on desktop, so the list
+// scrolls inside it and the drawer beside it is the list's height: one scroll,
+// not the page's and the preview's (owner, 2026-12-06). CSS reads --files-top
+// (where the view starts with the page at the top) and --files-pad (the body's
+// bottom padding). A phone keeps the page scroll, so nothing is measured there
+// (and the page is never scrolled to the top under the person's thumb).
+const _FILES_ONE_SCROLL = '(min-width: 601px)';
+let _filesFitRaf = 0;
+function _filesFit() {
+  const view = document.getElementById('files-view');
+  if (!view || view.style.display === 'none' || _filesFitRaf || !window.matchMedia(_FILES_ONE_SCROLL).matches) return;
+  _filesFitRaf = requestAnimationFrame(() => {
+    _filesFitRaf = 0;
+    if (view.style.display === 'none') return;
+    if (scrollY) window.scrollTo(0, 0);
+    const top = Math.max(0, Math.round(view.getBoundingClientRect().top)) + 'px';
+    const pad = (parseFloat(getComputedStyle(document.body).paddingBottom) || 0) + 'px';
+    if (view.style.getPropertyValue('--files-top') !== top) view.style.setProperty('--files-top', top);
+    if (view.style.getPropertyValue('--files-pad') !== pad) view.style.setProperty('--files-pad', pad);
+  });
 }
-let _fdFitRaf = 0;
-window.addEventListener('scroll', () => {
-  if (!_fd.path || _fdFitRaf) return;
-  _fdFitRaf = requestAnimationFrame(() => { _fdFitRaf = 0; _fdFit(); });
-}, { passive: true });
+// Measured again when the view is shown (switchView), and whenever the body
+// changes size: a resize of the window, or a banner appearing above the view
+// (the page grows past the window). Showing the view from a short page can leave
+// the body's size unchanged, so switchView's call is not redundant.
+if (window.ResizeObserver) new ResizeObserver(_filesFit).observe(document.body);
 function _fdApplyWidth(w, save) {
   const el = document.getElementById('fe-drawer');
   if (!el) return;
@@ -39185,7 +39199,7 @@ function _fdShow(path) {
   const opening = el.hidden;
   _fd.path = path;
   const gen = ++_fd.gen;
-  if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); _fdFit(); }
+  if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); }
   document.getElementById('fe-drawer-name').textContent = path.split('/').pop();
   document.getElementById('fe-drawer-name').title = path;
   const list = _fnavList(path, _FNAV_ANY), i = list.indexOf(path);
@@ -39395,7 +39409,6 @@ document.addEventListener('keydown', (e) => {
     if (!_fdAvailable()) { _fdClose(); return; }
     const el = document.getElementById('fe-drawer');
     _fdApplyWidth(el.getBoundingClientRect().width, false);
-    _fdFit();
   });
 })();
 
@@ -48864,7 +48877,7 @@ function switchView(view) {
   // "Message history" modal reached from inside a peek.
   if (view === 'sessions') { fetchSessions(); _dbgLog('Workers refreshed on navigation'); }
   if (view === 'messages') { _msgsReenter(); _cvEnter(); try { const m = localStorage.getItem('amux_msg_mode'); if (m && ['messages','trends','ask'].includes(m)) _msgSetMode(m); } catch(e) {} }
-  if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); }
+  if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
   if (view === 'scratchpad') _scratchpadLoad();
   if (view === 'record') _recorderInit();
   if (view === 'mdai') _mdaiTabLoad();
