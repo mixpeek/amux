@@ -38912,8 +38912,11 @@ function _fdSavedWidth() {
 }
 // A single click on a row in the Files list: an image shows in the drawer, any
 // other file closes it. Folders never reach here (they open on click).
-function _fdOnRowClick(row) {
+function _fdOnRowClick(row, ev) {
   if (!row || !row.closest('#files-body') || !_fdAvailable()) return;
+  // A modifier click builds a multi-selection; the drawer stays on what it shows.
+  // (The capture-phase selection listener usually takes these first.)
+  if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey)) return;
   const p = row.dataset.path || '';
   if (row.dataset.type === 'file' && _FNAV_IMAGE.test(p)) _fdShow(p);
   else if (_fd.path) _fdClose();
@@ -40262,7 +40265,7 @@ function _feBuildRow(entry, parentPath, depth, q, opts) {
       row.onclick = () => openFile(entryPath);
     } else {
       row.title = 'Double-click to open';
-      row.onclick = (ev) => { _fselClick(row, ev || {}); _fdOnRowClick(row); };
+      row.onclick = (ev) => { _fselClick(row, ev || {}); _fdOnRowClick(row, ev || {}); };
       row.ondblclick = () => openFile(entryPath);
     }
   }
