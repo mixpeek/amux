@@ -34833,7 +34833,7 @@ function _fileTextPreviewHtml(data, opts) {
 function _csvStaticTable(text, cut) {
   if (cut) { const nl = text.lastIndexOf('\n'); if (nl > 0) text = text.slice(0, nl); }   // the last row may be half a row
   const parsed = (window.Papa ? Papa.parse(text, { header: false, skipEmptyLines: true, dynamicTyping: false }) : { data: [] });
-  if (!parsed.data.length) return '<em style="color:var(--dim)">Empty file</em>';
+  if (!parsed.data.length) return '<div class="fe-drawer-empty">Empty file</div>';
   const MAX = 500, head = parsed.data[0], rows = parsed.data.slice(1), shown = rows.slice(0, MAX);
   const more = rows.length > MAX ? '<div class="csv-toolbar"><span class="csv-meta">First ' + MAX + ' of ' + rows.length.toLocaleString() + (cut ? '+' : '') + ' rows</span></div>' : '';
   return more + '<div class="csv-wrap"><table class="csv-table"><thead><tr><th class="csv-rownum">#</th>'
