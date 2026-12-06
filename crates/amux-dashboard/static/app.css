@@ -1348,6 +1348,9 @@
   /* Syntax-highlighted code preview (highlight.js). The theme stylesheet colors
      .hljs; we own layout + fill. */
   .file-overlay-body.file-code { padding: 0; }
+  .file-json-invalid { padding: var(--space-1) var(--space-3); font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--dim);
+    border-bottom: 1px solid var(--border); white-space: normal; }
+  .file-json-invalid::before { content: '\26A0\FE0E  '; }
   /* Gutter and code are SIBLINGS, never interleaved — see the note in
      _fileHighlightHTML: hljs spans straddle newlines, so per-line injection into
      the highlighted markup is malformed by construction. The two columns stay in
@@ -1755,9 +1758,33 @@
     background: var(--bg); overflow: hidden; }
   .fe-drawer-img { object-fit: contain; }
   .fe-drawer-empty { color: var(--dim); font-size: var(--fs-sm); padding: var(--space-4); text-align: center; }
-  .fe-drawer-meta { padding: var(--space-1) var(--space-2); font-size: var(--fs-2xs); color: var(--dim); border-top: 1px solid var(--border);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fe-drawer-meta { display: flex; gap: var(--space-2); padding: var(--space-1) var(--space-2); font-size: var(--fs-2xs); color: var(--dim);
+    border-top: 1px solid var(--border); white-space: nowrap; min-width: 0; }
   .fe-drawer-meta:empty { display: none; }
+  .fe-drawer-facts { flex: none; }
+  .fe-drawer-keys { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  /* Text and cards: the preview fills the drawer and scrolls on its own; it
+     reuses the viewer's .file-overlay-body styles, without its frame. */
+  .fe-drawer-body.fe-drawer-body-text, .fe-drawer-body.fe-drawer-body-card { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+  .fe-drawer-text.file-overlay-body { flex: 1; min-height: 0; border: 0; border-radius: 0; overflow: auto; }
+  .fe-drawer-text.file-overlay-body.file-raw { font-size: var(--fs-sm); padding: var(--space-2-5) var(--space-3); }
+  .fe-drawer-text.file-overlay-body.md-content { font-size: var(--fs-base); padding: var(--space-3) var(--space-3-5); }
+  /* Colours as in the viewer and the split pane: code and text keep the
+     terminal's dark body in light mode too; markdown reads on the page colour. */
+  #fe-drawer .file-overlay-body.markdown { background: var(--bg); color: var(--text); }
+  body.light #fe-drawer .file-overlay-body { background: var(--term-bg); color: var(--term-text); }
+  body.light #fe-drawer .file-overlay-body.markdown { background: var(--bg); color: var(--text); }
+  .fe-drawer-cut { flex: none; padding: var(--space-1) var(--space-2-5); font-size: var(--fs-xs); color: var(--dim);
+    border-bottom: 1px solid var(--border); background: var(--card); }
+  .fe-drawer-cut-open { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
+  .fe-drawer-card { margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--space-1-5);
+    padding: var(--space-4); text-align: center; max-width: 100%; min-width: 0; }
+  .fe-drawer-card-icon { font-size: var(--fs-2xl); line-height: 1; }
+  .fe-drawer-card-icon svg, .fe-drawer-card-icon img { width: var(--space-10); height: var(--space-10); }
+  .fe-drawer-card-name { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .fe-drawer-card-fact { display: flex; gap: var(--space-2); font-size: var(--fs-sm); color: var(--dim); }
+  .fe-drawer-card-fact span:last-child { color: var(--text); }
+  .fe-drawer-card-open { margin-top: var(--space-2); }
   @media (max-width: 600px) { .fe-drawer { display: none !important; } }
   .fe-col-headers {
     display: grid; grid-template-columns: minmax(0,1fr) 60px 92px 92px 30px;
