@@ -10827,7 +10827,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-06.69"
+LAND_BEHAVIOR_VERSION="2026-12-06.70"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13705,6 +13705,17 @@ cmd_land() {
     _land_priority_check "$remote" "$branch" "${land_sha:-HEAD}" "$prio_reason" \
       "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$HOME/.amux/logs/land.log" || return 2
     export AMUX_LAND_PRIORITY_CHECKED=1
+  fi
+  # A LAND WHOSE PRECHECK SKIPPED A GATE LANDS ALONE (mixpeek-meta-worker,
+  # 12-06: the docs escape 072ba249756 rode a batch with LAND_PRECHECK_SKIP=
+  # tests). Its ticket is never batched by another holder and it batches no
+  # one, so a red it carries bisects nobody else's commits. The repository's
+  # precheck reads LAND_PRECHECK_SKIP; amux only keeps the skip out of batches.
+  if [ -n "${LAND_PRECHECK_SKIP:-}" ] && [ "$batch" = 1 ]; then
+    batch=0
+    mkdir -p "$HOME/.amux/logs"
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "verdict=land_skip_lands_alone: LAND_PRECHECK_SKIP=$LAND_PRECHECK_SKIP, so this land joins no batch and batches no one" >> "$HOME/.amux/logs/land.log"
+    echo "amux land: LAND_PRECHECK_SKIP=$LAND_PRECHECK_SKIP: this land joins no batch and batches no one (verdict=land_skip_lands_alone)" >&2
   fi
   # The land's start, for its timeline (_land_timeline); a detached or
   # re-queued land inherits its first start.
