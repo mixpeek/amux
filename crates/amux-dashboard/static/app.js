@@ -23371,7 +23371,7 @@ async function _openPathFromOutput(p) {
       }
     } catch (e) { verdict = 'unchecked'; console.warn('[amux] output link: could not check the folder', e); }
   }
-  try { amuxTrack('output_folder_link', { verdict, measured: verdict !== 'unchecked', n_considered: 1 }); } catch (e) {}
+  try { amuxTrack('output_folder_link', { verdict, measured: verdict !== 'unchecked', n_considered: 1 }); } catch (e) { console.warn('[links] output_folder_link not tracked', e); }
   if (verdict === 'file') return openFilePreview(dir);
   openExplore(dir, (typeof peekSession !== 'undefined' && peekSession) ? peekSession : null);
 }
