@@ -43,12 +43,26 @@ export const NO_GET_STARTED = new Map([
 ]);
 const GET_STARTED = /\n\s*<a href="\/#get" class="nav-cta nav-cta-primary">Get started<\/a>/;
 
+// Pages written for a business buyer, not a developer: Get started would send
+// them to the install steps on the homepage, so their header books a call.
+export const BOOK_A_CALL = new Set([
+  'concierge/index.html',
+  ...['accounting-firms', 'skilled-nursing-facilities', 'healthcare-recruiting', 'dental-practices',
+    'merchant-cash-advance', 'property-management'].map(s => `solutions/${s}/index.html`),
+]);
+const bookACall = rel => {
+  const campaign = rel === 'concierge/index.html' ? 'concierge' : rel.split('/')[1];
+  return `<a href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=nav&amp;utm_campaign=${campaign}" class="nav-cta nav-cta-primary" target="_blank" rel="noopener">Book a call</a>`;
+};
+
 // The homepage header's star count as baked into the page, before site.js
 // replaces it with GitHub's live count. Keep equal to site.js STARS_FALLBACK.
 export const STARS = '555';
 
 export function expectedHeader(rel) {
-  const base = NO_GET_STARTED.has(rel) ? CANONICAL.replace(GET_STARTED, '') : CANONICAL;
+  const base = NO_GET_STARTED.has(rel) ? CANONICAL.replace(GET_STARTED, '')
+    : BOOK_A_CALL.has(rel) ? CANONICAL.replace(GET_STARTED, m => m.replace(/<a [\s\S]*$/, bookACall(rel)))
+    : CANONICAL;
   if (rel !== 'index.html') return base;
   return base
     .replace('<span class="gh-stars" id="gh-stars">★</span>', `<span class="nav-stars">★ <span class="gh-stars">${STARS}</span></span>`);
