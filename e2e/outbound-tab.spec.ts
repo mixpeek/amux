@@ -225,7 +225,7 @@ test('the approvals banner links to the Outbound tab and hides on it', async ({ 
     preview: { endpoint: 'send', from: 'info@example.com', to: 'buyer@example.org', subject: 'Pricing follow-up' },
     review: { body: 'Hello from the banner test.', body_complete: true, attachment_count: 0, complete: true },
   };
-  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amuxApprCollapsed'); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r) => r.fulfill({ json: { pending: [held], scheduled: [] } }));
   await page.route(/\/api\/grants(?:\?.*)?$/, (r) => r.fulfill({ json: { pending: [] } }));
   await page.goto('/');

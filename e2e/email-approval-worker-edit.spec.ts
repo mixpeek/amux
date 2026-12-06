@@ -11,7 +11,7 @@ test('a worker-edited draft says so, and Approve carries the revision on screen'
   let rev = 1;
   let body = 'Friday works.';
   const posts: any[] = [];
-  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r: any) => r.fulfill({ json: { pending: [{
     id: ID, session: 'gtm-engine', age_s: 120, expires: false, expires_in_s: null, requests: 1, rev,
     edits: Array.from({ length: rev }, (_, i) => ({ at: Date.now() / 1000 - 300, by: 'gtm-engine', rev: i + 1 })),

@@ -28247,7 +28247,13 @@ async function _approvalsRefresh() {
     //
     // The preference is per-device (localStorage), because "I have seen these"
     // is a property of the person looking, not of the server's queue.
-    const collapsed = localStorage.getItem('amuxApprCollapsed') === '1';
+    //
+    // FOLDED UNTIL OPENED (Ethan, 2026-12-06: "maximize usable screen real
+    // estate ... progressive disclosure"). Open by default, one held draft took
+    // 45% of an iPhone 13 screen and 44% of a 1440x900 desktop on every view.
+    // Folded, it is one 44px line that still names the count; a tap opens the
+    // drafts and the device remembers that ('0').
+    const collapsed = _apprCollapsed();
     // COLLAPSING THE ROWS IS NOT COLLAPSING THE BANNER (Ethan: "its still taking
     // up space"). The first version folded the CONTENT and left the container's
     // padding and the header's 6px margin, so one line of text still sat in a
@@ -28539,9 +28545,12 @@ function _apprDismiss() {
   showToast('Hidden until something new is held. Outbound still lists them.');
 }
 
+function _apprCollapsed() {
+  try { return localStorage.getItem('amuxApprCollapsed') !== '0'; } catch (e) { return true; }
+}
 function _apprToggle() {
-  const now = localStorage.getItem('amuxApprCollapsed') === '1' ? '0' : '1';
-  localStorage.setItem('amuxApprCollapsed', now);
+  const now = _apprCollapsed() ? '0' : '1';
+  try { localStorage.setItem('amuxApprCollapsed', now); } catch (e) { /* private mode: this page only */ }
   _approvalsRefresh();
 }
 // `opts` (optional): {plain: true} words the toast without machinery names,

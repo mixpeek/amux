@@ -20,7 +20,7 @@ function approval(review: object | undefined) {
 }
 
 async function open(page: any, pending: object[]) {
-  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r: any) => r.fulfill({ json: { pending } }));
   await page.route(/\/api\/grants(?:\?.*)?$/, (r: any) => r.fulfill({ json: { grants: [] } }));
   await page.goto('/');

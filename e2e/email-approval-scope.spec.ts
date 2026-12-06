@@ -24,7 +24,7 @@ import path from 'path';
 
 test('the owner releases a held email from the banner, recorded as the proven owner', async ({ page }, info) => {
   const lane = `pw-scope-${info.project.name}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
-  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amuxApprCollapsed'); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
   const acct = `${lane}@example.com`;

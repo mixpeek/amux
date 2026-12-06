@@ -24,7 +24,7 @@ function approval() {
 
 async function open(page: any, previews = true) {
   const asked: string[] = [];
-  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r: any) => r.fulfill({ json: { pending: [approval()], scheduled: [] } }));
   if (previews) await page.route(/\/api\/email\/approvals\/[^/]+\/attachments\/\d+/, (r: any) => {
     asked.push(new URL(r.request().url()).pathname);

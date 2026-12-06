@@ -31,7 +31,7 @@ function held(scheduled?: { send_at: number }) {
 test('schedule a held email for a date and time from the approval banner', async ({ page }) => {
   let scheduledAt: number | null = null;
   const posts: { body: any; approver: string | undefined }[] = [];
-  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.removeItem('amuxApprCollapsed'); });
+  await page.addInitScript(() => { localStorage.setItem('amux_walkthrough_done', '1'); localStorage.setItem('amuxApprCollapsed', '0'); });
   // The server's split: undecided drafts in `pending`, scheduled ones in `scheduled`.
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, (r) =>
     r.fulfill({ json: scheduledAt ? { pending: [], scheduled: [held({ send_at: scheduledAt })] } : { pending: [held()], scheduled: [] } }));
