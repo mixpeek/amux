@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane (2026)">
   <meta property="og:description" content="Claude Squad manages coding agents in one terminal. amux runs an AI engineering team from a dashboard or your phone. How they compare and how to choose.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-claude-squad/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-claude-squad.jpg">
+  <meta property="og:image:alt" content="amux vs Claude Squad">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Claude Squad?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is an open-source terminal app, written in Go and licensed AGPL-3.0, that manages several AI coding agents (Claude Code, Codex, Gemini, Aider, OpenCode, Amp) in one terminal window. Each session runs in its own tmux session and git worktree, so agents work on separate branches. You switch between sessions, review diffs, and commit and push from its TUI."}}, {"@type": "Question", "name": "What is the difference between amux and Claude Squad?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is a terminal UI for running and reviewing a handful of agents you start yourself. amux is a control plane for an AI engineering team: a web dashboard and phone app, a shared task board that agents claim work from, messages between agents, schedules, and recovery that resumes agents after usage limits and brings workers back after a macOS reboot so runs last overnight."}}, {"@type": "Question", "name": "Is there a Claude Squad alternative with a web UI or phone app?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama agents and is supervised from a browser dashboard, an installable PWA, or the free iOS app. It is free to self-host on macOS or Linux, and amux Cloud runs it on your own always-on server at yourname.amux.io from $39 per month."}}, {"@type": "Question", "name": "Do Claude Squad and amux both isolate agents with git worktrees?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad gives every session its own git worktree by default. amux gives each worker its own directory, and setting AMUX_WORKSPACE_ISOLATION=1 for a worker, group or everyone gives each worker its own git worktree at origin/main and its own temp directory."}}, {"@type": "Question", "name": "Is amux free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux is source-available (MIT + Commons Clause) and free to self-host with every feature: curl -fsSL https://amux.io/install.sh | bash. amux Cloud, your own always-on amux server at yourname.amux.io, starts at $39 per month."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-squad.jpg">
+  <meta name="twitter:title" content="amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane (2026)">
+  <meta name="twitter:description" content="Claude Squad manages coding agents in one terminal. amux runs an AI engineering team from a dashboard or your phone. How they compare and how to choose.">
 </head>
 <body>
   <header class="site-header">
@@ -39,6 +46,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

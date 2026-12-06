@@ -384,6 +384,15 @@ fn read_trace_file(home: &Path, worker: &str) -> Option<(i64, String)> {
 
 // ── Storing ─────────────────────────────────────────────────────────────────
 
+/// How many of a worker's newest rows the hook-row and retry lookups read. Both
+/// look for a row a few seconds or minutes old (the hook's record of the same
+/// tool call, or a batch the exporter is retrying). Unbounded, each read every
+/// row the worker ever wrote: on mixpeek-dev 2026-11-28, 124k rows and 0.35 s
+/// per lookup, so a log post held the writer 0.5 to 0.9 s (318 writer_slow in 15
+/// minutes) and the server sat at about 5 cores. 2,000 rows is about three hours
+/// of the busiest worker there; the bounded lookup took 0.04 s.
+const RECENT: u32 = 2000;
+
 /// Store one post's events for `worker`. A turn already seen keeps the trace it
 /// was given; a tool call the status hook already recorded gains the trace
 /// rather than a second row. Returns (stored, merged, attributed, unattributed).
@@ -426,8 +435,9 @@ pub fn store(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Even
             let needle = format!("\"tool_use_id\":{}", json!(id));
             let hook_row: Option<i64> = c
                 .query_row(
-                    "SELECT id FROM _amux_tool_events WHERE worker_id=?1 AND instr(detail, ?2)>0
-                     AND COALESCE(source,'hook')<>'otel' ORDER BY id DESC LIMIT 1",
+                    &format!("SELECT id FROM (SELECT id, detail, source FROM _amux_tool_events WHERE worker_id=?1
+                     ORDER BY created_at DESC LIMIT {RECENT}) WHERE instr(detail, ?2)>0
+                     AND COALESCE(source,'hook')<>'otel' ORDER BY id DESC LIMIT 1"),
                     rusqlite::params![worker, needle],
                     |r| r.get(0),
                 )
@@ -454,7 +464,8 @@ pub fn store(c: &rusqlite::Connection, home: &Path, worker: &str, events: &[Even
         };
         let dup: Option<i64> = match (&key, &e.prompt_id) {
             (Some(k), _) => c.query_row(
-                "SELECT 1 FROM _amux_tool_events WHERE worker_id=?1 AND source='otel' AND event_name=?2 AND instr(detail, ?3)>0 LIMIT 1",
+                &format!("SELECT 1 FROM (SELECT detail, source, event_name FROM _amux_tool_events WHERE worker_id=?1
+                 ORDER BY created_at DESC LIMIT {RECENT}) WHERE source='otel' AND event_name=?2 AND instr(detail, ?3)>0 LIMIT 1"),
                 rusqlite::params![worker, e.name, k], |r| r.get(0)).optional()?,
             (None, Some(pid)) if e.name == "user_prompt" => c.query_row(
                 "SELECT 1 FROM _amux_tool_events WHERE worker_id=?1 AND source='otel' AND event_name='user_prompt' AND turn_id=?2 LIMIT 1",
@@ -732,6 +743,24 @@ mod tests {
             detail: json!({"source": "otel", "request_id": "req_1"}), ..ev("api_request", None) };
         assert_eq!(store(&c, home.path(), "w1", std::slice::from_ref(&api)).unwrap().0, 1);
         assert_eq!(store(&c, home.path(), "w1", &[api]).unwrap().0, 0, "a re-sent API request is not a second row");
+    }
+
+    /// mixpeek-dev, 2026-11-28: both lookups read every row the worker ever
+    /// wrote. They now read its newest RECENT rows, so a hook row buried under
+    /// RECENT newer ones is not found and the event is its own row.
+    #[test]
+    fn the_hook_row_lookup_reads_only_the_workers_newest_rows() {
+        let home = tempfile::tempdir().unwrap();
+        let c = db();
+        c.execute("INSERT INTO _amux_tool_events(worker_id,tool,detail,created_at) VALUES('w1','Bash','{\"tool_use_id\":\"toolu_old\"}','2026-01-01T00:00:00+00:00')", []).unwrap();
+        c.execute(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{RECENT}) \
+            INSERT INTO _amux_tool_events(worker_id,tool,detail,created_at,source) SELECT 'w1','Read','{{}}','2026-02-01T00:00:00+00:00','otel' FROM n"), []).unwrap();
+        let ev = Event {
+            name: "tool_result".into(), ts_ms: chrono::Utc::now().timestamp_millis(), prompt_id: Some("p1".into()), session_id: None,
+            resource_worker: None, tool: Some("Bash".into()), tool_use_id: Some("toolu_old".into()),
+            detail: json!({"source": "otel", "tool_use_id": "toolu_old"}),
+        };
+        assert_eq!(store(&c, home.path(), "w1", std::slice::from_ref(&ev)).unwrap().1, 0, "a hook row past the newest RECENT rows is not merged");
     }
 
     #[test]

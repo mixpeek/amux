@@ -296,9 +296,38 @@ def main():
     static_readers(tmp)
     review_convergence(tmp)
     deleted_scratch_checkout(tmp)
+    e2e_serves_the_composed_tree(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
     return 1 if failed else 0
+
+
+def e2e_serves_the_composed_tree(tmp):
+    """The e2e leg never hands the server an inherited AMUX_DASHBOARD_DIR.
+    Worker panes carry one (server.env, the shared tmux env), and
+    e2e/serve-head.sh serves it, so the gate tested the live dashboard instead
+    of the commit under test (2026-11-23)."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import land_gate
+    tree = os.path.join(tmp, "pw-tree")
+    os.makedirs(os.path.join(tree, "node_modules"))
+    seen = {}
+
+    def fake_sh(cmd, cwd=None, env=None, timeout=600, check=False):
+        seen.update(env or {})
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    real_sh, real_log, logged = land_gate.sh, land_gate.log, []
+    land_gate.sh, land_gate.log = fake_sh, logged.append
+    os.environ["AMUX_DASHBOARD_DIR"] = "/somewhere/live/static"
+    try:
+        land_gate.playwright(tree, ["e2e/x.spec.ts"])
+    finally:
+        land_gate.sh, land_gate.log = real_sh, real_log
+        os.environ.pop("AMUX_DASHBOARD_DIR", None)
+    check("the e2e server gets no inherited AMUX_DASHBOARD_DIR", "AMUX_DASHBOARD_DIR" in seen, False)
+    check("the e2e server still gets its specs", "AMUX_E2E_SPECS" in seen, True)
+    check("dropping it is logged", any("e2e_dashboard_dir_dropped" in l for l in logged), True)
 
 
 def static_readers(tmp):
@@ -418,6 +447,16 @@ def review_convergence(tmp):
     land_review.resolve("req:MSG-2", out["blocking"][0]["id"], "x is checked by the caller")
     out = land_review.run(repo, h4, h5, "quick", "req:MSG-2", "", "HEAD")
     check("a finding resolved with a reason stops blocking", out["verdict"], "review_pass")
+
+    # GitHub #473: rounds belong to a change, not to the request it cites. A
+    # fix-up keeps its change's key; a second change under one request does not
+    # inherit its rounds.
+    k1 = land_review.change_key(repo, base, h1)
+    check("a change's key names its request and first subject", k1, "req:MSG-1|subject:feat: two")
+    check("fix-up commits keep the change's key", land_review.change_key(repo, base, h4), k1)
+    h6 = change("x = 7\n", "feat: unrelated\n\nAmux-Request: MSG-1")
+    check("a new change citing the same request gets its own key",
+          land_review.change_key(repo, h5, h6) != k1, True)
 
     os.environ["AMUX_LAND_REVIEW_CLAUDE"] = os.path.join(tmp, "no-such-claude")
     out = land_review.run(repo, h4, h5, "quick", "req:MSG-3", "", "HEAD")

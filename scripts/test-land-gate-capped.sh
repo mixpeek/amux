@@ -9,7 +9,7 @@ FIX=$(mktemp -d); trap 'rm -rf -- "${FIX:?}"' EXIT
 # so the slots it takes are not the machine's.
 sed -n '/^land_gate_slot_take() {/,/^}$/p;/^land_gate_run() {$/,/^}$/p' "$HERE/amux" > "$FIX/fn.sh"
 export HOME="$FIX"
-grep -q 'land_gate_run python3 "$_lg_dir/land_gate.py"' "$HERE/amux"
+grep -q 'land_gate_run python3 "$_lg_dir/scripts/land_gate.py"' "$HERE/amux"
 # shellcheck disable=SC1091
 . "$FIX/fn.sh"
 out=$(land_gate_run bash -c 'echo "$CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $(ps -o ni= -p $$ | tr -d " ")"' 2>"$FIX/err")

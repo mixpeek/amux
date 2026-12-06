@@ -12,7 +12,10 @@
   <meta property="og:title" content="How to Schedule AI Coding Agents Automatically (2026) — amux">
   <meta property="og:description" content="Run your AI engineering team on autopilot — morning code reviews, nightly test generation, weekly dependency audits — triggered by a schedule, not a human.">
   <meta property="og:url" content="https://amux.io/guides/scheduling-ai-agents/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-scheduling-ai-agents.jpg">
+  <meta property="og:image:alt" content="How to Schedule AI Coding Agents to Run Automatically (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can I schedule Claude Code to run automatically every day?","acceptedAnswer":{"@type":"Answer","text":"Yes. Register the session with amux (amux register myproject --dir ~/Dev/myproject --yolo), start it in detached mode (amux start myproject --detach), and create a schedule via the Scheduler tab in the dashboard or the /api/schedules API endpoint. The scheduler sends your prompt to the running session at the configured time."}},{"@type":"Question","name":"What happens if the agent session isn't running when the schedule fires?","acceptedAnswer":{"@type":"Answer","text":"The scheduler logs a skip for that occurrence. The session must be running for the prompt to be delivered. Combine amux start --detach with a launchd plist (macOS) or systemd unit (Linux) to ensure the session starts automatically at boot and stays running."}},{"@type":"Question","name":"How do I run an AI coding agent on a cron schedule?","acceptedAnswer":{"@type":"Answer","text":"amux supports both 5-field cron expressions (0 9 * * 1) and natural-language schedule expressions (daily at 8am, every 15m, weekly on Monday at 9am, monthly on 1 at 9am). Create a schedule via the Scheduler tab or POST to /api/schedules with the schedule_expr field."}},{"@type":"Question","name":"Can I pause a schedule for just one run without disabling it?","acceptedAnswer":{"@type":"Answer","text":"Yes. The Skip next button on each schedule card (or POST /api/schedules/SCHED-ID/skip-next) marks the next occurrence to be skipped. The skip auto-clears after that run — the schedule resumes normally without you having to remember to re-enable it."}},{"@type":"Question","name":"Can I monitor scheduled AI agent runs from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iOS app (App Store: amux – Agent Multiplexer) and mobile PWA both show the Scheduler tab with last run time, next run time, and run status. You can also subscribe to the amux iCal feed to see scheduled agent runs in Google Calendar alongside your human team's calendar."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-scheduling-ai-agents.jpg">
+  <meta name="twitter:title" content="How to Schedule AI Coding Agents Automatically (2026) — amux">
+  <meta name="twitter:description" content="Run your AI engineering team on autopilot — morning code reviews, nightly test generation, weekly dependency audits — triggered by a schedule, not a human.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

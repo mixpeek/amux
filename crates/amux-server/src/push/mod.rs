@@ -254,6 +254,183 @@ struct SubRow {
     auth: String,
 }
 
+// ---- foreground presence ----------------------------------------------------
+//
+// A device whose amux window is in front already shows the event in the app,
+// so a lock-screen push to it is noise (owner, 2026-11-22: "I do want push
+// notifications if the app is put in the background, not while I'm actively in
+// it"). The page reports its state to POST /api/push/presence: on every
+// visibility or focus change, and every PRESENCE_HEARTBEAT while in front. The
+// skip is decided here, not in the service worker, because a push the worker
+// receives and does not display counts against the subscription (WebKit
+// revokes it after a few), so a device in front must not be sent one at all.
+//
+// The report expires: a page killed while in front (iOS suspends without
+// running `visibilitychange` sometimes) stops heartbeating, and after
+// PRESENCE_TTL the device gets pushes again. In memory only: after a server
+// restart every device gets pushes until its page reports again, which errs
+// toward notifying.
+
+/// How long a "this device is in front" report counts. The page heartbeats
+/// every 15s (`_pushPresenceBeat` in app.js), so two missed beats expire it.
+pub const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// The only pushes held back from a device in front: those whose event the
+/// open page already raises as an in-app pop-up. A goal met arrives on the
+/// page as the worker's `goal` transition (app.js `_checkSessionTransitions`).
+/// Everything else (urgent, Messages, connector re-auth, goal-stall, digests,
+/// approvals, the in-app push test) has no in-app pop-up, so it is delivered
+/// even in front: holding it back would tell no one while `send_all` reports
+/// the device as reached (land gate review, 2026-12-01).
+const SHOWN_IN_APP_TAG_PREFIXES: &[&str] = &["goal-met:"];
+
+#[derive(Clone, Debug)]
+struct Presence {
+    seen: std::time::Instant,
+    foreground: bool,
+    /// The device's own switch, "Only when amux is in the background".
+    background_only: bool,
+    /// The worker the page has open, for the log line only.
+    viewing: String,
+}
+
+static PRESENCE: LazyLock<std::sync::Mutex<std::collections::HashMap<String, Presence>>> =
+    LazyLock::new(Default::default);
+
+/// Counters for GET /api/push/subscriptions: how many pushes were held back
+/// because the device was in front, and how many were sent.
+static SKIPPED_FOREGROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Why this push should not go to `endpoint`, or None to send it. Pure over
+/// the presence map so the expiry is testable without a clock.
+fn foreground_skip(
+    map: &std::collections::HashMap<String, Presence>,
+    endpoint: &str,
+    tag: &str,
+    now: std::time::Instant,
+) -> Option<String> {
+    if !SHOWN_IN_APP_TAG_PREFIXES.iter().any(|p| tag.starts_with(p)) {
+        return None;
+    }
+    let p = map.get(endpoint)?;
+    if !p.foreground || !p.background_only {
+        return None;
+    }
+    if now.saturating_duration_since(p.seen) > PRESENCE_TTL {
+        return None;
+    }
+    Some(if p.viewing.is_empty() {
+        "device_in_foreground".into()
+    } else {
+        format!("device_in_foreground viewing={}", p.viewing)
+    })
+}
+
+fn record_presence(endpoint: String, p: Presence) {
+    let mut map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+    // Bounded: drop reports far past their TTL so the map tracks live devices.
+    let now = std::time::Instant::now();
+    map.retain(|_, v| now.saturating_duration_since(v.seen) < PRESENCE_TTL * 20);
+    map.insert(endpoint, p);
+}
+
+async fn presence(Json(body): Json<Value>) -> Response {
+    let endpoint = body
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if endpoint.is_empty() || endpoint.len() > 2048 {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": "endpoint required" }));
+    }
+    let p = Presence {
+        seen: std::time::Instant::now(),
+        foreground: body.get("foreground").and_then(Value::as_bool).unwrap_or(false),
+        background_only: body.get("background_only").and_then(Value::as_bool).unwrap_or(true),
+        viewing: body
+            .get("viewing")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect(),
+    };
+    let fg = p.foreground;
+    record_presence(endpoint, p);
+    Json(json!({ "ok": true, "foreground": fg, "ttl_s": PRESENCE_TTL.as_secs() })).into_response()
+}
+
+// ---- Content-free payloads ---------------------------------------------------
+//
+// A Web Push payload is encrypted with P-256 ECDH and AES-128-GCM, which RFC
+// 8291 fixes and which a quantum computer could break: a push recorded today
+// could be read later (docs/security/post-quantum-crypto-audit.md, row 3). So
+// the payload carries no content. Each device gets a single-use token; its
+// service worker fetches the notification with it over TLS, whose key exchange
+// is post-quantum (tls.rs crypto_provider). The token is the only credential,
+// like /api/share/map/{token}: it is 128 random bits, works once, and expires
+// in an hour, so a recorded push decrypted later yields nothing.
+
+const PUSH_TOKEN_TTL_S: i64 = 3600;
+const PUSH_TOKEN_CAP: usize = 2000;
+static PUSH_TOKENS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (i64, Value)>>> =
+    std::sync::LazyLock::new(Default::default);
+static PUSH_TOKEN_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Keep `content` for one fetch and return the token that fetches it. None when
+/// the OS random source fails; the device then shows the generic notification.
+pub(crate) fn stash_notification(content: Value) -> Option<String> {
+    let mut raw = [0u8; 16];
+    if let Err(e) = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut raw) {
+        tracing::warn!(error = ?e, "push_notification_token_unavailable");
+        return None;
+    }
+    let token = hex::encode(raw);
+    let now = now_s();
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, (exp, _)| *exp > now);
+    if map.len() >= PUSH_TOKEN_CAP {
+        if let Some(oldest) = map.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(token.clone(), (now + PUSH_TOKEN_TTL_S, content));
+    Some(token)
+}
+
+/// The notification for `token`, once. None when unknown, used or expired.
+pub(crate) fn take_notification(token: &str) -> Option<Value> {
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    match map.remove(token) {
+        Some((exp, v)) if exp > now_s() => Some(v),
+        _ => None,
+    }
+}
+
+/// `GET /api/share/push/{token}`: a service worker fetching the notification
+/// its push named. Public by prefix (auth.rs PUBLIC_PREFIXES): the token is
+/// the credential. A miss is counted and logged, and the worker shows a
+/// generic notification instead.
+pub async fn shared_notification(axum::extract::Path(token): axum::extract::Path<String>) -> Response {
+    let mut resp = match take_notification(token.trim()) {
+        Some(v) => Json(v).into_response(),
+        None => {
+            let n = PUSH_TOKEN_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            tracing::warn!(verdict = "push_notification_token_missed", misses = n, measured = true, n_considered = 1,
+                "a push token was unknown, used or expired; the device showed a generic notification");
+            err(StatusCode::NOT_FOUND, json!({"error": "gone"}))
+        }
+    };
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    resp
+}
+
 /// Send to every subscription; prune dead (404/410) ones like the Python
 /// server does. Returns per-endpoint {host, status, detail}.
 pub async fn send_all(
@@ -264,10 +441,9 @@ pub async fn send_all(
     tag: &str,
     url: &str,
 ) -> Vec<Value> {
-    let payload = serde_json::to_vec(&json!({
+    let content = json!({
         "title": title, "body": body, "session": session, "tag": tag, "url": url,
-    }))
-    .expect("payload serialize");
+    });
 
     let vapid = match load_or_generate_vapid(&vapid_path(&amux_home())) {
         Ok(v) => v,
@@ -308,6 +484,21 @@ pub async fn send_all(
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_default();
+        let skip = {
+            let map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+            foreground_skip(&map, &sub.endpoint, tag, std::time::Instant::now())
+        };
+        if let Some(reason) = skip {
+            SKIPPED_FOREGROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            tracing::info!(host = %host, tag, reason = %reason, verdict = "push_skipped_foreground",
+                measured = true, n_considered = 1, "web push held back: the device has amux in front");
+            results.push(json!({ "host": host, "status": 0, "skipped": "foreground", "detail": reason }));
+            continue;
+        }
+        SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // One token per device: each fetches once.
+        let payload = serde_json::to_vec(&json!({ "v": 2, "id": stash_notification(content.clone()).unwrap_or_default() }))
+            .expect("payload serialize");
         let (status, detail) =
             send_one_push(&vapid, &sub.endpoint, &sub.p256dh, &sub.auth, &payload).await;
         if status == 404 || status == 410 {
@@ -344,6 +535,7 @@ pub fn routes() -> Router<AppState> {
         .route("/unsubscribe", post(unsubscribe))
         .route("/test", post(test_push))
         .route("/subscriptions", get(subscriptions))
+        .route("/presence", post(presence))
 }
 
 fn err(status: StatusCode, body: Value) -> Response {
@@ -519,8 +711,25 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
                     json!({ "host": host, "ua": ua.chars().take(120).collect::<String>(), "created": created })
                 })
                 .collect();
-            Json(json!({ "count": subs.len(), "subject": vapid_subject(), "subscriptions": subs }))
-                .into_response()
+            let (in_front, reporting) = {
+                let map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+                let now = std::time::Instant::now();
+                let live: Vec<&Presence> =
+                    map.values().filter(|p| now.saturating_duration_since(p.seen) <= PRESENCE_TTL).collect();
+                (live.iter().filter(|p| p.foreground).count(), live.len())
+            };
+            Json(json!({
+                "count": subs.len(), "subject": vapid_subject(), "subscriptions": subs,
+                // Since this server started: pushes sent, and pushes held back
+                // because the device had amux in front (push/mod.rs presence).
+                "presence": {
+                    "measured": true, "n_considered": reporting, "in_front": in_front,
+                    "ttl_s": PRESENCE_TTL.as_secs(),
+                    "sent": SENT.load(std::sync::atomic::Ordering::Relaxed),
+                    "skipped_foreground": SKIPPED_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed),
+                },
+            }))
+            .into_response()
         }
         Ok(Err(e)) => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -537,6 +746,23 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_push_token_fetches_its_notification_once() {
+        let t = stash_notification(json!({"title": "amux", "body": "a worker needs you"})).unwrap();
+        assert_eq!(t.len(), 32, "128 random bits, hex");
+        assert_eq!(take_notification(&t).unwrap()["body"], "a worker needs you");
+        assert!(take_notification(&t).is_none(), "single use");
+        assert!(take_notification("not-a-token").is_none());
+        assert_ne!(stash_notification(json!({})), stash_notification(json!({})), "tokens differ");
+    }
+
+    #[test]
+    fn an_expired_push_token_fetches_nothing() {
+        let t = stash_notification(json!({"body": "old"})).unwrap();
+        PUSH_TOKENS.lock().unwrap().get_mut(&t).unwrap().0 = now_s() - 1;
+        assert!(take_notification(&t).is_none());
+    }
+
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::VerifyingKey;
@@ -734,6 +960,46 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "private key file mode");
+        }
+    }
+
+    fn present(foreground: bool, background_only: bool, age_s: u64, now: std::time::Instant) -> Presence {
+        Presence {
+            seen: now - std::time::Duration::from_secs(age_s),
+            foreground,
+            background_only,
+            viewing: "w1".into(),
+        }
+    }
+
+    #[test]
+    fn a_device_in_front_is_skipped_until_its_report_expires() {
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut map = std::collections::HashMap::new();
+        map.insert("https://push/a".to_string(), present(true, true, 5, now));
+        let why = foreground_skip(&map, "https://push/a", "goal-met:w1", now);
+        assert_eq!(why.as_deref(), Some("device_in_foreground viewing=w1"));
+        // Another device, with no report, still gets it.
+        assert_eq!(foreground_skip(&map, "https://push/b", "goal-met:w1", now), None);
+        // A report older than the TTL no longer counts: a killed page notifies again.
+        map.insert("https://push/a".to_string(), present(true, true, PRESENCE_TTL.as_secs() + 1, now));
+        assert_eq!(foreground_skip(&map, "https://push/a", "goal-met:w1", now), None);
+    }
+
+    #[test]
+    fn background_pages_the_off_switch_and_pushes_with_no_in_app_pop_up_always_send() {
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut map = std::collections::HashMap::new();
+        map.insert("e".to_string(), present(false, true, 1, now));
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "a page in the background gets pushes");
+        map.insert("e".to_string(), present(true, false, 1, now));
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "background-only switched off");
+        map.insert("e".to_string(), present(true, true, 1, now));
+        // In front, only a push the page already shows in-app is held back.
+        assert!(foreground_skip(&map, "e", "goal-met:w", now).is_some());
+        for tag in ["urgent", "amux-push-test", "conv-x", "connector-reauth", "goal-stall", "decision-digest",
+                    "email-approvals-digest", "standing-approval-fyi", "needs-input-auto", ""] {
+            assert_eq!(foreground_skip(&map, "e", tag, now), None, "{tag}: no in-app pop-up, so it is delivered");
         }
     }
 }

@@ -39,7 +39,7 @@ pub const MAX_ATTEMPTS: i64 = 3;
 
 /// Every platform with a publisher, in the order `GET /api/social` lists them.
 /// The metrics windows are read for exactly these.
-pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin"];
+pub const PUBLISHERS: &[&str] = &["youtube", "devto", "linkedin", "x", "instagram"];
 
 /// What to post: the request, with the account already resolved.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -49,6 +49,9 @@ pub struct Draft {
     pub account: String,
     #[serde(default)]
     pub file: String,
+    /// More media for one post (an Instagram carousel, several X images).
+    #[serde(default)]
+    pub files: Vec<String>,
     #[serde(default)]
     pub caption: String,
     #[serde(default)]
@@ -142,10 +145,11 @@ pub fn publisher(platform: &str) -> Option<&'static dyn Publisher> {
     match platform {
         "youtube" => Some(&social::YouTube),
         "devto" => Some(&super::social_devto::DevTo),
-        "linkedin" => Some(&super::social_browser::LinkedIn),
-        // Not in PUBLISHERS yet: it reads no metrics, and the windows job would
-        // retry a read that cannot succeed on every pass.
-        "x" => Some(&super::social_browser::X),
+        // The native API when the connector credential is set, the amux
+        // browser otherwise (social_native::backend_for).
+        "linkedin" => Some(&super::social_native::LinkedInPublisher),
+        "x" => Some(&super::social_native::XPublisher),
+        "instagram" => Some(&super::social_native::Instagram),
         _ => None,
     }
 }
@@ -194,11 +198,26 @@ pub fn needs_owner(ctx: &SocialCtx, headers: &HeaderMap, drafts: &[Draft]) -> bo
         && drafts.iter().any(|d| d.privacy.as_deref() != Some("private"))
 }
 
-pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: i64, reason: &str) -> Response {
+/// When queued rows publish: one time for every draft, or each draft in its
+/// account's next free posting slot (api/social_slots.rs), read in the given
+/// zone or else the schedule's own.
+#[derive(Clone, Debug)]
+pub enum When {
+    At(i64),
+    NextSlot(Option<String>),
+}
+
+pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: When, reason: &str) -> Response {
     let at = social::now();
-    if when < at - 60 {
-        return social::err(StatusCode::BAD_REQUEST, format!("scheduled_at {when} is in the past (now {at})"));
+    if let When::At(w) = when {
+        if w < at - 60 {
+            return social::err(StatusCode::BAD_REQUEST, format!("scheduled_at {w} is in the past (now {at})"));
+        }
     }
+    let slot_tz = match &when {
+        When::NextSlot(tz) => Some(tz.clone()),
+        When::At(_) => None,
+    };
     for d in &drafts {
         let Some(p) = publisher(&d.platform) else {
             return social::not_built(&d.platform);
@@ -206,6 +225,23 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
         if let Err(mut f) = p.check(ctx, d) {
             f.detail = json!({"platform": d.platform});
             return f.response();
+        }
+    }
+    // Refuse before anything is written when an account cannot take a slotted
+    // post. The pick itself is redone inside the write, where it is atomic.
+    if let Some(tz) = &slot_tz {
+        let conn = match state.store.read() {
+            Ok(c) => c,
+            Err(e) => return social::err(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+        };
+        for d in &drafts {
+            if let Err(r) = super::social_slots::pick(&conn, &d.platform, &d.account, tz.as_deref(), at) {
+                let msg = r.message(&d.platform, &d.account);
+                tracing::warn!(platform = %d.platform, account = %d.account, measured = true, n_considered = 1, verdict = "social_slot_refused", "{msg}");
+                let code = if matches!(r, super::social_slots::Refusal::BadZone(_)) { StatusCode::BAD_REQUEST } else { StatusCode::CONFLICT };
+                return (code, Json(json!({"ok": false, "error": msg, "platform": d.platform, "account": d.account,
+                    "refusal": r.kind()}))).into_response();
+            }
         }
     }
     let group = group_id();
@@ -216,18 +252,31 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
         .map(|d| (d.platform.clone(), d.account.clone(), serde_json::to_string(d).unwrap_or_default()))
         .collect();
     let (g, s) = (group.clone(), session.clone());
-    let ids = std::sync::Arc::new(std::sync::Mutex::new(Vec::<i64>::new()));
+    let ids = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(i64, i64)>::new()));
     let idw = ids.clone();
+    let fixed = match when {
+        When::At(w) => Some(w),
+        When::NextSlot(_) => None,
+    };
+    let tzw = slot_tz.clone().flatten();
     let written = state
         .store
         .write_async(move |conn| {
             for (platform, account, draft) in &rows {
+                // A slot is picked here, after the rows this request already
+                // wrote, so two drafts for one account take different slots.
+                let when = match fixed {
+                    Some(w) => w,
+                    None => super::social_slots::pick(conn, platform, account, tzw.as_deref(), at)
+                        .map(|(t, _, _)| t)
+                        .map_err(|r| rusqlite::Error::ToSqlConversionFailure(r.message(platform, account).into()))?,
+                };
                 conn.execute(
                     "INSERT INTO social_queue (group_id, platform, account, draft, scheduled_at, next_attempt_at, session, created_at, updated_at, status)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?7, ?8)",
                     rusqlite::params![g, platform, account, draft, when, s, at, if held { "held" } else { "queued" }],
                 )?;
-                idw.lock().unwrap_or_else(|e| e.into_inner()).push(conn.last_insert_rowid());
+                idw.lock().unwrap_or_else(|e| e.into_inner()).push((conn.last_insert_rowid(), when));
             }
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
         })
@@ -235,9 +284,25 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
     if let Err(e) = written {
         return social::err(StatusCode::INTERNAL_SERVER_ERROR, format!("queue write failed: {e}"));
     }
+    let placed = ids.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let when = placed.iter().map(|(_, t)| *t).min().unwrap_or(at);
+    let slots: Vec<Value> = if let Some(tz) = &slot_tz {
+        placed
+            .iter()
+            .zip(drafts.iter())
+            .map(|((id, t), d)| {
+                let zone_name = tz.clone().or_else(|| state.store.read().ok().and_then(|c| super::social_slots::load(&c, &d.platform, &d.account)).map(|(_, z)| z)).unwrap_or_default();
+                let local = super::social_slots::zone(&zone_name).map(|z| super::social_slots::local_text(*t, &z)).unwrap_or_default();
+                tracing::info!(id, platform = %d.platform, account = %d.account, scheduled_at = t, local = %local, measured = true, n_considered = 1,
+                    verdict = "social_slot_assigned", "social post put in the account's next free slot");
+                json!({"id": id, "platform": d.platform, "account": d.account, "scheduled_at": t, "local": local})
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     if held {
-        let ids = ids.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for (id, d) in ids.iter().zip(drafts.iter()) {
+        for ((id, _), d) in placed.iter().zip(drafts.iter()) {
             let c = crate::api::outbound::context(&d.platform, "post", &d.account, "", "", d.title.as_deref().unwrap_or(""), &d.caption, &session,
                 &json!({"reason": reason, "notes": if d.file.is_empty() { String::new() } else { format!("attached file: {}", d.file) }}));
             crate::api::approval_cards::file(crate::api::approval_cards::Ask {
@@ -264,6 +329,7 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
     tracing::info!(group = %group, n = drafts.len(), scheduled_at = when, session = %session, verdict = "social_queued", "social post queued");
     (StatusCode::ACCEPTED, Json(json!({
         "ok": true, "group_id": group, "scheduled_at": when, "queued": queued, "held_for_owner": held,
+        "slots": if slot_tz.is_some() { json!(slots) } else { Value::Null },
         "published_by": if held { "the social-publish job, once the owner approves it and scheduled_at has come" }
             else { "the social-publish job, within a minute of scheduled_at" },
     }))).into_response()
@@ -322,6 +388,10 @@ pub struct QueueQuery {
     pub group: Option<String>,
     #[serde(default)]
     pub limit: Option<i64>,
+    /// Only rows scheduled at or after this epoch second (the dashboard's
+    /// recent-and-upcoming window).
+    #[serde(default)]
+    pub since: Option<i64>,
 }
 
 const QUEUE_COLS: &str = "id, group_id, platform, account, draft, scheduled_at, status, attempts, next_attempt_at, error, post_row, post_id, url, session, created_at, updated_at, notes";
@@ -341,13 +411,13 @@ fn queue_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 fn queue_rows(conn: &rusqlite::Connection, q: &QueueQuery) -> Vec<Value> {
     let sql = format!(
-        "SELECT {QUEUE_COLS} FROM social_queue WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR group_id = ?2)
+        "SELECT {QUEUE_COLS} FROM social_queue WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR group_id = ?2) AND (?4 IS NULL OR scheduled_at >= ?4)
          ORDER BY scheduled_at, id LIMIT ?3"
     );
     let limit = q.limit.unwrap_or(200).clamp(1, 2000);
     let status = q.status.clone().filter(|s| s != "all");
     conn.prepare(&sql)
-        .and_then(|mut st| Ok(st.query_map(rusqlite::params![status, q.group, limit], queue_json)?.flatten().collect()))
+        .and_then(|mut st| Ok(st.query_map(rusqlite::params![status, q.group, limit, q.since], queue_json)?.flatten().collect()))
         .unwrap_or_default()
 }
 
@@ -645,6 +715,7 @@ mod hold_tests {
     fn ctx(pairs: &'static [(&'static str, &'static str)]) -> SocialCtx {
         SocialCtx {
             env: std::sync::Arc::new(move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())),
+            oauth_home: None,
             ..SocialCtx::live()
         }
     }

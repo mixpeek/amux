@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs Claude Desktop — Coding Agent Fleet vs Conversational App">
   <meta property="og:description" content="Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code in parallel for autonomous coding at scale. Full comparison with decision guide.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-claude-desktop/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-claude-desktop.jpg">
+  <meta property="og:image:alt" content="amux vs Claude Desktop">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between amux and Claude Desktop?","acceptedAnswer":{"@type":"Answer","text":"Claude Desktop is Anthropic's GUI app for conversational use of Claude — chat, document analysis, Projects, and MCP server connections. amux runs Claude Code (the coding-specialized CLI) in parallel terminal sessions with a web dashboard and agent orchestration layer. Claude Desktop is the right tool when you want to have a conversation. amux is the right tool when you want Claude to autonomously execute code changes in a repository, in parallel, without supervision."}},{"@type":"Question","name":"Can I use Claude Desktop and amux together?","acceptedAnswer":{"@type":"Answer","text":"Yes — they are complementary, not competing. A common workflow: use Claude Desktop (or Claude.ai) to plan a feature, generate the CLAUDE.md spec, and think through architecture. Then use amux to hand off the implementation to 5-10 parallel Claude Code sessions that each tackle one sub-task. Claude Desktop handles strategy and ideation; amux handles execution at scale."}},{"@type":"Question","name":"Does Claude Desktop replace Claude Code?","acceptedAnswer":{"@type":"Answer","text":"No. Claude Desktop uses the same Claude model but in a conversational interface. Claude Code is a separate CLI tool with direct filesystem access, shell execution, and long-horizon coding capabilities. Claude Desktop can use MCP filesystem tools to read files, but it is not designed for autonomous code execution across a large repository — that is Claude Code's domain."}},{"@type":"Question","name":"What is amux and how does it relate to Claude Code?","acceptedAnswer":{"@type":"Answer","text":"amux is the orchestration layer for Claude Code. Claude Code is a single coding agent. amux multiplies that into a fleet: it manages 10-50 parallel Claude Code sessions, coordinates their tasks via a shared kanban board, resumes them after usage limits and macOS reboots, and provides a web dashboard for monitoring. You install amux once, configure sessions for your project, and queue tasks for the fleet to execute."}},{"@type":"Question","name":"Does amux work with Claude Desktop MCP servers?","acceptedAnswer":{"@type":"Answer","text":"MCP servers configured in Claude Desktop's settings are separate from the MCP servers used by Claude Code. amux ships with a centralized mcp.json that configures MCP servers for all Claude Code sessions in the fleet — filesystem, memory, github, browser automation. You configure them once in amux and all sessions inherit them; you don't need to configure each session individually."}},{"@type":"Question","name":"Which is better for coding projects — Claude Desktop or amux?","acceptedAnswer":{"@type":"Answer","text":"For active coding on a real repository (adding features, fixing bugs, writing tests, refactoring), amux with Claude Code wins on every dimension: it makes file changes, runs tests, commits code, and operates overnight without supervision. Claude Desktop is better for discussing code, reviewing architecture, generating specs, and tasks that don't require direct filesystem writes."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-desktop.jpg">
+  <meta name="twitter:title" content="amux vs Claude Desktop — Coding Agent Fleet vs Conversational App">
+  <meta name="twitter:description" content="Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code in parallel for autonomous coding at scale. Full comparison with decision guide.">
 </head>
 <body>
   <header class="site-header">
@@ -39,6 +46,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

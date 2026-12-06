@@ -53,10 +53,7 @@ pub(crate) fn ensure_columns(conn: &rusqlite::Connection) -> rusqlite::Result<()
             }
         }
     }
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS event_dispatch_cursor (name TEXT PRIMARY KEY, last_id INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
-        [],
-    )?;
+    // event_dispatch_cursor is created by migration 0157.
     Ok(())
 }
 
@@ -207,13 +204,19 @@ const MEANINGS: &[(&str, &str)] = &[
     ("browser.navigated", "a browser went to a url"),
     ("email.received", "a new email arrived in a connected Gmail inbox: fields account (the inbox), from (\"Name <addr>\"), from_address, from_domain, to, cc, subject, snippet (the first lines), thread_id, message_id, labels, unread, bulk (true for a mailing list or newsletter). Match a sender with eq on from_address or from_domain, an inbox with eq on account, drop newsletters with bulk eq false; judge when the request is about what the mail means"),
     ("slack.message", "a person wrote in a Slack channel or DM the amux app's bot is in (Events API at /api/bridge/hook/slack, signature-checked; the bot's own posts are not events): fields team (workspace id), channel (id), channel_type (channel, group, im, mpim), user (Slack user id), text, ts, thread_ts (the thread's parent ts, empty for a top-level message), is_reply, key. Match a channel with eq on channel, a workspace with eq on team, top-level only with is_reply eq false; judge when the request is about what the message means. A reply is posted through the chat bridge (link the channel with /link) and held for the owner's approval"),
-    ("linkedin.message_received", "a new unread LinkedIn message to the owner (read from the ethan browser profile about every 45 minutes, without opening it): fields account, from_name, snippet (the list preview), time_label (LinkedIn's own label, such as 3:45 PM or Nov 14), is_inmail, sponsored, conversation_url (the inbox; the list has no per-thread link), key. Match a sender with eq on from_name, drop InMail with is_inmail eq false; judge when the request is about what the message means"),
+    ("linkedin.message_received", "a new LinkedIn message (read or not) to the owner (read from the ethan browser profile about every 45 minutes, without opening it): fields account, from_name, snippet (the list preview), time_label (LinkedIn's own label, such as 3:45 PM or Nov 14), is_inmail, sponsored, conversation_url (the inbox; the list has no per-thread link), key. Match a sender with eq on from_name, drop InMail with is_inmail eq false; judge when the request is about what the message means"),
     ("crm.channel.changed", "a watched CRM channel shows something new (a company's careers page lists a new job, a person's profile a new post): fields channel_id, kind (careers, website, linkedin, x, instagram, ...), owner_kind (contact or account), owner_id, owner_name, url, added (the new items, each with title and maybe url), n_added, summary, checked_by. Match a company or person with eq on owner_name or owner_id, a kind with eq on kind; judge when the request is about what the change means"),
-    ("crm.touch.approved", "the owner approved a planned outreach touch in the CRM, so its assignee does it now: fields id, contact_id, contact_name, account_name, channel (linkedin, x, email, ...), action (dm, comment, connect, email, ...), body (the approved text), target_url, assignee. A worker matches its own with eq on assignee"),
+    ("crm.touch.approved", "the owner approved a planned outreach touch in the CRM, so its assignee does it now (except an email with mailbox set, which the CRM sends itself from its sending pool, and a message with send_via set (imessage, sms, whatsapp, slack, telegram, discord), which the CRM sends itself: for those the assignee does nothing): fields id, contact_id, contact_name, account_name, channel (linkedin, x, email, ...), action (dm, comment, connect, email, ...), body (the approved text), target_url, assignee. A worker matches its own with eq on assignee"),
     ("crm.touch.done", "a CRM touch was done or failed: fields id, contact_id, contact_name, channel, action, status (done or failed), result, result_url, done_by"),
-    ("crm.contact.replied", "a person in the CRM wrote back: an email from their address or a LinkedIn message from their exact name, attached to their activity: fields contact_id, name, channel (email or linkedin), subject, snippet, open_touches (planned, drafted or approved touches still open for them). Stop a sequence when open_touches is over 0"),
+    ("crm.contact.replied", "a person in the CRM wrote back: an email from their address or a LinkedIn message from their exact name, attached to their activity: fields contact_id, name, channel (email or linkedin), subject, snippet, open_touches (planned, drafted or approved touches still open for them), planned (sequence steps a LinkedIn message's accept just planned). Stop a sequence when open_touches is over 0. Read it and record its intent with POST /api/crm/replies/<interaction_id>/intent"),
     ("crm.touch.due", "an open CRM touch's due day has come, announced once: fields id, contact_id, contact_name, account_name, channel, action, status (planned: draft it; drafted: waiting for the owner; approved: do it), sequence, step, due_date, assignee, next (what to do), brief_url (the person's brief to personalise from). A worker matches its own with eq on assignee"),
     ("crm.signup", "an amux Cloud order reached the CRM or changed status: the person, their company and a deal \"amux Cloud <slug>\" are made or updated from it: fields contact_id, name, email, account_id, account_name, deal_id, stage (lead, trial, won, lost), previous_stage, change (new or status), status (the Stripe subscription status), slug, url, plan, amount_usd, mode (live or test), source, ready, activation. Plan the welcome touch with eq on change new; skip test orders with eq on mode live"),
+    ("crm.contact.booked", "a person in the CRM booked a meeting (a /demo booking logged as an inbound meeting, or a booking; a meeting note with no inbound direction is not one): their sequences stop, their deal moves to demo and a prep touch is planned for whoever worked them: fields contact_id, name, interaction_id, type, date, notes, stopped_sequences, skipped_touches, deal (the stage move, or null), prep_touch_id. Prepare the demo with eq on contact_id"),
+    ("crm.deal.stage", "a CRM deal moved stage (lead, qualification, demo, trial, proposal, won, lost), kept in its stage history: fields deal_id, title, account_id, account_name, from, to, by, why, next_step. Watch closes with eq on to won; the owner's hand-offs with eq on to demo"),
+    ("crm.mailbox.paused", "a sending inbox in the CRM's pool was paused because too many of its cold emails bounced over 7 days (AMUX_CRM_MAILBOX_MAX_BOUNCE_PCT): fields address, why, bounced_7d, sent_7d, bounce_rate. Clean the list (the bounced people are marked), then the owner sets it active again with PATCH /api/crm/mailboxes/<address>"),
+    ("crm.touch.accepted", "a LinkedIn connection request from a CRM touch was accepted (recorded by the checking worker, or seen from a message they sent): fields id, contact_id, contact_name, channel, by, planned (the sequence step that waited for this accept and is now planned, or null). Send the follow-up DM with eq on contact_id"),
+    ("crm.reply.classified", "a worker read a reply and recorded its intent, and the CRM made the move it implies: fields interaction_id, contact_id, name, intent (interested, book_later, objection, not_interested, referral), why, deal (the stage move, or null), referral_contact_id, note. Draft the booking push with eq on intent interested"),
+    ("crm.funnel.changed", "a number in the CRM funnel (GET /api/crm/funnel, contract crm.funnel.v1) may have moved: fields contract, reason (deal_stage, booked, reply_classified), contact_id, sequences. Re-read the funnel instead of polling it"),
     ("board.card.created", "a board card was created (id, title, lane, status)"),
     ("board.card.moved", "a board card changed status (old_status, status)"),
     ("board.card.updated", "a board card was edited without a status change"),
@@ -329,11 +332,17 @@ pub(crate) const DECLARED_FIELDS: &[(&str, &[&str])] = &[
         &["account", "from_name", "snippet", "time_label", "is_inmail", "sponsored", "conversation_url", "key"],
     ),
     ("crm.channel.changed", &["channel_id", "kind", "owner_kind", "owner_id", "owner_name", "url", "added", "n_added", "summary", "checked_by"]),
-    ("crm.touch.approved", &["id", "contact_id", "contact_name", "account_id", "account_name", "channel", "action", "body", "target_url", "assignee", "due_date", "sequence", "step"]),
+    ("crm.touch.approved", &["id", "contact_id", "contact_name", "account_id", "account_name", "channel", "action", "body", "target_url", "assignee", "due_date", "sequence", "step", "mailbox", "send_via"]),
     ("crm.touch.done", &["id", "contact_id", "contact_name", "channel", "action", "status", "result", "result_url", "done_by"]),
-    ("crm.contact.replied", &["contact_id", "name", "channel", "subject", "snippet", "open_touches", "stopped_touches"]),
+    ("crm.contact.replied", &["contact_id", "name", "interaction_id", "channel", "subject", "snippet", "open_touches", "stopped_touches", "planned"]),
     ("crm.touch.due", &["id", "contact_id", "contact_name", "account_name", "channel", "action", "status", "sequence", "step", "due_date", "assignee", "next", "brief_url"]),
     ("crm.signup", &["contact_id", "name", "email", "account_id", "account_name", "deal_id", "stage", "previous_stage", "change", "status", "slug", "url", "plan", "amount_usd", "mode", "source", "ready", "activation"]),
+    ("crm.contact.booked", &["contact_id", "name", "interaction_id", "type", "date", "notes", "stopped_sequences", "skipped_touches", "deal", "prep_touch_id"]),
+    ("crm.deal.stage", &["deal_id", "title", "account_id", "account_name", "from", "to", "by", "why", "next_step"]),
+    ("crm.touch.accepted", &["id", "contact_id", "contact_name", "channel", "by", "planned"]),
+    ("crm.mailbox.paused", &["address", "why", "bounced_7d", "sent_7d", "bounce_rate"]),
+    ("crm.reply.classified", &["interaction_id", "contact_id", "name", "intent", "why", "deal", "referral_contact_id", "call_touch_id", "note"]),
+    ("crm.funnel.changed", &["contract", "reason", "contact_id", "sequences"]),
 ];
 
 fn entry(t: &str, n: i64, last: i64, mut fields: std::collections::BTreeSet<String>, example: Value) -> Value {
@@ -642,7 +651,7 @@ pub(crate) async fn notify(state: &AppState, sub_name: &str, root: Option<i64>, 
     let worker = ev["worker"].as_str().or_else(|| ev["session"].as_str()).unwrap_or("").to_string();
     let body = if root.is_some() { text.to_string() } else { format!("**{sub_name}**\n\n{text}") };
     let posted = super::conversations::bridge_post(
-        state, "g:general", "amux:events", "amux events", &body, None, root, Box::new(|_, _| Ok(())),
+        state, "g:general", super::conversations::EVENTS_AUTHOR, "amux events", &body, None, root, Box::new(|_, _| Ok(())),
     )
     .await;
     let url = if worker.is_empty() { "/#messages=g:general".to_string() } else { format!("/#peek={worker}") };

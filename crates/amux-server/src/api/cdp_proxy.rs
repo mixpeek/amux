@@ -85,6 +85,7 @@ pub async fn grant(state: &AppState, session: &str, profile: &str, upstream: u16
             let app = Router::new()
                 .route("/devtools/{*rest}", get(ws_upgrade))
                 .fallback(discovery)
+                .layer(axum::middleware::from_fn(local_callers_only))
                 .with_state(p);
             tokio::spawn(async move {
                 let _ = axum::serve(listener, app).await;
@@ -142,6 +143,45 @@ pub async fn gate(state: &AppState, session: &str, why: Option<&str>, v: &mut Va
         tracing::info!(target: "amux::browser_audit", session, withheld, verdict = "cdp_port_withheld",
             "a browser response withheld the raw CDP port (no cdp_reason)");
     }
+}
+
+/// Chrome refuses a debugging request whose Host is not an address or
+/// localhost, and a websocket carrying a web page's Origin. The proxy talks to
+/// Chrome as 127.0.0.1 with no Origin, so Chrome never sees the caller's: the
+/// proxy has to make the same two checks itself, or a page that rebinds a name
+/// to 127.0.0.1 reads the discovery endpoints and drives the signed-in browser.
+fn loopback_name(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().map(|h| format!("[{h}]")).unwrap_or_default()
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host).to_string()
+    };
+    matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+pub fn admits(host: Option<&str>, origin: Option<&str>) -> bool {
+    let host_ok = host.is_none_or(loopback_name);
+    let origin_ok = origin.is_none_or(|o| {
+        o.starts_with("devtools://")
+            || o.strip_prefix("http://").or_else(|| o.strip_prefix("https://")).is_some_and(loopback_name)
+    });
+    host_ok && origin_ok
+}
+
+async fn local_callers_only(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    // Read both headers up front: a borrow of the request held across the
+    // await below would make this future non-Send, which axum refuses.
+    let (host, origin) = {
+        let h = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        (h("host"), h("origin"))
+    };
+    if admits(host.as_deref(), origin.as_deref()) {
+        return next.run(req).await;
+    }
+    tracing::warn!(target: "amux::browser_audit", host = host.as_deref().unwrap_or(""), origin = origin.as_deref().unwrap_or(""),
+        path = %req.uri().path(), verdict = "cdp_proxy_foreign_caller_refused",
+        "the CDP proxy refused a request whose Host or Origin is not this machine");
+    (StatusCode::FORBIDDEN, "the CDP proxy answers only callers on this machine").into_response()
 }
 
 /// `/json/*` and anything else that is not a websocket: forwarded, with
@@ -310,6 +350,47 @@ mod tests {
         assert_eq!((counted.0.as_str(), counted.1.is_none()), ("DOM.getDocument", true), "read-only commands are counted, not rowed");
         assert!(command_audit(r#"{"method":"Page.loadEventFired","params":{}}"#).is_some_and(|c| c.1.is_none()));
         assert!(command_audit("not json").is_none());
+    }
+
+    #[test]
+    fn only_this_machine_names_and_origins_are_admitted() {
+        for ok in [(None, None), (Some("127.0.0.1:5"), None), (Some("localhost:5"), None), (Some("[::1]:5"), None),
+                   (Some("127.0.0.1"), Some("devtools://devtools")), (Some("127.0.0.1:5"), Some("http://127.0.0.1:5"))] {
+            assert!(admits(ok.0, ok.1), "{ok:?}");
+        }
+        for bad in [(Some("rebind.example:5"), None), (Some("127.0.0.1.example:5"), None),
+                    (Some("127.0.0.1:5"), Some("https://evil.example")), (Some("127.0.0.1:5"), Some("null")),
+                    (Some("127.0.0.1:5"), Some("http://localhost.evil.example"))] {
+            assert!(!admits(bad.0, bad.1), "{bad:?}");
+        }
+    }
+
+    /// Through a real proxy in front of a stand-in Chrome: a request named for
+    /// another host, or a websocket from a web page's origin, never reaches it.
+    #[tokio::test]
+    async fn a_rebound_name_or_a_page_origin_never_reaches_the_browser() {
+        let chrome = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let up = chrome.local_addr().unwrap().port();
+        let fake = Router::new()
+            .route("/devtools/{*rest}", get(|ws: WebSocketUpgrade| async move { ws.on_upgrade(|_s| async {}) }))
+            .fallback(move || async move { format!(r#"{{"webSocketDebuggerUrl":"ws://127.0.0.1:{up}/devtools/browser/x"}}"#) });
+        tokio::spawn(async move { axum::serve(chrome, fake).await.ok() });
+        let state = crate::api::standing_approvals::tests::test_state();
+        let port = grant(&state, "cdp-origin-test", "p", up, "a test of the proxy's caller checks").await.unwrap();
+        let get_with = |host: String| async move {
+            reqwest::Client::new().get(format!("http://127.0.0.1:{port}/json/version")).header("host", host).send().await.unwrap()
+        };
+        let local = get_with(format!("127.0.0.1:{port}")).await;
+        assert_eq!(local.status().as_u16(), 200);
+        assert!(local.text().await.unwrap().contains(&format!("127.0.0.1:{port}")), "discovery is rewritten to the proxy");
+        assert_eq!(get_with(format!("rebind.example:{port}")).await.status().as_u16(), 403, "a rebound name is refused");
+
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/x");
+        assert!(tokio_tungstenite::connect_async(url.clone()).await.is_ok(), "a local client with no Origin connects");
+        let mut req = url.into_client_request().unwrap();
+        req.headers_mut().insert("origin", "https://evil.example".parse().unwrap());
+        assert!(tokio_tungstenite::connect_async(req).await.is_err(), "a web page's websocket is refused");
     }
 
     #[test]

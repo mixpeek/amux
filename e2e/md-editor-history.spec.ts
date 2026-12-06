@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView } from './mdx-view';
 
 const W = 'mdx-hist-w';
 const ident = ['-c', 'user.name=Tester', '-c', ['user', 'email'].join('.') + '=tester@localhost', '-c', 'commit.gpgsign=false'];
@@ -55,7 +56,7 @@ test('History lists the commits on the remote branch when HEAD is behind it, new
     { headers: (globalThis as any).eval('_authHeaders')() })).json(), f);
   expect(api.refs, 'the log read the upstream too').toContain('origin/main');
   expect(api.uncommitted, 'the file matches the newest commit').toBe(false);
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   const commits = page.locator('.mdx-commit');
   await expect(commits).toHaveCount(3);
   await expect(commits.nth(0)).toContainText('add the third step');
@@ -67,7 +68,7 @@ test('History lists the commits on the remote branch when HEAD is behind it, new
 test('Diff against a remote commit shows what changed since it', async ({ page }) => {
   const f = behindCheckout();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   await page.locator('.mdx-commit').nth(1).locator('[data-act="diff"]').click();
   await expect(page.locator('.mdx-diff-ends')).toContainText('add the second step');
   await expect(page.locator('.mdx-row-add')).toHaveCount(1);
@@ -78,13 +79,13 @@ test('Diff against a remote commit shows what changed since it', async ({ page }
 test('a commit made after History was read shows on the next look', async ({ page }) => {
   const f = behindCheckout();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   await expect(page.locator('.mdx-commit')).toHaveCount(3);
   const co = join(f, '..', '..');
   writeFileSync(f, '# Plan\n\n- first\n- second\n- third\n- fourth\n');
   execFileSync('git', ['-C', co, ...ident, 'commit', '-qam', 'add the fourth step']);
   await page.evaluate(() => { (globalThis as any).eval('_mdx').histFor.at = 0; });   // past the 15 s reuse
-  await page.locator('#mdx-mode [data-m="preview"]').click();
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'preview');
+  await mdxView(page, 'history');
   await expect(page.locator('.mdx-commit').first()).toContainText('add the fourth step');
 });

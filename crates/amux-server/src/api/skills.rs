@@ -406,6 +406,9 @@ pub(crate) const SHIPPED_COMMANDS: &[(&str, &str)] = &[
     // Governance PR 21: access reviews, evidence packs and incident timelines
     // from the ledger, traces and commits. Read-only; it recommends.
     ("compliance", include_str!("../../../../skills/compliance.md")),
+    // Ethan, 2026-12-03: "make this an amux skill" (Jane Street's
+    // socratic-tutor, MIT; the notice is in the file).
+    ("socratic-tutor", include_str!("../../../../skills/socratic-tutor.md")),
 ];
 
 /// The frontmatter line that lets amux keep a shipped command current. A user
@@ -781,7 +784,7 @@ mod write_tests {
     #[test]
     fn the_core_skills_ship() {
         let names: Vec<&str> = SHIPPED_COMMANDS.iter().map(|(n, _)| *n).collect();
-        for want in ["slop", "iterate", "codex", "muse", "imessage", "pr-merge", "e2e-test", "worker-audit", "big-goal", "goal-accelerator", "amux-publish"] {
+        for want in ["slop", "iterate", "codex", "muse", "imessage", "pr-merge", "e2e-test", "worker-audit", "big-goal", "goal-accelerator", "amux-publish", "socratic-tutor"] {
             assert!(names.contains(&want), "{want} is not shipped: {names:?}");
         }
         let audit = SHIPPED_COMMANDS.iter().find(|(n, _)| *n == "worker-audit").unwrap().1;

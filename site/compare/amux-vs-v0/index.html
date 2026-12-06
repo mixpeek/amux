@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs v0 (Vercel) — UI Component Generation vs Agent Fleet Orchestration (2026)">
   <meta property="og:description" content="v0 generates React UI from prompts. amux runs a fleet of parallel full-stack agents overnight. Different scope, different workflow, often used together.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-v0/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-v0.jpg">
+  <meta property="og:image:alt" content="amux vs v0 (Vercel)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between amux and v0?","acceptedAnswer":{"@type":"Answer","text":"Scope and workflow. v0 by Vercel generates React/Next.js/Tailwind UI components from a prompt — you describe a screen and v0 produces polished component code you copy into your project. amux orchestrates a fleet of parallel full-stack agents (Claude Code, Codex, or Gemini CLI) across your actual codebase — backend logic, database layers, tests, and infrastructure — running unattended overnight. v0 is a component generator; amux is an agent fleet controller."}},{"@type":"Question","name":"Can I use v0 and amux together?","acceptedAnswer":{"@type":"Answer","text":"Yes, they complement each other. A common workflow: use v0 to generate a UI component or screen layout quickly, pull that component into your codebase, then queue amux agents to wire it into the backend, write tests, and iterate on it alongside the rest of the application. v0 handles the UI prototyping; amux handles the full-stack integration."}},{"@type":"Question","name":"Does v0 support running agents on my existing codebase?","acceptedAnswer":{"@type":"Answer","text":"No. v0 generates components in an isolated sandbox — it does not have access to your local filesystem, your git history, your database, or your existing code. It produces standalone component code. amux, by contrast, manages agents that run locally on your actual repo, with full filesystem access and git integration."}},{"@type":"Question","name":"Is v0 free?","acceptedAnswer":{"@type":"Answer","text":"v0 uses a credit system: a free tier covers basic generations, and paid plans (Pro at $20/month, Team at $30/user/month as of 2026) unlock higher usage. amux itself is free to self-host and source-available (MIT + Commons Clause); you pay only for the underlying model API tokens (Claude, Codex, or Gemini)."}},{"@type":"Question","name":"Which is better for building a full-stack application?","acceptedAnswer":{"@type":"Answer","text":"They cover different layers. v0 generates the UI component layer quickly — useful for prototyping screens, building out a design system, or generating boilerplate for common UI patterns. amux handles the backend, database, test, and integration layers through a fleet of full-stack agents. For building a complete application you typically use both: v0 for UI scaffolding, amux agents for the rest."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-v0.jpg">
+  <meta name="twitter:title" content="amux vs v0 (Vercel) — UI Component Generation vs Agent Fleet Orchestration (2026)">
+  <meta name="twitter:description" content="v0 generates React UI from prompts. amux runs a fleet of parallel full-stack agents overnight. Different scope, different workflow, often used together.">
 </head>
 <body>
   <header class="site-header">
@@ -39,6 +46,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

@@ -26,11 +26,18 @@ const LS: Record<string, any> = {
   '/home/u': { path: '/home/u', parent: '/home', entries: [{ name: 'proj', type: 'dir' }] },
 };
 
+// The dialog reopens with the settings as they were left (owner, 2026-11-28),
+// so a reopen opens them only when they are closed.
+async function openSettings(page: Page) {
+  // The last dialog's markup stays in the page until the next one renders.
+  await expect(page.locator('#modal-backdrop.open .outcome-settings')).toBeVisible();
+  if (!(await page.locator('#modal-backdrop.open .outcome-settings').evaluate((d: HTMLDetailsElement) => d.open))) await page.locator('.outcome-settings > summary').click();
+}
 // One fake server for both "devices": the prefs it keeps are shared.
 async function boot(page: Page, store: Record<string, string>, creates: any[], wrapped = true) {
   await page.addInitScript(() => {
     localStorage.setItem('amux_walkthrough_done', '1');
-    for (const k of ['amux_outcome_draft', 'amux_outcome_defaults', 'amux_outcome_presets', 'amux_outcome_history']) localStorage.removeItem(k);
+    for (const k of ['amux_outcome_draft', 'amux_outcome_form', 'amux_outcome_defaults', 'amux_outcome_presets', 'amux_outcome_history']) localStorage.removeItem(k);
   });
   await page.route('**/api/sessions', async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: FLEET });
@@ -67,7 +74,7 @@ async function open(page: Page) {
   await page.locator('#add-btn').click();
   await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
   await expect(page.locator('#outcome-text')).toBeVisible();
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await expect(page.locator('#outcome-dir')).toBeVisible();
 }
 const start = (page: Page) => page.locator('#modal-btns .btn.primary', { hasText: 'Start' }).click();
@@ -192,7 +199,7 @@ test('groups, working directory and model fill from shared lists; x removes an e
   // ...and the first device sees both removals on its next open.
   await page.locator('#add-btn').click();
   await page.locator('#add-menu .card-menu-item', { hasText: 'Describe what you want' }).click();
-  await page.locator('.outcome-settings > summary').click();
+  await openSettings(page);
   await page.locator('#outcome-dir').click();
   await expect(opts(page, 'outcome-dir')).toHaveText(['/srv/fleet-a']);
   await expect(page.locator('#outcome-group-known .oc-chip-add')).toHaveText(['+ gamma']);

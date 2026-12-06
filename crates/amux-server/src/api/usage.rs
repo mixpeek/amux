@@ -1315,6 +1315,41 @@ fn pct(part: f64, total: f64) -> String {
     }
 }
 
+/// What each harness producer SENT, beside what the turns after it cost (ethos
+/// rule 9). The trigger table above charges every turn up to the next prompt to
+/// the prompt that started it, so a card pickup that starts real work carries
+/// that work's whole cost. Read here how many deliveries a producer made and how
+/// many turns followed each: many deliveries with one or two turns each is
+/// overhead (a nudge the lane answers and drops); few deliveries with many turns
+/// each is work. Owner, 2026-12-03: a read of the trigger table alone called
+/// board-drive's $1,007 a day waste when it was 106 card pickups.
+fn deliveries_section(conn: &rusqlite::Connection, cutoff: i64, sources: &[(String, f64, i64, i64)]) -> String {
+    let rows: Vec<(String, i64)> = conn
+        .prepare(
+            "SELECT CASE WHEN instr(COALESCE(guard,''),':')>0 THEN substr(guard,1,instr(guard,':')-1) \
+                    ELSE COALESCE(NULLIF(guard,''),'') END AS g, COUNT(*) \
+             FROM steering_history WHERE delivered_at > ?1 AND outcome LIKE 'sent%' GROUP BY 1 ORDER BY 2 DESC",
+        )
+        .and_then(|mut st| st.query_map([cutoff], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default();
+    let mut md = String::from("\n## Deliveries by producer\n\n");
+    md.push_str("What each amux producer sent through the steering queue, and the turns that followed. Few turns per delivery is overhead; many is work the delivery started.\n\n");
+    if rows.is_empty() {
+        md.push_str("_No steering deliveries in the window (measured: steering_history read)._\n");
+        return md;
+    }
+    md.push_str("| Producer | Deliveries | Turns after | Turns per delivery | Cost after |\n|---|---:|---:|---:|---:|\n");
+    for (g, n) in rows {
+        let label = if g.is_empty() { "(unguarded: peer or owner queue)".to_string() } else { g.clone() };
+        let trig = format!("steer:{g}");
+        let (cost, turns) = sources.iter().find(|s| s.0 == trig).map(|s| (s.1, s.3)).unwrap_or((0.0, 0));
+        let per = if n > 0 && turns > 0 { format!("{:.1}", turns as f64 / n as f64) } else { "-".into() };
+        let cost_s = if turns > 0 { format!("${cost:.2}") } else { "-".into() };
+        md.push_str(&format!("| {label} | {n} | {turns} | {per} | {cost_s} |\n"));
+    }
+    md
+}
+
 /// One grouped breakdown: `(label, cost, tokens, turns)` rows, already sorted.
 fn md_table(
     title: &str,
@@ -1454,6 +1489,7 @@ pub(crate) fn render_usage_report(
         &sources,
         total_cost,
     ));
+    md.push_str(&deliveries_section(conn, cutoff, &sources));
 
     // By card: attributed rows only; the stale task_windows problem is named.
     md.push_str(&md_table(
@@ -1734,6 +1770,32 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tower::ServiceExt;
+
+    // Owner, 2026-12-03 (ethos rule 9): the trigger table alone read board-drive's
+    // 106 card pickups as $1,007 of nudge waste. Deliveries beside the turns
+    // after them tell overhead from work.
+    #[test]
+    fn deliveries_count_what_each_producer_sent_beside_the_turns_that_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("deliv.db")).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        store.write(move |conn| {
+            for (i, (guard, outcome)) in [("board-drive", "sent"), ("board-drive", "sent"), ("goal:lane", "sent"),
+                ("goal:lane", "sent"), ("goal:lane", "sent"), ("goal:lane", "refused:x"), ("", "sent")].iter().enumerate() {
+                conn.execute("INSERT INTO steering_history(id,session,text,queued_at,delivered_at,outcome,guard,sender) VALUES(?1,'lane','t',?2,?2,?3,?4,'')",
+                    rusqlite::params![format!("s{i}"), now - 100 + i as i64, outcome, guard])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let conn = store.read().unwrap();
+        let sources = vec![("steer:board-drive".to_string(), 20.0, 1000, 40), ("steer:goal".to_string(), 1.8, 90, 3)];
+        let md = deliveries_section(&conn, now - 3600, &sources);
+        assert!(md.contains("| board-drive | 2 | 40 | 20.0 | $20.00 |"), "{md}");
+        assert!(md.contains("| goal | 3 | 3 | 1.0 | $1.80 |"), "a refused send is not a delivery: {md}");
+        assert!(md.contains("| (unguarded: peer or owner queue) | 1 | 0 | - | - |"), "{md}");
+        let empty = deliveries_section(&conn, now + 10, &sources);
+        assert!(empty.contains("No steering deliveries"), "{empty}");
+    }
 
     #[tokio::test]
     async fn undelivered_or_refused_prompts_do_not_claim_later_token_usage() {

@@ -12,7 +12,10 @@
   <meta property="og:title" content="Agent-to-Agent Communication — How AI Agents Coordinate in amux (2026)">
   <meta property="og:description" content="Three coordination patterns for multi-agent AI workflows: inter-session message passing via REST API, atomic kanban board claiming, and output peeking. Includes a 5-agent example workflow.">
   <meta property="og:url" content="https://amux.io/guides/agent-to-agent-communication/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-agent-to-agent-communication.jpg">
+  <meta property="og:image:alt" content="Agent-to-Agent Communication">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do AI agents communicate with each other in amux?","acceptedAnswer":{"@type":"Answer","text":"amux provides three coordination mechanisms: (1) Direct message passing — any session can POST to /api/sessions/OTHER/send and the message lands in the target agent's tmux pane; (2) Atomic task claiming — agents POST to /api/board/TASK-ID/claim using SQLite compare-and-swap so no two agents grab the same task; (3) Output peeking — agents GET /api/sessions/OTHER/peek to read another agent's recent terminal output. The Messages tab in the dashboard shows the full history of all inter-agent messages."}},{"@type":"Question","name":"What is the amux Messages tab?","acceptedAnswer":{"@type":"Answer","text":"The Messages tab (shipped July 2026) is a global inter-session message history in the amux web dashboard. It shows all messages sent between sessions via /api/sessions/OTHER/send, lets you filter by session, and includes a 'locate in peek' button that jumps to that message's surrounding context in the target session's terminal transcript."}},{"@type":"Question","name":"How do agents avoid claiming the same task twice?","acceptedAnswer":{"@type":"Answer","text":"amux uses SQLite compare-and-swap (optimistic locking) for task claiming. POST /api/board/TASK-ID/claim atomically checks that the task is still unclaimed and marks it as owned by the requesting session in a single transaction. If two agents race, the second gets a 409 response and must try another task."}},{"@type":"Question","name":"Can agents read each other's terminal output?","acceptedAnswer":{"@type":"Answer","text":"Yes. GET /api/sessions/OTHER/peek?lines=600 returns the last N lines of any session's terminal scrollback. This lets agents check each other's progress, read outputs, or verify that a dependency completed before starting their own task."}},{"@type":"Question","name":"How does amux agent-to-agent communication compare to LangGraph or CrewAI?","acceptedAnswer":{"@type":"Answer","text":"LangGraph and CrewAI are Python frameworks with custom communication layers — they require you to build agent graphs in code. amux uses standard HTTP REST APIs and SQLite — any agent that can run curl or make an HTTP call can coordinate with others, regardless of what runtime it runs (Claude Code, Codex, Gemini CLI, shell scripts). There's no Python framework to learn and no custom protocol."}},{"@type":"Question","name":"What are @mentions and Channels in amux?","acceptedAnswer":{"@type":"Answer","text":"@mentions let any session address a message to a specific named session by typing @session-name, which triggers a notification in the target. Channels are named topic groups — sessions subscribe to a channel, and any message posted to that channel is delivered to all subscribers. Both features route through the same /api/sessions/OTHER/send endpoint, with the dashboard's Messages tab showing full history."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-agent-to-agent-communication.jpg">
+  <meta name="twitter:title" content="Agent-to-Agent Communication — How AI Agents Coordinate in amux (2026)">
+  <meta name="twitter:description" content="Three coordination patterns for multi-agent AI workflows: inter-session message passing via REST API, atomic kanban board claiming, and output peeking. Includes a 5-agent example workflow.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

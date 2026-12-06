@@ -25,8 +25,9 @@
 #      never a `git clone` on the remote end.
 #   2. `docker cp`/`docker run cat` out of a busy remote context can
 #      truncate a large file with exit 0 — the binary is verified by
-#      md5sum against the in-container copy before being trusted, not by
-#      file size alone.
+#      sha256sum against the in-container copy before being trusted, not by
+#      file size alone (SHA-256, not MD5: an integrity check should not rest
+#      on a hash with practical collisions).
 set -euo pipefail
 
 WORK="${1:?usage: rust-remote-build.sh <worktree-dir> <output-binary-path>}"
@@ -64,13 +65,13 @@ if ! docker --context "$HOST" build -t "$TAG" -f "$WORK/Dockerfile.rust-build" "
   exit 1
 fi
 
-# Verify against the IN-CONTAINER copy's own md5sum before trusting the
+# Verify against the IN-CONTAINER copy's own sha256sum before trusting the
 # copied-out file — file size equality is close to sufficient but the
 # checksum is what actually proves it (docker cp truncation, confirmed
 # live once already on this exact remote-build pattern).
-REMOTE_MD5=$(docker --context "$HOST" run --rm "$TAG" md5sum /build/target/release/amux-server | awk '{print $1}')
-if [ -z "$REMOTE_MD5" ]; then
-  echo "could not compute the remote binary's md5sum" >&2
+REMOTE_SUM=$(docker --context "$HOST" run --rm "$TAG" sha256sum /build/target/release/amux-server | awk '{print $1}')
+if [ -z "$REMOTE_SUM" ]; then
+  echo "could not compute the remote binary's sha256sum" >&2
   exit 1
 fi
 
@@ -81,14 +82,15 @@ if ! docker --context "$HOST" run --rm "$TAG" cat /build/target/release/amux-ser
   exit 1
 fi
 
-LOCAL_MD5=$(md5sum "$TMP_OUT" | awk '{print $1}')
-if [ "$LOCAL_MD5" != "$REMOTE_MD5" ]; then
+# sha256sum on Linux, shasum -a 256 on a Mac without coreutils.
+LOCAL_SUM=$( (sha256sum "$TMP_OUT" 2>/dev/null || shasum -a 256 "$TMP_OUT") | awk '{print $1}')
+if [ "$LOCAL_SUM" != "$REMOTE_SUM" ]; then
   rm -f "$TMP_OUT"
-  echo "extracted binary md5sum mismatch (remote=$REMOTE_MD5 local=$LOCAL_MD5) —" \
+  echo "extracted binary sha256 mismatch (remote=$REMOTE_SUM local=$LOCAL_SUM):" \
        "treating this as a failed build, not a truncated-but-usable one" >&2
   exit 1
 fi
 
 mv "$TMP_OUT" "$OUT"
 chmod 0755 "$OUT"
-echo "remote build OK on context '$HOST', md5=$LOCAL_MD5"
+echo "remote build OK on context '$HOST', sha256=$LOCAL_SUM"

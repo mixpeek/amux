@@ -29,5 +29,17 @@ else wait "$W"; rc=$?; [ "$rc" = 0 ] && echo "ok   the waiter left the queue wit
 [ -z "$(ls "$lock.q" 2>/dev/null)" ] && echo "ok   its ticket is gone" || { echo "FAIL ticket left: $(ls "$lock.q")"; fail=1; }
 grep -q "already on origin/main" "$H/.amux/logs/land.log" && echo "ok   land.log says why" || { echo "FAIL no log line"; fail=1; }
 kill "$holder" "$W" 2>/dev/null; wait 2>/dev/null
+
+# A land started where HEAD is already on origin/main has nothing of its own:
+# it refuses (rc 3) and queues nothing, rather than leaving later with rc 0 and
+# "landed in another holder's batch" (velocity 2026-12-05: amux took that for
+# its fix shipping).
+rm -rf -- "${lock:?}" "${lock:?}.q"
+HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_WORKER=lal2 bash "$AM" land > "$H/out2" 2>&1; rc=$?
+[ "$rc" = 3 ] && echo "ok   a land with nothing beyond origin/main refuses with rc 3" || { echo "FAIL nothing-to-land rc=$rc: $(tail -2 "$H/out2")"; fail=1; }
+grep -q "nothing to land: .* is already on origin/main" "$H/out2" && echo "ok   it says so on stderr, naming the checkout" || { echo "FAIL no stderr line: $(cat "$H/out2")"; fail=1; }
+grep -q "verdict=land_nothing_to_land" "$H/.amux/logs/land.log" && echo "ok   land.log has verdict=land_nothing_to_land" || { echo "FAIL no verdict line"; fail=1; }
+[ -z "$(ls "$lock.q" 2>/dev/null)" ] && echo "ok   and nothing was queued" || { echo "FAIL a ticket was queued: $(ls "$lock.q")"; fail=1; }
+! grep -q "lal2 already on origin/main" "$H/.amux/logs/land.log" && echo "ok   it never claims another holder landed it" || { echo "FAIL it claimed another holder's batch"; fail=1; }
 cd / && rm -rf -- "${H:?}"
 exit $fail

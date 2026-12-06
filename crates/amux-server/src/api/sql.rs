@@ -28,6 +28,44 @@ pub fn routes() -> Router<AppState> {
         .route("/ask", axum::routing::post(ask_sql))
         .route("/schema", get(schema))
         .route("/rows", get(rows))
+        .layer(axum::middleware::from_fn(owner_only))
+}
+
+/// The SQL tab reads every table in amux.db, including what other routes
+/// keep from workers: the owner's clipboard, the request log's raw rows,
+/// held email bodies. A request that names a worker is refused before any
+/// query runs (admin-group workers included), and a request with no worker
+/// name passes `human_proof::check` like the other owner-only reads.
+async fn owner_only(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let refusal = {
+        let headers = req.headers();
+        let worker = ["x-amux-session", "x-amux-worker"].iter().find_map(|h| {
+            headers.get(*h).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+        });
+        if let Some(w) = worker {
+            tracing::warn!(target: "amux::sql", worker = %w, path = %req.uri().path(), measured = true, n_considered = 1,
+                verdict = "sql_worker_refused", "a worker asked the SQL tab to read amux.db; refused");
+            Some(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "ok": false,
+                        "code": "sql_owner_only",
+                        "error": "the SQL tab reads the whole database, so it is the owner's alone; use the API route for what you need",
+                    })),
+                )
+                    .into_response(),
+            )
+        } else if super::human_proof::check(headers, "sql_tab") == super::human_proof::Verdict::Refused {
+            Some(super::human_proof::refusal("sql_tab"))
+        } else {
+            None
+        }
+    };
+    match refusal {
+        Some(r) => r,
+        None => next.run(req).await,
+    }
 }
 
 fn db_path() -> std::path::PathBuf {
@@ -647,6 +685,46 @@ fn sql_write_guard(sql: &str) -> Option<String> {
 mod tests {
     use super::{ask_with_repair, extract_sql, repair_prompt, sql_is_write, sql_write_guard};
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn a_worker_cannot_read_the_database_through_the_sql_tab() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::db::Store::open(&dir.path().join("sql-gate.db")).unwrap();
+        crate::test_tempdirs::keep(dir);
+        let state = super::AppState {
+            store: std::sync::Arc::new(store),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let app = axum::Router::new().nest("/api/sql", super::routes()).with_state(state);
+        for (method, uri, body) in [
+            ("POST", "/api/sql", r#"{"sql":"select 1"}"#),
+            ("POST", "/api/sql/ask", r#"{"question":"how many"}"#),
+            ("GET", "/api/sql/schema", ""),
+            ("GET", "/api/sql/rows?table=_amux_request_log", ""),
+        ] {
+            for header in ["x-amux-session", "x-amux-worker"] {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header, "some-worker")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                let res = app.clone().oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri} with {header}");
+                let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(v["code"], "sql_owner_only", "{v}");
+                assert!(v.get("rows").is_none() && v.get("columns").is_none(), "{v}");
+            }
+        }
+    }
 
     /// Drives the real Ask loop with a scripted model and a runner that knows
     /// one table, and returns the JSON answer plus every prompt the model saw.

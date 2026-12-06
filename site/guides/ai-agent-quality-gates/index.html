@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Agent Quality Gates: Done vs Verified, Human-in-the-Loop &amp; Guardrails (2026) — amux">
   <meta property="og:description" content="AI agent quality gates prevent coding agents from marking work done before it is verifiably complete. amux enforces four gate categories with board-level done vs verified states and phone approval.">
   <meta property="og:url" content="https://amux.io/guides/ai-agent-quality-gates/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-agent-quality-gates.jpg">
+  <meta property="og:image:alt" content="AI Agent Quality Gates: Done vs Verified, Human-in-the-Loop &amp; Guardrails (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between done and verified for AI agents?","acceptedAnswer":{"@type":"Answer","text":"Done means the agent has finished writing and committing code. Verified means the change has been confirmed working end-to-end in production: CI/CD pipeline passed on the merged commit, the commit is deployed to production, a smoke test on real prod behavior passed, and no regressions were detected. amux board enforces this distinction with explicit gate checkboxes agents must acknowledge before advancing a task's status. Conflating done and verified is one of the most common failure modes in overnight AI agent runs."}},{"@type":"Question","name":"How do I approve AI agent actions from my phone?","acceptedAnswer":{"@type":"Answer","text":"amux's iOS app (available on the App Store) shows pending permission prompts from all active sessions. When an agent reaches a step that requires approval — a destructive file operation, an external API call, a git push — the prompt appears in the iOS app's session peek view. Tap to approve or deny from anywhere. For fully unattended runs where no human approval is needed, enable YOLO mode with --yolo at session start."}},{"@type":"Question","name":"How do I prevent AI agents from running up a huge token bill overnight?","acceptedAnswer":{"@type":"Answer","text":"amux tracks per-session token usage in real time, parsed from JSONL transcripts. Set a per-session token threshold in the dashboard; amux terminates sessions that exceed the limit and logs the termination event. This prevents runaway loops — a common failure where an agent gets stuck refactoring the same file repeatedly, consuming tokens without making progress."}},{"@type":"Question","name":"What is YOLO mode and when should I use it?","acceptedAnswer":{"@type":"Answer","text":"YOLO mode (amux start --yolo or amux register --yolo) auto-approves all per-action permission prompts, letting Claude Code run fully unattended. Use it for trusted batch work in isolated environments: generating tests, writing documentation, refactoring low-risk code on a feature branch. Disable YOLO and use gated mode when agents touch anything irreversible: production systems, external APIs, billing, or shared repositories where a bad push is hard to reverse."}},{"@type":"Question","name":"How does amux detect when a coding agent gets stuck?","acceptedAnswer":{"@type":"Answer","text":"amux's stale-doing detector flags board tasks that have been in doing status without a progress update for longer than a configured interval. Claude Code compacts its own context as the window fills, and amux lets you set the compaction threshold. Stall detection raises an owner alert when work stops moving. Restarting a crashed agent process is not built into the amux server today; an optional macOS script (scripts/tmux-watchdog.sh, not installed by default) restarts crashed Claude Code workers."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-quality-gates.jpg">
+  <meta name="twitter:title" content="AI Agent Quality Gates: Done vs Verified, Human-in-the-Loop &amp; Guardrails (2026) — amux">
+  <meta name="twitter:description" content="AI agent quality gates prevent coding agents from marking work done before it is verifiably complete. amux enforces four gate categories with board-level done vs verified states and phone approval.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

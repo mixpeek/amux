@@ -139,7 +139,11 @@ pub fn when_reason(check: &str, exit_code: Option<i32>, timed_out: bool, tail: &
 
 /// Does this schedule exist to keep a worker going on its `/goal`?
 pub fn is_goal_continuation(title: &str, command: &str) -> bool {
-    let t = format!("{title}\n{command}").to_ascii_lowercase();
+    // The title and the brief's opening only (2026-12-02: SCHED-2533, a one-off
+    // build brief ABOUT a /goal loop, said "/goal" and "continues" deep in its
+    // text and was refused as a goal wake, so the build it asked for never ran).
+    let opening: String = command.chars().take(200).collect();
+    let t = format!("{title}\n{opening}").to_ascii_lowercase();
     t.contains("/goal") && ["keep going", "keep working", "continue", "keep pushing"].iter().any(|w| t.contains(w))
 }
 
@@ -180,7 +184,11 @@ pub fn gate_reason(
 
 /// Live gate for one fire. `None` = deliver.
 pub async fn goal_gate(state: &crate::api::AppState, sched: &DurableSchedule, source: &str) -> Option<String> {
-    if source.starts_with("manual:") || !is_goal_continuation(sched.str_field("title"), sched.str_field("command")) {
+    // A one-off fire is a task, never "keep going": continuations recur.
+    if source.starts_with("manual:")
+        || sched.str_field("sched_type") == "once"
+        || !is_goal_continuation(sched.str_field("title"), sched.str_field("command"))
+    {
         return None;
     }
     let name = sched.str_field("session").to_string();
@@ -333,6 +341,9 @@ mod tests {
         ));
         assert!(!is_goal_continuation("GS-12 BOTTLENECK SWEEP", "find the slowest row and fix it"));
         assert!(!is_goal_continuation("daily digest", "summarise /goal progress for Ethan"));
+        // SCHED-2533's shape: a build brief about a /goal loop, "continues" far in.
+        let brief = format!("For mixpeek-meta-worker (12-02 ask): Claude Code's own evaluator looped mongo-migrate. {} The /goal keeper sent only 4 continues.", "x ".repeat(120));
+        assert!(!is_goal_continuation("goal loop backoff", &brief), "words deep in a brief do not make a goal wake");
     }
 
     #[test]

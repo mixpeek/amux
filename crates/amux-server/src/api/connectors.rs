@@ -40,6 +40,9 @@
 
 #[path = "declared_oauth.rs"]
 mod declared_oauth;
+#[path = "social_oauth.rs"]
+mod social_oauth;
+pub(crate) use social_oauth::{refresh_social_token, sweep_social_tokens};
 
 use super::AppState;
 use crate::config::{amux_home, canonical_port, parse_env_file};
@@ -274,7 +277,7 @@ const REGISTRY: &[Provider] = &[
         // `runtime_jobs::telegram_poll` long-poll loop (no public endpoint
         // needed, unlike a webhook) picks it up on the next server restart.
         // Chats link themselves to a session by sending `/link <session>` to
-        // the bot; `/api/telegram/mappings` is the operator-side view.
+        // the bot; `GET /api/bridge` lists the links.
         setup_note: "Message @BotFather on Telegram, /newbot, paste the token it gives you. No webhook/public URL needed — amux polls. After saving, amux discovers the token within five seconds. Send /link <session> to the bot from Telegram.",
         docs: "https://core.telegram.org/bots#how-do-i-create-a-bot",
         test_url: "",
@@ -307,6 +310,81 @@ const REGISTRY: &[Provider] = &[
         docs: "https://developers.forem.com/api/v1",
         // Forem reads the key from an api-key header, not a bearer, so the
         // bearer Test would report a working key as broken.
+        test_url: "",
+    },
+    // Social platforms (MSG-121175, api/social_api.rs): each has an API guide at
+    // GET /api/connectors/{id}/guide and the `api` pass-through at POST
+    // /api/connectors/{id}/api, which attaches this credential server-side.
+    Provider {
+        id: "instagram",
+        label: "Instagram",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "INSTAGRAM_ACCESS_TOKEN" },
+        setup_note: "A Meta developer app with Instagram Login and @amux_io as a Business or Creator account. Connect by browser grant (set INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET, register https://localhost:8824/api/connectors/instagram/callback, then POST /api/connectors/instagram/auth?account=<name>), or paste a long-lived token. Messaging and insights need app review. API guide: GET /api/connectors/instagram/guide.",
+        docs: "https://developers.facebook.com/docs/instagram-platform",
+        test_url: "https://graph.instagram.com/v21.0/me?fields=id,username",
+    },
+    Provider {
+        id: "facebook",
+        label: "Facebook Page",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "FACEBOOK_PAGE_TOKEN" },
+        setup_note: "The same Meta app, and a Page access token for the Mixpeek page (pages_manage_posts, pages_read_engagement, read_insights). API guide: GET /api/connectors/facebook/guide.",
+        docs: "https://developers.facebook.com/docs/pages-api",
+        test_url: "https://graph.facebook.com/v21.0/me?fields=id,name",
+    },
+    Provider {
+        id: "threads",
+        label: "Threads",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "THREADS_ACCESS_TOKEN" },
+        setup_note: "The same Meta app with the Threads use case, and a long-lived Threads user token. API guide: GET /api/connectors/threads/guide.",
+        docs: "https://developers.facebook.com/docs/threads",
+        test_url: "https://graph.threads.net/v1.0/me?fields=id,username",
+    },
+    Provider {
+        id: "tiktok",
+        label: "TikTok",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "TIKTOK_ACCESS_TOKEN" },
+        setup_note: "A TikTok developer app (Login Kit, Display API, Content Posting API) and a user access token. Posts stay private until TikTok audits the app; comments and DMs have no public API and go through the browser. API guide: GET /api/connectors/tiktok/guide.",
+        docs: "https://developers.tiktok.com/doc",
+        test_url: "https://open.tiktokapis.com/v2/user/info/?fields=open_id",
+    },
+    Provider {
+        id: "x",
+        label: "X",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "X_ACCESS_TOKEN" },
+        setup_note: "Paid X API access (Basic or above). Connect by browser grant (set X_CLIENT_ID and X_CLIENT_SECRET, register https://localhost:8824/api/connectors/x/callback, then POST /api/connectors/x/auth?account=<name>; the 2 h token is refreshed automatically), or paste a user-context OAuth 2.0 access token. API guide: GET /api/connectors/x/guide.",
+        docs: "https://developer.x.com/en/portal/dashboard",
+        test_url: "https://api.x.com/2/users/me",
+    },
+    Provider {
+        id: "linkedin",
+        label: "LinkedIn",
+        category: "Social",
+        auth: Auth::ApiKey { key_env: "LINKEDIN_ACCESS_TOKEN" },
+        setup_note: "A LinkedIn app with Sign In with LinkedIn and Share on LinkedIn (w_member_social). Connect by browser grant (set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET, register https://localhost:8824/api/connectors/linkedin/callback, then POST /api/connectors/linkedin/auth?account=<name>), or paste a token. Page posts, comments and page analytics need the Community Management API, which LinkedIn approves. No DM API: DMs go through the browser. API guide: GET /api/connectors/linkedin/guide.",
+        docs: "https://www.linkedin.com/developers/apps",
+        test_url: "https://api.linkedin.com/v2/userinfo",
+    },
+    Provider {
+        id: "bluesky",
+        label: "Bluesky",
+        category: "Social",
+        auth: Auth::ApiKeys { keys: &["BLUESKY_HANDLE", "BLUESKY_APP_PASSWORD"] },
+        setup_note: "Bluesky -> Settings -> Privacy and security -> App passwords: create one, and paste it with the account's handle. Free, covers posts, replies, likes, follows, DMs and stats. API guide: GET /api/connectors/bluesky/guide.",
+        docs: "https://docs.bsky.app",
+        test_url: "",
+    },
+    Provider {
+        id: "reddit",
+        label: "Reddit",
+        category: "Social",
+        auth: Auth::ApiKeys { keys: &["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USERNAME", "REDDIT_PASSWORD"] },
+        setup_note: "reddit.com/prefs/apps -> create a script app; paste its client id and secret with the account's username and password. Free tier, 100 queries per minute. API guide: GET /api/connectors/reddit/guide.",
+        docs: "https://www.reddit.com/dev/api",
         test_url: "",
     },
     // Outbound phone calls (api/calls.rs, docs/design/phone-calls.md). The
@@ -1101,6 +1179,22 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 json!("gmail-oauth-client.json (reused)")
             };
             let (kind, oauth) = match p.auth {
+                // A social row is key-based (the token is the credential) and
+                // can also be connected by browser grant: name the redirect
+                // URI to register and the client keys the grant needs.
+                Auth::ApiKey { .. } if social_oauth::spec(p.id).is_some() => {
+                    let spec = social_oauth::spec(p.id);
+                    ("apikey", spec.map(|s| json!({
+                        "redirect_uri": social_oauth::redirect_uri(s),
+                        "scopes": social_oauth::scopes(s, &file_env),
+                        "browser_grant": true,
+                        "client_env": social_oauth::client_envs(s).iter().map(|k| json!({
+                            "name": k,
+                            "set": env_val(&file_env, k).is_some(),
+                        })).collect::<Vec<_>>(),
+                        "connect": format!("POST /api/connectors/{}/auth?account=<optional account>", p.id),
+                    })).unwrap_or(Value::Null))
+                }
                 Auth::ApiKey { .. } | Auth::ApiKeys { .. } => ("apikey", Value::Null),
                 Auth::OAuth2 {
                     callback_path,
@@ -1550,7 +1644,12 @@ async fn set_credentials(Path(id): Path<String>, Json(body): Json<Value>) -> Res
         )
             .into_response();
     };
-    let allowed: Vec<&str> = d.env_keys.iter().map(String::as_str).collect();
+    let mut allowed: Vec<&str> = d.env_keys.iter().map(String::as_str).collect();
+    // A social row also takes the client id and secret its browser grant
+    // needs (api/social_oauth.rs); the token stays the connector's own key.
+    if let Some(spec) = social_oauth::spec(&id).filter(|_| d.builtin) {
+        allowed.extend(social_oauth::client_envs(spec));
+    }
     let Some(obj) = body.as_object() else {
         return (
             StatusCode::BAD_REQUEST,
@@ -1687,6 +1786,11 @@ async fn begin_auth(
             Json(json!({"error":"invalid connector account"})),
         )
             .into_response();
+    }
+    // x, linkedin and instagram: a pasted token still works (ApiKey), and a
+    // browser grant sets the same key (api/social_oauth.rs).
+    if let Some(spec) = social_oauth::spec(p.id) {
+        return social_oauth::begin(&ctx, spec, &account).await;
     }
     let file_env = parse_env_file(&ctx.home.join("server.env"));
     match p.auth {
@@ -2062,6 +2166,9 @@ async fn callback(
     }
     if let Some(d) = def_of(&ctx.home, &family).filter(|d| !d.builtin) {
         return declared_oauth::complete(&ctx, &d, code, hint_account, verifier).await;
+    }
+    if let Some(spec) = social_oauth::spec(&family) {
+        return social_oauth::complete(&ctx, spec, code, hint_account, verifier).await;
     }
     if family != "google" && family != "slack" {
         return cb_page(

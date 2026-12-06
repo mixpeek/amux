@@ -514,7 +514,12 @@ resolve_session() {
       ((i++))
     done
   fi
-  die "worker '$query' not found"
+  # Workers are resolved from THIS machine's sessions dir only; a worker on
+  # another amux server (a VM lane sending to a Mac lane) cannot be reached
+  # from here, so say which machine was searched rather than implying the
+  # worker does not exist (AF-1470).
+  echo "[amux] verdict=worker_not_on_this_host worker=$query host=$(hostname -s 2>/dev/null)" >&2
+  die "worker '$query' not found on this machine ($(hostname -s 2>/dev/null)). amux does not route to workers on another amux server; send from the machine that runs it."
 }
 
 # Load session config into env vars
@@ -926,16 +931,51 @@ require_worker_name() {
   esac
 }
 
+# The creator's groups (CC_TAGS of its env file) minus `admin`, comma-joined.
+# Owner reach is the owner's to hand out, so it is never inherited.
+_spawn_inherited_groups() {
+  [[ -f "$1" ]] || return 0
+  sed -n 's/^CC_TAGS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$1" | tail -1 \
+    | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v -x -i 'admin' | grep -v '^$' | paste -sd, - || true
+}
+
+# AMUX_SPAWN_INHERIT_GROUPS for a lane, in the server's order
+# (environment::scope_files_in): the worker file, each of its groups' files in
+# sorted order, then ~/.amux/amux.env. The first non-empty value wins.
+_spawn_inherit_on() {
+  local lane="$1" f v g
+  local files=("$CC_SESSIONS/$lane.env")
+  if [[ -f "$CC_SESSIONS/$lane.env" ]]; then
+    while IFS= read -r g; do
+      [[ -n "$g" ]] && files+=("$CC_HOME/env/$g.env")
+    done < <(sed -n 's/^CC_TAGS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CC_SESSIONS/$lane.env" | tail -1 \
+             | tr ',' '\n' | sed 's/^ *//; s/ *$//' | tr '[:upper:]' '[:lower:]' | grep -v '^$' | sort -u)
+  fi
+  files+=("$CC_HOME/amux.env")
+  for f in "${files[@]}"; do
+    [[ -f "$f" ]] || continue
+    v=$(sed -n 's/^AMUX_SPAWN_INHERIT_GROUPS=["'"'"']\{0,1\}\([^"'"'"']*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' "$f" | tail -1 | tr -d '[:space:]')
+    if [[ -n "$v" ]]; then
+      case "$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]')" in
+        0|false|no|off) return 1 ;;
+        *) return 0 ;;
+      esac
+    fi
+  done
+  return 0
+}
+
 cmd_register() {
   local name="${1:-}"
-  require_worker_name register "$name" "amux register <name> [--model opus] [--yolo] [--dir /path] [--provider opencode] [--worktree] [--worktree-profile p[,p2]] [claude flags...]"
+  require_worker_name register "$name" "amux register <name> [--model opus] [--yolo] [--dir /path] [--provider opencode] [--worktree] [--worktree-profile p[,p2]] [--no-inherit-groups] [claude flags...]"
   shift
 
   # Worktree flags are amux's, not claude's: take them out before the rest is
   # parsed as claude flags (AMUX-5341). --worktree-profile implies --worktree.
-  local wt="" wt_profile="" prov="" reg_args=()
+  local wt="" wt_profile="" prov="" no_inherit="" reg_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --no-inherit-groups) no_inherit=1; shift ;;
       --worktree) wt=1; shift ;;
       --worktree-profile) [[ -n "${2:-}" ]] || die "--worktree-profile needs a profile name (see: amux worktree <name> profiles)"
                           wt=1; wt_profile="$2"; shift 2 ;;
@@ -959,6 +999,22 @@ cmd_register() {
   fi
 
   parse_claude_flags "$@"
+  # parse_claude_flags spells --yolo as claude's flag. Store the provider's own
+  # spelling (provider_yolo_flag in session_verbs.rs), or a gemini worker's
+  # CC_FLAGS reads --dangerously-skip-permissions, which gemini rejects.
+  local eff_prov="$prov"
+  [[ -z "$eff_prov" && -f "$CC_SESSIONS/$name.env" ]] && \
+    eff_prov=$(sed -n 's/^CC_PROVIDER="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CC_SESSIONS/$name.env" | tail -1)
+  local own_yolo=""
+  case "$eff_prov" in
+    codex|ollama) own_yolo="--dangerously-bypass-approvals-and-sandbox" ;;
+    gemini|muse) own_yolo="--yolo" ;;
+    opencode) own_yolo="--auto" ;;
+  esac
+  if [[ -n "$own_yolo" && " $CC_FLAGS_STR " == *" --dangerously-skip-permissions "* ]]; then
+    CC_FLAGS_STR=$(printf '%s' " $CC_FLAGS_STR " | sed "s/ --dangerously-skip-permissions / $own_yolo /; s/^ //; s/ \$//")
+    echo "[amux] verdict=register_yolo_respelled provider=$eff_prov flag=$own_yolo" >&2
+  fi
 
   # Always persist an absolute CC_DIR. If --dir wasn't passed, use $(pwd) which
   # is already absolute. Refuse to write a relative path because it would be
@@ -1000,6 +1056,19 @@ cmd_register() {
         echo "${kv%%=*}=\"${kv#*=}\""
       done
     fi
+    # A WORKER'S NEW WORKER STARTS IN ITS GROUPS (owner, 2026-12-04), so it
+    # can report back: messaging reach is shared groups and a worker may not
+    # edit membership. Same rule as POST /api/sessions (spawn_groups in
+    # sessions_legacy.rs): only on create, never `admin`, and
+    # --no-inherit-groups opts out.
+    if [[ -z "$preserved" && -n "${AMUX_SESSION:-}" && "$AMUX_SESSION" != "$name" ]]; then
+      echo "CC_SPAWNED_BY=\"$AMUX_SESSION\""
+      if [[ -z "$no_inherit" ]] && _spawn_inherit_on "$AMUX_SESSION"; then
+        local _inh
+        _inh=$(_spawn_inherited_groups "$CC_SESSIONS/$AMUX_SESSION.env")
+        [[ -n "$_inh" ]] && echo "CC_TAGS=\"$_inh\""
+      fi
+    fi
     [[ -n "$wt" ]] && echo "CC_WORKTREE=\"1\""
     [[ -n "$wt_profile" ]] && echo "CC_WORKTREE_PROFILE=\"$wt_profile\""
     [[ -n "$prov" ]] && echo "CC_PROVIDER=\"$prov\""
@@ -1007,6 +1076,14 @@ cmd_register() {
   } > "$file"
 
   echo "${GREEN}registered${RESET} ${BOLD}$name${RESET} → $resolved_dir"
+  if [[ -z "$preserved" && -n "${AMUX_SESSION:-}" && "$AMUX_SESSION" != "$name" ]]; then
+    local _g; _g=$(sed -n 's/^CC_TAGS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$file" | tail -1)
+    if [[ -n "$_g" ]]; then
+      echo "  groups: $_g ${DIM}(inherited from $AMUX_SESSION; --no-inherit-groups to opt out)${RESET}"
+    else
+      echo "  groups: none ${DIM}($AMUX_SESSION cannot message it; the owner sets groups. Inheritance: AMUX_SPAWN_INHERIT_GROUPS, --no-inherit-groups)${RESET}"
+    fi
+  fi
   [[ -n "$preserved" ]] && echo "  ${DIM}preserved: $(printf '%s\n' "$preserved" | sed -E 's/=.*//' | paste -sd, -)${RESET}"
   if [[ -n "$CC_FLAGS_STR" ]]; then echo "  flags: $CC_FLAGS_STR"; fi
 }
@@ -2246,10 +2323,43 @@ print("verdict:", "OK" if d.get("ok") else "FAILED " + json.dumps(d.get("first_b
   AGAINST="$against" PUBKEY="$pubkey" DB="$db" RAW="$raw" AMUX_BIN="$0" python3 - <<'PYLEDGER'
 import hashlib, hmac, json, os, subprocess, sys, tempfile, datetime, urllib.request, urllib.parse
 FORMAT = "amux-ledger-checkpoint-v1"
+FORMAT_V2 = "amux-ledger-checkpoint-v2"   # adds an ML-DSA-65 key, signed by both keys
 def sha(b): return hashlib.sha256(b).hexdigest()
 def message(c):
-    return "%s\nhost_id=%s\nseq=%s\nhead_hash=%s\nts=%s\nn_rows=%s\nprev_checkpoint_hash=%s\npublic_key=%s" % (
-        FORMAT, c["host_id"], c["seq"], c["head_hash"], c["ts"], c["n_rows"], c["prev_checkpoint_hash"], c["public_key"])
+    m = "%s\nhost_id=%s\nseq=%s\nhead_hash=%s\nts=%s\nn_rows=%s\nprev_checkpoint_hash=%s\npublic_key=%s" % (
+        FORMAT_V2 if c.get("pq_public_key") else FORMAT, c["host_id"], c["seq"], c["head_hash"], c["ts"], c["n_rows"],
+        c["prev_checkpoint_hash"], c["public_key"])
+    if c.get("pq_public_key"):
+        m += "\npq_algorithm=ML-DSA-65\npq_public_key=%s" % c["pq_public_key"]
+    return m
+def pq_ok(pk_hex, msg, sig_hex):
+    """True or False when an ML-DSA-65 verifier is here; None when none is (never a silent pass)."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+        try:
+            mldsa.MLDSA65PublicKey.from_public_bytes(bytes.fromhex(pk_hex)).verify(bytes.fromhex(sig_hex), msg.encode())
+            return True
+        except Exception:
+            return False
+    except Exception:
+        pass
+    try:
+        import base64
+        # SubjectPublicKeyInfo for ML-DSA-65 (OID 2.16.840.1.101.3.4.3.18), as OpenSSL 3.5+ reads it.
+        pk = bytes.fromhex(pk_hex)
+        der = bytes.fromhex("308207b2300b0609608648016503040312038207a100") + pk
+        pem = "-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n" % base64.b64encode(der).decode()
+        with tempfile.TemporaryDirectory() as d:
+            for n, b in (("k.pem", pem.encode()), ("m", msg.encode()), ("s", bytes.fromhex(sig_hex))):
+                open(os.path.join(d, n), "wb").write(b)
+            r = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", os.path.join(d, "k.pem"), "-rawin",
+                                "-in", os.path.join(d, "m"), "-sigfile", os.path.join(d, "s")], capture_output=True)
+            if r.returncode == 0: return True
+            if b"ML-DSA" in r.stderr or b"verification failure" in r.stderr.lower() or b"signature verification" in r.stderr.lower():
+                return False
+    except Exception:
+        pass
+    return None
 def sig_ok(pk_hex, msg, sig_hex):
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -2353,17 +2463,31 @@ report = {"ok": True, "hosts": {}}
 for host, cps in groups.items():
     key = pinned or cps[0]["public_key"]
     prev, prev_seq, first_bad = "genesis", 0, None
+    pq_key, pq_checked, pq_unchecked = None, 0, 0
     for c in cps:
         m = message(c)
         why = None
-        if sha(m.encode()) != c.get("checkpoint_hash"): why = "fields do not hash to checkpoint_hash"
+        pq = None
+        if c.get("pq_public_key"):
+            pq = pq_ok(c["pq_public_key"], m, c.get("pq_signature", ""))
+        if pq_key and not c.get("pq_public_key"): why = "a v1 (Ed25519 only) checkpoint after a v2 one: the post-quantum signature was dropped"
+        elif pq_key and c.get("pq_public_key") != pq_key: why = "signed by a different post-quantum key than the checkpoints before it"
+        elif sha(m.encode()) != c.get("checkpoint_hash"): why = "fields do not hash to checkpoint_hash"
         elif c["public_key"] != key: why = "signed by a different key than the pinned one"
         elif not sig_ok(c["public_key"], m, c["signature"]): why = "signature does not verify"
+        elif pq is False: why = "the ML-DSA-65 signature does not verify"
         elif c["prev_checkpoint_hash"] != prev: why = "does not link to the checkpoint before it (one was removed or reordered)"
         elif c["seq"] < prev_seq: why = "seq went backwards"
         if why:
             first_bad = {"checkpoint_seq": c["seq"], "reason": why}; break
+        if c.get("pq_public_key"):
+            pq_key = c["pq_public_key"]
+            if pq is True: pq_checked += 1
+            else: pq_unchecked += 1
         prev, prev_seq = c["checkpoint_hash"], c["seq"]
+    if pq_unchecked:
+        print("note: %s: %d ML-DSA-65 signature(s) NOT checked here (no ML-DSA verifier: Python cryptography with mldsa, "
+              "or OpenSSL 3.5+). Their Ed25519 signatures were checked." % (host, pq_unchecked))
     ledger = {"checked": False}
     if not first_bad:
         if db:
@@ -4016,6 +4140,12 @@ Usage: amux board add <title>
 Optional:
   --desc <text> | --desc-stdin | --desc-file <path>    card body
   --type <type>                                        the GATE is derived from this
+  --actor <who> --ask <type> --question <q?> --unblocks <text>
+                                                       file it as an owner ask: created
+                                                       in needsyou with its typed ask,
+                                                       one write that board intake never
+                                                       folds into another card. Use this,
+                                                       not add then needsyou <id>.
   --depends-on <ISSUE-ID>                              link the new card to one it
                                                        depends on (repeatable).
                                                        BLOCKS the claim until the
@@ -4207,6 +4337,21 @@ if ok:
     # misread, then routed around a working command with a raw PATCH.
     label = (_argv[2] if len(_argv) > 2 else "") or d.get("status") or d.get("title") or "ok"
     print(d.get("id", "?"), "\u2192", label)
+    # AF-1614. A create that intake FOLDED into an open card answers 200 with
+    # that card id and card_created false. Printed like a create, the next verb
+    # a caller runs on "its" id acts on someone elses card: mvs-infra ran
+    # needsyou on MI-6149 that way and rewrote its ask. stderr, exit 0: the
+    # request was stored, just not as a new card.
+    if d.get("card_created") is False:
+        it = d.get("intake") or {}
+        why = ((it.get("comparison") or {}).get("decision") or {}).get("reason") or "no reason given"
+        sys.stderr.write(
+            "warning: NOT a new card. Board intake %s your request to the existing card %s (%s).\n"
+            "  Anything you run next on %s changes that card. If this is separate work, file it "
+            "with structure intake never folds (--depends-on, --due, or for an owner ask "
+            "--actor/--ask/--question/--unblocks). verdict=board_create_folded\n"
+            % ("merged" if it.get("action") == "update" else "appended", d.get("id", "?"), why,
+               d.get("id", "?")))
     # DIVERTED is not IGNORED, and the difference is what the caller does next
     # (AMUX-3791). Ignored means "set it somewhere else"; diverted means "it IS
     # set, stop looking in the field you named". `board backlog --trigger` on an
@@ -5456,9 +5601,28 @@ print(json.dumps(b))')
       # the mistake natural. `retitle` already had these flags; `add`, the verb
       # you reach first, had none and said so nowhere reachable.
       local title="" desc="" itype="" due="" _src=""
+      local a_actor="" a_type="" a_q="" a_unblocks=""
       local -a deps=()
       while [[ $# -gt 0 ]]; do
         case "$1" in
+          # AF-1614. An owner ask filed as `board add` then `board needsyou <id>`
+          # is two writes, and the first one is unstructured, so semantic intake
+          # may fold it into an open card and hand back THAT card's id. The
+          # needsyou that follows then rewrites the other card's ask and moves it
+          # to needsyou. mvs-infra lost two owner decisions that way on MI-6149
+          # (2026-12-05). These flags make the ask part of the create: ask_* are
+          # structured keys, so intake never compares it, and the server's
+          # needsyou create gate validates the four fields in the same request.
+          --actor)       [[ -n "${2:-}" ]] || die "usage: amux board add --actor <who can answer>"
+                         a_actor="$2"; shift 2 ;;
+          --ask)         [[ -n "${2:-}" ]] || die "usage: amux board add --ask <ask type>"
+                         a_type="$2"; shift 2 ;;
+          --question)    [[ -n "${2:-}" ]] || die "usage: amux board add --question <one direct question?>"
+                         a_q="$2"; shift 2 ;;
+          --question-file) [[ -n "${2:-}" && -r "${2:-}" ]] || die "usage: amux board add --question-file <path>"
+                         a_q=$(cat "$2"); shift 2 ;;
+          --unblocks)    [[ -n "${2:-}" ]] || die "usage: amux board add --unblocks <what ends the block>"
+                         a_unblocks="$2"; shift 2 ;;
           --stdin|-)     title=$(cat); _src=1; shift ;;
           --file)        [[ -n "${2:-}" && -r "${2:-}" ]] || die "usage: amux board add --file <path>"
                          title=$(cat "$2"); _src=1; shift 2 ;;
@@ -5497,17 +5661,31 @@ never-due rather than failing loudly."
                          due="$2"; shift 2 ;;
           --help|-h)     _board_add_usage; return 0 ;;
           --*)           _board_bad_flag add "$1" \
-                           "--stdin --file <p> --desc <text> --desc-stdin --desc-file <p> --type <t> --depends-on <ID> --due <YYYY-MM-DD> --help" ;;
+                           "--stdin --file <p> --desc <text> --desc-stdin --desc-file <p> --type <t> --depends-on <ID> --due <YYYY-MM-DD> --actor <who> --ask <type> --question <q?> --question-file <p> --unblocks <text> --help" ;;
           *)             title="${title:+$title }$1"; _src=1; shift ;;
         esac
       done
       _board_apply_piped_split "board add"
       [[ -n "$title" ]] || die "$(_board_add_usage)"
+      if [[ -n "$a_actor$a_type$a_q$a_unblocks" ]]; then
+        # Blank counts as missing: the body builder strips these, so a question
+        # of spaces would otherwise file a plain todo with no ask.
+        [[ -n "${a_actor// /}" && -n "${a_type// /}" && -n "${a_q//[[:space:]]/}" && -n "${a_unblocks//[[:space:]]/}" ]] \
+          || die "amux board add: an owner ask needs all four of --actor, --ask, --question and --unblocks.
+  amux board add \"<title>\" --actor Ethan --ask decision --question \"...?\" --unblocks \"...\""
+        _needsyou_types_or_die "$a_type" "(new card)"
+      fi
       local body result
       local _deps_joined=""
       [[ ${#deps[@]} -gt 0 ]] && _deps_joined=$(printf '%s\n' "${deps[@]}")
-      body=$(T="$title" S="${AMUX_SESSION:-}" D="$desc" TY="$itype" DEP="$_deps_joined" DUE="$due" python3 -c 'import json,os
+      body=$(T="$title" S="${AMUX_SESSION:-}" D="$desc" TY="$itype" DEP="$_deps_joined" DUE="$due" \
+        AA="$a_actor" AT="$a_type" AQ="$a_q" AU="$a_unblocks" python3 -c 'import json,os
 b = {"title": os.environ["T"].strip(), "status": "todo", "session": os.environ["S"]}
+# AF-1614: an owner ask is created IN needsyou, with its typed ask, in one write.
+if os.environ.get("AQ", "").strip():
+    b["status"] = "needsyou"
+    b.update({"ask_actor": os.environ["AA"], "ask_type": os.environ["AT"],
+              "ask_question": os.environ["AQ"].strip(), "ask_unblocks": os.environ["AU"].strip()})
 d = os.environ.get("D", "")
 if d.strip(): b["desc"] = d
 t = os.environ.get("TY", "").strip()
@@ -6915,6 +7093,45 @@ for a in sys.argv[1:]:
 print(json.dumps(d))' "$@")
       _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/touches/$tid/done"; echo
       ;;
+    demo-done)
+      # amux crm demo-done DEAL-1 trial|proposal "next step" [notes="what was said on the call"]
+      # After the demo (rows 37 and 53 of docs/design/crm-outbound-acceptance.md):
+      # moves the deal on with its next step and closes the owner's demo card.
+      # The call's notes must be logged first (amux crm log PPL-1 "..." type=call)
+      # or passed as notes=. proposal is the owner's; a worker may move to trial.
+      local did="${1:-}" to="${2:-}" next="${3:-}"
+      [ -n "$did" ] && [ -n "$to" ] && [ -n "$next" ] || die "Usage: amux crm demo-done DEAL-1 trial|proposal \"next step\" [notes=\"call notes\"]"
+      shift 3
+      local json; json=$(python3 -c '
+import json, sys
+d = {"to": sys.argv[1], "next_step": sys.argv[2]}
+for a in sys.argv[3:]:
+    if a.startswith("notes="): d["notes"] = a[6:]
+print(json.dumps(d))' "$to" "$next" "$@")
+      _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+        -d "$json" "$AMUX_API/api/crm/deals/$did/demo-done" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"): print("error:", d["error"], "(" + d.get("code", "") + ")", file=sys.stderr); sys.exit(1)
+print(d.get("deal_id"), "->", d.get("to"), "| next:", d.get("next_step"), "| call notes", d.get("call_notes"))'
+      ;;
+    accepted)
+      # amux crm accepted TCH-1: a sent LinkedIn connect was accepted. A sequence
+      # step that waits for it ("after": "accepted") is planned now; the reply's
+      # "planned" names it. Emits crm.touch.accepted.
+      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm accepted TCH-1"
+      _curl -sk -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/touches/$tid/accepted"; echo
+      ;;
+    skip)
+      # amux crm skip TCH-1 [--stdin for why]: close a touch without doing it. A
+      # sequence touch whose person cannot be reached frees them to be enrolled
+      # again once an address is found.
+      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm skip TCH-1 [--stdin for why]"
+      shift
+      local text=""; for a in "$@"; do [ "$a" = --stdin ] && text=$(cat); done
+      local json; json=$(TEXT="$text" python3 -c 'import json, os; print(json.dumps({"status": "skipped", "result": os.environ.get("TEXT", "")}))')
+      _curl -sk -X PATCH -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/crm/touches/$tid"; echo
+      ;;
     draft)
       # amux crm draft TCH-1 --stdin [--slop] [--override "why"]: the text the owner approves.
       # The CRM checks it against the voice and refuses a draft that breaks it
@@ -6999,13 +7216,17 @@ Agents (docs/design/crm.md):
   amux crm draft TCH-1 --stdin [--slop] [--override why]   Write or rewrite a touch's text (checked against the voice; it goes back for approval)
   amux crm touches [--mine] [status=approved]        Open touches
   amux crm done TCH-1 [url=U] [failed] --stdin       Record a touch done (outward ones need approval first)
+  amux crm skip TCH-1 --stdin                         Close a touch without doing it, with why
+  amux crm accepted TCH-1                             A sent LinkedIn connect was accepted; plans a step waiting for it
+  amux crm demo-done DEAL-1 trial|proposal "next step" [notes="..."]   After the demo: move the deal on, close the owner's demo card
   amux crm brief PPL-1                      Everything known about a person, to make a touch personal
   amux crm voice [VOX-1|add --stdin]        The voice touches are written in; examples from the owner's edits
   amux crm voice check VOX-1 CH ACTION [STEP] < draft   The voice rules a draft breaks, and its dead links
 
 Outbound sequences (online and offline steps: email, linkedin, x, sms, whatsapp,
 slack, phone call, post letter or gift, event meet, in_person visit, ...):
-  amux crm sequence add --stdin             {name, goal, steps:[{day, channel, action, template}]};
+  amux crm sequence add --stdin             {name, goal, steps:[{day, channel, action, template, after?}]};
+                                            after:"accepted" on the step after a linkedin connect waits for the accept;
                                             a template fills {first_name} {name} {company} {role} {signal}
   amux crm sequences                        Sequences with enrolled, active and replied counts
   amux crm sequence SEQ-1                   Who is in it, per-step results and the reply rate
@@ -7808,6 +8029,7 @@ ${BOLD}Coordination:${RESET}
                                  Wake YOUR lane once when a file lands or a CI run concludes
   amux watch ls | rm <ID>        Your watches, measured or not; remove one
   amux email send --to A --subject S --stdin
+  amux email reply --message-id ID --stdin
                                  An email through the email API; outside mail is held for the owner's OK
   amux todo add "<what>" [--due YYYY-MM-DD]
                                  A to-do for the owner: a card on their board
@@ -9176,12 +9398,12 @@ _land_precheck() {
     return 0
   fi
   t0=$(date +%s); rc=0
-  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
+  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
   full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-precheck.log"
   mkdir -p "${full%/*}"; printf '%s\n' "$out" > "$full"
   case "$(_land_precheck_verdict "$rc" "$out")" in
-    pass) printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc)" >> "$log"; return 0 ;;
+    pass) printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc, nice $(_land_work_nice), verdict=land_work_niced)" >> "$log"; return 0 ;;
     unmeasured)
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0 ;;
   esac
@@ -9226,11 +9448,25 @@ _land_inflight_fixes() {
 # gs12-gates' composed batch of 15). The check now runs in its own process
 # group, and on timeout the WHOLE group gets TERM then KILL, so the capture
 # returns. Exit status: the check's own, 128+signal, or 142 on timeout.
+# A precheck past its budget gets TERM, then KILL once AMUX_LAND_PC_KILL_GRACE_S
+# (default 30) pass with its process group still alive. The KILL came 3 s after
+# TERM until 12-04, before mixpeek's lane_check.sh trap could remove its 3 GB
+# checkout on a loaded Mac: 14 orphans held 27 GB (desktop disk RCA
+# 20261204-102408, mixpeek-cicd's diagnosis).
 _LAND_PC_TIMEOUT_PL='my $t = shift; my $pid = fork;
 die "fork: $!" unless defined $pid;
 if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
-$SIG{ALRM} = sub { kill "TERM", -$pid; sleep 3; kill "KILL", -$pid; waitpid($pid, 0); exit 142 };
-alarm $t; waitpid($pid, 0); alarm 0;
+$SIG{ALRM} = sub {
+  my $g = $ENV{AMUX_LAND_PC_KILL_GRACE_S}; $g = 30 unless defined $g && $g =~ /^\d+$/;
+  print STDERR "amux land: the precheck passed its ${t}s budget; TERM to its process group, KILL after up to ${g}s (verdict=land_precheck_budget_term grace_s=$g)\n";
+  kill "TERM", -$pid;
+  for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
+  if (kill 0, -$pid) { print STDERR "amux land: the precheck group outlived its ${g}s grace; KILL (verdict=land_precheck_budget_kill)\n"; kill "KILL", -$pid }
+  waitpid($pid, 0); exit 142 };
+alarm $t;
+my $p = $ENV{AMUX_LAND_PROGRESS_FILE};
+while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(undef, undef, $p) if $p; sleep 5 }
+alarm 0;
 exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));'
 
 # _land_precheck_resolve <remote/branch>: sets _pc_chk (command to run) and
@@ -9282,7 +9518,11 @@ _land_precheck_verdict() {
       # batches went to a 35-minute gate (gs12-retrievers 18:23Z, 2026-10-02).
       if printf '%s\n' "$out" | _grep_all -qE '✗|(^|[^A-Za-z])FAIL|REFUSED'; then echo refuse
       elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: .*UNMEASURED'; then echo unmeasured
-      elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: .*passed'; then echo pass
+      # Only the check's OVERALL verdict counts ("land-precheck: passed ...",
+      # "land-precheck: all legs passed ..."). Each gate also prints
+      # "land-precheck: gate secrets passed", and matching those read 34 checks
+      # killed at the 900 s cap as passes on 12-04 (mixpeek-meta-worker).
+      elif printf '%s\n' "$out" | _grep_all -qE '^land-precheck: (all legs )?passed([ ,.;:(]|$)'; then echo pass
       else echo unmeasured; fi
       return
   fi
@@ -9294,6 +9534,26 @@ _land_precheck_verdict() {
 # _land_precheck_exec <base> <tip>: run the repository's land precheck in
 # BATCH mode (AMUX_LAND_PRECHECK_MODE=batch: judge only, write nothing) and
 # print its output. rc 0 pass, 1 refused, 2 no check or unmeasured.
+# _land_work_nice: the niceness of the repository's own work that amux land
+# runs on this machine, the land precheck and the regenerate legs, the same as
+# land_gate_run gives the gate. They ran at normal priority: a mixpeek land's
+# batch precheck ran 564 s and its enqueue precheck 239 s on 11-30, and the Mac
+# cleanup tick, which discounts only work at nice 10 or more, escalated the 15-
+# minute load at 200% of 28 cores (hog RCA 20261130-100234, "detached 497%").
+# AMUX_LAND_NICE overrides; 0 runs them at normal priority again.
+# amux.landWorkNice sets it per MACHINE: it is read from this clone's own git
+# config (local, then global), never from the committed .amux/land.conf, which
+# every machine shares. A build box where proof work must not starve a land
+# (mixpeek-dev, 12-01: dev regenerate p90 120 s at load 30 to 118 on 16 cores)
+# sets 0 there and leaves the Mac at 10.
+_land_work_nice() {
+  local n="${AMUX_LAND_NICE:-}"
+  # Read from the land's own repository: the regenerate legs run in a scratch
+  # tree whose config is not the clone's.
+  [ -n "$n" ] || n="$(git -C "${top:-.}" config --get amux.landWorkNice 2>/dev/null || true)"
+  case "$n" in ''|*[!0-9]*) echo 10 ;; *) echo "$n" ;; esac
+}
+
 _land_precheck_exec() {
   local top chk out rc=0 budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 2
@@ -9301,7 +9561,7 @@ _land_precheck_exec() {
   _land_precheck_resolve "$1"
   chk="$_pc_chk"
   [ -n "$chk" ] || { printf 'land-precheck: none found in %s or this checkout\n' "$1"; return 2; }
-  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="batch" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$1" "$(git rev-parse "$2")" 2>&1)" || rc=$?
+  out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="batch" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$1" "$(git rev-parse "$2")" 2>&1)" || rc=$?
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
   printf '%s\n' "$out"
   printf '%s\n' "$rc" > "${TMPDIR:-/tmp}/amux-precheck-rc.$$"
@@ -9407,13 +9667,45 @@ _land_regen_unlock() {
   [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] && rm -rf -- "${lk:?}"
   return 0
 }
+# _land_regen_prune <root> <this run's dir>: remove kept extracts nobody has
+# used for AMUX_LAND_REGEN_KEEP_DAYS (default 2; 0 keeps all), never one whose
+# lock names a live pid, and say how much came back
+# (verdict=land_regen_extract_pruned). Their index files go with them.
+_land_regen_prune() {
+  local root="$1" mine="$2" days="${AMUX_LAND_REGEN_KEEP_DAYS:-2}" d n=0 kb=0 k pid
+  case "$days" in ''|*[!0-9]*) days=2 ;; esac
+  [ "$days" -gt 0 ] && [ -d "$root" ] || return 0
+  # Only an extract that exists: touching a missing one made a regular file
+  # where the directory goes, and reuse broke for that key (land review F1).
+  [ -d "$mine" ] && { touch "$mine" 2>/dev/null || true; }
+  while IFS= read -r d; do
+    [ -n "$d" ] && [ "$d" != "$mine" ] || continue
+    pid="$(cat "$d.lock/pid" 2>/dev/null || true)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && continue
+    k="$(du -sk "$d" 2>/dev/null | cut -f1)"; case "$k" in ''|*[!0-9]*) k=0 ;; esac
+    rm -rf -- "${d:?}" "$d.index" "$d.lock" 2>/dev/null && { n=$((n + 1)); kb=$((kb + k)); }
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d ! -name '*.lock' -mtime +"$days" 2>/dev/null)
+  [ "$n" = 0 ] || _land_log "regenerate extract: removed $n kept extract(s) unused for over ${days} day(s), $(( kb / 1024 )) MB (verdict=land_regen_extract_pruned n=$n mb=$(( kb / 1024 )))"
+  return 0
+}
 _land_regen_extract() {
   local tip="$1" inputs="$2" key dir idx fidx tidx T
   [ "${AMUX_LAND_REGEN_REUSE:-1}" = 1 ] || return 1
   [ -n "$inputs" ] || return 1
-  key="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | git hash-object --stdin | cut -c1-12)" || return 1
-  dir="${AMUX_LAND_REGEN_ROOT:-$HOME/.amux/land-regen}/$key-$(printf '%s' "${branch:-main}" | tr '/' '_')"
+  # KEYED ON THE OBJECT STORE, FOLLOWED THROUGH ALTERNATES (disk RCA
+  # 20261205-161558). It was keyed on git-common-dir, so every clone and
+  # worktree a repository lands from made its own extract, and none was ever
+  # removed: 110 under ~/.amux/land-regen, 36 GB, about one an hour. Clones that
+  # borrow one repository's objects now share its extract.
+  local objs alt root
+  objs="$(git rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || return 1
+  alt="$(head -1 "$objs/info/alternates" 2>/dev/null || true)"
+  [ -n "$alt" ] && [ -d "$alt" ] && objs="$(cd "$alt" 2>/dev/null && pwd -P || printf '%s' "$objs")"
+  key="$(printf '%s' "$objs" | git hash-object --stdin | cut -c1-12)" || return 1
+  root="${AMUX_LAND_REGEN_ROOT:-$HOME/.amux/land-regen}"
+  dir="$root/$key-$(printf '%s' "${branch:-main}" | tr '/' '_')"
   idx="$dir.index"
+  _land_regen_prune "$root" "$dir"
   # ONE RUN AT A TIME (mixpeek-dev, 2026-11-17 12:56Z: a land's regenerate
   # commit deleted docs/api-reference/openapi.json). The extract is shared by
   # every land on this machine for this repository and branch, so a second
@@ -9502,7 +9794,8 @@ _land_regenerate() {
   local budget="${AMUX_LAND_REGENERATE_TIMEOUT_S:-300}"
   # Several generators may be declared (git config --add amux.landRegenerate):
   # they run in order in one extract, so a later one sees an earlier one's
-  # output (gen_plane_artifacts reads zero-base's resources.yaml).
+  # output (gen_plane_artifacts reads zero-base's resources.yaml), unless they
+  # name chains (chain=<name>, below), which run side by side.
   cmd="$(_land_cfg --at "$tip" --get-all amux.landRegenerate 2>/dev/null || true)"
   [ -n "$cmd" ] || { printf '%s\n' "$tip"; return 0; }
   # Nothing to render when no declared input changed between origin and the
@@ -9542,47 +9835,123 @@ _land_regenerate() {
       return 1
     fi
   fi
-  _matches() {
-    local q="$1" gg
-    # shellcheck disable=SC2053  # $gg is a glob on purpose
-    while read -r gg; do [ -n "$gg" ] && [[ "$q" == $gg ]] && return 0; done <<< "$globs"
-    return 1
+  # The regenerable files in the extract, sorted. find matches the globs
+  # itself: -path, like the [[ == ]] test it replaces, lets * cross a slash.
+  # The bash loop this replaces tested each of the extract's files against
+  # every glob, twice a land: about 6 s a pass over Mixpeek's 17,440 files
+  # for 125 matches, a quarter of a median regenerate (mixpeek-meta-worker,
+  # 2026-11-29: a 1-minute land p90).
+  _land_regen_list() {
+    local gg; local -a ex=()
+    while read -r gg; do [ -n "$gg" ] && ex+=( ${ex[0]+-o} -path "./$gg" ); done <<< "$globs"
+    [ "${#ex[@]}" -gt 0 ] || return 0
+    (cd "$tmp" && find . -type f \( "${ex[@]}" \) | sed 's|^\./||' | sort)
   }
   local before after
-  before="$(cd "$tmp" && find . -type f | sed 's|^\./||' | while read -r p; do _matches "$p" && printf '%s\n' "$p"; done | sort)"
+  before="$(_land_regen_list)"
   t0=$(date +%s)
   # The PRIMARY checkout, not this worktree: a lane landing from
   # .worktrees/<lane> has no server/.venv, so "$AMUX_LAND_REPO"/server/.venv
   # failed with rc 127 for gs12-compute at 23:26Z on 2026-10-02. The common
   # git dir's parent is the primary checkout for a plain clone and a worktree.
   local top; top="$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)" || top="$(git rev-parse --show-toplevel)"
-  local one own run_cmd _t1 _times="" _ran=""
+  # CHAINS (mixpeek-meta-worker, 2026-11-29: regenerate is most of a land's
+  # p90). A generator may name a chain: `chain=<name> [inputs=...] :: <cmd>`.
+  # Legs of one chain run in declared order, so a later leg still sees an
+  # earlier one's output (gen_plane_artifacts reads deployd's model); chains
+  # run side by side, up to AMUX_LAND_REGEN_PARALLEL at once (default 4, 1 is
+  # sequential). Once any leg names a chain, a leg that names none is a chain
+  # of its own. With no chain= anywhere every leg is one chain, the order this
+  # step always had. Legs of different chains share the extract and must not
+  # write the same files: that is what declaring them apart says.
+  local one own run_cmd chain _ran="" _times="" hdr w _declared=0
+  local wd; wd="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-regen-legs.XXXXXX")"
+  local -a chains=()
+  local n_leg=0
   out=""
+  printf '%s\n' "$cmd" | _grep_all -q '^chain=' && _declared=1
   while IFS= read -r one; do
     [ -n "$one" ] || continue
-    # A generator may name its own inputs: `inputs=<pathspec> [<pathspec>...]
-    # :: <command>`. It runs only when one of THOSE changed between origin and
-    # the stack. The union check above let one broad input (env_census's
-    # server/**/*.py) run all six Mixpeek generators on every landing, 132 s
-    # under the lock while 16 lanes waited (MO-4354, 2026-10-04); the OpenAPI
-    # render alone is 50 s and its inputs moved on 10 of the last 60 landings.
-    run_cmd="$one"; own=""
-    if [[ "$one" == inputs=*" :: "* ]]; then
-      own="${one%% :: *}"; own="${own#inputs=}"; run_cmd="${one#* :: }"
-      if [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
-        # shellcheck disable=SC2086  # pathspecs, one per word, on purpose
-        if [ -z "$(git diff --name-only "$remote/$branch" "$tip" -- $own 2>/dev/null | head -1)" ]; then
-          _times="$_times${_times:+, }skipped ${run_cmd:0:40}"
-          continue
-        fi
+    n_leg=$((n_leg + 1))
+    run_cmd="$one"; own=""; chain=""
+    if [[ "$one" == chain=*" :: "* || "$one" == inputs=*" :: "* ]]; then
+      hdr="${one%% :: *}"; run_cmd="${one#* :: }"
+      for w in $hdr; do
+        case "$w" in
+          chain=*) chain="${w#chain=}" ;;
+          inputs=*) own="$own${own:+ }${w#inputs=}" ;;
+          *) own="$own${own:+ }$w" ;;
+        esac
+      done
+    fi
+    if [ "$_declared" = 0 ]; then chain="all"
+    elif [ -z "$chain" ]; then chain="leg$n_leg"
+    fi
+    if [ -n "$own" ] && [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
+      # A generator may name its own inputs: it runs only when one of THOSE
+      # changed between origin and the stack. The union check above let one
+      # broad input (env_census's server/**/*.py) run all six Mixpeek
+      # generators on every landing, 132 s under the lock while 16 lanes
+      # waited (MO-4354, 2026-10-04).
+      # shellcheck disable=SC2086  # pathspecs, one per word, on purpose
+      if [ -z "$(git diff --name-only "$remote/$branch" "$tip" -- $own 2>/dev/null | head -1)" ]; then
+        printf '%s\tskipped %s\n' "$n_leg" "${run_cmd:0:40}" >> "$wd/times"
+        continue
       fi
     fi
-    _t1=$(date +%s); _ran=1
-    out="$out$(cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$run_cmd" 2>&1)
-" || { rc=$?; cmd="$run_cmd"; break; }
-    _times="$_times${_times:+, }$(( $(date +%s) - _t1 ))s ${run_cmd:0:40}"
+    [ -f "$wd/chain.$chain" ] || chains+=("$chain")
+    printf '%s\t%s\n' "$n_leg" "$run_cmd" >> "$wd/chain.$chain"
   done <<< "$cmd"
-  [ -n "$_times" ] && _land_log "regenerate legs: $_times"
+  # One chain: its legs in order, stopping at the first failure. Writes its
+  # output, per-leg times and, on failure, rc and the command to $wd.
+  _land_regen_chain() {
+    local c="$1" i rc1 t1 line
+    while IFS= read -r line; do
+      i="${line%%$'\t'*}"; line="${line#*$'\t'}"
+      t1=$(date +%s)
+      (cd "$tmp" && AMUX_LAND_REPO="$top" AMUX_LAND_TREE="$tmp" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$line") >> "$wd/out.$c" 2>&1
+      rc1=$?
+      printf '%s\t%ss %s\n' "$i" "$(( $(date +%s) - t1 ))" "${line:0:40}" >> "$wd/times.$c"
+      if [ "$rc1" != 0 ]; then printf '%s\n%s\n' "$rc1" "$line" > "$wd/fail.$c"; return "$rc1"; fi
+    done < "$wd/chain.$c"
+  }
+  local par="${AMUX_LAND_REGEN_PARALLEL:-4}" c
+  case "$par" in ''|*[!0-9]*|0) par=4 ;; esac
+  if [ "${#chains[@]}" -gt 0 ]; then
+    _ran=1
+    if [ "${#chains[@]}" = 1 ] || [ "$par" = 1 ]; then
+      for c in "${chains[@]}"; do _land_regen_chain "$c" || break; done
+    else
+      # Count and wait on the chains' own pids. `jobs` and a bare `wait` also
+      # see whatever else this shell has in the background (the lease
+      # heartbeat), and CI's checks shard 13 hung 15 minutes on that twice
+      # (runs 46423097283 and 46425279597).
+      local -a pids=(); local p live
+      for c in "${chains[@]}"; do
+        while :; do
+          live=0
+          for p in ${pids[@]+"${pids[@]}"}; do kill -0 "$p" 2>/dev/null && live=$((live + 1)); done
+          [ "$live" -lt "$par" ] && break
+          sleep 0.2
+        done
+        _land_regen_chain "$c" &
+        pids+=("$!")
+      done
+      for p in "${pids[@]}"; do wait "$p" || true; done
+    fi
+    [ "${#chains[@]}" -gt 1 ] && [ "$par" != 1 ] && _land_log "regenerate chains: ${#chains[@]} side by side (at most $par at once): ${chains[*]} (verdict=land_regen_chains)"
+  fi
+  # Legs in declared order, whichever chain ran them, as the log always read.
+  _times="$(cat "$wd"/times "$wd"/times.* 2>/dev/null | sort -n -k1,1 | cut -f2- | paste -sd, - | sed 's/,/, /g')"
+  for c in ${chains[@]+"${chains[@]}"}; do
+    # $(...) drops the trailing newline; put it back so chains do not fuse.
+    [ -f "$wd/out.$c" ] && out="$out$(cat "$wd/out.$c")"$'\n'
+    if [ -f "$wd/fail.$c" ] && [ "$rc" = 0 ]; then
+      rc="$(sed -n 1p "$wd/fail.$c")"; cmd="$(sed -n '2,$p' "$wd/fail.$c")"
+    fi
+  done
+  rm -rf -- "${wd:?}"
+  [ -n "$_times" ] && _land_log "regenerate legs: $_times (nice $(_land_work_nice), verdict=land_work_niced)"
   if [ "$rc" != 0 ]; then
     local log; log="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}-$$-regenerate.log"
     mkdir -p "${log%/*}"; printf '%s\n' "$out" > "$log"
@@ -9594,14 +9963,22 @@ _land_regenerate() {
   # Every declared generator ran and exited 0: the caller resets the failure
   # streak on this marker ($$ is the land process inside this substitution).
   [ -n "$_ran" ] && : > "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
-  after="$(cd "$tmp" && find . -type f | sed 's|^\./||' | while read -r p; do _matches "$p" && printf '%s\n' "$p"; done | sort)"
+  after="$(_land_regen_list)"
   idx="$(mktemp "${TMPDIR:-/tmp}/amux-land-regen-idx.XXXXXX")"
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
-  while read -r p; do
-    [ -n "$p" ] || continue
-    local blob; blob="$(git hash-object -w "$tmp/$p")"
-    GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "$( [ -x "$tmp/$p" ] && echo 100755 || echo 100644 ),$blob,$p"
-  done <<< "$after"
+  # One hash-object and one update-index for every file, in place of two
+  # processes per file.
+  if [ -n "$after" ]; then
+    local blobs entries="" blob
+    blobs="$(while read -r p; do printf '%s\n' "$tmp/$p"; done <<< "$after" | git hash-object -w --stdin-paths)" || { rm -f -- "${idx:?}"; _land_regen_unlock; return 1; }
+    exec 3<<< "$blobs"
+    while read -r p; do
+      read -r blob <&3
+      entries+="$( [ -x "$tmp/$p" ] && echo 100755 || echo 100644 ) $blob"$'\t'"$p"$'\n'
+    done <<< "$after"
+    exec 3<&-
+    printf '%s' "$entries" | GIT_INDEX_FILE="$idx" git update-index --index-info || { rm -f -- "${idx:?}"; _land_regen_unlock; return 1; }
+  fi
   # A TRACKED FILE IS NEVER DROPPED IN SILENCE (mixpeek-dev, 2026-11-17: this
   # loop removed docs/api-reference/openapi.json, a file every generator ran
   # without deleting). A file the generators left missing is refused, with its
@@ -9887,6 +10264,13 @@ _land_status() {
     [ "$who" = "$me" ] && [ -z "$mine" ] && mine=$n
   done
   [ "$n" -gt 0 ] || echo "queue: empty"
+  # A ticket the holder already composed into its batch lands with it even if
+  # its waiter is cancelled now (mxp-gs12, 2026-11-27).
+  local _ibt _ibw _ibhl _ibhp _ibage _ibsha
+  while read -r _ibt _ibw _ibhl _ibhp _ibage _ibsha; do
+    [ -n "$_ibt" ] || continue
+    echo "in $_ibhl's batch in flight: $_ibw (pid ${_ibt##*-}, ${_ibsha}), composed ${_ibage}s ago; a cancel now does not take it out"
+  done <<< "$(_land_inbatch "" "$q")"
   local df dp
   for df in "$HOME/.amux/locks/detached"/*; do
     [ -f "$df" ] || continue
@@ -9946,6 +10330,12 @@ _land_cancel_for() {
       echo "amux land: ticket ${tk##*/} belongs to $tkwho, not $lane; not cancelled" >&2; return 1
     fi
     pg="$(ps -o pgid= -p "$want" 2>/dev/null | tr -d ' ' || true)"
+    local _ibf _ibfhl _pushed="Nothing was pushed for it"
+    _ibf="$(_land_inbatch "$want")"
+    if [ -n "$_ibf" ]; then
+      _ibfhl="$(printf '%s\n' "$_ibf" | awk 'NR==1{print $3}')"
+      _pushed="Its commits were already in ${_ibfhl}'s batch in flight, so they land unless that batch fails"
+    fi
     if [ -n "$pg" ] && [ "$pg" != "$(ps -o pgid= -p $$ | tr -d ' ')" ]; then
       kill -TERM -- "-$pg" 2>/dev/null || kill -TERM "$want" 2>/dev/null || true
     else
@@ -9956,7 +10346,8 @@ _land_cancel_for() {
     [ -n "$pg" ] && rm -f -- "$HOME/.amux/locks/detached/$pg"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled $lane's queued land (waiter pid $want, pgid ${pg:-?}, ticket ${tk##*/}); reason: $reason" >> "$HOME/.amux/logs/land.log"
     echo "amux land: cancelled $lane's queued land (waiter pid $want, ticket ${tk##*/}); $lane is told"
-    command -v amux >/dev/null 2>&1 && printf '%s\n' "Your queued land (waiter pid $want, ticket ${tk##*/}) was cancelled by $me: $reason. Nothing was pushed for it; run amux land again when it is ready." \
+    _land_cancel_in_batch "$want" "$me" "$_ibf"
+    command -v amux >/dev/null 2>&1 && printf '%s\n' "Your queued land (waiter pid $want, ticket ${tk##*/}) was cancelled by $me: $reason. $_pushed; run amux land again when it is ready." \
       | amux send "$lane" --stdin >/dev/null 2>&1 || true
     n=$((n + 1))
   done
@@ -10123,6 +10514,40 @@ _land_lease_check() {
   return "$rc"
 }
 
+# _land_inbatch [pid]: tickets a live holder has put in a batch in flight, one
+# line each: "<ticket> <waiter lane> <holder lane> <holder pid> <age s> <sha>".
+# With a pid, only the tickets whose waiter is that pid or in its process
+# group (a detached land's record names the group leader, not the waiter).
+# A second argument limits it to one queue directory.
+_land_inbatch() {
+  local want="${1:-}" qd="${2:-}" f tk wp hl hp at sha now files
+  now="$(date +%s)"
+  if [ -n "$qd" ]; then files=("$qd"/.inbatch-*); else files=("$HOME"/.amux/locks/land-*.q/.inbatch-*); fi
+  for f in "${files[@]}"; do
+    [ -f "$f" ] || continue
+    tk="${f##*/.inbatch-}"; wp="${tk##*-}"
+    { read -r hl; read -r hp; read -r at; read -r sha; } < "$f" 2>/dev/null || continue
+    kill -0 "$hp" 2>/dev/null || continue
+    if [ -n "$want" ] && [ "$wp" != "$want" ]; then
+      [ "$(ps -o pgid= -p "$wp" 2>/dev/null | tr -d ' ')" = "$want" ] || continue
+    fi
+    printf '%s %s %s %s %s %s\n' "$tk" "$(head -1 "${f%/*}/$tk" 2>/dev/null || echo ?)" "$hl" "$hp" "$(( now - ${at:-$now} ))" "${sha:0:10}"
+  done
+  return 0
+}
+
+# _land_cancel_in_batch <pid> <lane> <_land_inbatch lines>: say, after a
+# cancel, that the stopped waiter's commits ride a batch in flight anyway.
+_land_cancel_in_batch() {
+  local pid="$1" me="$2" tk w hl hp age sha
+  while read -r tk w hl hp age sha; do
+    [ -n "$tk" ] || continue
+    echo "amux land: WARN verdict=land_cancel_in_batch: its commits (${sha}) are already in $hl's batch in flight (holder pid $hp, composed ${age}s ago); stopping the waiter does not take them out, and they land unless that batch fails. Revert after it lands, or amux land --cancel-for $hl $hp --reason <why> to stop the whole batch" >&2
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "WARN verdict=land_cancel_in_batch: cancelled waiter pid $pid's ticket $tk (${sha}) is in $hl's batch in flight (holder pid $hp, composed ${age}s ago)" >> "$HOME/.amux/logs/land.log"
+  done <<< "$3"
+  return 0
+}
+
 _land_cancel() {
   local want="${1:-}" me="${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" d="$HOME/.amux/locks/detached" f pid who where here n=0 all=0
   # --all: every detached land of this session, whatever checkout it came from
@@ -10149,9 +10574,12 @@ _land_cancel() {
       [ "$where" = "$here" ] || continue
     fi
     if kill -0 "$pid" 2>/dev/null; then
+      # Read before the kill: the waiter's process group is gone after it.
+      local _ib; _ib="$(_land_inbatch "$pid")"
       kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
       echo "amux land: cancelled detached land pid $pid (process group) for $me in ${where:-unknown checkout}"
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "cancelled detached land (pid $pid, ${where:-unknown checkout})" >> "$HOME/.amux/logs/land.log"
+      _land_cancel_in_batch "$pid" "$me" "$_ib"
       n=$((n + 1))
     fi
     rm -f -- "${f:?}"
@@ -10183,7 +10611,9 @@ _land_cancel() {
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "left land pid $pid (pgid $pgid, $here) alone: owner ${powner:-unrecorded}, not $me" >> "$HOME/.amux/logs/land.log"
         continue
       fi
+      local _ibu; _ibu="$(_land_inbatch "$pgid")"
       kill -TERM -- "-$pgid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      _land_cancel_in_batch "$pid" "$me" "$_ibu"
       sleep 3
       kill -0 "$pid" 2>/dev/null && { kill -KILL -- "-$pgid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true; }
       echo "amux land: cancelled unrecorded land pid $pid (process group $pgid) in $here"
@@ -10203,7 +10633,9 @@ _land_cancel() {
         [ -f "$_t" ] || continue
         [ "$(sed -n 1p "$_t")" = "$me" ] || { echo "amux land: ticket ${_t##*/} belongs to $(sed -n 1p "$_t"), not $me; not cancelled" >&2; return 1; }
         _pg="$(ps -o pgid= -p "$want" 2>/dev/null | tr -d ' ' || true)"
+        local _ibw; _ibw="$(_land_inbatch "$want")"
         kill -TERM -- "-${_pg:-$want}" 2>/dev/null || kill -TERM "$want" 2>/dev/null || true
+        _land_cancel_in_batch "$want" "$me" "$_ibw"
         sleep 2; kill -0 "$want" 2>/dev/null && { kill -KILL -- "-${_pg:-$want}" 2>/dev/null || kill -KILL "$want" 2>/dev/null || true; }
         rm -f -- "${_t:?}"
         [ -n "$_pg" ] && rm -f -- "$d/$_pg"
@@ -10231,7 +10663,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-11-25.64"
+LAND_BEHAVIOR_VERSION="2026-12-05.66"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -11197,6 +11629,11 @@ ${BOLD}amux wake${RESET}: wake YOUR lane later with a prompt (the amux scheduler
                                        the prompt when it exits 0, then stop (--keep: every
                                        time it passes). --until defaults to 24h from now so a
                                        condition that never comes true stops polling.
+                                       The check runs as /bin/bash -o pipefail -c from /, for
+                                       at most 60s: exit 0 delivers, 1 is "not yet", anything
+                                       else is a broken check. Under pipefail any failing stage
+                                       of a pipe fails the check; use absolute paths. It is run
+                                       once at creation and the result printed.
   amux wake --list                     Your enabled schedules: id, kind, next run, cadence
   amux wake --cancel <ID>              Delete one
 
@@ -11213,22 +11650,30 @@ ${BOLD}amux wake${RESET}: wake YOUR lane later with a prompt (the amux scheduler
 EOF
 }
 
-# amux email send: an email through the amux email API, as this worker. A
+# amux email send|reply: an email through the amux email API, as this worker. A
 # chat worker may run only `amux ...` (chat_worker.rs --allowedTools
 # Bash(amux:*)), so a helper asked to write an email had no way to reach the
 # API at all; its curl was refused and no draft was ever held (walkthrough,
 # 2026-11-13). Every outside email is held for the owner's OK; this prints
 # that, and nothing here can release it.
+# The worker is named from AMUX_SESSION (recovered from the pane above when
+# empty) or AMUX_ISOLATED_WORKER: an isolated worker's launch unsets
+# AMUX_SESSION, so its raw `X-Amux-Session: $AMUX_SESSION` replies were held
+# as "unattributed" in the owner's Outbound (mxp-presales, 2026-12-01).
 cmd_email() {
   local AMUX_API="${AMUX_API:-$(cmd_url)}"
-  case "${1:-}" in
-    send) shift ;;
-    ""|help|-h|--help) echo "usage: amux email send --to <addr> --subject <text> [--cc <addr>] [--from <account>] [--conv o:<id>] [--slop] [--voice-override <why>] --stdin|--file <path>"
+  local verb="${1:-}"
+  case "$verb" in
+    send|reply) shift ;;
+    ""|help|-h|--help) echo "usage: amux email send --to <addr> --subject <text> [--cc <addr>] [--from <account>] [--conv o:<id>] [--slop] [--voice-override <why>] [--resend-reason <why>] --stdin|--file <path>"
+       echo "       amux email reply --message-id <id> [--reply-all] [--cc <addr>] [--from <account>] [--slop] [--voice-override <why>] [--resend-reason <why>] --stdin|--file <path>"
+       echo "  --message-id: the message_id from /api/email/inbox, /search or /message."
        echo "  --slop: you ran the /slop pass on the body (the approval card says when it is missing)."
-       echo "  --voice-override: send a body that breaks the owner's voice, with the reason; it shows on the card."; return 0 ;;
+       echo "  --voice-override: send a body that breaks the owner's voice, with the reason; it shows on the card."
+       echo "  --resend-reason: why this goes again to recipients who already got this thread (shown on the card)."; return 0 ;;
     *) die "amux email: unknown verb ${1} (amux email help)" ;;
   esac
-  local to="" subject="" cc="" from="" conv="" body="" have=0 slop="" vwhy=""
+  local to="" subject="" cc="" from="" conv="" mid="" all="" body="" have=0 slop="" vwhy="" rwhy=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --to) to="${2:-}"; shift 2 ;;
@@ -11236,38 +11681,53 @@ cmd_email() {
       --cc) cc="${2:-}"; shift 2 ;;
       --from) from="${2:-}"; shift 2 ;;
       --conv) conv="${2:-}"; shift 2 ;;
+      --message-id) mid="${2:-}"; shift 2 ;;
+      --reply-all) all=1; shift ;;
       --slop) slop=1; shift ;;
       --voice-override) vwhy="${2:-}"; shift 2 ;;
+      --resend-reason) rwhy="${2:-}"; shift 2 ;;
       --stdin|-) body="$(cat)"; have=1; shift ;;
-      --file) [[ -r "${2:-}" ]] || die "amux email send: cannot read ${2:-<missing path>}"; body="$(cat -- "$2")"; have=1; shift 2 ;;
-      *) die "amux email send: unknown argument $1" ;;
+      --file) [[ -r "${2:-}" ]] || die "amux email $verb: cannot read ${2:-<missing path>}"; body="$(cat -- "$2")"; have=1; shift 2 ;;
+      *) die "amux email $verb: unknown argument $1" ;;
     esac
   done
-  [[ -n "$to" && -n "$subject" && "$have" == 1 && -n "$body" ]] || die "amux email send: --to, --subject and a body (--stdin or --file) are required"
+  if [[ "$verb" == send ]]; then
+    [[ -n "$to" && -n "$subject" && "$have" == 1 && -n "$body" ]] || die "amux email send: --to, --subject and a body (--stdin or --file) are required"
+  else
+    [[ -n "$mid" && "$have" == 1 && -n "$body" ]] || die "amux email reply: --message-id and a body (--stdin or --file) are required"
+  fi
+  local sender="${AMUX_SESSION:-${AMUX_ISOLATED_WORKER:-}}"
+  [[ -n "$sender" ]] || echo "amux email: no worker name (AMUX_SESSION and AMUX_ISOLATED_WORKER are empty); the draft will be held as unattributed" >&2
   local payload out code
-  payload=$(python3 -c 'import json,sys; d={"to":sys.argv[1],"subject":sys.argv[2],"body":sys.stdin.read()}
-if sys.argv[3]: d["cc"]=sys.argv[3]
-if sys.argv[4]: d["from"]=sys.argv[4]
-if sys.argv[5]: d["conv"]=sys.argv[5]
-if sys.argv[6]: d["slop"]=True
-if sys.argv[7]: d["voice_override"]=sys.argv[7]
-print(json.dumps(d))' "$to" "$subject" "$cc" "$from" "$conv" "$slop" "$vwhy" <<<"$body") || die "amux email send: could not build the request"
-  out="$(mktemp "${TMPDIR:-/tmp}/amux-email.XXXXXX")" || die "amux email send: mktemp failed"
+  payload=$(python3 -c 'import json,sys
+a=sys.argv; d={"body":sys.stdin.read()}
+if a[1]=="send": d.update(to=a[2], subject=a[3])
+else: d["message_id"]=a[4]
+if a[5]: d["reply_all"]=True
+for k,v in (("cc",a[6]),("from",a[7]),("conv",a[8]),("voice_override",a[10]),("resend_reason",a[11])):
+    if v: d[k]=v
+if a[9]: d["slop"]=True
+print(json.dumps(d))' "$verb" "$to" "$subject" "$mid" "$all" "$cc" "$from" "$conv" "$slop" "$vwhy" "$rwhy" <<<"$body") || die "amux email $verb: could not build the request"
+  out="$(mktemp "${TMPDIR:-/tmp}/amux-email.XXXXXX")" || die "amux email $verb: mktemp failed"
   code=$(_curl -sk -m 60 -o "$out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-    -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$payload" "$AMUX_API/api/email/send" 2>/dev/null || echo 000)
+    -H "X-Amux-Session: $sender" -d "$payload" "$AMUX_API/api/email/$verb" 2>/dev/null || echo 000)
   code="${code:0:3}"
   python3 - "$out" "$code" <<'EOF'
 import json, sys
 try: d = json.load(open(sys.argv[1]))
 except Exception: d = {}
 code = sys.argv[2]
+if d.get("attribution_hint"):
+    print("amux email: " + d["attribution_hint"], file=sys.stderr)
 if d.get("code") == "approval_required":
     print("held for the owner's OK (approval %s): the draft shows in their conversation; it is not sent" % d.get("approval_id", "?"))
     sys.exit(0)
-if code.startswith("2") and d.get("ok", True):
+if code.startswith("2") and d.get("ok", True) and not d.get("error"):
     print("sent (%s)" % (d.get("via") or "email API"))
     sys.exit(0)
-print("not sent: HTTP %s %s" % (code, d.get("error") or ""), file=sys.stderr)
+print("not sent: HTTP %s %s" % (code, d.get("error") or d.get("code") or ""), file=sys.stderr)
+for row in d.get("already_sent") or []:
+    print("  already sent: %s" % json.dumps(row)[:200], file=sys.stderr)
 sys.exit(1)
 EOF
   local rc=$?; rm -f "$out"; return $rc
@@ -11357,6 +11817,34 @@ EOF
   local rc=$?; rm -f "$out"; return $rc
 }
 
+# _wake_check_probe <check>: run a --when check once now, the way the
+# scheduler will (schedule_check.rs: `/bin/bash -o pipefail -c`, the server's
+# working directory /, 60s), and say how it ended. Exit 1 is "not yet", so a
+# check broken by pipefail or a relative path read as "not yet" forever:
+# SCHED-3438's `cat land.log land.log.1 | awk ...` exited 1 on a missing
+# land.log.1 after awk had matched, and the wake came ~75 min late
+# (mixpeek-audit, 2026-11-28). The schedule is still created.
+_wake_check_probe() {
+  local c="$1" out rc plain_rc last
+  rc=0; out="$(cd / && perl -e 'alarm shift; exec @ARGV' "${AMUX_WAKE_PROBE_TIMEOUT_S:-60}" /bin/bash -o pipefail -c "$c" 2>&1 </dev/null)" || rc=$?
+  last="$(printf '%s\n' "$out" | awk 'NF{l=$0} END{print substr(l,1,200)}')"
+  case "$rc" in
+    0) echo "amux wake: the check passes now (exit 0, as the scheduler runs it); the prompt goes at the first check" >&2; return 0 ;;
+    142) echo "amux wake: WARN verdict=wake_check_timeout: the check ran past the scheduler's 60s limit; every fire will be skipped as broken" >&2; return 0 ;;
+  esac
+  if [ "$rc" = 1 ]; then
+    plain_rc="$( (cd / && perl -e 'alarm shift; exec @ARGV' "${AMUX_WAKE_PROBE_TIMEOUT_S:-60}" /bin/bash -c "$c" >/dev/null 2>&1 </dev/null) && echo 0 || echo $? )"
+    if [ "$plain_rc" = 0 ]; then
+      echo "amux wake: WARN verdict=wake_check_pipefail: the check exits 1 under pipefail but 0 without it: a stage before the last fails${last:+ ($last)}. The scheduler runs checks as bash -o pipefail and reads exit 1 as \"not yet\", so this may never fire. Make that stage succeed (e.g. cat only files that exist, or add || true)." >&2
+    else
+      echo "amux wake: the check reads \"not yet\" now (exit 1${last:+: $last}), run from / under bash -o pipefail as the scheduler runs it; a relative path or an unset variable here never comes true" >&2
+    fi
+    return 0
+  fi
+  echo "amux wake: WARN verdict=wake_check_broken: the check exited $rc now${last:+ ($last)}; the scheduler counts any exit but 0 and 1 as a broken check" >&2
+  return 0
+}
+
 cmd_wake() {
   local AMUX_API="${AMUX_API:-$(cmd_url)}"
   local me="${AMUX_SESSION:-}"
@@ -11434,6 +11922,7 @@ except Exception: pass' "$out" 2>/dev/null)
   fi
   [[ -n "${prompt//[[:space:]]/}" ]] || die "amux wake: the prompt is empty"
   if [[ -n "$cond" && -z "$until" ]]; then until="24h"; fi
+  [[ -n "$cond" ]] && _wake_check_probe "$cond"
 
   local body out code
   body=$(W_SESSION="$me" W_PROMPT="$prompt" W_TITLE="$title" W_WHEN="$when" W_EVERY="$every" W_COND="$cond" \
@@ -11836,7 +12325,11 @@ land_gate_run() {
 # landMergeQueueDeepQueue and landMergeQueueBatchMaxDeep (past that many
 # waiters, the cap becomes the deep one; defaults 12 and 13),
 # landMergeQueueLostJob (an ERE: a red run with a failed job of that name is
-# dispatched once more instead of bisected; a lost runner is not a culprit).
+# dispatched once more instead of bisected; a lost runner is not a culprit),
+# landMergeQueueOwnRedStep (an ERE naming a step a gate job runs once it has
+# failed on its own code: while the candidate runs, a failed job whose step of
+# that name succeeded is red at once, so the run is cancelled and the bisect
+# starts without waiting for the rest; the run is then polled every 10 s).
 _land_mq_cfg() { # <key suffix> [default]
   local v; v="$(_land_cfg --get "amux.landMergeQueue$1" 2>/dev/null || true)"
   printf '%s\n' "${v:-${2:-}}"
@@ -11930,6 +12423,13 @@ _land_mq_carry_ok() { # <base> <new main> <candidate> <replay>
   _land_log "merge queue: carrying $(git rev-parse --short "$3") would land a tree no candidate built for $names; testing it as a new candidate (verdict=mq_carry_changes_members members=$names)"
   return 1
 }
+# _land_mq_off_override: true when AMUX_LAND_MERGE_QUEUE turns off a queue the
+# repository's amux.landMergeQueue runs (shadow or enforce).
+_land_mq_off_override() {
+  case "${AMUX_LAND_MERGE_QUEUE:-}" in off|false|0) ;; *) return 1 ;; esac
+  case "$(_land_cfg --get amux.landMergeQueue 2>/dev/null || true)" in shadow|enforce) return 0 ;; esac
+  return 1
+}
 _land_mq_mode() { # prints off, shadow or enforce
   local m="${AMUX_LAND_MERGE_QUEUE:-}"
   [ -n "$m" ] || m="$(_land_cfg --get amux.landMergeQueue 2>/dev/null || true)"
@@ -11938,7 +12438,7 @@ _land_mq_mode() { # prints off, shadow or enforce
     shadow|enforce) ;;
     *) _land_log "WARN verdict=mq_mode_unknown value=$m: amux.landMergeQueue is off, shadow or enforce; landing directly"; echo off; return 0 ;;
   esac
-  if [ -z "$(_land_mq_cfg Workflow)" ] || [ -z "$(_land_mq_slug)" ]; then
+  if [ -z "$(_land_fast_check)" ] && { [ -z "$(_land_mq_cfg Workflow)" ] || [ -z "$(_land_mq_slug)" ]; }; then
     _land_log "WARN verdict=mq_misconfigured mode=$m: amux.landMergeQueueWorkflow or the repository (amux.landMergeQueueRepo, or a github.com remote) is missing; landing directly"
     echo off; return 0
   fi
@@ -11954,6 +12454,7 @@ _land_mq_slug() {
 _land_mq_gh() {
   local tok=""
   [ -x "$HOME/.amux/github-app/get-token.sh" ] && tok="$("$HOME/.amux/github-app/get-token.sh" --min-remaining 600 --raw 2>/dev/null || true)"
+  [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
   GH_TOKEN="${tok:-${GH_TOKEN:-}}" "${AMUX_LAND_MQ_GH:-gh}" "$@"
 }
 _land_mq_ledger() { # key=value ...
@@ -11978,6 +12479,181 @@ _land_mq_push_ref() { # <sha> <batch id>
 # Returns the push's status, so a caller can say when a ref was NOT dropped
 # (it used to end in `|| true`, and the sweep's failure line never fired).
 _land_mq_drop_ref() { git push --no-verify -q "$remote" ":refs/heads/mq/$1" >/dev/null 2>&1; }
+# A waiter ref (refs/amux/land-wait/<branch>/<host-pid>) whose land died is
+# left on the remote: _land_rl_unannounce never ran. Readers skipped it by its
+# expiry, but nothing deleted it, the mq sweep counted its pid as a live land,
+# and mixpeek-cicd's lease sampler read three of them for days (refs from 11-25
+# and 11-26, mixpeek-meta-worker 2026-11-28). This deletes one past its expiry
+# and the clock skew, only if the ref still points at the commit read (a
+# waiter that refreshed in between keeps it), and says so in land.log.
+_land_wait_stale() { # <remote> <ref> <sha>: 0 when the waiter ref is past its expiry, and deletes it
+  local _exp
+  git fetch -q --no-tags "$1" "+$2:refs/amux/land-wait-seen/${2#refs/amux/land-wait/}" 2>/dev/null || return 1
+  _exp="$(git log -1 --format=%B "$3" 2>/dev/null | sed -n 's/^expires_at=//p' | head -1)"
+  case "$_exp" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$(date +%s)" -gt $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ] || return 1
+  if git push --no-verify -q --force-with-lease="$2:$3" "$1" ":$2" >/dev/null 2>&1; then
+    _land_log "land: deleted $2, a waiter past its expiry whose land is gone (verdict=land_wait_stale_dropped)"
+    git update-ref -d "refs/amux/land-wait-seen/${2#refs/amux/land-wait/}" 2>/dev/null || true
+  else
+    _land_log "WARN land: could not delete $2, a waiter past its expiry (verdict=land_wait_stale_drop_failed)"
+  fi
+  return 0
+}
+# PER-HOST LAND-AHEAD REFS (mixpeek-cicd-p90's contract, 11-30, confirmed per
+# host). Each machine publishes its own composition at
+# refs/amux/land-ahead/<branch>@<host>; refs/amux/land-ahead/<branch> is a
+# PLAIN ref (a pushed sha, never a symref) at the commit of the host the lease
+# goes to next: the lease holder's, else the host of the oldest announced
+# waiter on refs/amux/land-wait (the order the fairness yield serves), else
+# whichever host still has a composition. With none it is deleted. deployd
+# reads only refs/amux/land-ahead/<branch>, so this is what it boots; one
+# machine's ref used to overwrite the other's, and deployd booted the wrong
+# host's batch (mixpeek-cicd-p90's shadow records, 11-30 20:11Z).
+# Top level, because the land's EXIT trap calls it after the lease is gone.
+_land_ahead_host() { printf '%s' "${1:-$(hostname -s 2>/dev/null || hostname)}" | tr -c 'A-Za-z0-9._-' '-'; }
+# A field of a lease, wait or ahead commit; empty when the commit is not here.
+# Never a failure: a ref read by ls-remote can move before it is fetched, and
+# under set -euo pipefail a failing `git log` here ended a holder with rc 128
+# and no message (backend, 2026-12-04, three times).
+_land_ahead_field() { { git log -1 --format=%B "$1" 2>/dev/null || true; } | sed -n "s/^$2=//p" | head -1; }
+# From the holder's EXIT trap: a land that ends non-zero says so with the
+# command that ended it, so an errexit inside a helper is never silent.
+_land_exit_note() { # <rc> <last command>
+  [ "$1" = 0 ] && return 0
+  _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"
+  echo "amux land: ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200) (verdict=land_exit_status)" >&2
+}
+# A HOLDER THAT ENDS WITHOUT LANDING PUTS ITS TICKET BACK (mixpeek-meta-worker,
+# 12-04: mvs-infra's priority 8fd49d00498, queued 14:19Z, and ef1b449b5e9
+# vanished with holder 78172 at 15:31Z). A holder takes its ticket out of the
+# queue when it takes the lock, so a holder that ended rc != 0 left its lane
+# with nothing queued and no word. From the EXIT trap: the ticket saved at the
+# lock goes back under its old name prefix (its arrival, so its place), owned
+# by the detached wrapper's pid so no waiter sweeps it as dead, and the
+# wrapper re-runs the land adopting it and messages the lane. Only a detached
+# land has a process to carry it. AMUX_LAND_REQUEUE_MAX (default 2) bounds
+# the retries of one ticket, so a land that fails the same way stops.
+_land_requeue() { # <rc> <lock dir> <queue dir>
+  local t pre n max nt
+  t="$(cat "$2/tname" 2>/dev/null || true)"; pre="${t%-*}"
+  [ -n "$t" ] && [ -s "$2/ticket" ] || return 0
+  if [ "$1" = 0 ]; then rm -f -- "$3/.requeued-$pre"; return 0; fi
+  [ -n "${AMUX_LAND_WRAPPER_PID:-}" ] || return 0
+  [ "$(cat "$2/pid" 2>/dev/null)" = "$$" ] || return 0
+  [ ! -f "$2/cancelled" ] || return 0
+  max="${AMUX_LAND_REQUEUE_MAX:-2}"; case "$max" in ''|*[!0-9]*) max=2 ;; esac
+  n="$(cat "$3/.requeued-$pre" 2>/dev/null || true)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -ge "$max" ]; then
+    _land_ahead_say "WARN verdict=land_ticket_requeue_exhausted rc=$1: ticket $t already went back $n time(s) (AMUX_LAND_REQUEUE_MAX=$max); not queued again"
+    return 0
+  fi
+  nt="$pre-$AMUX_LAND_WRAPPER_PID"
+  if cp -- "$2/ticket" "$3/$nt" 2>/dev/null; then
+    echo $(( n + 1 )) > "$3/.requeued-$pre"
+    mkdir -p "$HOME/.amux/locks/detached"
+    printf '%s\n%s\n' "$nt" "$1" > "$HOME/.amux/locks/detached/$AMUX_LAND_WRAPPER_PID.requeue"
+    _land_ahead_say "verdict=land_ticket_requeued rc=$1 ticket=$nt: the holder ended without landing; its ticket is back at its place (try $(( n + 1 )) of $max)"
+  else
+    _land_ahead_say "WARN verdict=land_ticket_requeue_failed rc=$1: could not write $3/$nt"
+  fi
+}
+_land_ahead_say() { # land.log only: also called from the EXIT trap, where land's locals are gone
+  printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${_LAND_RL_ME:-${me:-?}}" "$1" "${_LAND_RL_KEY:-${key:-}}" >> "${_LAND_RL_LOG:-${log:-/dev/null}}" 2>/dev/null || true
+}
+_land_ahead_main_sync() { # <remote> <branch>: point refs/amux/land-ahead/<branch> at the next host's composition
+  [ "${AMUX_LAND_AHEAD:-1}" = 1 ] || return 0
+  local r="$1" b="$2" pre="refs/amux/land-ahead/$2" ls sha name me_h now skew cur="" lease="" hosts=" " wl="" order="" h tsha="" why="" exp ws first_w=""
+  me_h="$(_land_ahead_host)"; now="$(date +%s)"; skew="${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120}"
+  if ! ls="$(git ls-remote "$r" "$pre" "$pre@*" "refs/amux/land-lock/$b" "refs/amux/land-wait/$b/*" 2>/dev/null)"; then
+    _land_ahead_say "WARN verdict=land_ahead_main_unread: could not list $pre on $r; left as it is"; return 0
+  fi
+  while read -r sha name; do
+    [ -n "$sha" ] || continue
+    case "$name" in
+      "$pre") cur="$sha" ;;
+      "$pre@"*) hosts="$hosts${name#"$pre@"}=$sha " ;;
+      "refs/amux/land-lock/$b") lease="$sha" ;;
+      "refs/amux/land-wait/$b/"*)
+        git fetch -q --no-tags "$r" "+$name:refs/amux/land-wait-seen/$b/${name##*/}" 2>/dev/null || continue
+        exp="$(_land_ahead_field "$sha" expires_at)"; case "$exp" in ''|*[!0-9]*) continue ;; esac
+        [ "$now" -le $(( exp + skew )) ] || continue
+        ws="$(_land_ahead_field "$sha" wait_since)"; case "$ws" in ''|*[!0-9]*) ws=0 ;; esac
+        wl="$wl$ws $(_land_ahead_field "$sha" holder)
+" ;;
+    esac
+  done <<< "$ls"
+  if [ -n "$lease" ] && git fetch -q --no-tags "$r" "+refs/amux/land-lock/$b:refs/amux/land-lock-seen/$b" 2>/dev/null; then
+    exp="$(_land_ahead_field "$lease" expires_at)"; case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+    if [ "$now" -le $(( exp + skew )) ]; then
+      order="holder:$(_land_ahead_host "$(_land_ahead_field "$lease" holder | sed 's/:[^:]*$//')")"
+    fi
+  fi
+  # First come, first served, ties by holder name: _land_rl_other_waiter's order.
+  while read -r ws name; do
+    [ -n "$name" ] || continue
+    h="$(_land_ahead_host "${name%:*}")"
+    if [ -z "$first_w" ]; then first_w=1; order="$order oldest_waiter:$h"; else order="$order waiter:$h"; fi
+  done <<< "$(printf '%s' "$wl" | sort -k1,1n -k2,2)"
+  # Nobody holds or waits: a host that still has a composition (its local queue).
+  for h in "$me_h" $(printf '%s' "$hosts" | tr ' ' '\n' | sed -n 's/=.*//p' | sort); do order="$order composition:$h"; done
+  # ANOTHER HOST'S LEFTOVER COMPOSITION EXPIRES. A host with no lease and no
+  # live waiter that stopped landing (the dev box being retired, 12-09) left
+  # its ref behind, and main kept following it. Holders and waiters carry
+  # their own expiry; this bounds the third case by composed_at, so a dead
+  # host's batch is never what deployd boots.
+  local stale_s="${AMUX_LAND_AHEAD_HOST_STALE_S:-1800}" cs ca
+  for h in $order; do
+    case "$hosts" in *" ${h#*:}="*) ;; *) continue ;; esac
+    cs="${hosts#*" ${h#*:}="}"; cs="${cs%% *}"
+    if [ "${h%%:*}" = composition ] && [ "${h#*:}" != "$me_h" ] && [ "$stale_s" -gt 0 ] 2>/dev/null; then
+      git cat-file -e "$cs^{commit}" 2>/dev/null || git fetch -q --no-tags "$r" "+$pre@${h#*:}:refs/amux/land-ahead-seen/$b@${h#*:}" 2>/dev/null || true
+      ca="$(_land_ahead_field "$cs" composed_at)"; case "$ca" in ''|*[!0-9]*) ca=0 ;; esac
+      if [ $(( now - ca )) -gt "$stale_s" ]; then
+        _land_ahead_say "ahead ref $pre@${h#*:} skipped: composed $(( now - ca ))s ago, past the ${stale_s}s bound, with no lease or live waiter from that host (verdict=land_ahead_host_stale host=${h#*:} age_s=$(( now - ca )) bound_s=$stale_s)"
+        continue
+      fi
+    fi
+    tsha="$cs"; why="${h%%:*}"; h="${h#*:}"; break
+  done
+  if [ -z "$tsha" ]; then
+    [ -n "$cur" ] || return 0
+    if git push --no-verify -q "$r" ":$pre" 2>/dev/null; then
+      _land_ahead_say "ahead ref $pre deleted: no host holds the lease, waits or has a composition (verdict=land_ahead_main_deleted target=$pre)"
+    else
+      _land_ahead_say "WARN verdict=land_ahead_main_delete_failed: $r refused deleting $pre"
+    fi
+    return 0
+  fi
+  [ "$tsha" = "$cur" ] && return 0
+  git cat-file -e "$tsha^{commit}" 2>/dev/null || git fetch -q --no-tags "$r" "+$pre@$h:refs/amux/land-ahead-seen/$b@$h" 2>/dev/null || true
+  # A sha, never a symbolic ref: deployd reads this name and nothing else.
+  if git push --no-verify -f -q "$r" "$tsha:$pre" 2>/dev/null; then
+    _land_ahead_say "ahead ref $pre at $pre@$h ($(git rev-parse --short "$tsha" 2>/dev/null || echo "$tsha"), the $why) (verdict=land_ahead_published host=$h target=$pre why=$why)"
+  else
+    _land_ahead_say "WARN verdict=land_ahead_main_push_failed: $r refused $pre at $pre@$h; the next change pushes it again"
+  fi
+  return 0
+}
+# _land_ahead_exit <remote> <branch> <queue dir>: from the land's EXIT trap, once
+# the lease is released. A host with no live waiter left deletes its own ref
+# (a land that ended without pushing left its candidate named there), then
+# main follows the next host. Only for a land that published.
+_land_ahead_exit() {
+  [ "${AMUX_LAND_AHEAD:-1}" = 1 ] && [ -n "${_AHEAD_TOUCHED:-}" ] || return 0
+  local ref f t live=""
+  ref="refs/amux/land-ahead/$2@$(_land_ahead_host)"
+  for f in "$3"/*; do
+    [ -e "$f" ] || continue; t="${f##*/}"
+    [ "${t##*-}" != "$$" ] && kill -0 "${t##*-}" 2>/dev/null && { live=1; break; }
+  done
+  if [ -z "$live" ] && [ -n "$(git ls-remote "$1" "$ref" 2>/dev/null)" ]; then
+    if git push --no-verify -q "$1" ":$ref" 2>/dev/null; then
+      _land_ahead_say "ahead ref $ref deleted: this host holds no lease and nobody waits here (verdict=land_ahead_deleted host=$(_land_ahead_host) target=$ref)"
+    fi
+  fi
+  _land_ahead_main_sync "$1" "$2"
+}
 # A GREEN CANDIDATE'S REF STANDS until the land that carries it is pushed or it
 # is set aside, then it is dropped. deployd finds queue candidates only through
 # refs/heads/mq/* and boots one ahead of its land (mixpeek-meta-worker,
@@ -11987,12 +12663,89 @@ _land_mq_drop_ref() { git push --no-verify -q "$remote" ":refs/heads/mq/$1" >/de
 # min to serving). The kept names are a file beside the lock, so the next
 # holder on this machine drops a killed holder's (each attempt starts with
 # _land_mq_release_kept). Works from the EXIT trap, where land's locals are gone.
+# PRIORITY LOAN (mixpeek-meta-worker, 2026-12-04): a red batch bisects OFF
+# the remote lease but keeps this machine's local lock, and a --priority
+# ticket queued behind it had no gap to land in (mvs-infra's S2 production
+# fix waited about 1 h behind mixpeek-frustrations' 13-landing bisect,
+# 09:14Z to 10:14Z). While it bisects off the lease, the holder lends its
+# lock to a --priority ticket (queue name 000...) at the head of the queue:
+# it moves its lock aside to $lock.lent-<pid>, and $lock.loan (its pid) tells
+# ordinary waiters to stay out. It takes the lock back once no priority ticket
+# heads the queue, and before the bisect's result needs the lease.
+# AMUX_LAND_PRIO_LOAN=0 turns it off.
+_land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock and this ticket is not --priority
+  local p
+  p="$(cat "$1.loan" 2>/dev/null)" || return 1
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  if ! kill -0 "$p" 2>/dev/null; then
+    rm -f -- "$1.loan"; rm -rf -- "${1:?}.lent-$p"
+    _land_log "WARN merge queue: a lock loan's holder (pid $p) is gone; cleared its loan marker (verdict=land_prio_loan_orphaned)"
+    return 1
+  fi
+  case "$2" in 000*) return 1 ;; esac
+  return 0
+}
+_land_prio_loan_back() { # <lock>: 0 once the lock is this holder's again
+  local lk="$1" lent="$1.lent-$$" bp
+  [ -d "$lent" ] || return 0
+  if ! mkdir "$lk" 2>/dev/null; then
+    # A borrower killed while it held the lock never removes it, and the loan
+    # marker keeps ordinary waiters from clearing it (land review F1, 12-04).
+    bp="$(cat "$lk/pid" 2>/dev/null || true)"
+    case "$bp" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$bp" != "$$" ] && ! kill -0 "$bp" 2>/dev/null || return 1
+    rm -rf -- "${lk:?}"
+    _land_log "WARN merge queue: the --priority land holding the lent lock (pid $bp) is gone; took the lock back (verdict=land_prio_loan_borrower_gone)"
+    mkdir "$lk" 2>/dev/null || return 1
+  fi
+  cp -p "$lent"/* "$lk"/ 2>/dev/null || true
+  date +%s > "$lk/since"; rm -rf -- "${lent:?}"
+  _land_log "merge queue: took this machine's lock back after the --priority land (verdict=land_prio_loan_back)"
+}
+_land_prio_loan_step() { # <lock>: lend when a priority ticket heads the queue; take back when none does
+  local lk="$1" head
+  head="$(ls "$lk.q" 2>/dev/null | sort | head -1)"
+  if [ ! -d "$lk.lent-$$" ]; then
+    case "$head" in 000*) ;; *) return 0 ;; esac
+    [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] || return 0
+    mv "$lk" "$lk.lent-$$" 2>/dev/null || return 0
+    _land_log "merge queue: bisecting off the lease, so this machine's lock is lent to the --priority ticket of $(head -1 "$lk.q/$head" 2>/dev/null || echo ?) while the bisect runs (verdict=land_prio_loan_out)"
+  else
+    case "$head" in 000*) return 0 ;; esac
+    _land_prio_loan_back "$lk" || true
+  fi
+}
+_land_prio_loan_start() { # <lock>: lend the lock to --priority tickets until _land_prio_loan_end
+  [ "${AMUX_LAND_PRIO_LOAN:-1}" = 1 ] || return 0
+  local lk="$1"
+  echo "$$" > "$lk.loan" || return 0
+  (
+    trap - EXIT INT TERM HUP
+    while [ "$(cat "$lk.loan" 2>/dev/null)" = "$$" ] && kill -0 $$ 2>/dev/null; do
+      _land_prio_loan_step "$lk"
+      sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"
+    done
+  ) &
+  _LAND_LOAN_PID=$!
+}
+_land_prio_loan_end() { # <lock>: stop lending; wait for a lent lock to come back
+  local lk="$1"
+  [ -n "${_LAND_LOAN_PID:-}" ] || return 0
+  # `wait` on the killed helper returns 143; under errexit that ended the
+  # holder itself right after every off-lease bisect (found 12-04 18:1xZ).
+  kill "$_LAND_LOAN_PID" 2>/dev/null || true; wait "$_LAND_LOAN_PID" 2>/dev/null || true; _LAND_LOAN_PID=""
+  until _land_prio_loan_back "$lk"; do sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"; done
+  rm -f -- "$lk.loan"
+}
 _land_mq_keep() { # <batch id>
   echo "$1" >> "$lock.mq-kept"
   _land_log "merge queue: green candidate mq/$1 stays on $remote until its land is pushed or set aside (verdict=mq_green_ref_kept)"
 }
 _land_mq_release_kept() { # <remote> <lock> <why> [last]: drop the kept refs; with last, all but the newest
-  local f="$2.mq-kept" n keep=""
+  local f="$2.mq-kept" n keep="" lender
+  # A --priority land on a lent lock leaves the bisecting lender's refs alone.
+  lender="$(cat "$2.loan" 2>/dev/null || true)"
+  [ -z "$lender" ] || [ "$lender" = "$$" ] || return 0
   [ -s "$f" ] || { rm -f -- "$f"; return 0; }
   [ "${4:-}" = last ] && keep="$(tail -1 "$f")"
   while read -r n; do
@@ -12011,17 +12764,33 @@ _land_mq_dispatch() { # <batch id> <base sha>; the error on stderr
   [ -z "$input" ] || args=(-f "$input=$2")
   _land_mq_gh workflow run "$(_land_mq_cfg Workflow)" --repo "$(_land_mq_slug)" --ref "mq/$1" ${args[@]+"${args[@]}"} >/dev/null
 }
-_land_mq_run() { # <batch id> <sha> -> "<run id> <status> <conclusion> <url>" of the newest run of that sha
-  _land_mq_gh api "repos/$(_land_mq_slug)/actions/workflows/$(_land_mq_cfg Workflow)/runs?branch=mq/$1&event=workflow_dispatch&per_page=10" 2>/dev/null \
-    | python3 -c 'import json, sys
+_land_mq_run_pick() { # <sha> [branch] on stdin a runs list -> the newest run of that sha (and branch)
+  python3 -c 'import json, sys
 try:
     runs = json.load(sys.stdin).get("workflow_runs") or []
 except Exception:
     runs = []
+want_b = sys.argv[2] if len(sys.argv) > 2 else ""
 for r in sorted(runs, key=lambda r: r.get("id") or 0, reverse=True):
-    if r.get("head_sha") == sys.argv[1]:
+    if r.get("head_sha") == sys.argv[1] and (not want_b or r.get("head_branch") == want_b):
         print(r.get("id"), r.get("status") or "-", r.get("conclusion") or "-", r.get("html_url") or "-")
-        break' "$2"
+        break' "$@"
+}
+_land_mq_run() { # <batch id> <sha> -> "<run id> <status> <conclusion> <url>" of the newest run of that sha
+  local wf out
+  wf="repos/$(_land_mq_slug)/actions/workflows/$(_land_mq_cfg Workflow)/runs"
+  out="$(_land_mq_gh api "$wf?branch=mq/$1&event=workflow_dispatch&per_page=10" 2>/dev/null | _land_mq_run_pick "$2")"
+  # GITHUB'S FILTERED RUN LISTING LAGS (mixpeek-meta-worker, 2026-12-02): from
+  # 18:25 to 18:46Z the branch-, sha- and created-filtered lists returned no
+  # run while the unfiltered list showed it and /runs/{id} read success, so
+  # the holder sat on main's lease waiting for a run that had passed. When the
+  # filtered list finds nothing, the newest unfiltered dispatches are matched
+  # on branch and sha (verdict=mq_run_found_unfiltered).
+  if [ -z "$out" ]; then
+    out="$(_land_mq_gh api "$wf?event=workflow_dispatch&per_page=50" 2>/dev/null | _land_mq_run_pick "$2" "mq/$1")"
+    [ -z "$out" ] || _land_log "merge queue: GitHub's filtered run list missed mq/$1; found run ${out%% *} in the unfiltered list (verdict=mq_run_found_unfiltered)" >/dev/null 2>&1
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 _land_mq_lost() { # <run id>: rc 0 when a failed job's name matches landMergeQueueLostJob
   local re; re="$(_land_mq_cfg LostJob)"
@@ -12034,13 +12803,52 @@ except Exception:
     jobs = []
 sys.exit(0 if any(j.get("conclusion") == "failure" and re.search(sys.argv[1], j.get("name") or "") for j in jobs) else 1)' "$re"
 }
-_land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url> [why]"
-  local budget poll t0 r rid="-" st co url="-"
-  budget=$(( $(_land_mq_cfg BudgetMin 75) * 60 )); poll="${AMUX_LAND_MQ_POLL_S:-30}"; t0=$(date +%s)
+# The first failed job of a running candidate whose own-red step succeeded:
+# the job failed on its own code, which a lost runner cannot do.
+_land_mq_own_red() { # <run id> <step ERE> -> the job's name; rc 0 when there is one
+  _land_mq_gh api "repos/$(_land_mq_slug)/actions/runs/$1/jobs?per_page=100" 2>/dev/null \
+    | python3 -c 'import json, re, sys
+try:
+    jobs = json.load(sys.stdin).get("jobs") or []
+except Exception:
+    jobs = []
+for j in jobs:
+    if j.get("conclusion") == "failure" and any(s.get("conclusion") == "success" and re.search(sys.argv[1], s.get("name") or "") for s in j.get("steps") or []):
+        print(j.get("name") or "?")
+        sys.exit(0)
+sys.exit(1)' "$2"
+}
+# REVERT HANDOVER (promised to mixpeek-meta-worker 11-30, for the post-land
+# revert queue): a --priority land whose reason names a revert
+# (AMUX_LAND_PRIORITY_REVERT_RE, default "revert") makes the lease holder
+# hand over at its next step boundary: while it waits on its candidate's CI
+# run, it cancels that run and yields (verdict=land_revert_handover), never
+# during a push. The revert may wait on this machine (a 000 ticket whose
+# reason names it) or on the other (its announcement carries revert=1).
+_land_is_revert() { # <priority 0|1> <reason>: 0 when this is a revert land
+  [ "$1" = 1 ] && printf '%s' "$2" | _grep_all -qiE -- "${AMUX_LAND_PRIORITY_REVERT_RE:-revert}"
+}
+_land_revert_waits() { # <remote> <branch> <lock>: prints who, 0 when a revert land waits for this holder
+  [ "${_LAND_RL_REVERT:-0}" = 1 ] && return 1
+  local t
+  for t in "$3.q"/000*; do
+    [ -e "$t" ] || continue
+    if _land_is_revert 1 "$(sed -n 6p "$t" 2>/dev/null)"; then echo "$(head -1 "$t") (this machine)"; return 0; fi
+  done
+  [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 1
+  _land_rl_other_waiter "$1" "$2" revert-only
+}
+_land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured|yield <run id> <url> [why]"
+  local budget poll t0 r rid="-" st co url="-" own job
+  own="$(_land_mq_cfg OwnRedStep)"
+  budget=$(( $(_land_mq_cfg BudgetMin 75) * 60 )); poll="${AMUX_LAND_MQ_POLL_S:-$([ -n "$own" ] && echo 10 || echo 30)}"; t0=$(date +%s)
   while [ $(( $(date +%s) - t0 )) -le "$budget" ]; do
     # A candidate run is longer than --max-hold by design, so the holder keeps its
     # attempt stamp fresh while it waits; a waiter still takes over a dead holder.
     [ "$(cat "${lock:-/nonexistent}/pid" 2>/dev/null)" = "$$" ] && date +%s > "$lock/since"
+    if [ "${_LAND_MQ_YIELDABLE:-0}" = 1 ] && _who="$(_land_revert_waits "${remote:-origin}" "${branch:-main}" "${lock:-/nonexistent}")"; then
+      echo "yield $rid $url $_who"; return 0
+    fi
     r="$(_land_mq_run "$1" "$2")"
     if [ -n "$r" ]; then
       read -r rid st co url <<< "$r"
@@ -12052,7 +12860,18 @@ _land_mq_wait() { # <batch id> <sha> -> "green|red|lost|unmeasured <run id> <url
         esac
         return 0
       fi
+      if [ -n "$own" ] && [ "$rid" != "-" ] && job="$(_land_mq_own_red "$rid" "$own")"; then
+        if _land_mq_gh run cancel "$rid" --repo "$(_land_mq_slug)" >/dev/null 2>&1; then
+          _land_log "merge queue: run $rid is red while it runs: job \"$job\" failed on its own code; cancelled the run to judge it now (verdict=mq_own_red_early, $(( $(date +%s) - t0 ))s after dispatch)"
+        else
+          _land_log "WARN merge queue: run $rid is red on job \"$job\" but could not be cancelled (verdict=mq_own_red_cancel_failed); judged red now, the run finishes on its own"
+        fi
+        echo "red $rid $url own_red_early"
+        return 0
+      fi
     fi
+    # The ahead ref follows the branch, this candidate and the queue while it waits.
+    if declare -F _land_ahead_tick >/dev/null; then _land_ahead_tick >/dev/null 2>&1 || true; fi
     sleep "$poll"
   done
   echo "unmeasured $rid $url no_conclusion_in_${budget}s"
@@ -12078,6 +12897,7 @@ _land_mq_finish() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <r
       s="$(_land_mq_start "$id" "$2" "$3" "${4:-}")"; [ -z "$s" ] || { echo "$s"; return 0; }
     fi
     v="$(_land_mq_wait "$id" "$3")"
+    if [ "${v%% *}" = yield ]; then _land_mq_abandon "$id" "$3"; echo "$v"; return 0; fi
     if [ "${v%% *}" = green ]; then _land_mq_keep "$id"; elif ! _land_mq_drop_ref "$id"; then _land_log "WARN merge queue: could not delete mq/$id after its run (verdict=mq_drop_failed); the sweep removes it after twice the budget"; fi
     _land_mq_ledger phase=judge batch="$id" base="$2" candidate="$3" verdict="${v%% *}" run="$(printf '%s' "$v" | cut -d' ' -f3)" what="${4:-}"
     { [ "${v%% *}" = lost ] && [ "$try" = 1 ]; } || break
@@ -12085,7 +12905,66 @@ _land_mq_finish() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <r
   [ "${v%% *}" != lost ] || v="red ${v#lost }"
   echo "$v"
 }
+# LAND ON FAST CHECKS (SA-9, mixpeek-meta-worker; contract confirmed by
+# mixpeek-cicd-p90 12-04). When the repository names a verdict command in
+# amux.landFastVerdictCheck (land.conf or AMUX_LAND_FAST_VERDICT_CHECK), a
+# candidate is judged by it instead of a CI run before the land: deployd boots
+# the composition and judges its changed members, and post-land CI with
+# revert-on-red is the repository's. The composition goes to mq/<id> first, so
+# the command reads a ref that exists. It gets AMUX_LAND_BASE, AMUX_LAND_TIP,
+# AMUX_LAND_MQ_REF and a GitHub App GH_TOKEN for that command only.
+# Exit 0 green (push; members with no verdict included), 1 red (no push, then
+# eject or bisect as today), 2 unknown: rerun until
+# amux.landFastVerdictWaitS / AMUX_LAND_FAST_VERDICT_WAIT_S (default 960 s),
+# then stop with nothing pushed. A running check is never killed: the bound
+# only limits reruns. Verdicts land_fast_verdict (rc, secs) and
+# land_fast_verdict_unknown.
+_land_fast_check() { printf '%s' "${AMUX_LAND_FAST_VERDICT_CHECK:-$(_land_cfg --get amux.landFastVerdictCheck 2>/dev/null || true)}"; }
+_land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured - <ref> [why]"
+  local cmd wait t0 rc out tok
+  cmd="$(_land_fast_check)"
+  wait="${AMUX_LAND_FAST_VERDICT_WAIT_S:-$(_land_cfg --get amux.landFastVerdictWaitS 2>/dev/null || echo 960)}"
+  case "$wait" in ''|*[!0-9]*) wait=960 ;; esac
+  _land_mq_push_ref "$3" "$1" || { echo "unmeasured - - candidate_push_failed"; return 0; }
+  _land_log "fast check: candidate $(git rev-parse --short "$3") on mq/$1 (base $(git rev-parse --short "$2")${4:+; $4}); asking: $cmd"
+  t0=$(date +%s)
+  while :; do
+    tok=""
+    [ -x "$HOME/.amux/github-app/get-token.sh" ] && tok="$("$HOME/.amux/github-app/get-token.sh" --min-remaining 600 --raw 2>/dev/null || true)"
+    rc=0; local _tp=""
+    # A check still running is progress: the stall release must not take the
+    # lease from a land waiting on its verdict.
+    if [ -n "${_LAND_PROGRESS:-}" ]; then
+      ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _tp=$!
+    fi
+    out="$(AMUX_LAND_BASE="$2" AMUX_LAND_TIP="$3" AMUX_LAND_MQ_REF="refs/heads/mq/$1" GH_TOKEN="${tok:-${GH_TOKEN:-}}" bash -c "$cmd" 2>&1)" || rc=$?
+    [ -z "$_tp" ] || { kill "$_tp" 2>/dev/null; wait "$_tp" 2>/dev/null; } || true
+    _land_log "fast check: exit $rc after $(( $(date +%s) - t0 ))s$( [ -n "$out" ] && printf ': %s' "$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)") (verdict=land_fast_verdict rc=$rc secs=$(( $(date +%s) - t0 )))"
+    case "$rc" in
+      0) _land_mq_keep "$1"; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=green run=fast what="${4:-}"
+         echo "green - mq/$1"; return 0 ;;
+      1) _land_mq_drop_ref "$1" || true; _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=red run=fast what="${4:-}"
+         echo "red - mq/$1"; return 0 ;;
+      2) ;;
+      # Any other exit is the check failing to run (127 not found, 126 not
+      # executable, a crash), not "ask again": retrying it held the lease for
+      # the whole wait with the same line every poll (land review, 12-05).
+      *) _land_mq_drop_ref "$1" || true
+         _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=unmeasured run=fast what="${4:-}"
+         _land_log "WARN fast check: exit $rc is neither a verdict (0 green, 1 red) nor 2 (ask again): the check did not run; nothing pushed (verdict=land_fast_verdict_check_broken rc=$rc)"
+         echo "unmeasured - mq/$1 fast_check_broken"; return 0 ;;
+    esac
+    if [ $(( $(date +%s) - t0 )) -ge "$wait" ]; then
+      _land_mq_drop_ref "$1" || true
+      _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=unmeasured run=fast what="${4:-}"
+      _land_log "WARN fast check: no verdict after ${wait}s (last exit $rc); nothing pushed (verdict=land_fast_verdict_unknown)"
+      echo "unmeasured - mq/$1 fast_verdict_unknown"; return 0
+    fi
+    sleep "${AMUX_LAND_FAST_VERDICT_POLL_S:-15}"
+  done
+}
 _land_mq_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <run id> <url> [why]"
+  if [ -n "$(_land_fast_check)" ]; then _land_fast_judge "$@"; return 0; fi
   local s; s="$(_land_mq_start "$@")"
   [ -z "$s" ] || { echo "$s"; return 0; }
   _land_mq_finish "$@"
@@ -12112,10 +12991,11 @@ _land_mq_abandon() { # <batch id> <tip>
 # before it the green prefix, so a batch up to that size holds the lease for one
 # run. Runs past the culprit are cancelled. 1 is the old binary search.
 _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit index> <url> <green tip|->" or "unmeasured <why>"
-  local lo=-1 hi n cap c j m k tip v url="$4" gtip="-" mids tips ids
+  local lo=-1 hi n cap c j m k tip v url="$4" gtip="-" mids tips ids rrid="" rtip="" flaked=" "
   n="$(printf '%s\n' "$stack_map" | grep -c .)"; hi="$n"
   cap="$(_land_mq_cfg BisectParallel "${AMUX_LAND_MQ_BISECT_PARALLEL:-8}")"
   case "$cap" in ''|*[!0-9]*|0) cap=1 ;; esac
+  while :; do
   while [ $(( hi - lo )) -gt 1 ]; do
     c=$(( hi - lo - 1 )); [ "$c" -le "$cap" ] || c="$cap"
     mids=(); tips=(); ids=()
@@ -12138,7 +13018,7 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
       v="$(_land_mq_finish "${ids[k]}" "$1" "${tips[k]}" "bisect: prefix of $(( mids[k] + 1 )) of $((n + 1)) landings")"
       case "${v%% *}" in
         green) lo="${mids[k]}"; gtip="${tips[k]}"; _land_mq_release_kept "$remote" "$lock" "a longer prefix ran green" last ;;
-        red) hi="${mids[k]}"; url="$(printf '%s' "$v" | cut -d' ' -f3)" ;;
+        red) hi="${mids[k]}"; url="$(printf '%s' "$v" | cut -d' ' -f3)"; rrid="$(printf '%s' "$v" | cut -d' ' -f2)"; rtip="${tips[k]}" ;;
         *) for (( j = k + 1; j < ${#mids[@]}; j++ )); do _land_mq_abandon "${ids[j]}" "${tips[j]}"; done
            echo "unmeasured prefix_$(( mids[k] + 1 )):${v#* }"; return 0 ;;
       esac
@@ -12160,16 +13040,82 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
     # prefix then could not be carried (mq_carry_changes_members), and 40 min
     # of runs landed nothing while 14 lands queued behind it. The handover
     # stays for a bisect with no green step yet, which has nothing to lose.
+    # MAIN NEVER WAITS ON THE REST OF A BISECT (mixpeek-meta-worker,
+    # 2026-11-28): keeping the lease after a green step held main for the rest
+    # of the bisect. mongo-harness's 7-landing bisect on mixpeek-dev held it
+    # about 2 h while 46 lands waited on the Mac, a priority production fix
+    # among them. Once a step ran green, that prefix lands now and the lease
+    # goes; the landings after it keep their tickets and are composed again by
+    # the next holder, the culprit among them.
     if [ $(( hi - lo )) -gt 1 ]; then
       if [ "$gtip" != - ]; then
-        _land_log "merge queue: a prefix of $(( lo + 1 )) ran green; keeping the lease for the rest of the bisect so main cannot move under it (verdict=mq_bisect_keeps_lease)"
+        _land_log "merge queue: a prefix of $(( lo + 1 )) ran green with the culprit not yet found; landing that prefix now, and the $(( n - lo )) landing(s) after it keep their tickets (verdict=mq_bisect_prefix_early)"
+        echo "partial $(( lo + 1 )) $url $gtip"; return 0
       elif ! _land_rl_handover "$remote" "$branch" "$lock"; then
         echo "unmeasured lease_lost_between_bisect_steps"; return 0
       fi
     fi
   done
+  # FLAKE CHECK (mixpeek-cicd-p90, 11-30; run 46316473091 ejected prefix 2 on
+  # a test none of its files reach). Before the landing is named the culprit,
+  # the repository's amux.landMergeQueueFlakeCheck judges the first red
+  # prefix's red. Exit 0: unrelated to its new commits, so that prefix runs
+  # once more; green moves the bisect past it, a second red ejects as before.
+  # 1 (related, or nothing says) and 2 (unreadable) eject.
+  if [ -n "$rtip" ] && [ -n "$(_land_mq_cfg FlakeCheck "")" ]; then
+    case "$flaked" in *" $hi "*) ;; *)
+      flaked="$flaked$hi "
+      local fbase="$1" frc fv
+      [ "$lo" = $(( hi - 1 )) ] && [ "$gtip" != - ] && fbase="$gtip"
+      frc=0; _land_mq_flake_check "$rrid" "${4##*/}" "$fbase" "$rtip" || frc=$?
+      if [ "$frc" = 0 ]; then
+        _land_log "merge queue: the flake check reads the red of prefix $(( hi + 1 )) (run $rrid) as unrelated to its new commits; running that prefix once more before naming a culprit (verdict=mq_bisect_flake_rerun)"
+        fv="$(_land_mq_judge "$2-b$hi-f" "$1" "$rtip" "flake rerun: prefix of $(( hi + 1 )) of $((n + 1)) landings")"
+        case "${fv%% *}" in
+          green)
+            _land_log "merge queue: prefix $(( hi + 1 )) ran green on its rerun; the bisect goes on past it (verdict=mq_bisect_flake_green)"
+            lo="$hi"; gtip="$rtip"
+            # The whole batch was the flake: it lands, nobody is ejected.
+            if [ "$lo" = "$n" ]; then echo "partial $(( n + 1 )) $url $gtip"; return 0; fi
+            # Otherwise the full batch's own red may be the same flake: it is
+            # the next red to judge, and the bisect goes on above this prefix.
+            hi="$n"; url="$4"; rrid="${4##*/}"; rtip="$stack_tip"
+            continue ;;
+          red)
+            url="$(printf '%s' "$fv" | cut -d' ' -f3)"
+            _land_log "merge queue: prefix $(( hi + 1 )) is red again on its rerun ($url); naming its landing the culprit (verdict=mq_bisect_flake_rered)" ;;
+          *) echo "unmeasured flake_rerun:${fv#* }"; return 0 ;;
+        esac
+      else
+        _land_log "merge queue: the flake check reads the red of prefix $(( hi + 1 )) as $([ "$frc" = 1 ] && echo 'related to its commits, or nothing says' || echo "unreadable (rc $frc)"); the red stands (verdict=mq_bisect_flake_related rc=$frc)"
+      fi ;;
+    esac
+  fi
+  break
+  done
   [ "$lo" = $(( hi - 1 )) ] || gtip="-"
   echo "$hi $url $gtip"
+}
+# _land_mq_flake_check <prefix run id> <batch run id> <base> <tip>: run the
+# repository's amux.landMergeQueueFlakeCheck from the red prefix's own commit
+# (a detached worktree of <tip>, so the check reads that commit's reader map),
+# with AMUX_LAND_RUN, AMUX_LAND_BATCH_RUN, AMUX_LAND_BASE and AMUX_LAND_TIP.
+# Its exit status is the verdict; one that cannot run is 2 (unreadable), and a
+# check killed at AMUX_LAND_FLAKE_CHECK_TIMEOUT_S (default 300) is 2 too.
+_land_mq_flake_check() {
+  local chk wt rc=0 out budget="${AMUX_LAND_FLAKE_CHECK_TIMEOUT_S:-300}"
+  chk="$(_land_mq_cfg FlakeCheck "")"; [ -n "$chk" ] || return 2
+  wt="$(mktemp -d "${TMPDIR:-/tmp}/amux-flake.XXXXXX")" || return 2
+  if ! git worktree add -q --detach "$wt/t" "$4" >/dev/null 2>&1; then
+    rm -rf -- "${wt:?}"; _land_log "WARN merge queue: could not check out $(git rev-parse --short "$4") for the flake check (verdict=mq_bisect_flake_unreadable)"; return 2
+  fi
+  out="$(cd "$wt/t" && AMUX_LAND_RUN="$1" AMUX_LAND_BATCH_RUN="$2" AMUX_LAND_BASE="$(git rev-parse "$3")" AMUX_LAND_TIP="$(git rev-parse "$4")" \
+    nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" bash -c "$chk" 2>&1)" || rc=$?
+  warn_if_worktree_dirty "$wt/t"
+  git worktree remove --force "$wt/t" >/dev/null 2>&1 || true
+  rm -rf -- "${wt:?}"
+  _land_log "merge queue: flake check rc $rc: $(printf '%s\n' "$out" | tail -3 | tr '\n' ' ' | cut -c1-300)"
+  case "$rc" in 0|1) return "$rc" ;; *) return 2 ;; esac
 }
 # Candidate refs land made, past twice the budget (shadow leaves its refs for the
 # run; a killed holder leaves one). Other mq/ refs (a CI self-test) are not ours.
@@ -12179,9 +13125,15 @@ _land_mq_bisect() { # <base> <batch id> <own tip> <full run url> -> "<culprit in
 # lease over between steps and waits announced). Only a green step's ref
 # outlives its run, so nothing in flight matches (mixpeek-cicd, 2026-11-25).
 _land_mq_sweep() {
-  local cut ref name live
+  local cut ref name live _sha
   cut=$(( $(date +%s) - 2 * $(_land_mq_cfg BudgetMin 75) * 60 ))
-  live=" $$ $(git ls-remote "$remote" "refs/amux/land-wait/$branch/*" 2>/dev/null | awk '{n=$2; sub(/.*-/, "", n); printf "%s ", n}')"
+  # A waiter past its expiry is a land that died: its ref is deleted here and
+  # its pid keeps no step ref alive.
+  live=" $$ "
+  while read -r _sha ref; do
+    [ -n "$_sha" ] || continue
+    _land_wait_stale "$remote" "$ref" "$_sha" || live+="${ref##*-} "
+  done <<< "$(git ls-remote "$remote" "refs/amux/land-wait/$branch/*" 2>/dev/null)"
   # A loop exits with its body's last status: a young ref (another lane's
   # land in flight) ended it on a false test, and under set -e the whole land
   # exited 1 with no word right after "merge queue: enforce" (mixpeek-ops-server,
@@ -12200,7 +13152,62 @@ _land_mq_sweep() {
   return 0
 }
 
+# Gemini CLI exports a GIT_CONFIG_COUNT block into its shell tools that sets
+# core.sshCommand to "", so every ssh fetch land makes from a gemini session
+# runs "" as ssh and fails with "fatal: unable to fork" (mixpeek-optimize-neon,
+# 11-29). Drop only a blank core.sshCommand pair, renumber the rest, and say so.
+_land_scrub_git_config_env() {
+  local n="${GIT_CONFIG_COUNT:-0}" i k v keep_k=() keep_v=() dropped=0
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n > 0 )) || return 0
+  for ((i = 0; i < n; i++)); do
+    k="GIT_CONFIG_KEY_$i"; v="GIT_CONFIG_VALUE_$i"
+    if [[ "$(printf '%s' "${!k:-}" | tr '[:upper:]' '[:lower:]')" == core.sshcommand && -z "${!v:-}" ]]; then
+      dropped=$((dropped + 1))
+    else
+      keep_k+=("${!k:-}"); keep_v+=("${!v:-}")
+    fi
+  done
+  (( dropped > 0 )) || return 0
+  for ((i = 0; i < n; i++)); do unset "GIT_CONFIG_KEY_$i" "GIT_CONFIG_VALUE_$i"; done
+  for ((i = 0; i < ${#keep_k[@]}; i++)); do
+    export "GIT_CONFIG_KEY_$i=${keep_k[$i]}" "GIT_CONFIG_VALUE_$i=${keep_v[$i]}"
+  done
+  if (( ${#keep_k[@]} > 0 )); then export GIT_CONFIG_COUNT=${#keep_k[@]}; else unset GIT_CONFIG_COUNT; fi
+  echo "amux land: an inherited GIT_CONFIG block set core.sshCommand to empty; dropped it for this land (verdict=land_blank_ssh_command_scrubbed dropped=$dropped kept=${#keep_k[@]})" >&2
+}
+
 cmd_land() {
+  # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
+  # mvs-infra's holder 6839 held main's lease 103 min while `git fetch -q
+  # origin main` hung 44 min (its clone's alternates named a deleted clone).
+  # fetch, ls-remote and a hookless push end after AMUX_LAND_GIT_TIMEOUT_S
+  # (default 300; 0 turns it off) with rc 142 and verdict=land_git_timeout.
+  # A push that runs the gate hook is not bounded here: it keeps the progress
+  # stamp fresh instead, so the stall release below never takes its lease.
+  git() {
+    local _t="${AMUX_LAND_GIT_TIMEOUT_S:-300}" _rc=0 _tp=""
+    case "$1" in
+      fetch|ls-remote) ;;
+      push) case " $* " in *" --no-verify "*) ;; *)
+        if [ -n "${_LAND_PROGRESS:-}" ]; then
+          ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _tp=$!
+        fi
+        command git "$@" || _rc=$?
+        [ -z "$_tp" ] || { kill "$_tp" 2>/dev/null; wait "$_tp" 2>/dev/null; } || true
+        return "$_rc" ;; esac ;;
+      *) command git "$@"; return ;;
+    esac
+    # The lease's own beats (heartbeat, prep announce) set _LAND_NO_PROGRESS:
+    # their git is not the holder moving, and counted it hid every stall.
+    [ -n "${_LAND_NO_PROGRESS:-}" ] || [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
+    case "$_t" in ''|0|*[!0-9]*) command git "$@"; return ;; esac
+    perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127' "$_t" git "$@" || _rc=$?
+    if [ "$_rc" = 142 ]; then
+      printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${me:-?}" "WARN verdict=land_git_timeout secs=$_t: git $1 $(printf '%s ' "${@:2}" | cut -c1-120)ended at its ${_t}s limit" "${key:-}" >> "${log:-$HOME/.amux/logs/land.log}" 2>/dev/null || true
+    fi
+    [ -n "${_LAND_NO_PROGRESS:-}" ] || [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true
+    return "$_rc"
+  }
   # amux land [--remote origin] [--branch main] [--tries 8] [--max-hold 3600] [--no-batch] [--batch-max N] [--priority] [--detach] [--sha <commit>] [--json] | --cancel | --status
   #
   # Rebase this checkout onto the remote branch and push HEAD there, holding a
@@ -12317,6 +13324,7 @@ cmd_land() {
   # --json anywhere in the arguments: run the land and print its outcome as one
   # JSON object (see _land_json above). Stripped before parsing, so every other
   # flag means what it always meant.
+  _land_scrub_git_config_env
   case " $* " in
     *" --json "*)
       local _ja=() _jx
@@ -12326,6 +13334,23 @@ cmd_land() {
   local remote=origin branch=main tries=8 max_hold=3600 batch=1 priority=0 batch_max="${AMUX_LAND_BATCH_MAX:-}" detach=0 land_sha="" prio_reason="" land_gate=1
   local fwd_args=()
   local orig_args=(${1+"$@"})
+  # FROM THE TOP LEVEL (mixpeek-cicd, 2026-12-02): every step reads
+  # repo-relative pathspecs (the regenerate's declared inputs, the carry
+  # check's git archive), so a land started in a subdirectory matched none of
+  # them: mixpeek-seo's land from homepage/ logged "regenerate skipped: no
+  # declared input changed" for bisect prefixes that changed
+  # server/openapi.json, and its carry check failed on "pathspec
+  # 'ci/__init__.py' did not match any files". The precheck already did cd
+  # "$top"; now the whole land does.
+  local _land_top
+  _land_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  # Only a top level that exists: a core.worktree naming a missing directory
+  # is the shared-config guard's to refuse (rc 2, naming the value), and this
+  # cd died first with rc 1 (main's checks, 12-02).
+  if [ -n "$_land_top" ] && [ -d "$_land_top" ] && [ "$(pwd -P)" != "$(cd "$_land_top" && pwd -P)" ]; then
+    echo "amux land: running from the checkout's top level ($_land_top), not $(pwd) (verdict=land_cd_toplevel)" >&2
+    cd "$_land_top" || die "amux land: cannot cd to $_land_top"
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
       --remote) remote="${2:?}"; fwd_args+=("$1" "$2"); shift 2 ;;
@@ -12360,6 +13385,32 @@ cmd_land() {
       *) die "usage: amux land [--remote origin] [--branch main] [--tries 8] [--max-hold 3600] [--no-batch] [--no-gate] [--batch-max N] [--priority --reason <text>] [--detach] [--sha <commit>] [--json] | amux land --cancel [pid|--all] | --cancel-for <lane> <pid> --reason <text> | --to-head <waiter pid> --reason <text> | --status | --demote <lane> | --adopt [pid|--all] | --lease-check <remote> (pre-push stdin)" ;;
     esac
   done
+  # CANONICAL REMOTE (mxp-mongo-migration, 2026-11-26): in a `git clone
+  # --shared` scratch clone, origin is the local checkout it was cloned from,
+  # whose main lags GitHub's. Every step reads $remote (the guards, the
+  # conflict check, the lease, the push) and land_gate.py reads origin, so all
+  # of them compared against a stale main: three false "conflicts on" refusals
+  # in one evening. When $remote is a local repository that has its own remote
+  # of that name, point this clone's remote at that URL (following up to three
+  # hops) and say so. A local bare repository with no such remote, as the land
+  # tests use, is left alone. AMUX_LAND_KEEP_LOCAL_REMOTE=1 opts out.
+  if [ "${AMUX_LAND_KEEP_LOCAL_REMOTE:-0}" != 1 ] && git rev-parse --git-dir >/dev/null 2>&1; then
+    local _cr_url _cr_next _cr_from _cr_hops=0
+    _cr_url="$(git remote get-url "$remote" 2>/dev/null || true)"
+    _cr_from="$_cr_url"
+    while [ "$_cr_hops" -lt 3 ] && [ -n "$_cr_url" ] && [ -d "${_cr_url#file://}" ]; do
+      _cr_next="$(git -C "${_cr_url#file://}" remote get-url "$remote" 2>/dev/null || true)"
+      [ -n "$_cr_next" ] || break
+      _cr_url="$_cr_next"; _cr_hops=$((_cr_hops + 1))
+    done
+    if [ "$_cr_hops" -gt 0 ] && [ "$_cr_url" != "$_cr_from" ]; then
+      git remote set-url "$remote" "$_cr_url"
+      mkdir -p "$HOME/.amux/logs"
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" \
+        "verdict=land_remote_canonicalized: $remote pointed at the local repository $_cr_from; it now points at $_cr_url, where $branch is landed" >> "$HOME/.amux/logs/land.log"
+      echo "amux land: $remote pointed at the local repository $_cr_from, whose $branch can lag; this clone's $remote now points at $_cr_url (verdict=land_remote_canonicalized; AMUX_LAND_KEEP_LOCAL_REMOTE=1 keeps it)" >&2
+    fi
+  fi
   # LAND GUARDS before anything queues, on either path (the server queue below
   # or the client queue): a path freeze and a reused message, see _land_guards.
   # Seconds, so a --detach caller runs them here too and the child skips them.
@@ -12424,9 +13475,21 @@ cmd_land() {
      && git cat-file -e "$remote/$branch:scripts/land_gate.py" 2>/dev/null; then
     local _lg_dir _lg_rc=0
     _lg_dir="$(mktemp -d "${TMPDIR:-/tmp}/amux-land-gate.XXXXXX")"
-    git show "$remote/$branch:scripts/land_gate.py" > "$_lg_dir/land_gate.py" \
-      && git show "$remote/$branch:scripts/land_review.py" > "$_lg_dir/land_review.py" \
-      && land_gate_run python3 "$_lg_dir/land_gate.py" || _lg_rc=$?
+    # The whole of origin/main's scripts/, not land_gate.py alone: the gate
+    # finds safe-cargo.sh beside itself (and safe-cargo its own guard, budget
+    # and receipt scripts) and fell back to bare cargo when it was missing,
+    # so every gate build ran unniced, uncapped and without lib-tests-first:
+    # 15.6 GB in two amux_server rustc processes (family RCA 20261202-213701,
+    # a recurrence of 20261201-142110 whose fix lived only in safe-cargo).
+    if git archive "$remote/$branch" scripts 2>/dev/null | tar -x -C "$_lg_dir" 2>/dev/null \
+       && [ -f "$_lg_dir/scripts/land_gate.py" ]; then
+      [ -x "$_lg_dir/scripts/safe-cargo.sh" ] \
+        || echo "amux land: WARN origin/main has no executable scripts/safe-cargo.sh; the gate's cargo runs bare (verdict=land_gate_bare_cargo)" >&2
+      land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+    else
+      _lg_rc=5
+      echo "amux land: could not snapshot origin/main's scripts/ for the land gate (verdict=land_gate_snapshot_failed)" >&2
+    fi
     rm -rf "$_lg_dir"
     if [ "$_lg_rc" != 0 ]; then
       echo "amux land: the land gate did not pass (above); nothing queued. Fix it and run amux land again." >&2
@@ -12612,8 +13675,34 @@ print(json.dumps(d))' "$_q_sha" "$priority" "$prio_reason" "${AMUX_LAND_ALLOW_RE
 import os, sys, subprocess
 os.setsid()
 me, dlog, amux = os.environ["AMUX_LAND_ME"], os.environ["AMUX_LAND_DLOG"], os.environ["AMUX_LAND_SELF"]
-with open(dlog, "ab") as out:
-    rc = subprocess.call(["bash", amux, "land"] + sys.argv[1:], stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+# A holder that ends without landing puts its ticket back under this pid
+# (_land_requeue) and leaves <pid>.requeue: tell the lane, then land again
+# adopting that ticket at its place.
+os.environ["AMUX_LAND_WRAPPER_PID"] = str(os.getpid())
+rq = os.path.expanduser(f"~/.amux/locks/detached/{os.getpid()}.requeue")
+env = dict(os.environ)
+try:
+    rounds = int(os.environ.get("AMUX_LAND_REQUEUE_MAX") or 2) + 1
+except ValueError:
+    rounds = 3
+for _round in range(rounds):
+    with open(dlog, "ab") as out:
+        rc = subprocess.call(["bash", amux, "land"] + sys.argv[1:], stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=env)
+    try:
+        tname = open(rq).read().split()[0]
+        os.remove(rq)
+    except (OSError, IndexError):
+        break
+    if rc == 0:
+        break
+    why = [l for l in open(dlog, errors="replace").read().splitlines() if l.startswith("amux land:")][-2:]
+    note = (f"amux land (detached) ended with rc {rc} without landing:\n" + "\n".join(why)
+            + f"\nIts ticket is back in the queue at its old place ({tname}) and this land runs again for it "
+            + f"(verdict=land_ticket_requeued). Stop it with: amux land --cancel {os.getpid()}\nFull output: {dlog}")
+    if (os.environ.get("AMUX_LAND_NOTIFY") or "failures").strip().lower() != "0":
+        p = subprocess.Popen(["bash", amux, "send", me, "--stdin"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p.communicate(note.encode())
+    env = dict(os.environ, AMUX_LAND_ADOPT=tname)
 tail = [l for l in open(dlog, errors="replace").read().splitlines() if l.startswith("amux land:")][-3:]
 msg = f"amux land (detached) finished with rc {rc}:\n" + "\n".join(tail) + f"\nFull output: {dlog}"
 try:
@@ -12658,7 +13747,18 @@ p.communicate(msg.encode())
   fi
   # Each line ends with the repository's lock key, so per-repository readings
   # (--status's median hold) are not mixed with other repositories' lands.
-  _land_log() { printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "$me" "$*" "$key" >> "$log"; echo "amux land: $*" >&2; }
+  _land_log() { printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "$me" "$*" "$key" >> "$log"; echo "amux land: $*" >&2
+    [ -z "${_LAND_PROGRESS:-}" ] || touch "$_LAND_PROGRESS" 2>/dev/null || true; }
+  # No GH_TOKEN/GITHUB_TOKEN for the whole land, the way its push already runs
+  # (MO-4077). gh's git credential helper prefers an exported token over its
+  # stored login, and an App token minted before a land queued expires within
+  # the hour: a detached land waited 3.7 h, reached the head of the queue and
+  # could not read refs/amux/land-lock/main (mixpeek-meta-worker, 2026-12-03,
+  # rc 7). Nothing in land needs the variable: _land_mq_gh mints its own.
+  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+    unset GH_TOKEN GITHUB_TOKEN
+    _land_log "verdict=land_env_token_dropped: GH_TOKEN/GITHUB_TOKEN unset for this land; git and gh use the stored login, since an exported token can expire while the land waits"
+  fi
   # _land_pushing <pid>: does that process have a live `git push` or pre-push
   # hook among its descendants?
   # Is the lock's holder still the process that took it? `kill -0` alone passes
@@ -12682,11 +13782,11 @@ p.communicate(msg.encode())
   # fixed TTL). rl-sha is the lease commit we hold now, rl-lost says a renewal
   # lost its compare-and-swap, rl-hb.pid is the heartbeat, push.pid the push.
   _land_rl_ref() { printf 'refs/amux/land-lock/%s' "$1"; }
-  _land_rl_field() { git log -1 --format=%B "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -1; }
+  _land_rl_field() { _land_ahead_field "$@"; }
   _land_rl_commit() { # <expires_at> -> a lease commit sha (holder, start, lane, head, expiry)
     local _t; _t="$(git mktree </dev/null)" || return 1
-    printf 'amux land lease\n\nholder=%s\nholder_start=%s\nlane=%s\nhead=%s\ntaken_at=%s\nexpires_at=%s\npriority=%s\nwait_since=%s\n' \
-      "$_LAND_RL_ID" "$_LAND_RL_START" "$_LAND_RL_ME" "$_LAND_RL_HEAD" "$_LAND_RL_TAKEN" "$1" "${_LAND_RL_PRIO:-0}" "${_LAND_RL_WAIT_SINCE:-}" \
+    printf 'amux land lease\n\nholder=%s\nholder_start=%s\nlane=%s\nhead=%s\ntaken_at=%s\nexpires_at=%s\npriority=%s\nwait_since=%s\nrevert=%s\n' \
+      "$_LAND_RL_ID" "$_LAND_RL_START" "$_LAND_RL_ME" "$_LAND_RL_HEAD" "$_LAND_RL_TAKEN" "$1" "${_LAND_RL_PRIO:-0}" "${_LAND_RL_WAIT_SINCE:-}" "${_LAND_RL_REVERT:-0}" \
       | GIT_AUTHOR_NAME=amux GIT_AUTHOR_EMAIL=amux@localhost GIT_COMMITTER_NAME=amux GIT_COMMITTER_EMAIL=amux@localhost git commit-tree "$_t"
   }
   _land_rl_push() { # <remote> <ref> <expected sha or empty> <new sha or empty to delete>
@@ -12695,11 +13795,17 @@ p.communicate(msg.encode())
   _land_rl_ls() { # <remote> <ref>: the ref's sha (empty when absent); 1 only after 3 failed reads
     # One failed read used to refuse a whole merge-queue batch (mixpeek-cicd's
     # review, item 3): retry over about a minute first.
-    local _i _o
+    # git's own error is the cause (an expired credential, a 5xx, DNS), so the
+    # last one is said rather than dropped (mxp-decomp: three rc 7s after
+    # hours of queue, with nothing to tell why). Credentials in a URL are masked.
+    local _i _o _e; _e="$(mktemp "${TMPDIR:-/tmp}/amux-rl-ls.XXXXXX")" || _e=/dev/null
     for _i in 1 2 3; do
-      _o="$(git ls-remote "$1" "$2" 2>/dev/null)" && { printf '%s\n' "$_o" | awk '{print $1}'; return 0; }
+      _o="$(git ls-remote "$1" "$2" 2>"$_e")" && { [ "$_e" = /dev/null ] || rm -f "$_e"; printf '%s\n' "$_o" | awk '{print $1}'; return 0; }
       [ "$_i" = 3 ] || sleep $(( ${AMUX_LAND_REMOTE_LEASE_RETRY_S:-10} * _i ))
     done
+    _o="$(grep -v '^[[:space:]]*$' "$_e" 2>/dev/null | tail -n 2 | tr '\n' ' ' | sed -E 's#://[^/@ ]*@#://***@#g; s/ +$//')"
+    [ "$_e" = /dev/null ] || rm -f "$_e"
+    _land_rl_say "verdict=land_remote_lease_read_error: git ls-remote $2 failed 3 times; git said: ${_o:-nothing}"
     return 1
   }
   _land_rl_say() { # <message>: works from the EXIT trap and the heartbeat, where land's locals are gone
@@ -12727,7 +13833,9 @@ p.communicate(msg.encode())
   }
   _land_rl_announce() { # <remote> <branch> <now>: say on the remote that this land waits
     local _poll="${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" _exp _c
-    _exp="$(cat "$_LAND_RL_DIR/rl-wait" 2>/dev/null)"; case "$_exp" in ''|*[!0-9]*) _exp=0 ;; esac
+    # `|| true`: no rl-wait yet is the first announcement, and under set -e a
+    # failing read here ended a land called outside an `||` list.
+    _exp="$(cat "$_LAND_RL_DIR/rl-wait" 2>/dev/null || true)"; case "$_exp" in ''|*[!0-9]*) _exp=0 ;; esac
     [ $(( _exp - $3 )) -ge $(( _poll * 2 )) ] && return 0
     _exp=$(( $3 + _poll * 4 )); [ -n "${_LAND_RL_WAIT_SINCE:-}" ] || _LAND_RL_WAIT_SINCE="$3"   # its place in line
     if _c="$(_land_rl_commit "$_exp")" && git push --no-verify --porcelain --force "$1" "$_c:$(_land_rl_wref "$2")" >/dev/null 2>&1; then
@@ -12739,6 +13847,7 @@ p.communicate(msg.encode())
     fi
   }
   _land_rl_unannounce() { # <remote> <branch>: delete this land's waiter ref, if it pushed one
+    _land_rl_prep_stop
     [ -n "${_LAND_RL_DIR:-}" ] && [ -e "$_LAND_RL_DIR/rl-wait" ] || return 0
     rm -f -- "$_LAND_RL_DIR/rl-wait"
     git push --no-verify --porcelain "$1" ":$(_land_rl_wref "$2")" >/dev/null 2>&1 || true
@@ -12757,15 +13866,23 @@ p.communicate(msg.encode())
       [ -n "$_sha" ] && [ "$_name" != "$_mine" ] && [ "${_name%/*}" = "$_pre" ] || continue
       git fetch -q --no-tags "$1" "+$_name:refs/amux/land-wait-seen/$2/${_name##*/}" 2>/dev/null || continue
       _exp="$(_land_rl_field "$_sha" expires_at)"; case "$_exp" in ''|*[!0-9]*) continue ;; esac
-      # A waiter that stopped refreshing (killed) is gone past its expiry and the skew.
-      [ "$(date +%s)" -le $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ] || continue
+      # A waiter that stopped refreshing (killed) is gone past its expiry and
+      # the skew; its ref is deleted so no other reader counts it.
+      if [ "$(date +%s)" -gt $(( _exp + ${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120} )) ]; then
+        _land_wait_stale "$1" "$_name" "$_sha" || true; continue
+      fi
       # First come, first served: a land that itself waits yields only to a
       # waiter that started waiting before it (ties by holder name), so two
       # waiters never yield to each other. One with no wait_since predates
       # the field and counts as first.
       local _ws; _ws="$(_land_rl_field "$_sha" wait_since)"
-      if [ -n "${_LAND_RL_WAIT_SINCE:-}" ] && case "$_ws" in ''|*[!0-9]*) false ;; *) true ;; esac; then
+      # A revert jumps the line (land review F1, 12-04): first come, first
+      # served would hide a revert that began waiting after this holder did.
+      if [ "${3:-}" != revert-only ] && [ -n "${_LAND_RL_WAIT_SINCE:-}" ] && case "$_ws" in ''|*[!0-9]*) false ;; *) true ;; esac; then
         [ "$_ws" -lt "$_LAND_RL_WAIT_SINCE" ] || { [ "$_ws" = "$_LAND_RL_WAIT_SINCE" ] && [[ "$(_land_rl_field "$_sha" holder)" < "$_LAND_RL_ID" ]]; } || continue
+      fi
+      if [ "${3:-}" = revert-only ] && [ "$(_land_rl_field "$_sha" revert)" != 1 ]; then
+        continue
       fi
       if [ -n "${3:-}" ] && [ "$(_land_rl_field "$_sha" priority)" != 1 ]; then
         _land_rl_say "verdict=land_remote_lease_priority_passes: $(_land_rl_field "$_sha" holder) ($(_land_rl_field "$_sha" lane)) waits without --priority; this --priority land does not yield to it"
@@ -12775,22 +13892,79 @@ p.communicate(msg.encode())
     done <<< "$_ls"
     return 1
   }
-  _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
-    [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
-    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0
-    # The lease state lives BESIDE the local lock, per process: a local
-    # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
-    # old holder's heartbeat exited and its lease stopped renewing (review item 1).
-    _ref="$(_land_rl_ref "$2")"; _LAND_RL_LOCK="$3"; _LAND_RL_DIR="$3.rl.$$"; mkdir -p "$_LAND_RL_DIR"
-    _ttl="${AMUX_LAND_REMOTE_LEASE_TTL_S:-1200}"; _cap="${AMUX_LAND_REMOTE_LEASE_WAIT_S:-14400}"
-    _skew="${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120}"
+  _land_rl_init() { # <lock dir>: this land's lease identity, and its state dir beside the lock
+    _LAND_RL_LOCK="$1"; [ -n "${_LAND_RL_DIR:-}" ] || _LAND_RL_DIR="$1.rl.$$"; mkdir -p "$_LAND_RL_DIR"
     _LAND_RL_ID="$(hostname -s 2>/dev/null || hostname):$$"
     _LAND_RL_START="$(ps -o lstart= -p $$ 2>/dev/null | tr -s ' ')"
     _LAND_RL_ME="$me"; _LAND_RL_LOG="$log"; _LAND_RL_KEY="$key"
     _LAND_RL_HEAD="$(git rev-parse --short HEAD 2>/dev/null)"
-    _LAND_RL_TAKEN=""   # set when taken; a waiter's announcement is written before that (set -u)
-    _LAND_RL_WAIT_SINCE=""   # set by the first announcement: this land's place in the line
+    _LAND_RL_TAKEN="${_LAND_RL_TAKEN:-}"; _LAND_RL_WAIT_SINCE="${_LAND_RL_WAIT_SINCE:-}"
     _LAND_RL_PRIO="${priority:-0}"   # land's --priority; announced, and it decides whom this land yields to
+    _LAND_RL_REVERT="$(_land_is_revert "${priority:-0}" "${prio_reason:-}" && echo 1 || echo 0)"
+  }
+  # A HOLDER IS ANNOUNCED WHILE IT PREPARES (mixpeek-meta-worker, 12-04). The
+  # Mac's holder announced itself only inside the take's wait loop, so while
+  # it composed, regenerated (~80 s) and prechecked (~413 s) after main moved
+  # it was invisible: mixpeek-dev's land.log has 410 no_yield and 0 priority
+  # passes against 21 takes from 14:00Z to 17:50Z, while the Mac's holder
+  # waited. From the moment a holder holds its local lock, its waiter ref is
+  # pushed and refreshed every POLL_S by a background beat until the take
+  # (which keeps the place taken here) or the exit.
+  _land_rl_prep_start() { # <remote> <branch> <lock dir>
+    [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
+    [ "${AMUX_LAND_ANNOUNCE_PREP:-1}" = 1 ] || return 0
+    _land_rl_init "$3"
+    _land_rl_announce "$1" "$2" "$(date +%s)"
+    [ -e "$_LAND_RL_DIR/rl-wait" ] || return 0
+    _LAND_RL_PREP_SINCE="$_LAND_RL_WAIT_SINCE"
+    _land_rl_say "verdict=land_remote_lease_announce_preparing: announced at $(_land_rl_wref "$2") while this holder prepares, so the other machine yields to it"
+    _land_rl_beat_start "$1" "$2"
+  }
+  # THE BEAT KEEPS A WAITER'S REF ALIVE WHATEVER THE MAIN PATH IS DOING
+  # (mixpeek-cicd's CI-queue-silent-drop, item 4, 12-05). The ref expires 4
+  # polls after its last push, and the take's wait loop pushed it only between
+  # its own steps, so a step longer than that plus the skew left a live waiter
+  # that another machine deleted as stale (mvs-infra's 78172, three times on
+  # 12-05) and that never noticed. One background beat, started while the
+  # holder prepares or when the take starts waiting, re-announces every
+  # POLL_S until the lease is taken or the land exits (_land_rl_unannounce).
+  _land_rl_beat_start() { # <remote> <branch>
+    local _p; _p="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"
+    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0
+    (
+      _LAND_NO_PROGRESS=1
+      trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+      while kill -0 $$ 2>/dev/null; do
+        sleep "${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" & wait $! || exit 0
+        [ -e "$_LAND_RL_DIR/rl-wait" ] || exit 0
+        _land_rl_announce "$1" "$2" "$(date +%s)"
+      done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$_LAND_RL_DIR/rl-prep.pid"
+  }
+  _land_rl_prep_stop() {
+    local _p; _p="$(cat "${_LAND_RL_DIR:-/nonexistent}/rl-prep.pid" 2>/dev/null || true)"
+    [ -n "$_p" ] || return 0
+    rm -f -- "$_LAND_RL_DIR/rl-prep.pid"
+    kill "$_p" 2>/dev/null || true; wait "$_p" 2>/dev/null || true
+  }
+  _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
+    [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
+    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _p_b=""
+    # The lease state lives BESIDE the local lock, per process: a local
+    # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
+    # old holder's heartbeat exited and its lease stopped renewing (review item 1).
+    _ref="$(_land_rl_ref "$2")"; _land_rl_init "$3"
+    _ttl="${AMUX_LAND_REMOTE_LEASE_TTL_S:-1200}"; _cap="${AMUX_LAND_REMOTE_LEASE_WAIT_S:-14400}"
+    _skew="${AMUX_LAND_REMOTE_LEASE_SKEW_S:-120}"
+    _LAND_RL_TAKEN=""   # set when taken; a waiter's announcement is written before that (set -u)
+    # Set by the first announcement: this land's place in the line. A holder
+    # announced while it prepared keeps the place it took then.
+    _LAND_RL_WAIT_SINCE="${_LAND_RL_PREP_SINCE:-}"; _LAND_RL_PREP_SINCE=""
+    # The preparing holder's beat stops here; the wait loop below starts its
+    # own once this land is really waiting on another's lease, and the take or
+    # the exit stops that one (_land_rl_unannounce).
+    _land_rl_prep_stop
     while :; do
       _now="$(date +%s)"
       if ! _cur="$(_land_rl_ls "$_r" "$_ref")"; then
@@ -12816,6 +13990,13 @@ p.communicate(msg.encode())
           date +%s > "$_LAND_RL_LOCK/since" 2>/dev/null || true
           [ "$_said" = "$_cur" ] || _land_rl_say "verdict=land_remote_lease_wait: $2 is being landed elsewhere by $_who, lease age $_age, expires $(( _exp - _now ))s from now; waiting"
           _land_rl_announce "$_r" "$2" "$_now"
+          if [ -e "$_LAND_RL_DIR/rl-wait" ] && ! { _p_b="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"; [ -n "$_p_b" ] && kill -0 "$_p_b" 2>/dev/null; }; then
+            _land_rl_beat_start "$_r" "$2"
+            _land_rl_say "verdict=land_remote_lease_wait_beat: $(_land_rl_wref "$2") is refreshed every ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}s in the background while this land waits"
+          fi
+          # A test seam: a slow step in the wait loop (cicd's item 4).
+          case "${AMUX_LAND_TEST_WAIT_STEP_S:-}" in ''|*[!0-9]*) ;; *) sleep "$AMUX_LAND_TEST_WAIT_STEP_S" ;; esac
+          if declare -F _land_ahead_wait_tick >/dev/null; then _land_ahead_wait_tick >/dev/null 2>&1 || true; fi
           _said="$_cur"; sleep "${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}"; _w=$(( _w + ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20} )); continue
         fi
         _land_rl_say "verdict=land_remote_lease_takeover: $_ref held by $_who, lease age $_age, $( _land_rl_dead_here "$_cur" && echo "whose process on this machine is gone" || echo "expired $(( _now - _exp ))s ago" ); taking it over"
@@ -12837,7 +14018,7 @@ p.communicate(msg.encode())
       if [ -z "${_yielded:-}" ]; then
         _yielded=1
         if _waiter="$(_land_rl_other_waiter "$_r" "$2" "$(_land_rl_prio_only)")"; then
-          local _ymax="${AMUX_LAND_REMOTE_LEASE_YIELD_S:-${AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S:-$(( _poll * 15 ))}}" _ys=0 _step _yend _ycur
+          local _ymax="${AMUX_LAND_REMOTE_LEASE_YIELD_S:-${AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S:-900}}" _ys=0 _step _yend _ycur
           _land_rl_say "verdict=land_remote_lease_yield: this machine released the lease $(( _now - _rel ))s ago and $_waiter waits; yielding until it takes the lease (at most ${_ymax}s)"
           _yend="still waits, so this land takes it,"
           while [ "$_ys" -lt "$_ymax" ]; do
@@ -12863,6 +14044,9 @@ p.communicate(msg.encode())
         # must not wait on the heartbeat.
         _land_rl_heartbeat "$_r" "$_ref" </dev/null >/dev/null &
         echo $! > "$_LAND_RL_DIR/rl-hb.pid"
+        # Its wait is over: holding, it hands over to any waiter (the
+        # between-attempts handover), not only to one that came before it.
+        _LAND_RL_WAIT_SINCE=""
         return 0
       fi
       # Lost the compare-and-swap, or the push failed with the ref unchanged:
@@ -12879,6 +14063,7 @@ p.communicate(msg.encode())
   }
   _land_rl_heartbeat() { # <remote> <ref>: renew by CAS while the land lives; a lost CAS stops its push
     local _parent=$$ _cur _new _nap=""
+    _LAND_NO_PROGRESS=1
     # The nap is a child this shell waits on and kills on TERM: a bare
     # `sleep 300` outlived the release's kill by up to five minutes, holding
     # whatever descriptors it inherited. `jobs -p`, not $_nap: a TERM between
@@ -12890,6 +14075,28 @@ p.communicate(msg.encode())
       _nap=""
       kill -0 "$_parent" 2>/dev/null || exit 0
       _cur="$(cat "$_LAND_RL_DIR/rl-sha" 2>/dev/null)"; [ -n "$_cur" ] || exit 0
+      # A HOLDER THAT MAKES NO PROGRESS GIVES THE LEASE BACK (mixpeek-meta-worker,
+      # 12-05): 6839's hung fetch held main 103 min while this beat renewed it.
+      # Every logged step, network git call and gh poll touches $lock/progress,
+      # and bounded steps keep it fresh while they run; past AMUX_LAND_STALL_S
+      # (default 600, 0 off) with no touch the lease is deleted and rl-lost
+      # set, so this land pushes nothing.
+      local _st="${AMUX_LAND_STALL_S:-600}" _pm _idle
+      case "$_st" in ''|*[!0-9]*) _st=600 ;; esac
+      if [ "$_st" -gt 0 ] && _pm="$(perl -e 'my @s = stat shift or exit 1; print $s[9]' "$_LAND_RL_LOCK/progress" 2>/dev/null)" && [ -n "$_pm" ]; then
+        _idle=$(( $(date +%s) - _pm ))
+        if [ "$_idle" -gt "$_st" ]; then
+          : > "$_LAND_RL_DIR/rl-lost"
+          if _land_rl_push "$1" "$2" "$_cur" ""; then
+            _land_rl_say "ERROR verdict=land_remote_lease_stalled_released: no progress for ${_idle}s (AMUX_LAND_STALL_S=$_st); released $2 so the queue moves; this land pushes nothing"
+          else
+            _land_rl_say "ERROR verdict=land_remote_lease_stalled_release_failed: no progress for ${_idle}s; could not delete $2, it expires on its own"
+          fi
+          local _sp; _sp="$(cat "$_LAND_RL_LOCK/push.pid" 2>/dev/null || true)"
+          [ -n "$_sp" ] && kill -TERM "$_sp" 2>/dev/null
+          exit 0
+        fi
+      fi
       _new="$(_land_rl_commit $(( $(date +%s) + ${AMUX_LAND_REMOTE_LEASE_TTL_S:-1200} )))" || continue
       if _land_rl_push "$1" "$2" "$_cur" "$_new"; then echo "$_new" > "$_LAND_RL_DIR/rl-sha"; continue; fi
       # Lost only on a READ that answers with another value. An unreadable
@@ -13189,7 +14396,8 @@ p.communicate(msg.encode())
   # 19:21Z, it committed 4637b51e34 and 0a318ffbdd while waiting, and another
   # holder's 20:53Z batch replayed them unchecked into two red CI runs of an
   # 8-lane batch (mixpeek-dev, 2026-11-24). _land_recheck_head moves _tk_ok.
-  _land_ticket() { printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" > "${q:?}/${tname:?}"; }
+  _land_ticket_to() { printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" > "$1"; }
+  _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
     # arrival time, so its place) and only swapping the pid suffix.
@@ -13234,6 +14442,21 @@ p.communicate(msg.encode())
     _land_log "WARN HEAD moved to $(git rev-parse --short "$_h") while queued and the land precheck refused it; the ticket keeps $(git rev-parse --short "${_tk_ok:-$_h}"), the last checked commit verdict=land_head_rechecked result=refused"
     _pc_bad="$_h"; return 1
   }
+  # NOTHING TO LAND HERE (velocity 2026-12-05): a land whose commit is already
+  # on the remote branch when it queues has nothing of its own to push. It used
+  # to queue, then leave saying "landed in another holder's batch" with rc 0:
+  # amux ran a land at HEAD 714b1f57d (main's tip, its fix's parent) and read
+  # that as its fix shipping; the fix sat unlanded hours longer. Refuse, naming
+  # the checkout and HEAD, so a land from the wrong place cannot look clean.
+  if [ -z "${AMUX_LAND_ADOPT:-}" ]; then
+    git fetch -q "$remote" "$branch" 2>/dev/null || true
+    local _nl; _nl="${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}"
+    if git merge-base --is-ancestor "$_nl" "$remote/$branch" 2>/dev/null; then
+      _land_log "verdict=land_nothing_to_land: $(git rev-parse --short "$_nl") in $(pwd -P) is already on $remote/$branch, so this land has no commit of its own; nothing queued. Land from the checkout that holds your commit, or pass --sha <commit>"
+      echo "amux land: nothing to land: $(git rev-parse --short "$_nl") ($(pwd -P)) is already on $remote/$branch. Run it in the checkout that holds your commit, or pass --sha <commit>." >&2
+      return 3
+    fi
+  fi
   _land_ticket
   if [ "$priority" = 1 ]; then
     local _ord=0 _f
@@ -13480,7 +14703,7 @@ p.communicate(msg.encode())
         head="$(ls "$q" | sort | head -1)"
       fi
     fi
-    if [ "$head" = "$tname" ] && mkdir "$lock" 2>/dev/null; then break; fi
+    if [ "$head" = "$tname" ] && ! _land_loan_blocks "$lock" "$tname" && mkdir "$lock" 2>/dev/null; then break; fi
     local hpid hsince hwho
     hpid="$(cat "$lock/pid" 2>/dev/null || true)"; hwho="$(cat "$lock/who" 2>/dev/null || true)"
     # No `since` yet means a holder between its mkdir and its first write.
@@ -13538,13 +14761,43 @@ p.communicate(msg.encode())
     # at load 40 (mixpeek-override, 2026-10-03 05:16Z; MO-3964), enough to push
     # the composed precheck past its budget. The rest poll every
     # AMUX_LAND_WAIT_POLL_S (default 30).
-    local _ps=5 _top2
-    _top2="$(ls "$q" 2>/dev/null | sort | head -2)"
-    case $'\n'"$_top2"$'\n' in *$'\n'"$tname"$'\n'*) ;; *) _ps="${AMUX_LAND_WAIT_POLL_S:-30}" ;; esac
-    sleep "$_ps"; waited=$((waited + _ps))
+    #
+    # Further back, the poll scales with the place in line: 77 mixpeek
+    # waiters at 30 s were ~390 forks a second and a 1-minute load of 100 to
+    # 125 on 28 cores with CPU 55% idle (desktop RCA 20261202-193200). A
+    # waiter at place N cannot move before the N-1 ahead of it, so it sleeps
+    # AMUX_LAND_WAIT_POLL_S plus AMUX_LAND_WAIT_POLL_PER_PLACE_S (default 10)
+    # per place past the second, capped at AMUX_LAND_WAIT_POLL_MAX_S (300).
+    # Priority and to-head moves still apply on its next wake.
+    local _ps=5 _rank _base _per _cap
+    _rank="$(ls "$q" 2>/dev/null | sort | grep -n -x -F "$tname" | cut -d: -f1)"
+    case "$_rank" in ''|*[!0-9]*) _rank=3 ;; esac
+    if [ "$_rank" -gt 2 ]; then
+      _base="${AMUX_LAND_WAIT_POLL_S:-30}"; _per="${AMUX_LAND_WAIT_POLL_PER_PLACE_S:-10}"; _cap="${AMUX_LAND_WAIT_POLL_MAX_S:-300}"
+      case "$_base$_per$_cap" in *[!0-9]*) _base=30 _per=10 _cap=300 ;; esac
+      _ps=$(( _base + _per * (_rank - 3) )); [ "$_ps" -le "$_cap" ] || _ps="$_cap"; [ "$_ps" -ge "$_base" ] || _ps="$_base"
+      if [ "$_ps" -gt "$_base" ] && [ "${_slow_logged:-}" != "$(( _ps / 60 ))" ]; then
+        _slow_logged=$(( _ps / 60 ))
+        _land_log "place $_rank in line: polling every ${_ps}s, not ${_base}s (verdict=land_wait_poll_scaled place=$_rank poll_s=$_ps)"
+      fi
+    fi
+    # A long wait still wakes at once when a holder takes this waiter into a
+    # batch, demotes it or moves it to the head: those markers and the
+    # ticket are tested with builtins between 10 s naps, one fork a nap.
+    local _slept=0 _nap
+    while [ "$_slept" -lt "$_ps" ]; do
+      _nap=$(( _ps - _slept )); [ "$_nap" -le 10 ] || _nap=10
+      sleep "$_nap"; _slept=$(( _slept + _nap ))
+      if [ -e "${q:?}/.batch-$$" ] || [ -e "${q:?}/.demote-$$" ] || [ -e "${q:?}/.tohead-$$" ] || [ ! -e "${q:?}/${tname:?}" ]; then break; fi
+    done
+    waited=$((waited + _slept))
   done
+  cp -- "${q:?}/${tname:?}" "$lock/ticket" 2>/dev/null || _land_ticket_to "$lock/ticket"
+  echo "$tname" > "$lock/tname"
   rm -f -- "${q:?}/${tname:?}"
   echo $$ > "$lock/pid"; date +%s > "$lock/since"; echo "$me" > "$lock/who"
+  _LAND_PROGRESS="$lock/progress"; touch "$_LAND_PROGRESS" 2>/dev/null || true
+  export AMUX_LAND_PROGRESS_FILE="$_LAND_PROGRESS"   # bounded steps (_LAND_PC_TIMEOUT_PL) keep it fresh
   ps -o lstart= -p $$ 2>/dev/null | tr -s ' ' > "$lock/start" || true
   # shellcheck disable=SC2064  # $lock is a local: it must be expanded when the trap is set
   # Remove the lock only while this process still owns it. An unconditional
@@ -13553,8 +14806,10 @@ p.communicate(msg.encode())
   # A hold cancelled by another lane (--cancel-for) names who and why in the
   # holder's OWN output: gs12-compute's detached log ended at "batching ..."
   # with neither, and it read as a crash (2026-10-02 20:31Z).
-  trap "_land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\"; _land_requeue \$_LAND_EXIT_RC '${lock:?}' '${lock:?}.q'; _land_mq_release_kept '$remote' '${lock:?}' 'the hold ended'; _land_rl_release '$remote' '$branch'; _land_ahead_exit '$remote' '$branch' '${lock:?}.q' || true; [ -f '${lock:?}/cancelled' ] && [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && echo \"amux land: this hold was cancelled \$(cat '${lock:?}/cancelled'); nothing was pushed for this attempt\"; [ \"\$(cat '${lock:?}/pid' 2>/dev/null)\" = '$$' ] && rm -rf -- '${lock:?}'" EXIT
   [ "$waited" -gt 0 ] && _land_log "acquired $branch after waiting ${waited}s"
+  _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
+  _land_rl_prep_start "$remote" "$branch" "$lock" || true
   # LANDING WINDOW (Ethan, 2026-10-04 15:31 ET, harness efficiency): with
   # `git config amux.landMinIntervalS N`, a holder whose branch was pushed less
   # than N seconds ago keeps the lock until N has passed, so waiters that
@@ -13586,14 +14841,6 @@ p.communicate(msg.encode())
       date +%s > "$lock/since"
     fi
   fi
-
-  # The other machine's land holds the remote lease: wait for it here, after
-  # the landing window and before composing, so this gate is not overtaken by
-  # its push. After the window, not before: the fairness yield inside the take
-  # used up the window, and its batching with it (test-land-window.sh on main,
-  # 2026-11-06).
-  _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
-  _land_rl_take "$remote" "$branch" "$lock" || return 7
 
   # _land_stack <tip>: replay queued waiters' commits onto <tip>. Sets
   # stack_tip and stack_in ("<ticket> <lane>" lines) in this shell. A waiter it
@@ -13628,6 +14875,11 @@ p.communicate(msg.encode())
       fi
       [ "$max" -le $(( _mqm - 1 )) ] || max=$(( _mqm - 1 ))
     fi
+    # A green prefix that could not be carried is tested ALONE next (see
+    # mq_prefix_retest_alone below): this attempt takes only its waiters.
+    if [ -n "${_mq_prefix_cap:-}" ]; then
+      max="$_mq_prefix_cap"; _mq_prefix_cap=""
+    fi
     local n=0 tk who wsha wcommon wbatch base c tree msg new t0 ok seen=" " made _left=""
     stack_tip="$1"; stack_in=""; stack_map=""
     # Every skip names itself (mixpeek-override, 2026-10-02 16:09Z: 7 of 22
@@ -13657,7 +14909,25 @@ p.communicate(msg.encode())
       who=""; wsha=""; wcommon=""; wbatch=""
       { read -r who; read -r wsha; read -r wcommon; read -r wbatch; } < "$q/$tk" 2>/dev/null || true
       [ "$wbatch" = 1 ] || { _sk "$tk" "not batchable (flag ${wbatch:-?})"; continue; }
-      [ "$wcommon" = "$common" ] || { _sk "$tk" "another repository ($wcommon)"; continue; }
+      # A WAITER IN ANOTHER CLONE of the same remote (the queue key is the
+      # remote's URL) is fetched from that clone. It was skipped: on
+      # mixpeek-dev every lane lands from its own clone, so a queue 26 deep
+      # drained one ticket per 10-15 minute hold while the Mac's worktrees
+      # batched six (mixpeek-meta-worker, 2026-11-27). Only the commit is
+      # read; nothing is written to the waiter's clone.
+      # The land-ahead dry run (_land_ahead_compose, log=/dev/null) composes
+      # the same batch first and fetches the commit into this store, so the
+      # real batch must say so whoever fetched it: main's checks went red on
+      # 11-30 for a batch that carried the waiter and logged nothing.
+      if [ "$wcommon" != "$common" ]; then
+        if git cat-file -e "$wsha^{commit}" 2>/dev/null; then
+          [ "${_LAND_STACK_DRY:-0}" = 1 ] || _land_log "batch carries $who's ${wsha:0:10} from its own clone ($wcommon), already in this object store verdict=land_batch_fetched_other_clone"
+        elif [ -d "$wcommon" ] && git fetch -q --no-tags --no-write-fetch-head "$wcommon" "$wsha" 2>/dev/null; then
+          _land_log "batch fetched $who's ${wsha:0:10} from its own clone ($wcommon) verdict=land_batch_fetched_other_clone"
+        else
+          _sk "$tk" "another repository ($wcommon), and ${wsha:0:10} could not be fetched from it"; continue
+        fi
+      fi
       git cat-file -e "$wsha^{commit}" 2>/dev/null || { _sk "$tk" "commit ${wsha:0:10} not in this object store"; continue; }
       # One lane with two land processes queues the same commit twice
       # (gs12-restore, 2026-10-01); replaying it again adds an empty duplicate.
@@ -13696,14 +14966,213 @@ p.communicate(msg.encode())
 "
       n=$((n + 1))
     done
+    # Which tickets this holder carries, for `--cancel` and `--status`: a
+    # waiter cancelled after this point is still pushed with the batch, and
+    # its cancel used to say only "cancelled" (mxp-gs12, 2026-11-27: pid
+    # 3109689's five commits landed in 9accd0304a ten minutes after it).
+    # Rewritten on every build; a stale one names a holder that is gone.
+    [ "${_LAND_STACK_DRY:-0}" = 1 ] && return 0
+    rm -f -- "$q"/.inbatch-* 2>/dev/null || true
     if [ -n "$stack_in" ]; then
       _land_log "stack built in $(( $(date +%s) - _st0 ))s ($(printf '%s' "$stack_in" | grep -c .) waiter(s))"
+      local _ib _ibw
+      while read -r _ib _ibw; do
+        [ -n "$_ib" ] || continue
+        printf '%s\n%s\n%s\n%s\n' "$me" "$$" "$(date +%s)" "$(sed -n 2p "$q/$_ib" 2>/dev/null)" > "$q/.inbatch-$_ib"
+      done <<< "$stack_in"
     fi
     if [ -n "$_left" ]; then
       local _la; read -r -a _la <<< "$_left"
       _land_log "batch full at $max waiter(s); ${#_la[@]} more keep their places for the next holder:$(printf ' %s' "${_la[@]:0:8}")$([ ${#_la[@]} -gt 8 ] && echo " and $(( ${#_la[@]} - 8 )) more") verdict=land_batch_full max=$max left=${#_la[@]}"
     fi
     return 0
+  }
+  # LAND-AHEAD REF (mixpeek-cicd-p90's part B change 1, design rev 2 on
+  # mixpeek-dev, ORD-mixpeek-cicd-p90-20261129T0345Z). refs/amux/land-ahead/
+  # <branch> is the batch the queue will run next, so a consumer (deployd's
+  # shadow) can boot it before its turn: the holder's in-flight candidate, or
+  # the branch when no lease is held, plus the waiters in queue order, composed
+  # by _land_stack itself in a dry run, so the batch cap, the merge-queue caps
+  # and every skip are exactly the next holder's. Its commit's tree is the
+  # composed tree; its message is "amux land ahead" and key=value lines (base=
+  # candidate= candidate_sha= composed_at= tickets= lanes= host=), the format
+  # agreed with mixpeek-cicd-p90 on 11-29. With no lease and nobody waiting the
+  # ref is deleted. AMUX_LAND_AHEAD=0 turns it off.
+  # Each machine pushes its own, refs/amux/land-ahead/<branch>@<host>, and
+  # _land_ahead_main_sync points the plain <branch> ref at the next host's
+  # (mixpeek-cicd-p90's per-host contract, 11-30). This land's composition is
+  # published while it waits for the lease, once it holds the lease and has
+  # built its stack (candidate= empty until dispatch), on every queue change
+  # while its candidate runs, and on release. _AHEAD_MINE says this land's own
+  # commits are in it, so it is published with nobody queued behind it.
+  _land_ahead_ref() { printf 'refs/amux/land-ahead/%s@%s' "$branch" "$(_land_ahead_host)"; }
+  # _land_ahead_compose <start> [tickets already in flight...]: "tip <sha>",
+  # then "in <ticket> <lane>" per waiter in queue order, then "conflict <ticket>
+  # <lane>" for each waiter left out for conflicting with the batch ahead. A
+  # subshell, so none of the holder's stack state, results or log is touched.
+  _land_ahead_compose() {
+    local start="$1"; shift
+    ( set +e
+      _LAND_STACK_DRY=1; log=/dev/null; batch=1
+      rdir="$(mktemp -d "${TMPDIR:-/tmp}/amux-ahead.XXXXXX")" || exit 1
+      batch_skip=" ${batch_skip:-} ${tname:-} $* "
+      _land_stack "$start" 2>/dev/null
+      printf 'tip %s\n' "$stack_tip"
+      printf '%s' "$stack_in" | awk 'NF {print "in", $1, $2}'
+      for f in "$rdir"/*; do
+        [ -e "$f" ] || continue
+        grep -q conflict "$f" 2>/dev/null && echo "conflict ${f##*/} $(head -1 "$q/${f##*/}" 2>/dev/null || echo ?)"
+      done
+      rm -rf -- "${rdir:?}" )
+  }
+  # _land_ahead_publish <start sha> <candidate ref, empty with no lease> [tickets
+  # in flight...]: compose and push the ref (or delete it); with a candidate,
+  # start the regenerate on the composition in the background.
+  _land_ahead_publish() {
+    [ "${AMUX_LAND_AHEAD:-1}" = 1 ] || return 0
+    local start="$1" cref="$2"; shift 2
+    local out tip k t w tks="" lanes="" conf="" ref msg c base hid
+    ref="$(_land_ahead_ref)"; hid="$(_land_ahead_host)"; _AHEAD_TOUCHED=1
+    # The same start, branch, queue and in-flight tickets compose the same
+    # batch: the dispatch reuses the composition the lease-time push made, so
+    # the holder does not compose twice while it holds the lease.
+    local ck; ck="$start $(git rev-parse -q --verify "$remote/$branch" 2>/dev/null) $(ls "$q" 2>/dev/null | tr '\n' ' ') | $*"
+    if [ "$ck" = "${_AHEAD_CK:-}" ] && [ -n "${_AHEAD_OUT:-}" ]; then out="$_AHEAD_OUT"
+    else out="$(_land_ahead_compose "$start" "$@")" || return 0; _AHEAD_CK="$ck"; _AHEAD_OUT="$out"; fi
+    tip="$(printf '%s\n' "$out" | awk '$1=="tip" {print $2}')"
+    [ -n "$tip" ] || return 0
+    while read -r k t w; do
+      case "$k" in
+        in) tks="$tks${tks:+,}$t"; lanes="$lanes${lanes:+,}$w" ;;
+        conflict) conf="$conf${conf:+, }$w ($t)" ;;
+      esac
+    done <<< "$out"
+    if [ -z "$cref" ] && [ -z "$tks" ] && [ -z "${_AHEAD_MINE:-}" ]; then
+      if [ -n "$(git ls-remote "$remote" "$ref" 2>/dev/null)" ] && git push --no-verify -q "$remote" ":$ref" 2>/dev/null; then
+        _land_log "ahead ref $ref deleted: no lease is held and nobody waits (verdict=land_ahead_deleted host=$hid target=$ref)"
+      fi
+      _land_ahead_main_sync "$remote" "$branch"
+      return 0
+    fi
+    # base= is the commit it sits on: the candidate while one runs, the
+    # branch's tip while candidate= is empty (the contract's wording).
+    if [ -n "$cref" ]; then base="$(git rev-parse "$start")"
+    else base="$(git rev-parse -q --verify "$remote/$branch" 2>/dev/null || git rev-parse "$start")"; fi
+    msg="$(printf 'amux land ahead\n\nbase=%s\ncandidate=%s\ncandidate_sha=%s\ncomposed_at=%s\ntickets=%s\nlanes=%s\nhost=%s\n' \
+      "$base" "$cref" "$([ -n "$cref" ] && git rev-parse "$start")" "$(date +%s)" "$tks" "$lanes" "$(hostname -s 2>/dev/null || hostname)")"
+    c="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=amux GIT_AUTHOR_EMAIL=amux@localhost GIT_COMMITTER_NAME=amux GIT_COMMITTER_EMAIL=amux@localhost \
+      git commit-tree "$(git rev-parse "$tip^{tree}")" -p "$tip")" || return 0
+    if git push --no-verify -f -q "$remote" "$c:$ref" 2>/dev/null; then
+      _land_log "ahead ref $ref: $(git rev-parse --short "$start")${cref:+ ($cref)} plus ${tks:-no waiter}${lanes:+ ($lanes)} as $(git rev-parse --short "$c") (verdict=land_ahead_pushed host=$hid target=$ref candidate=$cref tickets=$tks)"
+    else
+      _land_log "WARN verdict=land_ahead_push_failed: $remote refused $ref; the next change pushes it again"
+      return 0
+    fi
+    _land_ahead_main_sync "$remote" "$branch"
+    [ -z "$conf" ] || _land_log "ahead ref $ref: left out for conflicting with the batch ahead: $conf (verdict=land_ahead_conflict)"
+    [ -n "$cref" ] && _land_ahead_regen "$tip" "$c"
+    return 0
+  }
+  # _land_ahead_regen <composed tip> <ahead commit>: from the holder's verdict
+  # step on, render the composition once per tree, in the background, and
+  # store the output at refs/amux/land-regen/<tree> (the tip itself when
+  # nothing re-rendered). A rendered output moves the ahead ref onto it, by
+  # compare-and-swap so a newer composition is never overwritten. The next
+  # holder that composes the same tree uses the stored output
+  # (_land_regen_stored) instead of running its own.
+  _land_ahead_regen() {
+    [ "${AMUX_LAND_REGEN_STORE:-1}" = 1 ] || return 0
+    [ -n "$(_land_cfg --at "$1" --get-all amux.landRegenerate 2>/dev/null || true)" ] || return 0
+    local tip="$1" ahead="$2" tree mark
+    tree="$(git rev-parse "$tip^{tree}")" || return 0
+    mark="$lock.regen-$tree"
+    [ -e "$mark" ] && return 0
+    : > "$mark" 2>/dev/null || return 0
+    ( set +e
+      export TMPDIR; TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/amux-ahead-regen.XXXXXX")"
+      local out t0; t0=$(date +%s)
+      if out="$(_land_regenerate "$tip")" && [ -n "$out" ]; then
+        if git push --no-verify -f -q "$remote" "$out:refs/amux/land-regen/$tree"; then
+          _land_log "regenerate stored for the ahead composition $(git rev-parse --short "$tip") in $(( $(date +%s) - t0 ))s at refs/amux/land-regen/$tree$([ "$out" = "$tip" ] && echo ', nothing to re-render') (verdict=land_regen_stored)"
+        fi
+        if [ "$out" != "$tip" ]; then
+          local c2; c2="$(git log -1 --format=%B "$ahead" | GIT_AUTHOR_NAME=amux GIT_AUTHOR_EMAIL=amux@localhost GIT_COMMITTER_NAME=amux GIT_COMMITTER_EMAIL=amux@localhost \
+            git commit-tree "$(git rev-parse "$out^{tree}")" -p "$out")" \
+            && git push --no-verify -q --force-with-lease="$(_land_ahead_ref):$ahead" "$remote" "$c2:$(_land_ahead_ref)" \
+            && _land_log "ahead ref $(_land_ahead_ref) re-pushed with the rendered tree as $(git rev-parse --short "$c2") (verdict=land_ahead_pushed host=$(_land_ahead_host) target=$(_land_ahead_ref))" \
+            && _land_ahead_main_sync "$remote" "$branch"
+        fi
+      else
+        rm -f -- "$mark"
+        _land_log "WARN verdict=land_regen_store_failed: the regenerate on the ahead composition $(git rev-parse --short "$tip") failed; the next holder renders its own"
+      fi
+      rm -rf -- "${TMPDIR:?}" ) >/dev/null 2>&1 &
+    return 0
+  }
+  # _land_ahead_tick: called from the merge queue's poll; republishes when the
+  # branch, the holder's candidate or the queue changed since the last push.
+  _land_ahead_tick() {
+    [ -n "${_AHEAD_START:-}" ] || return 0
+    if [ $(( $(date +%s) - ${_AHEAD_FETCHED:-0} )) -ge "${AMUX_LAND_AHEAD_FETCH_S:-30}" ]; then
+      _AHEAD_FETCHED=$(date +%s); git fetch -q "$remote" "$branch" 2>/dev/null || true
+    fi
+    local fp; fp="$(git rev-parse -q --verify "$remote/$branch" 2>/dev/null) $_AHEAD_START $(ls "$q" 2>/dev/null | tr '\n' ' ')"
+    [ "$fp" = "${_AHEAD_FP:-}" ] && return 0
+    _AHEAD_FP="$fp"
+    # shellcheck disable=SC2086  # the in-flight tickets, one per word
+    _land_ahead_publish "$_AHEAD_START" "$_AHEAD_CREF" $_AHEAD_SKIP
+  }
+  # _land_ahead_wait_tick: called on each poll while this land waits for a
+  # lease another machine holds: this host's composition is the branch, this
+  # land's own commits replayed on it, and the queue behind it. Without it the
+  # host the lease goes to next had nothing for the plain ref to name.
+  _land_ahead_wait_tick() {
+    [ "${AMUX_LAND_AHEAD:-1}" = 1 ] || return 0
+    # A candidate already composed (a bisect retaking the lease) keeps its own.
+    if [ -n "${_AHEAD_START:-}" ]; then _land_ahead_tick; return 0; fi
+    # Only a repository whose queue runs candidates (shadow or enforce) has a
+    # consumer for it; read without _land_mq_mode, which warns on every call.
+    case "${AMUX_LAND_MERGE_QUEUE:-$(_land_cfg --get amux.landMergeQueue 2>/dev/null || true)}" in shadow|enforce) ;; *) return 0 ;; esac
+    if [ $(( $(date +%s) - ${_AHEAD_FETCHED:-0} )) -ge "${AMUX_LAND_AHEAD_FETCH_S:-30}" ]; then
+      _AHEAD_FETCHED=$(date +%s); git fetch -q "$remote" "$branch" 2>/dev/null || true
+    fi
+    local tip own fp mb
+    tip="$(git rev-parse -q --verify "$remote/$branch" 2>/dev/null)" || return 0
+    own="$(git rev-parse -q --verify "${land_sha:-HEAD}^{commit}" 2>/dev/null)" || own="$tip"
+    fp="wait $tip $own $(ls "$q" 2>/dev/null | tr '\n' ' ')"
+    [ "$fp" = "${_AHEAD_FP:-}" ] && return 0
+    _AHEAD_FP="$fp"
+    if mb="$(git merge-base "$tip" "$own" 2>/dev/null)" && own="$(_land_mq_replay "$mb" "$tip" "$own" 2>/dev/null)"; then :; else
+      _land_log "ahead ref: this land's commits do not replay onto $remote/$branch; its composition while it waits is the queue alone (verdict=land_ahead_wait_own_conflict)"
+      own="$tip"
+    fi
+    _AHEAD_MINE=1
+    _land_ahead_publish "$own" ""
+  }
+  # _land_regen_stored <tip>: the render stored for this exact tree by an
+  # earlier ahead composition, applied on top of <tip>; rc 1 when none.
+  _land_regen_stored() {
+    [ "${AMUX_LAND_REGEN_STORE:-1}" = 1 ] || return 1
+    local tip="$1" tree out n cmd new
+    tree="$(git rev-parse "$tip^{tree}")" || return 1
+    git fetch -q --no-tags "$remote" "+refs/amux/land-regen/$tree:refs/amux/land-regen/$tree" 2>/dev/null || return 1
+    out="$(git rev-parse -q --verify "refs/amux/land-regen/$tree^{commit}")" || return 1
+    if [ "$(git rev-parse "$out^{tree}")" = "$tree" ]; then
+      _land_log "regenerate: the render stored for this tree changed nothing; not run again (verdict=land_regen_reused)"
+      printf '%s\n' "$tip"; return 0
+    fi
+    # The stored output must be a render OF this tree: its parent carries it.
+    [ "$(git rev-parse -q --verify "$out^^{tree}" 2>/dev/null)" = "$tree" ] || return 1
+    n="$(git diff --name-only "$tip" "$out" | wc -l | tr -d ' ')"
+    cmd="$(_land_cfg --at "$tip" --get-all amux.landRegenerate 2>/dev/null || true)"
+    new="$(git commit-tree "$(git rev-parse "$out^{tree}")" -p "$tip" -m "amux land: regenerate $n derived file(s) on the composed tree
+
+Commands:
+$cmd
+
+Amux-Session: ${AMUX_WORKER:-${AMUX_SESSION:-amux-land}}")" || return 1
+    _land_log "regenerate: used the render stored for this tree ($(git rev-parse --short "$out")), $n file(s), as $(git rev-parse --short "$new"); not run again (verdict=land_regen_reused)"
+    printf '%s\n' "$new"
   }
   # _land_named_waiters <verdict lines> <batch tip>: tickets of batched
   # waiters whose commits (replayed or original) a FAILURE line names by a 10+
@@ -13803,23 +15272,51 @@ $f"
     while read -r tk rest; do
       [ -n "$tk" ] || continue
       echo "$1" > "$rdir/$tk"
+      rm -f -- "${q:?}/.inbatch-${tk:?}"
       case "$1" in landed\ *) rm -f -- "${q:?}/${tk:?}" ;; esac
     done <<< "$stack_in"
   }
 
+  # The other machine's land holds the remote lease: wait for it here, after
+  # the landing window and before composing, so this gate is not overtaken by
+  # its push. After the window, not before: the fairness yield inside the take
+  # used up the window, and its batching with it (test-land-window.sh on main,
+  # 2026-11-06). Below the definitions, which do nothing else, so the take's
+  # wait can publish this host's land-ahead composition (_land_ahead_wait_tick).
+  _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
+  _land_rl_take "$remote" "$branch" "$lock" || return 7
+
   local i out rc full verdicts lanes solo=0 _force_replay=0 batch_skip=" " stack_map="" named
   # The merge queue's mode for this hold (see _land_mq_mode); off lands as before.
-  local _mq _mq_own="" _mq_base _mq_id _mq_v _mq_url _mq_b _mq_tk _mq_new _mq_chk _mq_chk_out
+  local _mq_prefix_cap="" _mq _mq_own="" _mq_base _mq_id _mq_v _mq_url _mq_b _mq_tk _mq_new _mq_chk _mq_chk_out
   _mq="$(_land_mq_mode)"
   if [ "$_mq" != off ]; then
     _land_log "merge queue: $_mq ($(_land_mq_cfg Workflow) on $(_land_mq_slug))"
     _land_mq_sweep
   fi
-  # A --priority holder lands alone again (mixpeek-override, 2026-10-02: the
-  # granted one-line Fast Checks fix batched six lanes, 23 min into the gate,
-  # and any one of them could refuse it). AMUX_LAND_PRIORITY_BATCH=1 restores
-  # MO-4077's batching for a holder that wants it.
-  [ "$priority" = 1 ] && [ "${AMUX_LAND_PRIORITY_BATCH:-0}" != 1 ] && solo=1
+  # A --priority HOLDER BATCHES ORDINARY WAITERS AGAIN (mixpeek-cicd, for
+  # Ethan's queue RCA, 12-05). It landed alone from 2026-10-02 (mixpeek-override:
+  # a granted one-line Fast Checks fix batched six lanes and any of them could
+  # refuse it). That reason no longer holds: a red batch now bisects and lands
+  # its green prefix, and prefix 0 is the holder's own change, so a batch costs
+  # the grant at most one more gate run. Alone, it cost the queue a full cycle:
+  # on 12-05 12 of 14 Mac holds since 12:00Z landed alone (5 of them priority)
+  # while 83 waited, the oldest 811 min. AMUX_LAND_PRIORITY_BATCH=0 keeps a
+  # priority holder alone. Priority TICKETS are still never taken into another
+  # holder's batch.
+  if [ "$priority" = 1 ]; then
+    if [ "${AMUX_LAND_PRIORITY_BATCH:-1}" = 0 ]; then solo=1
+    else _land_log "a --priority holder batches ordinary waiters behind it (AMUX_LAND_PRIORITY_BATCH=0 lands it alone) (verdict=land_priority_batches)"; fi
+  fi
+  # A holder that turned off, for itself, a merge queue the repository runs
+  # lands alone too. Its batch reaches the push hook with no candidate booted
+  # ahead, so a hook that requires one refuses it, and every waiter it took is
+  # sent off on a gate that could not pass (mixpeek, 2026-12-02 16:06Z and
+  # 23:35Z: 22 lands from 10 lanes). The waiters keep their tickets.
+  if [ "$_mq" = off ] && [ "$solo" = 0 ] && _land_mq_off_override; then
+    solo=1
+    _land_log "merge queue: AMUX_LAND_MERGE_QUEUE=${AMUX_LAND_MERGE_QUEUE} turns off this repository's $(_land_cfg --get amux.landMergeQueue 2>/dev/null) queue for this land only, so it carries no other lane's commits; the waiters keep their places (verdict=land_solo_mq_override)"
+  fi
   for i in $(seq 1 "$tries"); do
     # --max-hold bounds ONE attempt, not the whole hold. A batch, its refusal
     # and the solo re-push ran past 3600s on 2026-10-01 and a waiter took over
@@ -13906,8 +15403,9 @@ $f"
     # a batch carries other lanes' risk. Measured 2026-10-01: gs12-gates'
     # priority push batched three lanes at 15:05Z, a planes schema test in one
     # of them refused the batch at 15:54Z, and the priority push started over.
-    # MO-4077 made a --priority holder batch again; 2026-10-02 reverted that
-    # to the default above (AMUX_LAND_PRIORITY_BATCH=1 opts back in).
+    # MO-4077 made a --priority holder batch again; 2026-10-02 reverted that;
+    # 12-05 made batching the default again (see above;
+    # AMUX_LAND_PRIORITY_BATCH=0 keeps it alone).
     # Priority TICKETS are never taken into another holder's batch.
     # Holder-time guards on this lane's own replayed commits: a freeze may have
     # landed while it waited.
@@ -13918,6 +15416,13 @@ $f"
     _mq_own="$stack_tip"
     [ "$solo" = 1 ] || _land_stack "$stack_tip"
     lanes="$(printf '%s' "$stack_in" | awk 'NF {printf "%s%s", sep, $2; sep=", "}')"
+    # The lease is held and the stack built: this host's composition now, with
+    # candidate= empty until the dispatch below names one.
+    if [ "$_mq" != off ]; then
+      _AHEAD_MINE=1; _AHEAD_START=""; _AHEAD_FP=""
+      # shellcheck disable=SC2046  # the tickets this stack carries, one per word
+      _land_ahead_publish "$stack_tip" "" $(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')
+    fi
     [ -z "$lanes" ] || _land_log "batching ${lanes} behind this push (one gate run)"
     # A regenerable replay kept main's generated files; re-render them from
     # the pushed tree when the repository declares how (amux.landRegenerate).
@@ -13936,7 +15441,7 @@ $f"
       # Push unrendered and let the gate judge the render; a stale-render
       # refusal costs one lane, a stopped queue costs all of them.
       rm -f "${TMPDIR:-/tmp}/amux-land-regen-ran.$$"
-      if _rg="$(_land_regenerate "$stack_tip")"; then
+      if _rg="$(_land_regen_stored "$stack_tip")" || _rg="$(_land_regenerate "$stack_tip")"; then
         _land_heal_core_worktree "regenerate"
         # Only a generator that actually RAN resets the failure streak; a
         # skipped one (no input changed) is no evidence it works.
@@ -13972,9 +15477,27 @@ $f"
     # the same way this block does.
     local _fg_on=0
     { [ "${AMUX_LAND_FAST_GATE:-}" = 1 ] || [ "$(_land_cfg --bool --get amux.landFastGate 2>/dev/null)" = true ]; } && _fg_on=1
-    [ -n "$lanes" ] && [ "$_fg_on" = 1 ] && [ "${AMUX_LAND_PRECHECK_BATCH:-1}" = 1 ] && \
-      _land_log "batch precheck skipped: the fast-gate push runs the same legs on this stack"
-    if [ -n "$lanes" ] && [ "$_fg_on" = 0 ] && [ "${AMUX_LAND_PRECHECK_BATCH:-1}" = 1 ]; then
+    # The fast-gate push runs the CHECKOUT's .githooks, the working-tree bytes.
+    # On a shared checkout far behind origin those can be stale: mixpeek's
+    # land-precheck there was a 3-line stub while origin/main's enforced GS-12's
+    # row holds, so ba6c902485 landed on held rows 1 and 60 (2026-11-27 12:33Z)
+    # after this block skipped the batch precheck. Skip only when the checkout's
+    # hooks are the branch's committed hooks; otherwise run the committed
+    # precheck on the stack here, solo or batched.
+    local _hooks_fresh=1
+    git diff --quiet "$remote/$branch" -- .githooks 2>/dev/null || _hooks_fresh=0
+    local _pc_run=0
+    if [ "${AMUX_LAND_PRECHECK_BATCH:-1}" = 1 ]; then
+      if [ "$_fg_on" = 1 ] && [ "$_hooks_fresh" = 0 ]; then
+        _land_log "WARN verdict=land_hooks_stale: this checkout's .githooks differ from $remote/$branch's, so the push hook would not run the committed checks; running $remote/$branch's land precheck on the stack first"
+        _pc_run=1
+      elif [ -n "$lanes" ] && [ "$_fg_on" = 1 ]; then
+        _land_log "batch precheck skipped: the fast-gate push runs the same legs on this stack"
+      elif [ -n "$lanes" ]; then
+        _pc_run=1
+      fi
+    fi
+    if [ "$_pc_run" = 1 ]; then
       local _pc_out _pc_rc=0 _pc_t0 _pc_named _pc_tk _pc_rest _pc_excl=""
       _pc_t0=$(date +%s)
       _pc_out="$(_land_precheck_exec "$(git rev-parse "$remote/$branch")" "$stack_tip")" || _pc_rc=$?
@@ -14009,6 +15532,13 @@ $f"
             rm -f -- "${q:?}/${_pc_tk:?}"
           done
           _land_log "composed batch with ${lanes} failed the land precheck on ${_pc_excl}'s commit in $(( $(date +%s) - _pc_t0 ))s; retrying without it, no gate run spent. Output: $full"
+        elif [ -z "$lanes" ]; then
+          # Alone (the stale-hooks path): the committed check refused this
+          # lane's own stack, so nothing is pushed.
+          _land_log "refused: $remote/$branch's land precheck refused this stack in $(( $(date +%s) - _pc_t0 ))s (stale checkout hooks would have passed it); nothing pushed. Output: $full"
+          printf '%s\n' "$_pc_out" | tail -30 >&2
+          echo "amux land: $remote/$branch's land precheck refused this stack (full output $full). Fix the commits and run amux land again." >&2
+          return 1
         else
           _land_tell "excluded: the composed batch failed the land precheck (full output $full); landing on your own turn"
           _land_log "composed batch with ${lanes} failed the land precheck naming no waiter in $(( $(date +%s) - _pc_t0 ))s; pushing this lane alone, no gate run spent. Output: $full"
@@ -14051,11 +15581,28 @@ $f"
           _land_mq_ledger phase=no_code batch="$_mq_id" base="$_mq_base" candidate="$stack_tip" lanes="$me${lanes:+, $lanes}"
           _land_log "merge queue: only no-code paths changed; landing with no candidate"
         else
-          _mq_v="$(_land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
+          _AHEAD_START="$stack_tip"; _AHEAD_CREF="mq/$_mq_id"; _AHEAD_FP=""
+          _AHEAD_SKIP="$(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')"
+          _land_ahead_tick
+          _mq_v="$(_LAND_MQ_YIELDABLE=1 _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
         fi
         _mq_url="$(printf '%s' "$_mq_v" | cut -d' ' -f3)"
         case "${_mq_v%% *}" in
           direct) ;;
+          yield)
+            _land_log "merge queue: a revert land waits (${_mq_v#yield * * }); cancelled this candidate's run and handing $branch over before it is tested (verdict=land_revert_handover)"
+            local _mq_traps; _mq_traps="$(trap -p TERM INT HUP)"
+            _land_rl_release "$remote" "$branch"
+            trap - TERM INT HUP; eval "$_mq_traps"
+            # A revert on this machine takes the local lock the way a --priority
+            # ticket does during a bisect, and gives it back when it is done.
+            _land_prio_loan_start "$lock"
+            local _rw=0
+            while _land_revert_waits "$remote" "$branch" "$lock" >/dev/null && [ "$_rw" -lt "${AMUX_LAND_REVERT_WAIT_S:-1800}" ]; do sleep 10; _rw=$(( _rw + 10 )); done
+            _land_prio_loan_end "$lock"
+            _land_rl_take "$remote" "$branch" "$lock" || return 7
+            _land_log "merge queue: the revert went first (${_rw}s); re-composing on the new $branch (attempt $i, verdict=land_revert_handback)"
+            continue ;;
           green)
             git fetch -q "$remote" "$branch" 2>/dev/null || true
             if ! git merge-base --is-ancestor "$remote/$branch" "$stack_tip" \
@@ -14078,10 +15625,38 @@ $f"
               _land_log "merge queue: candidate red ($_mq_url); this lane's change is refused and nothing was pushed. Fix it and land again"
               return 6
             fi
-            _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
+            # THE BISECT RUNS OFF THE LEASE (mixpeek-meta-worker, 2026-12-01:
+            # lease hold p50 667 s, p90 1579 s, the tail being red batches that
+            # held main through their whole bisect). On the first red verdict
+            # the remote lease goes, so the other machine lands while the
+            # prefixes run. The local lock stays: this machine's waiters are
+            # the batch. A green prefix then takes the lease again like any
+            # waiter (the take's fairness yield included) and keeps its CI
+            # result: below, a moved main is carried onto when nothing it
+            # changed overlaps and the carry check passes, and otherwise
+            # re-tested. A bisect to this lane's own change never takes it again.
+            local _mq_traps _mq_off=0
+            if [ "${AMUX_LAND_REMOTE_LEASE:-on}" != off ] && [ -n "${_LAND_RL_DIR:-}" ] && [ -s "$_LAND_RL_DIR/rl-sha" ]; then
+              _land_log "merge queue: batch with ${lanes} red ($_mq_url); releasing the lease on $branch while the bisect runs off it (verdict=mq_bisect_off_lease)"
+              _mq_traps="$(trap -p TERM INT HUP)"
+              _land_rl_release "$remote" "$branch"
+              trap - TERM INT HUP; eval "$_mq_traps"
+              _mq_off=1
+              _land_prio_loan_start "$lock"
+            else
+              _land_log "merge queue: batch with ${lanes} red ($_mq_url); bisecting"
+            fi
             _mq_b="$(_land_mq_bisect "$_mq_base" "$_mq_id" "$_mq_own" "$_mq_url")"
-            local _mq_bi _mq_burl _mq_bg
+            _land_prio_loan_end "$lock"
+            local _mq_bi _mq_burl _mq_bg _mq_early=""
             read -r _mq_bi _mq_burl _mq_bg <<< "$_mq_b"
+            if [ "$_mq_off" = 1 ] && [ "$_mq_bi" != 0 ]; then
+              _land_log "merge queue: bisect finished off the lease (${_mq_b%% *}); taking the lease on $branch again (verdict=mq_bisect_lease_retake)"
+              _land_rl_take "$remote" "$branch" "$lock" || return 7
+            fi
+            # A prefix that ran green before the culprit was found lands like the
+            # prefix before a culprit, and nobody is ejected (mq_bisect_prefix_early).
+            [ "$_mq_bi" = partial ] && { _mq_early=1; read -r _ _mq_bi _mq_burl _mq_bg <<< "$_mq_b"; }
             case "$_mq_bi" in
               0)
                 _land_mq_ledger phase=refused batch="$_mq_id" lane="$me" run="$_mq_burl"
@@ -14089,11 +15664,13 @@ $f"
                 return 6 ;;
               [1-9]*)
                 _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_mq_bi}p" | awk '{print $1}')"
-                batch_skip="$batch_skip$_mq_tk "
-                echo "excluded: the merge queue refused the batch on your commit (bisected; run $_mq_burl); fix it and run amux land again" > "$rdir/$_mq_tk"
-                rm -f -- "${q:?}/${_mq_tk:?}"
+                if [ -z "$_mq_early" ]; then
+                  batch_skip="$batch_skip$_mq_tk "
+                  echo "excluded: the merge queue refused the batch on your commit (bisected; run $_mq_burl); fix it and run amux land again" > "$rdir/$_mq_tk"
+                  rm -f -- "${q:?}/${_mq_tk:?}"
+                fi
                 _mq_tk="$(printf '%s\n' "$stack_in" | grep . | sed -n "${_mq_bi}p" | awk '{print $2}')"
-                _land_mq_ledger phase=ejected batch="$_mq_id" lane="$_mq_tk" run="$_mq_burl"
+                [ -n "$_mq_early" ] || _land_mq_ledger phase=ejected batch="$_mq_id" lane="$_mq_tk" run="$_mq_burl"
                 # LAND WHAT ALREADY PASSED. The prefix before the culprit ran green on
                 # this base; land exactly that candidate, tell its waiters, and leave
                 # the waiters after the culprit their tickets for the next holder.
@@ -14128,9 +15705,24 @@ $f"
                   lanes="$(printf '%s' "$stack_in" | awk 'NF {printf "%s%s", sep, $2; sep=", "}')"
                   stack_tip="$_mq_bg"
                   _land_mq_ledger phase=prefix batch="$_mq_id" base="$_mq_base" candidate="$stack_tip" landings="$_mq_bi" lanes="$me${lanes:+, $lanes}"
-                  _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it and landing the prefix that already passed (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); the waiters after it keep their places for the next holder"
+                  if [ -n "$_mq_early" ]; then
+                    _land_log "merge queue: landing the prefix that ran green (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); ${_mq_tk} and the waiters after it keep their places for the next holder, which tests them again"
+                  else
+                    _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it and landing the prefix that already passed (this lane and $(( _mq_bi - 1 )) waiter(s), verdict=mq_prefix_landed); the waiters after it keep their places for the next holder"
+                  fi
                 else
-                  _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it, re-composing the rest (attempt $i)"
+                  if [ -n "$_mq_early" ]; then
+                    # NEVER THE SAME RED BATCH AGAIN (mixpeek-meta-worker, 12-02/03:
+                    # a 12-batch whose green prefix of 4 could not be carried was
+                    # re-composed whole, unfound culprit included, red again at
+                    # 21:35Z and 21:50Z and at 00:36Z, with ~60 changes waiting
+                    # up to 6 h). The next attempt takes only the prefix's
+                    # waiters, tested on the new main; the rest keep their tickets.
+                    _mq_prefix_cap=$(( _mq_bi - 1 ))
+                    _land_log "merge queue: the green prefix of $_mq_bi could not be carried onto $branch; testing it alone on the new tip next (attempt $i), the other waiters keep their places (verdict=mq_prefix_retest_alone)"
+                  else
+                    _land_log "merge queue: bisected to ${_mq_tk}'s commit ($_mq_burl); ejected it, re-composing the rest (attempt $i)"
+                  fi
                   _land_mq_release_kept "$remote" "$lock" "the green prefix's carry was refused; re-composing"
                   continue
                 fi ;;
@@ -14196,9 +15788,15 @@ $f"
     # heartbeat declared lost while this loop slept (land gate review, F1/F2).
     _land_rl_check || return 7
     # The push runs in the background with its pid on file, so a heartbeat
-    # that loses the lease can stop it before it updates the branch.
+    # that loses the lease can stop it before it updates the branch. Its gate
+    # hook runs for minutes, which is progress: a beat keeps the stamp fresh.
+    local _ptp=""
+    if [ -n "${_LAND_PROGRESS:-}" ]; then
+      ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _ptp=$!
+    fi
     rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; wait $!; } \
       | AMUX_TL="$_tl" perl -MTime::HiRes=time -ne 'BEGIN{$|=1; $t0=time; open($o,">>",$ENV{AMUX_TL}) or die} printf $o "%8.1fs %s", time-$t0, $_; print')" || rc=$?
+    [ -z "$_ptp" ] || { kill "$_ptp" 2>/dev/null; wait "$_ptp" 2>/dev/null; } || true
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
     _land_heal_core_worktree "the push and its hook (rc $rc)"
     if [ $rc -ne 0 ] && printf '%s\n' "$out" | _grep_all -q 'closed by remote host'; then
@@ -14239,6 +15837,13 @@ $f"
       fi
       printf '%s\n' "$out" | tail -3
       date +%s > "$lock.lastpush" 2>/dev/null || true
+      _AHEAD_START=""; _AHEAD_MINE=""
+      # The push has landed; what follows is bookkeeping and must not turn a
+      # landed change into a failed exit (backend, 2026-12-05: b730a929939 was
+      # on main and the land exited 128 from the ahead sync after it).
+      # shellcheck disable=SC2046  # the tickets this push carried, one per word
+      _land_ahead_publish "$stack_tip" "" $(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}') \
+        || _land_log "WARN verdict=land_ahead_publish_failed rc=$?: $(git rev-parse --short "$stack_tip") is on $branch; the ahead ref was not updated after it"
       # Land never moves this checkout's branch, so say how far behind it is.
       local _lb; _lb="$(git rev-list --count "HEAD..$stack_tip" 2>/dev/null || echo 0)"
       [ "${_lb:-0}" -gt 0 ] && _land_log "verdict=checkout_left_behind behind=$_lb: this checkout's $branch still points at the pre-land HEAD. amux sync-checkout advances it when that loses nothing"
@@ -14444,11 +16049,12 @@ cmd_social() {
       _curl -sk "$AMUX_API/api/social" | python3 -m json.tool ;;
     post|queue)
       # `queue` with no arguments lists the queue; with arguments it is `post`
-      # with a publish time (--at, default now). Several platforms are one
+      # with a publish time (--at, default now; --at next takes each account's
+      # next free posting slot, api/social_slots.rs). Several platforms are one
       # comma-separated argument: one queued row each, sharing a group id.
       if [[ "$sub" == queue && $# -eq 0 ]]; then cmd_social ls --queued; return; fi
       local platform="${1:-}" file="${2:-}"; shift 2 2>/dev/null || true
-      [[ -n "$platform" && -n "$file" ]] || die "Usage: amux social $sub <platform[,platform...]> <file> [--at TIME] [--title T] [--privacy public|unlisted|private] [--tag T]... [--account A] (--caption-stdin | --caption TEXT)"
+      [[ -n "$platform" && -n "$file" ]] || die "Usage: amux social $sub <platform[,platform...]> <file> [--at TIME|next] [--title T] [--privacy public|unlisted|private] [--tag T]... [--account A] (--caption-stdin | --caption TEXT)"
       local title="" privacy="" account="" caption="" at="" tags=()
       [[ "$sub" == queue ]] && at="now"
       while [[ $# -gt 0 ]]; do

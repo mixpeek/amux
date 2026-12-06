@@ -10,7 +10,7 @@ use std::{
 
 #[tokio::main]
 async fn main() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = amux_server::tls::crypto_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter("amux_server=info")
         .init();

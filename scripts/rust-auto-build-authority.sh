@@ -15,6 +15,12 @@ mkdir -p "$(dirname "$LOG")"
 
 say() { echo "== !! ACTIVATION AUTHORITY $*" >> "$LOG"; }
 refuse() { say "REFUSED — $*"; exit 0; }
+# A pass that ends early with no verdict used to leave nothing in the log: on
+# 2026-12-04 every pass died at a failed `cat` in early_prebuild under set -e
+# for minutes, and the only trace was the gate's GitHub read. Every exit before
+# the builder runs either refused (logged) or is an error, so say which line.
+handed_off=0
+trap '_rc=$?; [ "$_rc" = 0 ] || [ "$handed_off" = 1 ] || say "EXITED $_rc before reaching the builder (last command near line ${BASH_LINENO[0]:-$LINENO}) verdict=authority_launcher_died"' EXIT
 # The gate's last verdict, as JSON, for readers outside this log (`amux
 # requests` says why a landed fix is not live). Written by rename so a reader
 # never sees half a file; a failed write costs the reader its explanation only.
@@ -145,6 +151,20 @@ print("green")'
 }
 ci_verdict() {   # green | red | pending | none | unmeasured
   local sha="$1" cached
+  # A COMMIT ON NO REMOTE BRANCH HAS NO GITHUB RUNS (2026-12-04). A local ref
+  # such as refs/amux/trial (main plus unpushed fork branches, merged here) is
+  # never pushed, so asking GitHub about it only spends the anonymous quota:
+  # one read per pass took it from 60 to 0 within minutes, and every pass then
+  # refused as unmeasured before the local gate could run. Answer from what we
+  # know: green once the local gate passed it, else none, which runs the gate.
+  if ! git -C "$REPO" for-each-ref --contains "$sha" --count=1 --format=x refs/remotes 2>/dev/null | grep -q x; then
+    if [ ! -e "$CI_CACHE/$sha.localonly" ]; then
+      mkdir -p "$CI_CACHE" && : > "$CI_CACHE/$sha.localonly"
+      say "CI-GATE $sha is on no remote branch, so GitHub has no runs for it; the local gate decides verdict=ci_gate_local_only"
+    fi
+    grep -x green "$CI_CACHE/$sha" 2>/dev/null || echo none
+    return
+  fi
   if [ -n "${AMUX_CI_VERDICT_CMD:-}" ]; then "$AMUX_CI_VERDICT_CMD" "$sha"; return; fi
   cached=$(cat "$CI_CACHE/$sha" 2>/dev/null || true)
   case "$cached" in
@@ -211,7 +231,9 @@ bounded() { # <seconds> <cmd...>
 early_prebuild() { # <sha>
   local sha="$1" done pre
   [ "${AMUX_DEPLOY_PREBUILD:-1}" = 1 ] && [ -f "$WORK/scripts/rust-prebuild.sh" ] || return 0
-  done=$(cat "$HOME/.amux/prebuild-done" 2>/dev/null)
+  # Absent until the first prebuild finishes; under set -e a bare failed
+  # `cat` killed every pass with a pending tip on a host that never prebuilt.
+  done=$(cat "$HOME/.amux/prebuild-done" 2>/dev/null || true)
   [ "$done" != "$sha" ] || return 0
   { [ "$(cat "$HOME/.amux/prebuild-done.failed" 2>/dev/null)" = "$sha" ] \
       && [ -n "$(find "$HOME/.amux/prebuild-done.failed" -mmin -10 2>/dev/null)" ]; } && return 0
@@ -378,6 +400,7 @@ say "BUILD $target from detached $REF worktree=$WORK (source checkout=$REPO)"
 # The builder's own authority check compares against this ref, so hand it the
 # ELECTED sha: passing $REF made it refuse every held-back green commit.
 rc=0
+handed_off=1
 AMUX_REPO="$WORK" AMUX_RS_ACTIVATION_REF="$target" "$WORK/scripts/rust-auto-build.sh" || rc=$?
 
 exit "$rc"

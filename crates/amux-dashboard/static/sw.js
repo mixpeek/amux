@@ -1,5 +1,12 @@
 const CACHE = 'amux-v__AMUX_ASSET_VER__';   // same derived hash as APP_VER, stamped at serve time
-const SHELL_URLS = ['/', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png'];
+// The shell's own script and stylesheet, by the versioned URLs index.html asks
+// for. Without them a page loaded before this worker took control (the first
+// load after every deploy) had nothing to start from when the SERVER was down
+// and the browser was online: the cached '/' came back, app.js and app.css did
+// not, and the page read "Failed to load", so the unsent messages in its
+// outbox could not be resent until a reload after the server was back (Ethan,
+// 2026-11-28: "anything that weren't sent ... automatically resent").
+const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-notification-192.png', '/icon-badge-96.png'];
 
 // Every CDN library and stylesheet index.html loads. Pre-cached one by one at
 // install so the WHOLE app works offline, including features not opened yet
@@ -82,20 +89,49 @@ self.addEventListener('activate', e => {
 // Web Push: a push message from the server arrives here even when the PWA is
 // fully closed. We MUST call showNotification (userVisibleOnly), or the browser
 // penalises the subscription.
+// A push carries no content, only a single-use token (push/mod.rs): its
+// encryption is P-256, which a quantum computer could read later, while this
+// fetch runs over post-quantum TLS. If the fetch fails (offline, server
+// restarted) a generic notification still shows, so no alert is lost.
+const _PUSH_GENERIC = { title: 'amux', body: 'Something needs you. Open amux to see it.', tag: 'amux-push' };
+async function _pushContent(d) {
+  if (!d || d.title) return d || {};
+  if (!d.id) return d.v === 2 ? _PUSH_GENERIC : d;
+  try {
+    const r = await fetch('/api/share/push/' + encodeURIComponent(d.id), { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    if (r.ok) return await r.json();
+    console.warn('[sw] push content not fetched', r.status);
+  } catch (err) { console.warn('[sw] push content fetch failed', err); }
+  return _PUSH_GENERIC;
+}
 self.addEventListener('push', e => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch(_) { d = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  let raw = {};
+  try { raw = e.data ? e.data.json() : {}; } catch(_) { raw = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(_pushContent(raw).then(d => _pushShow(d)));
+});
+function _pushShow(d) {
   const title = d.title || 'amux';
-  e.waitUntil(self.registration.showNotification(title, {
+  const tag = d.tag || 'amux-push';
+  // The page may already have shown this goal under the same tag (a desktop
+  // tab in the background sees a goal met before the server's push lands):
+  // replace it without a second alert. A notification must still be shown.
+  // ONLY the same goal: every other tag (urgent, goal-stall) is shared by
+  // separate events, and each of those must alert.
+  const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
+  const repeat = n => tag.startsWith('goal-met:') && start(n.body) === start(d.body);
+  return self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
     body: d.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: d.tag || 'amux-push',
-    renotify: true,
+    // The mark without its app-icon background, and a one-colour badge
+    // (Android draws the badge from its alpha only, so the full-colour square
+    // icon showed as a blank square). iOS ignores both and uses the app icon.
+    icon: '/icon-notification-192.png',
+    badge: '/icon-badge-96.png',
+    tag,
+    renotify: !shown.some(repeat),
     requireInteraction: true,
     data: { url: d.url || '/', session: d.session || '' },
   }));
-});
+}
 
 // Focus the app (or open it) when a notification is tapped — required for the
 // click to do anything on iOS, where notifications are shown via the SW.

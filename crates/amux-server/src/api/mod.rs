@@ -9,12 +9,14 @@ pub mod alerts;
 pub mod aliases;
 pub mod auth;
 pub mod avatars;
+pub mod clipboard;
 pub mod whereabouts;
 pub mod board;
 pub mod boundaries;
 pub mod bridge;
 pub mod contract;
 pub mod deep_links;
+pub mod discover;
 pub mod scratchpad;
 pub(crate) mod send_profile;
 pub(crate) mod board_groom;
@@ -31,6 +33,8 @@ pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
 pub mod outbound;
+pub mod outbound_feed;
+pub mod whatsapp;
 pub mod schedule_authority;
 pub mod connector_scope;
 pub mod email_scope;
@@ -53,7 +57,6 @@ pub mod browser_routing;
 pub mod cdp_proxy;
 pub mod browser_scope;
 pub mod calendar;
-pub mod channels;
 pub mod chat_stream;
 pub mod chat_delegate;
 pub mod chat_context;
@@ -70,15 +73,25 @@ pub mod criteria;
 pub mod crm;
 pub mod crm_accounts;
 pub mod crm_agent;
+pub mod crm_feeds;
+pub mod crm_approvals;
+pub mod crm_campaigns;
+pub mod crm_mailboxes;
+pub mod crm_email;
+pub mod crm_close;
 pub mod crm_outbound;
 pub mod crm_voice;
+pub mod crm_rb2b;
+pub mod crm_instantly;
 pub mod crm_signups;
 pub mod deleted_substrate;
 pub mod dependency_audit;
 pub mod dictation;
+pub mod edit_feedback;
 pub mod email;
 pub mod email_approval;
 pub mod email_links;
+pub mod email_prior;
 pub mod email_intel;
 pub mod env_config;
 pub mod file_viewer;
@@ -117,8 +130,12 @@ pub mod launch_context;
 pub mod layout_presets;
 pub mod social;
 pub mod social_browser;
+pub mod social_api;
+pub mod social_verbs;
 pub mod social_devto;
+pub mod social_native;
 pub mod social_publish;
+pub mod social_slots;
 pub mod governance;
 // Governance PR 21: access review and incident timeline for the compliance skill.
 pub mod compliance;
@@ -132,13 +149,14 @@ pub mod map;
 pub mod map_store;
 pub mod mcp;
 pub mod mdai;
+pub mod legacy_routes;
 pub mod measured;
 pub mod decision_digest;
 pub mod directive;
 pub mod needs_input;
 pub mod needs_input_auto;
 pub mod memories;
-pub mod messages;
+pub mod accountability;
 pub(crate) mod native_status;
 pub(crate) mod claude_config;
 pub(crate) mod cross_site;
@@ -169,6 +187,7 @@ pub mod recordings;
 pub(crate) mod transcription;
 pub mod reports;
 pub mod request_log;
+pub mod route_metrics;
 pub mod review;
 pub mod saved_messages;
 pub mod schedules;
@@ -181,6 +200,9 @@ pub(crate) mod send_probe;
 pub mod session_verbs;
 pub mod sessions_git;
 pub mod sessions_legacy;
+pub mod worker_files;
+pub mod artifacts;
+pub mod worker_projection;
 pub mod settings;
 pub mod simple;
 pub mod skill_examples;
@@ -195,6 +217,8 @@ pub mod sse;
 pub mod typing;
 pub mod rt;
 pub mod conversations;
+/// The one writer of `steering_queue` rows (primitive integrity audit 2026-11-26).
+pub(crate) mod steering_store;
 pub mod converse;
 pub mod static_files;
 pub mod stats;
@@ -273,6 +297,7 @@ pub fn router_with_connector_transport(
     let store_for_reqlog = state.store.clone();
     capabilities::install_store(state.store.clone());
     approval_cards::install_store(state.store.clone());
+    crm_email::install_store(state.store.clone());
     schedule_authority::install_store(state.store.clone());
     let state_for_member_identity = state.clone();
     let protected = Router::new()
@@ -295,6 +320,9 @@ pub fn router_with_connector_transport(
         .route("/api/session-renames", axum::routing::get(session_verbs::session_renames))
         .route("/api/sessions/{name}/task-history", axum::routing::get(sessions_legacy::task_history))
         .route("/api/sessions/{name}/quota", axum::routing::get(agent_limit_resume::worker_quota))
+        .route("/api/sessions/{name}/files-written", axum::routing::get(worker_files::files_written))
+        .route("/api/sessions/{name}/artifacts", axum::routing::get(artifacts::worker_artifacts))
+        .route("/api/artifacts", axum::routing::get(artifacts::all_artifacts))
         .route("/api/task-history", axum::routing::get(sessions_legacy::task_list))
         .route("/api/task-history/at", axum::routing::get(sessions_legacy::task_at_batch))
         .route("/api/task-history/links", axum::routing::get(sessions_legacy::task_links))
@@ -302,7 +330,7 @@ pub fn router_with_connector_transport(
         .route("/api/scratchpad/config", axum::routing::get(scratchpad::get_config).put(scratchpad::put_config))
         .nest("/api/memories", memories::routes())
         .nest("/api/traces", traces::routes())
-        .nest("/api/messages", messages::routes())
+        .merge(accountability::routes())
         .nest("/api/schedules", schedules::routes())
         // AMUX-5237: named clearance signals. A card waits with
         // blocked_on="signal:<name>"; POST /api/signals/<name> raises it,
@@ -329,6 +357,7 @@ pub fn router_with_connector_transport(
         )
         .nest("/api/policy", policy::routes())
         .nest("/api/prefs", prefs::routes())
+        .nest("/api/clipboard", clipboard::routes())
         .nest("/api/brex", brex::routes())
         .nest("/api/criteria", criteria::routes())
         .nest("/api/metrics", metrics::routes())
@@ -337,7 +366,6 @@ pub fn router_with_connector_transport(
         .nest("/api/usage", usage::routes())
         .nest("/api/velocity", velocity::routes())
         .nest("/api/review", review::routes())
-        .nest("/api/channels", channels::routes())
         .nest("/api/alert", alerts::routes())
         .route("/api/stats/daily", axum::routing::get(stats::daily))
         // The writer for the baseline `daily` already reads (AMUX-2871).
@@ -355,7 +383,7 @@ pub fn router_with_connector_transport(
             "/api/branding/asset/{fname}",
             axum::routing::get(branding::serve_asset),
         )
-        .nest("/api/email", email::routes())
+        .nest("/api/email", email::routes_for(state.store.clone()))
         .nest("/api/cal-events", calendar::routes())
         .nest("/api/gcal", gcal::routes())
         // Legacy SHAPE (not just path): the SPA renders this array (RR-0075).
@@ -414,16 +442,24 @@ pub fn router_with_connector_transport(
         // Ebook library index (calibre metadata.db / opf scan) — top-level
         // path in python, so top-level here.
         .route("/api/library", axum::routing::any(file_viewer::library))
+        // Legacy Files spellings (primitive integrity audit P1): the listing,
+        // download and raw-body upload are thin adapters onto /api/fs,
+        // /api/file/raw and the chunked upload's writer (api/files.rs).
         .nest("/api/files", files::routes())
         // The .mdai computed-file engine (AMUX-3240): run a node's upstream DAG,
-        // list nodes, browse run history, connect an edge. Nested one level
-        // deeper than /api/files above; files::routes() has no /mdai or wildcard,
-        // so the two prefixes do not conflict.
-        .nest("/api/files/mdai", mdai::routes())
+        // list nodes, browse run history, connect an edge. Its own family; the
+        // old /api/files/mdai/* spelling rewrites here (aliases.rs).
+        .nest("/api/mdai", mdai::routes())
+        // Who still calls a retired spelling, from the request log's raw paths
+        // (api/legacy_routes.rs). Protected: it names caller sessions.
+        .route(
+            "/api/debug/legacy-routes",
+            axum::routing::get(legacy_routes::debug),
+        )
         // /api/fs/* is the SPA's Files contract (multipart upload + dir
         // field, open/mkdir/rename/read/list/search/delete on ABSOLUTE
-        // paths) — a different contract from /api/files above. NATIVE port
-        // of the python handlers (api/fs.rs), same wire shapes.
+        // paths), the one browse API. NATIVE port of the python handlers
+        // (api/fs.rs), same wire shapes.
         .nest("/api/fs", fs::routes().layer(axum::middleware::from_fn(capabilities::fs_gate)))
         .route("/api/workers/{name}/capabilities", axum::routing::get(capabilities::view))
         .route("/api/workers/{name}/sandbox", axum::routing::get(cli_sandbox::view))
@@ -451,7 +487,7 @@ pub fn router_with_connector_transport(
         // CRM: a PORT of the python contract, not a new feature — the schema and
         // 308 live contacts survived the cutover with no routes to reach them
         // (AMUX-2929).
-        .nest("/api/crm", crm::routes().merge(crm_accounts::routes()).merge(crm_agent::routes()).merge(crm_outbound::routes()).merge(crm_voice::routes()))
+        .nest("/api/crm", crm::routes().merge(crm_accounts::routes()).merge(crm_agent::routes()).merge(crm_outbound::routes()).merge(crm_voice::routes()).merge(crm_close::routes()).merge(crm_campaigns::routes()).merge(crm_mailboxes::routes()).merge(crm_rb2b::routes()).merge(crm_instantly::routes()))
         .nest("/api/speedtest", speedtest::routes())
         .nest("/api/layout-presets", layout_presets::routes())
         // Social posting and results (AA-42): YouTube first, the rest report their gate.
@@ -480,6 +516,7 @@ pub fn router_with_connector_transport(
             axum::routing::post(crate::runtime_jobs::registry::run_system_job),
         )
         .merge(connectors::routes_with(connector_ctx.clone()))
+        .merge(social_api::routes())
         .nest("/api/telegram", telegram::routes_with(http))
         .merge(grants::routes())
         // AMUX-5270: the owner's standing answers to escalations.
@@ -495,6 +532,8 @@ pub fn router_with_connector_transport(
         .merge(calls::routes())
         .merge(approval_cards::routes())
         .merge(outbound::routes())
+        .merge(outbound_feed::routes())
+        .merge(whatsapp::routes())
         .merge(schedule_authority::routes())
         .merge(mfa::routes())
         .merge(sso::routes())
@@ -517,10 +556,14 @@ pub fn router_with_connector_transport(
         // Skills / slash-commands / map: the SPA tabs' data (AMUX-2586 #6).
         .nest("/api/skills", skills::routes())
         .nest("/api/mcp", mcp::routes())
+        .merge(discover::routes())
         .nest("/api/sql", sql::routes())
         .nest("/api/pages", pages::api_routes())
         .nest("/api/slash-commands", skills::slash_routes())
         .nest("/api/map", map::routes())
+        // A device's push notification, fetched once by its token
+        // (push/mod.rs: the push payload itself carries no content).
+        .route("/api/share/push/{token}", axum::routing::get(crate::push::shared_notification))
         // Read-only shared map lists (/s/map/{token}, /api/share/map/{token}).
         .merge(map::public_routes())
         // Map tab's graph mode: mind-map store + Obsidian import + the fleet
@@ -848,6 +891,10 @@ pub fn router_with_connector_transport(
         // Copied file links (/f/<path>) and the file that lets the iOS app
         // claim them; neither reveals anything (deep_links.rs).
         .merge(deep_links::public_routes())
+        // What amux can do, for an agent pointed at it: the guide and the family
+        // index as markdown (no data in it, so no login). The API and MCP halves
+        // are behind auth with everything else (discover.rs).
+        .merge(discover::public_routes())
         // The ChatGPT app (AMUX-5396): /mcp and its OAuth server. Outside
         // require_bearer on purpose; each route authenticates for itself and
         // the loopback bypass earns nothing here (chatgpt_app.rs, trust rule).

@@ -154,6 +154,11 @@ test('a selection with no @worker in it offers nothing, and cancelling sends not
   await page.mouse.up();
   await page.waitForTimeout(400);
   await expect(page.locator('#md-ask-sel')).toBeHidden();
+  // The heading selection opens the file viewer's Comment button below it,
+  // over the first line; drop the selection, as a click elsewhere would, so
+  // the next drag starts on the text.
+  await page.evaluate(() => window.getSelection()!.removeAllRanges());
+  await expect(page.locator('#fv-ann-pop')).toBeHidden();
   await dragSelectFirstThree(page);
   await page.locator('#md-ask-sel').click();
   await page.locator('#modal-prompt-input').press('Escape');

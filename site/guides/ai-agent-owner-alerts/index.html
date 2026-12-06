@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Agent Owner Alerts: Push, Email &amp; iMessage Notifications — amux">
   <meta property="og:description" content="Send push notifications and email to yourself when an AI coding agent needs attention. amux alert delivers to phone and email simultaneously.">
   <meta property="og:url" content="https://amux.io/guides/ai-agent-owner-alerts/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-agent-owner-alerts.jpg">
+  <meta property="og:image:alt" content="AI Agent Owner Alerts: Push, Email, and iMessage">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is an AI agent owner alert?","acceptedAnswer":{"@type":"Answer","text":"An owner alert is a push notification and email sent to the owner of an AI agent fleet when an agent needs human attention. In amux, the agent calls 'amux alert' with a message and a reason. The server delivers the alert via push notification to the owner's phone and via email simultaneously. On Apple devices, the push notification also triggers iMessage."}},{"@type":"Question","name":"What notification channels does amux support for agent alerts?","acceptedAnswer":{"@type":"Answer","text":"amux delivers owner alerts to three channels simultaneously: push notifications via the installed PWA on your phone, email via Gmail API or configured SMTP, and iMessage on Apple devices when push is enabled. A single amux alert call reaches all three."}},{"@type":"Question","name":"How do I set up email alerts for AI coding agents?","acceptedAnswer":{"@type":"Answer","text":"Add AMUX_OWNER_EMAIL=you@example.com and AMUX_ALERT_EMAIL_FROM=alerts@yourdomain.com to ~/.amux/server.env, then restart the amux server. Verify with GET /api/health/invariants: the alert.channel_can_deliver invariant confirms the email channel is working. Send a test alert with: amux alert \"Test\" \"setup check\""}},{"@type":"Question","name":"What situations should trigger an AI agent owner alert?","acceptedAnswer":{"@type":"Answer","text":"Three situations reliably warrant an alert: a blocker that will stall progress for more than 30 minutes, an unexpected error in a protected area such as auth or payments, and a completed queue where the agent wants new tasks. Routine progress does not warrant an alert; the amux board and dashboard cover that. Write the trigger conditions in CLAUDE.md so every agent on your fleet follows the same rules."}},{"@type":"Question","name":"How do I verify that agent alerts are working before an overnight run?","acceptedAnswer":{"@type":"Answer","text":"Check GET /api/health/invariants and confirm alert.channel_can_deliver is passing. Then send a test alert: amux alert \"Test\" \"pre-run check\". Confirm the push notification arrives on your phone and email lands in your inbox. The invariant runs continuously; if it fails later, the dashboard marks it red."}},{"@type":"Question","name":"Can I use polling instead of alerts to monitor AI agents?","acceptedAnswer":{"@type":"Answer","text":"Polling via the amux dashboard works for checking agent status when you are already looking. Owner alerts handle the case where you are not looking: sleeping, in a meeting, or away from your machine. The two complement each other. Polling tells you the state when you check; alerts tell you when something needs you without you checking."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-owner-alerts.jpg">
+  <meta name="twitter:title" content="AI Agent Owner Alerts: Push, Email &amp; iMessage Notifications — amux">
+  <meta name="twitter:description" content="Send push notifications and email to yourself when an AI coding agent needs attention. amux alert delivers to phone and email simultaneously.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

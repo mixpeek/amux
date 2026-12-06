@@ -361,6 +361,10 @@ pub struct MimeSpec<'a> {
     /// message, byte-for-byte as before; non-empty wraps that body in a
     /// multipart/mixed with one base64 part per file.
     pub attachments: &'a [Attachment],
+    /// Extra top-level headers (name, value), such as List-Unsubscribe on a
+    /// cold email from the CRM's sending pool. A name or value with CR or LF
+    /// is dropped, so no caller can inject a header.
+    pub extra_headers: &'a [(String, String)],
 }
 
 /// A header-safe filename: no quotes or CR/LF that could break the
@@ -415,6 +419,11 @@ pub fn build_rfc822(spec: &MimeSpec) -> String {
             spec.references
         };
         lines.push(format!("References: {refs}"));
+    }
+    for (k, v) in spec.extra_headers {
+        if !k.is_empty() && !k.contains(['\r', '\n', ':']) && !v.contains(['\r', '\n']) {
+            lines.push(format!("{k}: {v}"));
+        }
     }
     lines.push(String::new());
     // The multipart/alternative body — a sub-part of the mixed container when
@@ -697,6 +706,20 @@ pub trait HttpTransport: Send + Sync {
     ) -> Result<(u16, Value, Option<String>), String> {
         Err("post_json_with_header not implemented by this transport".into())
     }
+    /// Form POST with HTTP Basic client authentication (RFC 6749 2.3.1): X's
+    /// confidential-client token endpoint wants the client id and secret in
+    /// the Authorization header, which `post_form` cannot carry. Defaulted
+    /// to an error like `post_raw`, so a transport that never implemented it
+    /// fails the exchange loudly instead of sending an unauthenticated form.
+    async fn post_form_basic(
+        &self,
+        _url: &str,
+        _form: &[(String, String)],
+        _user: &str,
+        _password: &str,
+    ) -> Result<(u16, Value), String> {
+        Err("post_form_basic not implemented by this transport".into())
+    }
 }
 
 /// Production transport (reqwest, 30s timeout — the Python side bounds each
@@ -759,6 +782,16 @@ impl HttpTransport for ReqwestTransport {
         form: &[(String, String)],
     ) -> Result<(u16, Value), String> {
         let req = self.client.post(url).form(form);
+        to_pair(req.send().await.map_err(|e| e.to_string())?).await
+    }
+    async fn post_form_basic(
+        &self,
+        url: &str,
+        form: &[(String, String)],
+        user: &str,
+        password: &str,
+    ) -> Result<(u16, Value), String> {
+        let req = self.client.post(url).basic_auth(user, Some(password)).form(form);
         to_pair(req.send().await.map_err(|e| e.to_string())?).await
     }
     async fn post_raw(
@@ -1435,6 +1468,26 @@ impl GmailClient {
         include_signature: bool,
         attachments: &[Attachment],
     ) -> Result<Value, String> {
+        self.compose_send_with_headers(account, to, subject, body, cc, in_reply_to, references, thread_id, include_signature, attachments, &[]).await
+    }
+
+    /// [`Self::compose_send`] with extra top-level headers (the CRM sender's
+    /// List-Unsubscribe).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn compose_send_with_headers(
+        &self,
+        account: &str,
+        to: &str,
+        subject: &str,
+        body: &str,
+        cc: &str,
+        in_reply_to: &str,
+        references: &str,
+        thread_id: &str,
+        include_signature: bool,
+        attachments: &[Attachment],
+        extra_headers: &[(String, String)],
+    ) -> Result<Value, String> {
         // The send-as entry carries both the signature and the display name.
         // Without the name the From header is the bare address, and recipients
         // see "ethan@mixpeek.com" with a blank avatar instead of the person.
@@ -1478,6 +1531,7 @@ impl GmailClient {
             html: &html,
             boundary: &boundary,
             attachments,
+            extra_headers,
         });
         let mut send_body = Map::new();
         send_body.insert("raw".into(), json!(base64url(rfc822.as_bytes())));
@@ -1498,6 +1552,27 @@ impl GmailClient {
 
     /// Python `_gmail_find_message_by_rfc822`: indexed `rfc822msgid:` lookup
     /// -> metadata resource (or None).
+    /// Where a message carrying `token` sits in `account`'s mailbox: its Gmail
+    /// id and labels (searched in:anywhere, so Spam counts), or None when no
+    /// message matches. Err when the search itself failed, which is not "missing".
+    pub async fn locate_token(&self, account: &str, token: &str) -> Result<Option<(String, Vec<String>)>, String> {
+        let list = self.list_ids(account, &format!("\"{token}\" in:anywhere"), 1, None).await?;
+        let Some(id) = list.get("messages").and_then(Value::as_array).and_then(|a| a.first()).and_then(|m| m.get("id")).and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let url = format!("{GMAIL_BASE}/messages/{id}?format=minimal");
+        let m = self.api(account, "GET", &url, None).await?;
+        let labels = m.get("labelIds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        Ok(Some((id.to_string(), labels)))
+    }
+
+    /// Add and remove labels on one message (warm-up: out of Spam, into the
+    /// inbox, marked important).
+    pub async fn modify_labels(&self, account: &str, gmail_id: &str, add: &[&str], remove: &[&str]) -> Result<(), String> {
+        let url = format!("{GMAIL_BASE}/messages/{gmail_id}/modify");
+        self.api(account, "POST", &url, Some(&json!({ "addLabelIds": add, "removeLabelIds": remove }))).await.map(|_| ())
+    }
+
     pub async fn find_message_by_rfc822(&self, account: &str, rfc822_id: &str) -> Option<Value> {
         let rid = rfc822_id
             .trim()
@@ -1888,6 +1963,34 @@ impl GmailClient {
         )?;
         let cc = merge_reply_cc(&plan.cc, extra_cc, &plan.to);
         Ok((plan.to, cc, plan.subject))
+    }
+
+    /// When the message a reply answers was written by someone outside the
+    /// connected accounts: its Gmail receive time in epoch seconds. `None`
+    /// when it is ours, not found, or carries no time. The sent-mail guard
+    /// (api/email_prior.rs) uses it so a reply to a NEW inbound is not read
+    /// as a repeat of our own earlier send (gtm-engine, 2026-12-02: three
+    /// prospect replies refused as `email_already_sent`).
+    pub async fn answered_inbound_epoch(&self, account: &str, rfc822_message_id: &str) -> Option<f64> {
+        let mut orig = self.find_message_by_rfc822(account, rfc822_message_id).await;
+        if orig.is_none() {
+            for acct in self.connected_accounts() {
+                if acct == account {
+                    continue;
+                }
+                if let Some(found) = self.find_message_by_rfc822(&acct, rfc822_message_id).await {
+                    orig = Some(found);
+                    break;
+                }
+            }
+        }
+        let orig = orig?;
+        let from = crate::api::email_prior::address(header_map(&orig).get("from").map(String::as_str).unwrap_or(""));
+        if from.is_empty() || self.connected_accounts().iter().any(|a| a.eq_ignore_ascii_case(&from)) {
+            return None;
+        }
+        let ms = internal_date(&orig);
+        (ms > 0).then_some(ms as f64 / 1000.0)
     }
 
     /// Python `_gmail_reply_send`: reply in-thread (clean body + signature,
@@ -2899,6 +3002,7 @@ mod tests {
             html: "<p>hello</p>",
             boundary: "=_bnd",
             attachments: std::slice::from_ref(&att),
+            extra_headers: &[],
         };
         let msg = build_rfc822(&spec);
         assert!(
@@ -2924,6 +3028,7 @@ mod tests {
         };
         let spec2 = MimeSpec {
             attachments: std::slice::from_ref(&att2),
+            extra_headers: &[],
             ..spec
         };
         let msg2 = build_rfc822(&spec2);
@@ -3135,6 +3240,7 @@ mod tests {
             html: "<div>plain body</div>",
             boundary: "=_amux_test",
             attachments: &[],
+            extra_headers: &[],
         };
         let msg = build_rfc822(&spec);
         let want = concat!(
@@ -3177,6 +3283,7 @@ mod tests {
             html: "h",
             boundary: "=_b",
             attachments: &[],
+            extra_headers: &[],
         };
         let msg = build_rfc822(&spec);
         assert!(!msg.contains("In-Reply-To"));
@@ -3197,6 +3304,7 @@ mod tests {
             html: "h",
             boundary: "=_b",
             attachments: &[],
+            extra_headers: &[],
         };
         let msg = build_rfc822(&spec);
         assert!(msg.contains("References: <only@id>\r\n"), "{msg}");

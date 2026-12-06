@@ -56,6 +56,22 @@
 #      yields only to a waiter that started waiting before it
 #      (mixpeek-meta-worker, 2026-11-25: mvs-infra's land on the Mac waited
 #      3.5 h behind eight mixpeek-dev lands under a fixed 20-40 s yield)
+#  24. a land started with an expired GH_TOKEN exported still reads and takes
+#      the lease and lands: gh's credential helper prefers the env token, so a
+#      detached land that outwaited it failed rc 7 at the head of the queue
+#      (mixpeek-meta-worker, 2026-12-03, 3.7 h lost)
+#  26. a holder is announced from its local lock on, while it prepares (here
+#      its landing window), and the other machine's land yields to it instead
+#      of taking the lease (mixpeek-meta-worker, 12-04: 410 no_yield on
+#      mixpeek-dev while the Mac's holder prepared, unannounced)
+#  27. a hung git fetch ends at AMUX_LAND_GIT_TIMEOUT_S (land_git_timeout)
+#  28. a holder that makes no progress under the lease gives it back
+#      (land_remote_lease_stalled_released; 12-05: mvs-infra's 6839 held main
+#      103 min in a hung fetch) and pushes nothing in that attempt
+#  29. a waiter whose wait-loop step outruns its ref's expiry keeps the ref
+#      alive through a background beat, so another machine never reads it as
+#      stale (mixpeek-cicd's CI-queue-silent-drop item 4, 12-05: mvs-infra's
+#      78172 had its live ref deleted three times)
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -273,7 +289,8 @@ commit a f m1-first; commit b g m2; echo 0 > "$H/gate-s"
 land a m1-first AMUX_LAND_REMOTE_LEASE_POLL_S=8 & pa1=$!
 for _ in $(seq 1 240); do [ -n "$(lease_now)" ] && break; sleep 0.25; done
 land b m2 AMUX_LAND_REMOTE_LEASE_POLL_S=8 & pb=$!
-for _ in $(seq 1 240); do [ -n "$(waiters)" ] && break; sleep 0.25; done
+# m2's own wait (see case 18): a bare waiter ref can be m1-first's own.
+for _ in $(seq 1 240); do grep -q 'verdict=land_remote_lease_wait:' "$H/m2.out" 2>/dev/null && [ -n "$(waiters)" ] && break; sleep 0.25; done
 [ -n "$(waiters)" ] && ok "a land waiting on the lease announces itself" || bad "11: m2 never announced: $(grep 'lease_' "$H/m2.out" | head -3)"
 git -C "$H/c" fetch -q origin 2>/dev/null || mk c
 git -C "$H/c" fetch -q origin; git -C "$H/c" reset -q --hard origin/main
@@ -350,7 +367,9 @@ echo race > "$H/c/h"; git -C "$H/c" add h; git -C "$H/c" commit -qm "h=race"
 land a e1 & pa=$!
 for _ in $(seq 1 240); do [ -n "$(lease_now)" ] && break; sleep 0.25; done
 land b e2 & pb=$!
-for _ in $(seq 1 240); do [ -n "$(waiters)" ] && break; sleep 0.25; done
+# e2's own wait, not any waiter ref: the holder announces itself while it
+# prepares (fbc432340), so a bare "a waiter ref exists" can be e1's own.
+for _ in $(seq 1 240); do grep -q 'verdict=land_remote_lease_wait:' "$H/e2.out" 2>/dev/null && [ -n "$(waiters)" ] && break; sleep 0.25; done
 # e1's gate ends with a push from c landing first: e1 must make a second attempt.
 : > "$H/race-once"; rm -f "$H/hold"
 wait "$pa"; ra=$?; wait "$pb"; rb=$?
@@ -450,6 +469,89 @@ commit a f p20-both; pland p20-both; rc=$?
 [ "$rc" = 0 ] && [ "$(main_has f)" = p20-both ] && grep -q 'verdict=land_remote_lease_yield: .*vm:4242 (vm-prio) waits' "$H/p20-both.out" \
   && ok "two --priority lands still alternate: a priority land yields to a priority waiter" || bad "20: both rc=$rc: $(grep 'lease_' "$H/p20-both.out" | head -3)"
 git -C "$H/a" push -q --no-verify origin ":refs/amux/land-wait/main/vm-4242" 2>/dev/null
+
+# 24: a git that refuses the remote while a token is exported, as gh's
+# credential helper does once that token has expired.
+mkdir -p "$H/tokbin"
+printf '#!/bin/sh\nif [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then for a in "$@"; do case "$a" in ls-remote|push|fetch) echo "fatal: Authentication failed (expired token)" >&2; exit 128 ;; esac; done; fi\nexec %s "$@"\n' "$(command -v git)" > "$H/tokbin/git"
+chmod +x "$H/tokbin/git"
+commit a f tok
+land a tok PATH="$H/tokbin:$PATH" GH_TOKEN=expired GITHUB_TOKEN=expired AMUX_LAND_REMOTE_LEASE_RETRY_S=0; rc=$?
+[ "$rc" = 0 ] && [ "$(main_has f)" = tok ] && [ -z "$(lease_now)" ] && grep -q 'verdict=land_env_token_dropped' "$H/tok.out" \
+  && ok "a land with an expired token exported drops it, takes the lease and lands" || bad "24: rc=$rc f=$(main_has f): $(grep -E 'lease_|token' "$H/tok.out" | head -3)"
+
+# 25: a lease read that fails for good says what git said, with the
+# credential in the remote URL masked.
+mkdir -p "$H/errbin"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = ls-remote ] && { echo "fatal: unable to access '"'"'https://x-access-token:SEKRIT@github.com/o/r.git/'"'"': The requested URL returned error: 401" >&2; exit 128; }; done\nexec %s "$@"\n' "$(command -v git)" > "$H/errbin/git"
+chmod +x "$H/errbin/git"
+commit a f lserr
+land a lserr PATH="$H/errbin:$PATH" AMUX_LAND_REMOTE_LEASE_RETRY_S=0; rc=$?
+[ "$rc" = 7 ] && grep -q 'verdict=land_remote_lease_read_error: .*returned error: 401' "$H/lserr.out" && ! grep -q SEKRIT "$H/lserr.out" \
+  && grep -q 'land_remote_lease_read_error: .*https://\*\*\*@github.com' "$H/.amux/logs/land.log" 2>/dev/null; r1=$?
+[ "$r1" = 0 ] && ok "a lease read that fails names git's error, credential masked, in the output and land.log" \
+  || bad "25: rc=$rc: $(grep -E 'lease_' "$H/lserr.out" | head -3)"
+
+# 26: a's landing window (main was pushed a moment ago) is its preparation.
+commit a g prep-a; commit b h prep-b
+git -C "$H/a" config amux.landMinIntervalS 8
+( land a prep-a ) & pa=$!
+seen=""; for _ in $(seq 1 40); do [ -n "$(waiters)" ] && { seen=1; break; }; sleep 0.2; done
+land b prep-b AMUX_LAND_REMOTE_LEASE_YIELD_S=40; rb=$?
+wait "$pa"; ra=$?
+git -C "$H/a" config --unset amux.landMinIntervalS
+{ [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$seen" ] && grep -q 'verdict=land_remote_lease_announce_preparing' "$H/prep-a.out" \
+  && ! grep -q 'verdict=land_remote_lease_no_yield' "$H/prep-b.out" \
+  && grep -qE 'verdict=land_remote_lease_(yield: .*\(prep-a\) waits|wait: main is being landed elsewhere by [^ ]+ \(prep-a)' "$H/prep-b.out" \
+  && [ "$(main_has h)" = prep-b ] && [ "$(git -C "$H/a" log -2 --format=%s origin/main 2>/dev/null | tr '\n' ' ')" = "h=prep-b g=prep-a " ] \
+  && [ -z "$(waiters)" ] && [ -z "$(lease_now)" ]; } \
+  && ok "a holder is announced while it prepares, and the other machine goes after it, never jumping it" \
+  || bad "26: ra=$ra rb=$rb seen=$seen: a: $(grep -E 'lease_|window' "$H/prep-a.out" | head -3) b: $(grep 'lease_' "$H/prep-b.out" | head -3) waiters: $(waiters)"
+
+# 27: a fetch that hangs.
+mkdir -p "$H/hangbin"
+printf '#!/bin/sh
+[ "$1" = fetch ] && [ ! -e "%s/hang-done" ] && { touch "%s/hang-done"; exec sleep 120; }
+exec %s "$@"
+' "$H" "$H" "$(command -v git)" > "$H/hangbin/git"
+chmod +x "$H/hangbin/git"; rm -f "$H/hang-done"
+commit a f hang; t0=$(date +%s)
+land a hang PATH="$H/hangbin:$PATH" AMUX_LAND_GIT_TIMEOUT_S=2; rc=$?
+{ [ $(( $(date +%s) - t0 )) -lt 100 ] && [ -e "$H/hang-done" ] && grep -q 'verdict=land_git_timeout secs=2: git fetch' "$L"; } \
+  && ok "a hung git fetch ends at its time limit and says so (rc $rc)" || bad "27: rc=$rc took $(( $(date +%s) - t0 ))s: $(grep -a 'git_timeout' "$L" | tail -1)"
+[ -z "$(lease_now)" ] || bad "27: lease left behind"
+
+# 28: the gate hook holds, and nothing touches the progress stamp.
+commit a f stall; touch "$H/hold"; before="$(main_has f)"
+# The hold ends once the stall release is logged (or after 60 s), not on a
+# fixed delay: a loaded box spent 14 s preparing and the hold was gone first.
+( for _ in $(seq 1 120); do grep -q 'verdict=land_remote_lease_stalled_released' "$L" 2>/dev/null && break; sleep 0.5; done; rm -f "$H/hold" ) & ph=$!
+land a stall AMUX_LAND_STALL_S=2 AMUX_LAND_REMOTE_LEASE_RENEW_S=1; rc=$?
+wait "$ph" 2>/dev/null
+{ grep -q 'verdict=land_remote_lease_stalled_released: no progress' "$H/stall.out" && [ -z "$(lease_now)" ]; } \
+  && ok "a holder with no progress gives the lease back (rc $rc, main f=$(main_has f), was $before)" \
+  || bad "28: rc=$rc: $(grep -E 'lease_' "$H/stall.out" | head -4)"
+rm -f "$H/hold"
+
+# 29: another machine holds the lease; this land's wait-loop steps take 20 s,
+# five times its ref's 4 s life at a 1 s poll.
+commit a f wbeat
+theirs="$(other_lease vm-host:4242 $(( $(date +%s) + 600 )))"
+# The prep beat is off so this case is the wait loop's own beat; the wait
+# cap counts polls, so 2 here is two 21 s steps.
+( land a wbeat AMUX_LAND_ANNOUNCE_PREP=0 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 AMUX_LAND_TEST_WAIT_STEP_S=20 AMUX_LAND_REMOTE_LEASE_WAIT_S=2 ) & pw=$!
+wr=""; for _ in $(seq 1 120); do wr="$(waiters | awk '{print $2}' | head -1)"; [ -n "$wr" ] && break; sleep 0.25; done
+# 12 s in: without the beat the ref expired 8 s ago (one push, life 4 s);
+# with it, it lags now by at most a beat or two on a loaded box.
+sleep 12; tread=$(date +%s)
+git -C "$H/a" fetch -q origin "+$wr:refs/wbeat-seen" 2>/dev/null
+wexp="$(git -C "$H/a" log -1 --format=%B refs/wbeat-seen 2>/dev/null | sed -n 's/^expires_at=//p')"
+alive=0; [ -n "$wexp" ] && [ "$wexp" -ge $(( tread - 3 )) ] && alive=1
+wait "$pw" 2>/dev/null
+{ [ -n "$wr" ] && [ "$alive" = 1 ] && grep -q 'verdict=land_remote_lease_wait_beat' "$H/wbeat.out" && [ -z "$(waiters)" ] && [ "$(lease_now)" = "$theirs" ]; } \
+  && ok "a waiter with a slow wait step keeps its ref unexpired, and removes it when it gives up" \
+  || bad "29: ref=$wr expires_at=$wexp read_at=$tread waiters=$(waiters | tr '\n' ' '): $(grep -E 'lease_|beat' "$H/wbeat.out" | head -4)"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
 
 # 7
 commit a f off

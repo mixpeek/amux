@@ -1098,6 +1098,29 @@ fn subscription_over_key(cmd: &mut std::process::Command) {
     }
 }
 
+/// The working directory for a helper CLI: an empty directory of its own.
+///
+/// Claude Code lists its working directory at startup (`rg --files --hidden`),
+/// and the helper used to start in the system temp dir, which every process on
+/// the machine writes to. On this Mac (2026-11-29) each helper call ran rg over
+/// that tree at 2 to 10 cores, about once a minute, logged as amux_job_heavy
+/// with top_command=rg. A missing directory falls back to the temp dir and
+/// says so.
+pub(crate) fn helper_cwd() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("amux-helper-cwd");
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => dir,
+        Err(e) => {
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(path = %dir.display(), error = %e, verdict = "helper_cwd_unavailable", measured = true, n_considered = 1,
+                    "the helper CLI starts in the whole temp dir, which it indexes at startup");
+            }
+            std::env::temp_dir()
+        }
+    }
+}
+
 fn read_only_helper_options(cmd: &mut std::process::Command) {
     subscription_over_key(cmd);
     cmd.args(["--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
@@ -1120,7 +1143,7 @@ fn read_only_helper_options(cmd: &mut std::process::Command) {
             "MAX_THINKING_TOKENS",
             std::env::var("AMUX_HELPER_THINKING_TOKENS").unwrap_or_else(|_| "0".into()),
         );
-    cmd.current_dir(std::env::temp_dir());
+    cmd.current_dir(helper_cwd());
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -1185,7 +1208,7 @@ fn synthesis_options(cmd: &mut std::process::Command) {
     if let Ok(t) = std::env::var("AMUX_MDAI_THINKING_TOKENS") {
         cmd.env("MAX_THINKING_TOKENS", t);
     }
-    cmd.current_dir(std::env::temp_dir());
+    cmd.current_dir(helper_cwd());
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -2614,7 +2637,7 @@ fn run_dag_inner(
 /// Wall-clock budget for the scan. AF-129: the $HOME default root makes this
 /// walk's size unknowable (the comment on `mdai_root` already records it
 /// timing out the live list request, AMUX-3310), and with NO time bound one
-/// slow or kernel-blocking directory turned `GET /api/files/mdai` into the
+/// slow or kernel-blocking directory turned `GET /api/mdai` into the
 /// route that silently wedged the whole pre-push gate — three orphaned test
 /// processes, the oldest 23h. A budget makes the walk answer with what it
 /// found; the `truncated` flag and the WARN below make the cut visible
@@ -2691,7 +2714,7 @@ fn header_session(headers: &HeaderMap) -> Option<String> {
 /// (ts, status, dur_ms, cached, error) of a node's newest run.
 type LastRunRow = (i64, String, Option<i64>, bool, Option<String>);
 
-/// `GET /api/files/mdai` - every `.mdai` file under the root with metadata.
+/// `GET /api/mdai` - every `.mdai` file under the root with metadata.
 async fn list(State(state): State<AppState>) -> Response {
     let store = state.store.clone();
     let res = crate::db::interactions::spawn_blocking(move || {
@@ -2869,7 +2892,7 @@ pub(crate) fn resume_interrupted(store: std::sync::Arc<Store>) {
     }
 }
 
-/// `POST /api/files/mdai/run {path, wait?}` - run the DAG and record history.
+/// `POST /api/mdai/run {path, wait?}` - run the DAG and record history.
 ///
 /// One run per node: a request for a node that is already running JOINS it
 /// (`joined: true`) rather than starting a second chain. The run is computed on
@@ -2927,7 +2950,7 @@ async fn run(
     }
 }
 
-/// `GET /api/files/mdai/active[?path=]` - the run in flight for one node
+/// `GET /api/mdai/active[?path=]` - the run in flight for one node
 /// (progress, elapsed, cancel state) or the last outcome this process saw; with
 /// no `path`, every run in flight. A dashboard that reloads mid-run reads its
 /// state from here instead of guessing.
@@ -2951,7 +2974,7 @@ async fn active_runs(Query(q): Query<HashMap<String, String>>) -> Response {
     }
 }
 
-/// `POST /api/files/mdai/cancel {path}` - stop the node's run in flight. The
+/// `POST /api/mdai/cancel {path}` - stop the node's run in flight. The
 /// model helper's process group is killed and the node records a `cancelled`
 /// row; a waiting caller gets 409 with that message.
 async fn cancel_run(Json(body): Json<Value>) -> Response {
@@ -3025,7 +3048,7 @@ fn used_by_index(root_canon: &Path, files: &[PathBuf]) -> HashMap<String, Vec<St
     idx
 }
 
-/// `GET /api/files/mdai/graph?path=...` - a node's sources and the nodes that
+/// `GET /api/mdai/graph?path=...` - a node's sources and the nodes that
 /// use it. "Used by" needs every file read, so it carries the scan's
 /// `truncated` flag: a partial scan cannot read as "nothing uses this".
 async fn graph(Query(q): Query<HashMap<String, String>>) -> Response {
@@ -3059,7 +3082,7 @@ async fn graph(Query(q): Query<HashMap<String, String>>) -> Response {
     }
 }
 
-/// `GET /api/files/mdai/history?path=...` - newest-first run history for a node.
+/// `GET /api/mdai/history?path=...` - newest-first run history for a node.
 async fn history(
     State(state): State<AppState>,
     Query(q): Query<HashMap<String, String>>,
@@ -3143,7 +3166,7 @@ async fn history(
     }
 }
 
-/// `POST /api/files/mdai/connect {source, target, prompt?}` - add an edge from
+/// `POST /api/mdai/connect {source, target, prompt?}` - add an edge from
 /// `source` into `target`, writing the (default or given) edge prompt into the
 /// target's frontmatter.
 async fn connect(State(_state): State<AppState>, Json(body): Json<Value>) -> Response {
@@ -3257,7 +3280,7 @@ mod tests {
     /// AMUX-3765: a model TIMEOUT is a 504, a model FAULT is a 502, and the two
     /// send a reader to different places.
     ///
-    /// The filed card was `POST /api/files/mdai/run -> HTTP 502` with the body
+    /// The filed card was `POST /api/mdai/run -> HTTP 502` with the body
     /// "claude did not answer within 150s". 502 says the upstream answered with
     /// something unusable, so it points at the model or the parse. The evidence
     /// said otherwise: three sibling calls the same minute finished at 105-125s
@@ -3905,7 +3928,8 @@ mod tests {
             .map(|(k, v)| (k.to_string_lossy().to_string(), v.map(|v| v.to_string_lossy().to_string())))
             .collect();
         assert_eq!(envs.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS"), Some(&Some("1".to_string())));
-        assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()), "not the server's cwd (/)");
+        assert_eq!(cmd.get_current_dir(), Some(helper_cwd().as_path()), "not the server's cwd (/), and not the whole temp dir");
+        assert_ne!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()), "the CLI indexes its cwd at startup");
         assert!(!args.iter().any(|a| a == "--max-budget-usd"), "a report must not be cut by the helper's $0.10 cap");
     }
 
@@ -4339,7 +4363,7 @@ mod tests {
         )
         .expect("dashboard app.js not found");
         let at = app_js
-            .find("'/api/files/mdai/run'")
+            .find("'/api/mdai/run'")
             .expect("no mdai run call found in app.js — did it move?");
         let call = &app_js[at..(at + 400).min(app_js.len())];
         assert!(

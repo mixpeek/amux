@@ -93,6 +93,7 @@ pub mod ids {
     pub const INVARIANTS: &str = "invariants-monitor";
     pub const SCHEDULER: &str = "scheduler";
     pub const HOST_METRICS: &str = "host-metrics";
+    pub const CLIPBOARD: &str = "clipboard";
     pub const TRACE_ARCHIVE: &str = "trace-archive";
     pub const HOST_GUARD: &str = "host-guard";
     pub const GOAL_KEEPER: &str = "goal-keeper";
@@ -102,6 +103,7 @@ pub mod ids {
     pub const EMAIL_EVENTS: &str = "email-events";
     pub const LINKEDIN_EVENTS: &str = "linkedin-events";
     pub const CRM_WATCH: &str = "crm-watch";
+    pub const CRM_SENDER: &str = "crm-sender";
     pub const ORCH_RUNTIME: &str = "orchestrator-runtime";
     pub const EVENT_PROCESSORS: &str = "event-processors";
     pub const SCAN: &str = "terminal-scan";
@@ -127,7 +129,6 @@ pub mod ids {
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
     pub const TELEGRAM_POLL: &str = "telegram-poll";
-    pub const TELEGRAM_RELAY: &str = "telegram-relay";
     pub const BRIDGE_OUTBOUND: &str = "bridge-outbound";
     pub const BRIDGE_DISCORD: &str = "bridge-discord";
     pub const BRIDGE_WHATSAPP_APP: &str = "bridge-whatsapp-app";
@@ -155,6 +156,7 @@ pub mod ids {
     pub const CAPTURE_RECONCILE: &str = "capture-reconcile";
     pub const EMAIL_APPROVAL_DIGEST: &str = "email-approval-digest";
     pub const EMAIL_SCHEDULED_SEND: &str = "email-scheduled-send";
+    pub const OUTBOUND_SENDER: &str = "outbound-sender";
     pub const DECISION_DIGEST: &str = "decision-digest";
     pub const DIRECTIVE: &str = "directive";
     pub const NEEDS_INPUT_AUTO: &str = "needs-input-auto";
@@ -197,7 +199,6 @@ pub const ALL_IDS: &[&str] = &[
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
     ids::TELEGRAM_POLL,
-    ids::TELEGRAM_RELAY,
     ids::BRIDGE_OUTBOUND,
     ids::BRIDGE_DISCORD,
     ids::BRIDGE_WHATSAPP_APP,
@@ -211,6 +212,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::DISK_WATCH,
     ids::LEDGER_CHECKPOINT,
     ids::HOST_METRICS,
+    ids::CLIPBOARD,
     ids::TRACE_ARCHIVE,
     ids::HOST_GUARD,
     ids::GOAL_KEEPER,
@@ -220,6 +222,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::EMAIL_EVENTS,
     ids::LINKEDIN_EVENTS,
     ids::CRM_WATCH,
+    ids::CRM_SENDER,
     ids::STATUS_HISTORY,
     ids::BROWSER_LOGIN_SYNC,
     ids::CONNECTOR_MAINTENANCE,
@@ -234,6 +237,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CAPTURE_RECONCILE,
     ids::EMAIL_APPROVAL_DIGEST,
     ids::EMAIL_SCHEDULED_SEND,
+    ids::OUTBOUND_SENDER,
     ids::DECISION_DIGEST,
     ids::DIRECTIVE,
     ids::NEEDS_INPUT_AUTO,
@@ -480,8 +484,11 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::ORCH_RUNTIME,
         name: "Orchestrator runtime",
-        purpose: "The reconcile/plan/execute pump: leases, the fleet circuit breaker, and every worker state transition.",
-        env: &[EnvControl { var: "AMUX_RS_TICK_SECS", effect: "tick seconds (default 3)", off: None }],
+        purpose: "The retiring plan/execute pump for rust-managed workers: its own leases, the fleet circuit breaker and the command pump. Off by default; the board dispatcher is canonical.",
+        env: &[
+            EnvControl { var: "AMUX_RS_ORCH", effect: "1 runs the loop; anything else (the default) leaves it off", off: None },
+            EnvControl { var: "AMUX_RS_TICK_SECS", effect: "tick seconds (default 3)", off: None },
+        ],
         pref: None,
         detail: None,
     },
@@ -660,18 +667,6 @@ pub const CATALOG: &[Doc] = &[
             // The loop remains spawned and instrumented while idle, so an
             // absent connector is not the same state as a disabled job.
             off: None,
-        }],
-        pref: None,
-        detail: Some("/api/telegram/status"),
-    },
-    Doc {
-        id: ids::TELEGRAM_RELAY,
-        name: "Telegram relay",
-        purpose: "Retired by the chat bridge, which sends replies from the worker's transcript; with AMUX_TELEGRAM_SCREEN_RELAY=1 it reads linked workers' screens and relays new text, the old way.",
-        env: &[EnvControl {
-            var: "TELEGRAM_BOT_TOKEN",
-            effect: "unset = relay idles; set = relays enabled",
-            off: Some(""),
         }],
         pref: None,
         detail: Some("/api/telegram/status"),
@@ -857,6 +852,17 @@ pub const CATALOG: &[Doc] = &[
         detail: Some("/api/metrics/host/history"),
     },
     Doc {
+        id: ids::CLIPBOARD,
+        name: "Clipboard history",
+        purpose: "Keeps a history of what the owner copies on this Mac (MSG-122477): one osascript watcher reads the pasteboard's change count every 0.5 s, and each new text goes into clipboard_history, the same text again moving to the top. Items a password manager marks concealed or transient, non-text items and text over 200,000 characters are counted, never stored. The tick restarts the watcher if it exits.",
+        env: &[
+            EnvControl { var: "AMUX_CLIPBOARD", effect: "0 stops watching the clipboard", off: Some("0") },
+            EnvControl { var: "AMUX_CLIPBOARD_KEEP", effect: "unpinned items kept, newest first (default 1000)", off: None },
+        ],
+        pref: None,
+        detail: Some("/api/clipboard"),
+    },
+    Doc {
         id: ids::WORKER_RESOURCES,
         name: "Worker resource samples",
         purpose: "Samples each worker's RSS, CPU, process and thread counts into worker_resource_samples every 30s, so which worker was using the machine at a past moment is answerable, and logs a WARN when a worker's RSS passes AMUX_WORKER_MAX_RSS_MB.",
@@ -877,11 +883,12 @@ pub const CATALOG: &[Doc] = &[
             EnvControl { var: "AMUX_GOAL_CONTINUE", effect: "0 opts a worker, group or the fleet out (scoped)", off: None },
             EnvControl { var: "AMUX_GOAL_CONTINUE_IDLE_S", effect: "idle seconds before a continue, default 120", off: None },
             EnvControl { var: "AMUX_GOAL_CONTINUE_INTERVAL_S", effect: "minimum seconds between continues by the keeper or a goal-continuation schedule, default 600", off: None },
-            EnvControl { var: "AMUX_GOAL_CHECK", effect: "the worker's goal checker, a shell command (exit 0 met, 1 not met, else unknown; prints N/M or {\"done\",\"total\",\"summary\"}); it decides met (scoped)", off: None },
-            EnvControl { var: "AMUX_GOAL_CHECK_INTERVAL_S", effect: "seconds between checker runs, default 600 (scoped)", off: None },
-            EnvControl { var: "AMUX_GOAL_CHECK_TIMEOUT_S", effect: "checker time limit, default 120 (scoped)", off: None },
+            EnvControl { var: "AMUX_GOAL_CHECK", effect: "the worker's goal checker, a shell command (exit 0 met, 1 not met, else unknown; prints N/M or {\"done\",\"total\",\"summary\"}); it decides met. Setting it creates the worker's goal-check shell schedule (managed_by goal-check, in the Schedules tab); clearing it removes that schedule (scoped)", off: None },
+            EnvControl { var: "AMUX_GOAL_CHECK_INTERVAL_S", effect: "seconds between checker runs, default 600, rounded up to whole minutes; becomes the schedule's every Nm (scoped)", off: None },
             EnvControl { var: "AMUX_GOAL_STALL_H", effect: "hours without checker movement before one owner alert, default 6 (scoped)", off: Some("0") },
             EnvControl { var: "AMUX_GOAL_LOOP_GUARD", effect: "0 turns off goal-loop detection, park and restore (scoped)", off: None },
+            EnvControl { var: "AMUX_GOAL_LOOP_BACKOFF", effect: "0 turns off the goal-loop backoff: a lane whose /goal evaluator runs more than AMUX_GOAL_LOOP_MAX_EVALS (20) times in AMUX_GOAL_LOOP_WINDOW_S (600) with its checker flat and no commit is paused, then resumed after a doubling wait (10 min to 4 h) (scoped). Work resets it: an edit or write, or a shell command that commits, lands, pushes, sends a message or writes to an API", off: None },
+            EnvControl { var: "AMUX_GOAL_LOOP_NOTIFY", effect: "sessions (comma separated) told in one line, with the lane itself, when the goal-loop backoff pauses a lane (scoped)", off: None },
         ],
         pref: None,
         detail: None,
@@ -929,6 +936,17 @@ pub const CATALOG: &[Doc] = &[
         env: &[EnvControl { var: "AMUX_CRM_WATCH_SECS", effect: "seconds between passes, default 120; 0 stops CRM watching and capture", off: Some("0") }],
         pref: None,
         detail: Some("/api/crm/channels?watch=1"),
+    },
+    Doc {
+        id: ids::CRM_SENDER,
+        name: "CRM sender and warm-up",
+        purpose: "Every minute, for the CRM's sending pool: checks each sending domain's MX, SPF, DKIM, DMARC and Spamhaus listing once a day; sends each email touch the owner approved in a campaign with mailboxes from its picked inbox, exactly as approved, inside the send window, spaced several minutes apart per inbox, under the inbox's ramped daily cap, with a List-Unsubscribe header, then records it done; and has the pool's inboxes mail each other as warm-up, moving any copy that landed in Spam to the inbox and recording where each landed (placement_7d in GET /api/crm/mailboxes).",
+        env: &[
+            EnvControl { var: "AMUX_CRM_SENDER_SECS", effect: "seconds between passes, default 60; 0 stops cold sends, warm-up and DNS checks", off: Some("0") },
+            EnvControl { var: "AMUX_CRM_WARMUP", effect: "0 stops warm-up mail between the pool's inboxes; cold sends go on", off: Some("0") },
+        ],
+        pref: None,
+        detail: Some("/api/crm/mailboxes"),
     },
     Doc {
         id: ids::DESC_REFRESH,
@@ -1272,6 +1290,14 @@ pub const CATALOG: &[Doc] = &[
         ],
         pref: None,
         detail: Some("/api/email/approvals"),
+    },
+    Doc {
+        id: ids::OUTBOUND_SENDER,
+        name: "Outbound WhatsApp, iMessage and SMS sender",
+        purpose: "Every 15 seconds (and at once on an approval), sends each WhatsApp, iMessage or SMS message the owner approved in Outbound, at the time they scheduled, from the owner's own account; WhatsApp goes through the linked device, so a locked Mac does not stop it. A channel that cannot take it is retried each minute for a day; a send cut off by a restart is marked failed, never resent.",
+        env: &[EnvControl { var: "AMUX_OUTBOUND_SENDER_SECS", effect: "seconds between passes, default 15; 0 stops the sender", off: Some("0") }],
+        pref: None,
+        detail: Some("/api/outbound/feed"),
     },
     Doc {
         id: ids::NEEDS_INPUT_AUTO,

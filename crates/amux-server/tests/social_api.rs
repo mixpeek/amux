@@ -51,7 +51,8 @@ async fn send_bytes(State(f): State<Shared>, body: Bytes) -> Json<Value> {
 
 async fn videos(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     assert_eq!(q.get("id").map(String::as_str), Some("vid123"));
-    Json(json!({"items": [{"statistics": {"viewCount": "42", "likeCount": "5", "commentCount": "2"}, "status": {"privacyStatus": "private"}}]}))
+    Json(json!({"items": [{"statistics": {"viewCount": "42", "likeCount": "5", "commentCount": "2"}, "status": {"privacyStatus": "private", "uploadStatus": "processed"},
+        "processingDetails": {"processingStatus": "succeeded"}}]}))
 }
 
 async fn reports(State(f): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
@@ -149,6 +150,7 @@ async fn a_youtube_post_uploads_records_and_reads_back_its_results() {
     assert_eq!(v["url"], "https://www.youtube.com/watch?v=vid123");
     assert_eq!(v["privacy_requested"], "public");
     assert_eq!(v["privacy_status"], "private");
+    assert_eq!(v["processing_status"], "succeeded", "the record waits for a link that plays: {v}");
     assert!(v["notes"][0].as_str().unwrap().contains("AMUX_SOCIAL_PUBLIC"), "{v}");
     {
         let f = fake.lock().unwrap();
@@ -408,4 +410,97 @@ fn publish_times_parse_in_every_form_the_cli_sends() {
     assert_eq!(parse_when(&json!("2027-01-15T15:00:00Z")), Ok(1_800_025_200));
     assert!(parse_when(&json!("2027-01-15T15:00")).is_ok());
     assert!(parse_when(&json!("next tuesday")).is_err());
+}
+
+#[tokio::test]
+async fn next_puts_each_post_in_its_accounts_next_free_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake("http://127.0.0.1:9", "t", &[("DEVTO_API_KEY", "dk-1"), ("AMUX_SOCIAL_DEVTO_ACCOUNT", "amux")]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx)).with_state(st.clone());
+
+    // No slots: refused clearly, and nothing is queued.
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "scheduled_at": "next", "caption": "x", "title": "T"}))).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("no posting slots"), "{v}");
+    assert!(v["error"].as_str().unwrap().contains("PUT /api/social/slots/devto/amux"), "{v}");
+    let (_, q) = call(&app, "GET", "/api/social/queue?status=all", None).await;
+    assert_eq!(q["n_considered"], 0, "{q}");
+
+    // Bad slot text and an unknown zone are refused.
+    let (code, _) = call(&app, "PUT", "/api/social/slots/devto/amux", Some(json!({"times": ["someday 09:00"]}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, _) = call(&app, "PUT", "/api/social/slots/devto/amux", Some(json!({"times": ["mon 09:00"], "tz": "Mars/Base"}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, _) = call(&app, "PUT", "/api/social/slots/myspace/amux", Some(json!({"times": ["mon 09:00"]}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "only platforms with a publisher take slots");
+
+    let (code, s) = call(&app, "PUT", "/api/social/slots/devto/amux", Some(json!({"days": ["daily"], "times": ["09:00", "13:00"], "tz": "UTC"}))).await;
+    assert_eq!(code, StatusCode::OK, "{s}");
+    assert_eq!(s["times"].as_array().unwrap().len(), 14, "{s}");
+    assert_eq!(s["tz_effective"], "UTC");
+    let first_free = s["next_free"].as_i64().unwrap();
+    let (_, all) = call(&app, "GET", "/api/social/slots", None).await;
+    assert_eq!(all["n_considered"], 1, "{all}");
+
+    // Two posts in a row take two different slots, the earliest free first.
+    let (code, a) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "scheduled_at": "next", "caption": "one", "title": "T1"}))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{a}");
+    assert_eq!(a["slots"][0]["scheduled_at"], first_free, "{a}");
+    assert_eq!(a["queued"][0]["scheduled_at"], first_free, "{a}");
+    assert!(a["slots"][0]["local"].as_str().unwrap().contains("UTC"), "{a}");
+    let (code, b) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "slot": true, "caption": "two", "title": "T2"}))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{b}");
+    let second = b["slots"][0]["scheduled_at"].as_i64().unwrap();
+    assert!(second > first_free, "the taken slot is skipped: {a} {b}");
+    assert!(second - first_free <= 86_400, "09:00 and 13:00 daily leave no more than a day between: {b}");
+
+    // Cancelling the first frees its slot for the next post.
+    let id = a["queued"][0]["id"].as_i64().unwrap();
+    let (code, _) = call(&app, "POST", &format!("/api/social/queue/{id}/cancel"), None).await;
+    assert_eq!(code, StatusCode::OK);
+    let (_, c) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "scheduled_at": "next", "caption": "three", "title": "T3"}))).await;
+    assert_eq!(c["slots"][0]["scheduled_at"], first_free, "{c}");
+
+    // slot with an explicit time is a contradiction.
+    let (code, _) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "slot": true, "scheduled_at": "now", "caption": "x", "title": "T"}))).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+
+    // The queue's since filter keeps old rows out of the dashboard's window.
+    let (_, q) = call(&app, "GET", &format!("/api/social/queue?status=all&since={}", first_free + 1), None).await;
+    assert!(q["queue"].as_array().unwrap().iter().all(|r| r["scheduled_at"].as_i64().unwrap() > first_free), "{q}");
+
+    // Clearing the slots refuses the next slotted post again.
+    let (code, _) = call(&app, "PUT", "/api/social/slots/devto/amux", Some(json!({"times": []}))).await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, _) = call(&app, "POST", "/api/social/posts", Some(json!({"platform": "devto", "scheduled_at": "next", "caption": "x", "title": "T"}))).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn analytics_route_sums_stored_windows_per_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake("http://127.0.0.1:9", "t", &[]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx)).with_state(st.clone());
+    let now = chrono::Utc::now().timestamp();
+    st.store
+        .write_async(move |c| {
+            c.execute("INSERT INTO social_posts (id, platform, account, post_id, caption, posted_at) VALUES (1, 'x', 'amux', 't1', 'hello', ?1)", [now - 86_400 * 3])?;
+            c.execute("INSERT INTO social_posts (id, platform, account, post_id, caption, posted_at) VALUES (2, 'x', 'amux', 't2', 'again', ?1)", [now - 86_400 * 2])?;
+            c.execute("INSERT INTO social_post_metrics (post_row, win, fetched_at, metrics, measured, attempts) VALUES (1, '72h', 1, '{\"impressions\": 300, \"likes\": 4, \"replies\": 1, \"retweets\": 2, \"bookmarks\": 1}', 1, 1)", [])?;
+            c.execute("INSERT INTO social_post_metrics (post_row, win, fetched_at, metrics, measured, attempts) VALUES (2, '24h', 1, '{\"impressions\": 100, \"likes\": 1, \"replies\": 0, \"retweets\": 0}', 1, 1)", [])?;
+            Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+        })
+        .await
+        .unwrap();
+    let (code, v) = call(&app, "GET", "/api/social/analytics?platform=x&days=30", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["measured"], true);
+    assert_eq!(v["n_considered"], 2);
+    let a = &v["accounts"][0];
+    assert_eq!((a["account"].clone(), a["posts"].clone()), (json!("amux"), json!(2)), "{v}");
+    assert_eq!(a["totals"], json!({"impressions": 400, "likes": 5, "comments": 1, "shares": 2, "saves": 1}), "{v}");
+    let (_, none) = call(&app, "GET", "/api/social/analytics?platform=instagram", None).await;
+    assert_eq!((none["measured"].clone(), none["n_considered"].clone()), (json!(true), json!(0)), "an empty answer still says it measured");
 }

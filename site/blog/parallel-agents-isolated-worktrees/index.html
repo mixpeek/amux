@@ -12,7 +12,10 @@
   <meta property="og:title" content="Running 30 Claude Code agents on one repo without them stomping each other">
   <meta property="og:description" content="How we use git worktrees, SQLite CAS, and SSE to run dozens of AI coding agents in parallel on the same codebase without merge conflicts or duplicated work.">
   <meta property="og:url" content="https://amux.io/blog/parallel-agents-isolated-worktrees/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/blog-parallel-agents-isolated-worktrees.jpg">
+  <meta property="og:image:alt" content="Running 30 Claude Code agents on one repo without them stomping each other">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -24,6 +27,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"Running 30 Claude Code agents on one repo without them stomping each other","description":"How we use git worktrees, SQLite CAS, and SSE to run dozens of AI coding agents in parallel on the same codebase without merge conflicts or duplicated work.","url":"https://amux.io/blog/parallel-agents-isolated-worktrees/","datePublished":"2026-03-25","dateModified":"2026-03-25","author":{"@type":"Person","name":"Ethan Steininger"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/blog/parallel-agents-isolated-worktrees/"}}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/blog-parallel-agents-isolated-worktrees.jpg">
+  <meta name="twitter:title" content="Running 30 Claude Code agents on one repo without them stomping each other">
+  <meta name="twitter:description" content="How we use git worktrees, SQLite CAS, and SSE to run dozens of AI coding agents in parallel on the same codebase without merge conflicts or duplicated work.">
 </head>
 <body>
   <header class="site-header">
@@ -38,6 +45,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -236,7 +244,7 @@ data: {}</code></pre>
 <li><strong>Stuck waiting</strong> &mdash; Claude asks a question and sits there forever waiting for a human</li>
 </ul>
 
-<p>The watchdog monitors every session's tmux output and reacts:</p>
+<p>The original Python amux ran a watchdog that read every session's tmux output and reacted like this. Today's Rust server does not restart a crashed agent; an optional macOS script does, and it is not installed by default.</p>
 
 <pre><code># Context getting low? Auto-compact before it crashes.
 if "context left until auto-compact" in output:
@@ -255,7 +263,7 @@ if not claude_ui_visible(output) and recently_alive(name):
     restart_session(name)
     push_alert("auto_restart", name, "Claude exited — restarted")</code></pre>
 
-<p>Every alert fires an SSE event that shows up on the dashboard in real-time. You can watch from your phone as agents auto-compact, recover from crashes, and keep going.</p>
+<p>Today amux resumes agents after usage limits and shows a dead pane as not running, and you can watch all of it from your phone.</p>
 
 <h2>What this looks like in practice</h2>
 

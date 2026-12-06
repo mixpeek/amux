@@ -15,22 +15,26 @@
 <meta property="og:title" content="amux: run an AI engineering team">
 <meta property="og:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
 <meta property="og:url" content="https://amux.io">
-<meta property="og:image" content="https://amux.io/og-image.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
+<meta property="og:image" content="https://amux.io/og/home.jpg">
+  <meta property="og:image:alt" content="Run an AI engineering team">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://amux.io/og-image.png">
+<meta name="twitter:image" content="https://amux.io/og/home.jpg">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"amux","alternateName":["amux by Mixpeek","Agent Control Plane"],"description":"The agent control plane. Run, monitor, and govern parallel Claude Code, Codex, Gemini CLI, OpenCode and Ollama agent sessions from a web dashboard, iPhone and iPad app, or Mac app, with a shared task board and agent-to-agent orchestration. Single Rust binary, self-hosted or amux Cloud. MIT + Commons Clause.","url":"https://amux.io","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, iOS, iPadOS, Web","license":"https://github.com/mixpeek/amux/blob/main/LICENSE","offers":[{"@type":"Offer","name":"Self-host (free)","price":"0","priceCurrency":"USD"},{"@type":"Offer","name":"amux Cloud Solo","price":"39","priceCurrency":"USD","url":"https://amux.io/start/?plan=solo","priceSpecification":{"@type":"UnitPriceSpecification","price":"39","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Team","price":"69","priceCurrency":"USD","url":"https://amux.io/start/?plan=team","priceSpecification":{"@type":"UnitPriceSpecification","price":"69","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Max","price":"129","priceCurrency":"USD","url":"https://amux.io/start/?plan=max","priceSpecification":{"@type":"UnitPriceSpecification","price":"129","priceCurrency":"USD","billingDuration":"P1M"}}],"author":{"@type":"Organization","name":"Mixpeek","url":"https://mixpeek.com"},"sameAs":["https://github.com/mixpeek/amux","https://www.youtube.com/@amux_io","https://www.instagram.com/amux_io/","https://www.linkedin.com/company/amux-io/","https://dev.to/amux","https://sourceforge.net/projects/amux/","https://www.producthunt.com/products/amux-agent-multiplexer","https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause."}},{"@type":"Question","name":"Can I run my coding agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iPhone and iPad app and the installable web dashboard show every worker's live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent."}},{"@type":"Question","name":"How do several agents avoid stepping on each other?","acceptedAnswer":{"@type":"Answer","text":"They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review."}},{"@type":"Question","name":"Do my agents keep running when my laptop sleeps?","acceptedAnswer":{"@type":"Answer","text":"Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone."}},{"@type":"Question","name":"What does amux cost?","acceptedAnswer":{"@type":"Answer","text":"Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause."}},{"@type":"Question","name":"Can I run my coding agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iPhone and iPad app and the installable web dashboard show every worker's live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent."}},{"@type":"Question","name":"How do several agents avoid stepping on each other?","acceptedAnswer":{"@type":"Answer","text":"They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review."}},{"@type":"Question","name":"Do my agents keep running when my laptop sleeps?","acceptedAnswer":{"@type":"Answer","text":"Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone."}},{"@type":"Question","name":"What does amux cost?","acceptedAnswer":{"@type":"Answer","text":"Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo."}},{"@type":"Question","name":"Can Muse, Dots or Instinct use amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux works as the system of record for any agent that can reach your amux server. The /muse skill sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux's MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token."}}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"amux in 47 seconds: an AI engineering team on one dashboard","description":"The real amux dashboard: start workers, watch a live terminal, answer the one question that needs you, let agents brief each other, tile their terminals and watch the board drain itself.","thumbnailUrl":"https://amux.io/home/demo-desktop.jpg","contentUrl":"https://amux.io/home/demo-desktop.mp4","uploadDate":"2026-10-18","duration":"PT47S"}</script>
 <style>
   /* amux homepage v4 (2026-11-03): quiet and demo-led. A short hero, the real
      product playing, three lines on what it does, then the two ways to run it.
      Four calls to action only: Cloud, a GitHub star, the install command and
-     the apps. Review behind it: docs/competitor-landing-review-2026-11.md */
+     the apps. Review behind it: docs/competitor-landing-review-2026-11.md
+     v5 (2026-12-04, EXP-170): borrowed from Superlogical's Rex page a platform
+     row, short period-ended H2s, an always-on section, real CLI lines and a
+     built-with-it proof line. Text links only, no new buttons. */
   :root {
     --bg:     oklch(0.145 0.004 80);
     --bg-2:   oklch(0.175 0.005 80);
@@ -121,7 +125,7 @@
   .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .hero-sub { display: flex; justify-content: center; }
   .hero-sub .install-line { max-width: 100%; }
-  .apps { margin: 14px 0 0; font-size: 14px; color: var(--fg-3); }
+  .apps { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 22px; margin: 16px 0 0; font-size: 14px; color: var(--fg-3); }
   .apps a { color: var(--fg-2); text-underline-offset: 3px; }
   .apps a:hover { color: var(--fg); }
 
@@ -142,6 +146,27 @@
   .points { display: grid; grid-template-columns: repeat(4, 1fr); gap: 40px; max-width: 1080px; margin: 0 auto; text-align: center; }
   .point h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
   .point p { margin: 0; color: var(--fg-2); font-size: 15px; }
+
+  /* always on, CLI: short period-ended H2s, text links only */
+  .sec { max-width: 880px; margin: 0 auto; }
+  .sec h2, .get-h { margin: 0 0 10px; font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 800; text-align: center; }
+  .get-h { margin-bottom: 32px; }
+  .sec-lede { margin: 0 auto 36px; max-width: 600px; text-align: center; color: var(--fg-2); font-size: 17px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .pair.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pair > div { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+  .pair h3 { margin: 0 0 6px; font-size: 18px; }
+  .pair p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .sec-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 24px; margin: 24px 0 0; font-size: 15px; }
+  .sec-links a { color: var(--fg); text-underline-offset: 3px; }
+  .cli { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; counter-reset: cli; }
+  .cli li { counter-increment: cli; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 8px; }
+  .cli li::before { content: counter(cli); grid-row: span 2; font: 600 13px/1.9 'JetBrains Mono', monospace; color: var(--accent); }
+  .cli p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .cli code { display: block; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); font: 500 13.5px/1.5 'JetBrains Mono', monospace; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .cli .pmt { color: var(--accent); margin-right: 8px; user-select: none; }
+  .proof { margin: 40px auto 0; max-width: 640px; padding-top: 24px; border-top: 1px solid var(--line); text-align: center; color: var(--fg-3); font-size: 14px; }
+  .proof a { color: var(--fg-2); text-underline-offset: 3px; }
 
   /* two ways to run it */
   .qas { max-width: 720px; margin: 0 auto; }
@@ -191,6 +216,9 @@
     .hero-walk { margin-top: 24px; }
     section { padding-top: 88px; }
     .points { grid-template-columns: 1fr; gap: 28px; }
+    .pair, .pair.three { grid-template-columns: minmax(0, 1fr); }
+    .cli code { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
+    .sec-links a { display: inline-block; padding: 11px 4px; margin: -11px 0; }
     .ways { grid-template-columns: minmax(0, 1fr); }
     .way { padding: 22px; }
   }
@@ -199,6 +227,10 @@
   <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
   <script defer src="/lightbox.js?v=224481c0"></script>
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:title" content="amux: run an AI engineering team">
+  <meta name="twitter:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
 </head>
 <body>
 
@@ -215,6 +247,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -251,7 +284,7 @@
         <button class="copy-btn" type="button" aria-label="Copy install command">copy</button>
       </div>
     </div>
-    <p class="apps">Also on <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone</a> and <a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a></p>
+    <p class="apps"><a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a><a href="/docs/#install" id="hero-linux">Linux</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone &amp; iPad</a><span>Any browser</span></p>
 
     <!-- The real dashboard, recorded 2026-10-18 (site/walkthrough/), trimmed for the hero. -->
     <div class="stage">
@@ -288,9 +321,57 @@
 
 
 
+<!-- =================== ALWAYS ON (EXP-170) =================== -->
+<section id="always-on" data-cta-loc="home-always-on">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>Walk away. The team keeps working.</h2>
+      <p class="sec-lede">Agents run on the amux server, so no terminal window has to stay open.</p>
+      <div class="pair">
+        <div><h3>Server</h3><p>Every worker lives on one amux server: your Mac, a Linux box, or amux Cloud. Disconnect and they keep going. On Cloud they keep going while your laptop sleeps.</p></div>
+        <div><h3>Every screen</h3><p>The web dashboard, the iPhone app and the Mac app show the same live sessions. Answer a waiting agent from whichever one is closest.</p></div>
+      </div>
+      <p class="sec-links"><a href="/start/?source=home-always-on">Keep it running on amux Cloud &rarr;</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== CLI (EXP-170) =================== -->
+<section id="cli">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>A team your scripts can drive.</h2>
+      <p class="sec-lede">Everything in the dashboard is a command too, and agents use the same commands to brief each other.</p>
+      <ol class="cli">
+        <li><p>Start a Codex worker on a repo.</p><code><span class="pmt">$</span>amux exec api --provider codex --dir ~/code/api</code></li>
+        <li><p>Hand it a task.</p><code><span class="pmt">$</span>amux send api "login returns 500. Find out why and fix it."</code></li>
+        <li><p>Read its screen without attaching.</p><code><span class="pmt">$</span>amux peek api 40</code></li>
+        <li><p>Put work on the shared board for whoever is free.</p><code><span class="pmt">$</span>amux board add "Rate-limit the upload endpoint"</code></li>
+        <li><p>Give a worker a card and get called back when it is done.</p><code><span class="pmt">$</span>amux board request review "Review the login fix"</code></li>
+      </ol>
+      <p class="sec-links"><a href="/docs/#cli">CLI reference &rarr;</a><a href="/docs/#api">REST API &rarr;</a></p>
+      <p class="proof">Built with amux. From November 4 to December 3, 2026, amux workers wrote 946 of the 971 commits on amux&rsquo;s main branch, each signed with the worker that made it. <a href="https://github.com/mixpeek/amux/commits/main" target="_blank" rel="noopener">See the commits</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== SYSTEM OF RECORD (MSG-128147) =================== -->
+<section id="record" data-cta-loc="home-record">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>One record for every agent you use.</h2>
+      <p class="sec-lede">amux is the system of record for your agents&rsquo; work: every request gets an id, every card an author, every commit the request it closes. Any agent that can reach your amux server, on your Tailscale network or through the connector, can add a card, message a worker and read the answer.</p>
+      <div class="pair three">
+        <div><h3>Muse</h3><p>The <code>/muse</code> skill sends Muse a command and brings its answer back to the worker that asked. Muse can start work for any worker too.</p></div>
+        <div><h3>ChatGPT and Dots</h3><p>An MCP connector on your own amux. Approve the connection once, and ChatGPT can read workers, message them and move cards.</p></div>
+        <div><h3>Codex, Instinct and the rest</h3><p>The <code>/codex</code> skill reads and messages Codex threads. Anything else on your tailnet calls the REST API with your token.</p></div>
+      </div>
+      <p class="sec-links"><a href="/guides/amux-system-of-record/">Connect your agents &rarr;</a><a href="/guides/remote-access-tailscale/">Tailscale setup &rarr;</a></p>
+    </div>
+  </div>
+</section>
 <!-- =================== GET STARTED =================== -->
 <section id="get">
   <div class="container">
+    <h2 class="get-h reveal">Start your team tonight.</h2>
     <div class="ways reveal">
       <div class="way">
         <h3>Self-host <small>free</small></h3>
@@ -320,6 +401,7 @@
       <details class="qa"><summary>How do several agents avoid stepping on each other?</summary><p>They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review.</p></details>
       <details class="qa"><summary>Do my agents keep running when my laptop sleeps?</summary><p>Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone. <a href="/start/?source=home-faq">Start amux Cloud</a></p></details>
       <details class="qa"><summary>What does amux cost?</summary><p>Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo. <a href="/pricing/">See pricing</a></p></details>
+      <details class="qa"><summary>Can Muse, Dots or Instinct use amux?</summary><p>Yes. amux works as the system of record for any agent that can reach your amux server. The <a href="/guides/amux-system-of-record/">/muse skill</a> sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux&rsquo;s MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token.</p></details>
       <p class="qa-more"><a href="/faq/">More questions</a></p>
     </div>
   </div>

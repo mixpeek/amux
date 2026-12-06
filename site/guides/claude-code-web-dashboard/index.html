@@ -12,7 +12,10 @@
   <meta property="og:title" content="Claude Code Web Dashboard: Monitor &amp; Control Agents from Your Browser — amux">
   <meta property="og:description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.">
   <meta property="og:url" content="https://amux.io/guides/claude-code-web-dashboard/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-claude-code-web-dashboard.jpg">
+  <meta property="og:image:alt" content="Claude Code Web Dashboard">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does Claude Code have a built-in web dashboard?","acceptedAnswer":{"@type":"Answer","text":"Claude Code itself is a terminal tool with no built-in web UI. amux adds a web dashboard by running a local server alongside Claude Code sessions. You get a browser UI for monitoring, task management, and control while Claude Code handles the actual coding."}},{"@type":"Question","name":"Can I monitor Claude Code from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes, via the amux PWA. Install amux, run 'amux serve', then open your local amux URL on your phone and install it as a Progressive Web App. You can see agent status, read terminal output (including incremental streaming since September 2026), and send messages to any session."}},{"@type":"Question","name":"What can I do from the Claude Code web dashboard?","acceptedAnswer":{"@type":"Answer","text":"With the amux dashboard, you can: see live status for all running Claude Code sessions; read terminal output with incremental streaming; add, assign, and track tasks on a shared kanban board; send messages or prompts to any agent; view token spend and cost per session; receive owner alerts (push, email) when agents need attention; and review morning output from overnight runs."}},{"@type":"Question","name":"Does the web dashboard work with multiple Claude Code agents?","acceptedAnswer":{"@type":"Answer","text":"Yes, managing multiple agents simultaneously is the primary use case. Each Claude Code session appears as a row in the dashboard with live status, current task, and token spend. You can switch between agent outputs, send commands to specific agents, and assign tasks via the shared kanban board, all from one browser tab."}},{"@type":"Question","name":"Is there a hosted version of the Claude Code web dashboard?","acceptedAnswer":{"@type":"Answer","text":"amux is self-hosted on your own machine. The web server runs locally (port 8824 by default). For remote access from other devices, use Tailscale to reach your local network, or set up a cloud VM with amux installed. There is no hosted cloud version. Your code and agents stay on your infrastructure."}},{"@type":"Question","name":"How is this different from community Claude Code web UIs on GitHub?","acceptedAnswer":{"@type":"Answer","text":"Community repos like claude-code-webui provide read-only terminal mirroring. amux is a full control plane: you can issue commands, manage the task board, route work between agents, configure owner alerts, and use the iOS app alongside the browser dashboard. It is also actively maintained and has a native iOS app in the App Store."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-claude-code-web-dashboard.jpg">
+  <meta name="twitter:title" content="Claude Code Web Dashboard: Monitor &amp; Control Agents from Your Browser — amux">
+  <meta name="twitter:description" content="Add a web dashboard to Claude Code. Monitor agent status, review output, manage tasks, and send commands from any browser or phone.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

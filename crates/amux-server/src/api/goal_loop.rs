@@ -50,6 +50,10 @@ pub(crate) const GUARD_KEY: &str = "AMUX_GOAL_LOOP_GUARD";
 const REPEATS: usize = 3;
 const WINDOW_S: f64 = 3600.0;
 const SIMILARITY: f64 = 0.8;
+/// Stalls lack the owner-ask signal, so the text similarity alone must be
+/// convincing. 0.9 is high enough to avoid false positives on status lines
+/// that share vocabulary but differ in substance.
+const STALL_SIMILARITY: f64 = 0.9;
 
 // Lane meta. The STATUS stamps say "this lane is blocked on the owner" and are
 // what the session list reads. The PARK stamps remember the goal that was
@@ -259,6 +263,56 @@ pub(crate) fn detect(ends: &[TurnEnd], blocks: impl Fn(&str) -> bool) -> Option<
     Some(LoopHit { text: newest.clone(), ask, card, similarity: sim, span_s, boundary })
 }
 
+/// A no-progress stall: REPEATS identical turns (similarity >= 0.9) with no
+/// work in the window (no edit, write, commit, land, send or API write; a
+/// read-only check does not count). The owner-ask signal is not required: a worker
+/// that keeps saying "Still 0 of 2" under a /goal is burning tokens on the
+/// same status report, and the guard should stop it even though the text asks
+/// nothing of anyone.
+///
+/// Returns `(similarity, span_s)` when the shape matches.
+pub(crate) fn stall_detected(ends: &[TurnEnd], records: &[Value]) -> Option<(f64, f64)> {
+    if ends.len() < REPEATS {
+        return None;
+    }
+    let window = &ends[ends.len() - REPEATS..];
+    let span_s = window[REPEATS - 1].ts - window[0].ts;
+    if !(0.0..=WINDOW_S).contains(&span_s) {
+        return None;
+    }
+    let mut sim = f64::MAX;
+    for (i, a) in window.iter().enumerate() {
+        for b in &window[i + 1..] {
+            sim = sim.min(similarity(&a.text, &b.text));
+        }
+    }
+    if sim < STALL_SIMILARITY {
+        return None;
+    }
+    let first_ts = window[0].ts;
+    let tools: usize = records
+        .iter()
+        .filter(|r| {
+            r["type"] == "assistant"
+                && turn_end::rec_ts(r).unwrap_or(0.0) > first_ts
+        })
+        .map(|r| {
+            r["message"]["content"]
+                .as_array()
+                // WORK, not any tool call (owner, 2026-12-03): a lane that
+                // answers each re-prompt with one read-only status check is
+                // still spinning. The same predicate the goal keeper and its
+                // loop backoff use (goal_keeper::did_work).
+                .map(|c| c.iter().filter(|p| p["type"] == "tool_use" && crate::runtime_jobs::goal_keeper::did_work(&p.to_string())).count())
+                .unwrap_or(0)
+        })
+        .sum();
+    if tools > 0 {
+        return None;
+    }
+    Some((sim, span_s))
+}
+
 /// A `/goal` command record (`<command-name>/goal</command-name>`) after
 /// `since` whose arguments satisfy `want`. This is how a park or restore is
 /// VERIFIED: Claude Code writes the record only when it ran the command, so a
@@ -360,6 +414,42 @@ pub(crate) async fn on_turn_end(state: &AppState, name: &str, isolated: bool, re
         return false;
     }
     let Some(hit) = hit else {
+        // No-progress stall: identical turns with no work (read-only checks
+        // do not count) under an active /goal. Claude Code's stop hook keeps re-prompting the
+        // worker, burning tokens on the same status report. Clear the goal
+        // to stop the spinning. The backend worker on GS-13 rows 6/8 hit
+        // 24 identical turns before the meta-worker noticed.
+        if !stamped {
+            if let Some((sim, span_s)) = stall_detected(&ends, records) {
+                if let Some(goal) = turn_end::goal_condition(records) {
+                    let cond_key: String = goal.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(50).collect();
+                    if turn_end::claim_once_pub(state, name, "goal_loop.stall",
+                        format!("goal-stall:{name}:{cond_key}"),
+                        json!({"goal": goal, "similarity": sim, "span_s": span_s})).await
+                    {
+                        tracing::warn!(session = %name, verdict = "goal_stall_detected",
+                            similarity = sim, span_s = span_s, isolated, measured = true,
+                            n_considered = ends.len(),
+                            "goal-loop guard: {REPEATS} identical turns with no work (no edit, \
+                             write, commit, land, send or API write; read-only checks do not count); \
+                             clearing the /goal to stop the spin");
+                        if !isolated {
+                            match park(state, name).await {
+                                Ok(how) => tracing::warn!(session = %name,
+                                    verdict = "goal_stall_parked", how = %how, measured = true,
+                                    "goal-loop guard: /goal cleared after a no-progress stall"),
+                                Err(e) => tracing::warn!(session = %name,
+                                    verdict = "goal_stall_park_failed", error = %e,
+                                    "goal-loop guard: could not clear /goal after stall"),
+                            }
+                        } else {
+                            tracing::warn!(session = %name, verdict = "goal_stall_skipped_isolated",
+                                "goal-loop guard: isolated lane stalling; /goal clear left to the owner");
+                        }
+                    }
+                }
+            }
+        }
         // The status clears when the lane's turn ends on something else.
         if stamped && similarity(&turn.text, &sv::meta_str(&meta, M_TEXT)) < SIMILARITY {
             clear_status(name);
@@ -759,5 +849,49 @@ mod tests {
         let note = park_note("tubescience-parity", "keep going until the results are the same", TP37, "2026-09-27 10:41");
         assert!(note.ends_with("/goal keep going until the results are the same"));
         assert!(!note.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn a_no_progress_stall_is_detected_and_a_tool_call_clears_it() {
+        fn ts(s: &str) -> f64 {
+            chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp() as f64
+        }
+        let status = "Still 0 of 2. Row 6 needs mvs-infra's archive contract on 12-03, and row 8's production run is at 12-04 14:15Z.";
+        let t0 = ts("2026-12-02T10:00:00Z");
+        let ends: Vec<TurnEnd> = (0..3).map(|i| TurnEnd {
+            id: format!("s{i}"), ts: t0 + i as f64 * 30.0, text: status.into(),
+        }).collect();
+        // No records (no tool calls): stall detected.
+        let (sim, span) = stall_detected(&ends, &[]).expect("stall with no tool calls");
+        assert!(sim > 0.99 && span < 100.0, "sim={sim} span={span}");
+        // Owner, 2026-12-03: a read-only check between the turns is not
+        // progress (amux-app answered each re-prompt with one status curl);
+        // work in the window is, and clears the stall.
+        assert!(stall_detected(&ends, &[tool("2026-12-02T10:00:15Z", "t1")]).is_some(),
+            "a read-only tool call is not progress, so still a stall");
+        let commit = json!({"type":"assistant","timestamp":"2026-12-02T10:00:15Z","message":{"id":"t2","content":[
+            {"type":"tool_use","name":"Bash","input":{"command":"git commit -m 'fix'"}}]}});
+        assert!(stall_detected(&ends, &[commit]).is_none(), "a commit is work, so no stall");
+        // Fewer than REPEATS ends: no stall.
+        assert!(stall_detected(&ends[..2], &[]).is_none());
+        // Varied text: no stall.
+        let varied: Vec<TurnEnd> = vec![
+            TurnEnd { id: "a".into(), ts: t0, text: "Checking the archive contract status.".into() },
+            TurnEnd { id: "b".into(), ts: t0 + 30.0, text: "Row 6 needs mvs-infra's work first.".into() },
+            TurnEnd { id: "c".into(), ts: t0 + 60.0, text: "I'll schedule a check for tomorrow.".into() },
+        ];
+        assert!(stall_detected(&varied, &[]).is_none(), "different text should not stall");
+        // The original "Tests are green" case: a status line with no tool calls
+        // is still detected as a stall. The test for detect() says these are NOT
+        // a loop (no owner ask), but they ARE a stall (identical, no progress).
+        // In practice, a worker saying "Continuing with the next card" would
+        // make tool calls between turns, so stall_detected returns None for the
+        // records-with-tools case above.
+        let status2 = "Tests are green and the branch is pushed. Continuing with the next card on the board now.";
+        let three: Vec<TurnEnd> = (0..3).map(|i| TurnEnd {
+            id: format!("s{i}"), ts: t0 + i as f64 * 30.0, text: status2.into(),
+        }).collect();
+        assert!(stall_detected(&three, &[]).is_some(),
+            "identical text with no tool calls is a stall even without an owner ask");
     }
 }

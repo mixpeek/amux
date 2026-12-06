@@ -58,7 +58,7 @@ function harness(queue,replies,transport=null){
   _outboxLock:async(_,f)=>f(),_readQueue:()=>queue,_interactionReplay:()=>({id:'int-test'}),_outboxQueueable:()=>true,_mutateQueue:async f=>f(queue),_authHeaders:h=>h,
   _boundedMutationFetch:async(url,opts)=>{requests.push({url,opts});if(transport)return transport(url,opts);const r=replies.shift();assert(r,'unexpected request');if(r instanceof Error)throw r;return new Response(JSON.stringify(r.body),{status:r.status});},
   _apiErrText:async r=>(await r.json()).error,_ownerMentionHeaders:(u,b,h)=>h,_interactionSet:(_,v)=>patches.push(v),_interactionAcknowledge:async()=>{},
-  _outboxDiagnostic:(kind,data)=>signals.push({kind,...data}),amuxTrack(){},updateConnectionStatus(){},fetchSessions(){},fetchBoard(){},showToast(){},setTimeout:(f,ms)=>timers.push(ms),clearTimeout(){},_writeError:'',_syncRetryTimer:null,_syncBackoffMs:0,_SYNC_MIN_MS:2000,_SYNC_MAX_MS:60000});
+  _outboxDiagnostic:(kind,data)=>signals.push({kind,...data}),amuxTrack(){},updateConnectionStatus(){},fetchSessions(){},fetchBoard(){},showToast(){},setTimeout:(f,ms)=>timers.push(ms),clearTimeout(){},_writeError:'',_syncRetryTimer:null,_syncBackoffMs:0,_SYNC_MIN_MS:2000,_SYNC_MAX_MS:60000,_liveSSE:false,_lastDataTime:0});
  const evaluated=section('function _validateMessageAcknowledgement(', 'function _localMessageRequest(')+helpers+run+section('function _scheduleSyncRetry()', 'function runSyncBanner(');
  installMissingStubs(evaluated,ctx);
  vm.runInContext(evaluated,ctx);
@@ -278,6 +278,17 @@ test('a blocked send with no server answer is retried, then says it never reache
  const capped=harness([pending({state:'blocked',error:'Fetch is aborted',attempts:5})],[]);
  capped.run('_outboxSettleDecisions(offlineQueue)');
  assert.equal(capped.queue[0].needs_decision,'unreached');assert.match(capped.queue[0].error,/Never reached the server: Fetch is aborted/);
+});
+// Ethan, 2026-11-28 ("anything that weren't sent, upon connection to server
+// are automatically resent"): while the server answers this page, a capped
+// send that never reached it is re-armed with a fresh count, not left waiting
+// for a Retry click. The delivery pass gives up at 5 attempts without sending,
+// so keeping the count would re-arm a send that never goes.
+test('with the server reachable, a capped unanswered send is re-armed with a fresh count',async()=>{
+ const h=harness([pending({state:'blocked',error:'Failed to fetch',attempts:6})],[]);
+ h.run('_liveSSE=true');h.run('_outboxSettleDecisions(offlineQueue)');
+ assert.equal(h.queue[0].state,'pending');assert.equal(h.queue[0].needs_decision,'');assert.equal(h.queue[0].attempts,0);
+ assert(h.signals.some(s=>s.kind==='outbox_unanswered_send_rearmed'&&s.why==='server_reachable'));
 });
 test('a send the server refused is still refused, with its status recorded',async()=>{
  const h=harness([pending()],[{status:403,body:{error:'worker is isolated'}}]);

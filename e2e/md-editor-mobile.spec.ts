@@ -6,6 +6,7 @@ import { test, expect, Page } from './fixtures';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView } from './mdx-view';
 
 function note(lines = 300) {
   const L = ['# Notes', ''];
@@ -27,7 +28,7 @@ test('on a phone the source is the plain textarea at 16px, and typing saves', as
   test.skip(!phone(page), 'phone layout');
   const f = note();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
   const ta = page.locator('#file-edit-ta');
   await expect(ta).toBeVisible();
   const look = await ta.evaluate((el: HTMLTextAreaElement) => {
@@ -49,7 +50,7 @@ test('on a phone the source is the plain textarea at 16px, and typing saves', as
 test('a formatting button keeps the focus, so the phone keyboard stays up', async ({ page }) => {
   const f = note(5);
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
   const ta = page.locator('#file-edit-ta');
   await ta.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(2, 7); });
   const kept = await page.evaluate(() => {
@@ -68,7 +69,7 @@ test('a keystroke rewrites only the line it changed', async ({ page }) => {
   test.skip(phone(page), 'the highlighted source is the wide layout');
   const f = note();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
   const r = await page.evaluate(() => {
     const ta = document.getElementById('file-edit-ta') as HTMLTextAreaElement, hl = document.getElementById('mdx-hl')!;
     const n = hl.childElementCount, first = hl.children[0], last = hl.children[n - 1], target = hl.children[2];

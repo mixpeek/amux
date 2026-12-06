@@ -34,6 +34,36 @@ permissions:
   contents: read
 
 jobs:
+  # GitHub Actions storage hit 90% on 2026-12-01, and 45.6 GB of the 52.3 GB
+  # mixpeek-cicd deleted by hand was amux's: rust.yml's artifact-cleanup job
+  # deletes a run's nextest-archive and amux-server-bin only when the run is
+  # green, so every red main run kept them for 1 to 3 days. A red run is
+  # re-run at most once (below), so once a re-run attempt has finished, or a
+  # red run is not re-run, nothing downloads them again. Pull-request runs
+  # keep theirs for a manual "Re-run failed jobs".
+  drop-red-run-artifacts:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
+      github.event.workflow_run.run_attempt > 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete the run's intermediate build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          n=0
+          for id in $(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+                --jq '.artifacts[] | select(.name=="nextest-archive" or .name=="amux-server-bin") | .id'); do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" && n=$((n + 1))
+          done
+          echo "artifact_cleanup deleted=$n run=$RUN_ID attempt=$ATTEMPT reason=red_after_rerun"
+
   rerun-flaky-e2e:
     if: >-
       github.event.workflow_run.conclusion == 'failure' &&
@@ -65,6 +95,13 @@ jobs:
           if ! verdict=$(printf '%s\n' "$failed" | scripts/rust-flake-rerun-classify.sh); then
             echo "Not re-run: $verdict" >> "$GITHUB_STEP_SUMMARY"
             echo "$verdict run=$RUN_ID sha=$SHA"
+            # Nothing re-runs it, so nothing downloads its build artifacts again.
+            n=0
+            for id in $(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+                  --jq '.artifacts[] | select(.name=="nextest-archive" or .name=="amux-server-bin") | .id'); do
+              gh api -X DELETE "repos/$REPO/actions/artifacts/$id" && n=$((n + 1))
+            done
+            echo "artifact_cleanup deleted=$n run=$RUN_ID reason=not_rerun"
             exit 0
           fi
           echo "Re-running the failed jobs once: $verdict" >> "$GITHUB_STEP_SUMMARY"

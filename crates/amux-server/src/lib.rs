@@ -11,6 +11,7 @@ pub mod backend;
 pub mod bridge;
 mod cargo_target_guard;
 pub mod config;
+pub mod environment;
 mod fanout_retirement;
 mod boot_watch;
 mod parent_watch;
@@ -278,11 +279,66 @@ impl opencode::structured::ConversationSink for StoreConversationSink {
     }
 }
 
+/// The niceness a server should drop to, if any: a SECONDARY instance on a
+/// machine whose primary amux serves from `~/.amux` (its endpoint.json is
+/// there) runs at nice 10, so a demo, a test home or a scratch copy never
+/// competes with the fleet at full priority. CPU RCA 20261130-100234: a lane's
+/// throwaway servers (fresh homes, restarted by a reset script) ran at 380% and
+/// 162% at normal priority, each start paying the whole boot warm-up, while the
+/// 15-minute load stood at 200% of 28 cores. The primary, and a server with no
+/// primary beside it (a cloud container), keep their priority.
+/// AMUX_SECONDARY_NICE overrides the value; 0 keeps full priority.
+fn secondary_nice(amux_home: &std::path::Path, user_home: &std::path::Path, primary_published: bool, env: Option<&str>) -> Option<i32> {
+    let n: i32 = match env.map(str::trim) {
+        Some(v) if !v.is_empty() => v.parse().ok()?,
+        _ => 10,
+    };
+    let primary = user_home.join(".amux");
+    let same = |a: &std::path::Path, b: &std::path::Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y);
+    (n > 0 && primary_published && !same(amux_home, &primary)).then_some(n)
+}
+
+fn lower_secondary_priority(amux_home: &std::path::Path) {
+    let user_home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let published = user_home.join(".amux").join("endpoint.json").is_file();
+    let Some(n) = secondary_nice(amux_home, &user_home, published, std::env::var("AMUX_SECONDARY_NICE").ok().as_deref()) else { return };
+    // SAFETY: setpriority changes this process's own scheduling priority and
+    // touches no memory of ours.
+    let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n) };
+    if rc == 0 {
+        tracing::info!(nice = n, home = %amux_home.display(), measured = true, n_considered = 1, verdict = "secondary_server_niced",
+            "a secondary amux server lowered its priority: the primary serves from ~/.amux on this machine");
+    } else {
+        tracing::warn!(nice = n, error = %std::io::Error::last_os_error(), measured = true, n_considered = 1,
+            verdict = "secondary_server_nice_failed", "a secondary amux server could not lower its priority");
+    }
+}
+
+#[cfg(test)]
+mod secondary_nice_tests {
+    use super::secondary_nice;
+    use std::path::Path;
+
+    #[test]
+    fn only_a_server_beside_a_published_primary_is_niced() {
+        let home = Path::new("/u");
+        assert_eq!(secondary_nice(Path::new("/tmp/scratch/household"), home, true, None), Some(10), "a scratch home beside the primary");
+        assert_eq!(secondary_nice(Path::new("/u/.amux"), home, true, None), None, "the primary itself");
+        assert_eq!(secondary_nice(Path::new("/data/amux"), home, false, None), None, "no primary on this machine (a cloud container)");
+        assert_eq!(secondary_nice(Path::new("/tmp/x"), home, true, Some("0")), None, "the switch keeps full priority");
+        assert_eq!(secondary_nice(Path::new("/tmp/x"), home, true, Some("5")), Some(5));
+    }
+}
+
 async fn async_main() {
+    // The startup stagger counts from here (runtime_jobs::BOOT_STAGGER).
+    runtime_jobs::mark_boot();
     // rustls refuses to guess when both ring and aws-lc-rs are in the
-    // dependency graph (reqwest pulls one, axum-server the other). Pin ring
-    // explicitly or the first TLS handshake panics the accept loop.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // dependency graph (reqwest pulls one, axum-server the other), so the
+    // provider is pinned or the first TLS handshake panics the accept loop.
+    // It is aws-lc-rs, for hybrid post-quantum key exchange (tls.rs
+    // crypto_provider); reqwest uses this default for every outbound call.
+    let _ = tls::crypto_provider().install_default();
 
     // Config first: the log-file path below needs amux_home.
     let cfg = config::ServerConfig::from_process_env();
@@ -383,6 +439,7 @@ async fn async_main() {
     tracing::info!(port = cfg.port, db = %cfg.db_path.display(), pid = std::process::id(),
         commit = %activation::served().full, build_commit = env!("AMUX_BUILD_COMMIT_FULL"), build = %running_build,
         self_adopted = std::env::var("AMUX_SELF_ADOPTED").is_ok(), "starting amux-rust");
+    lower_secondary_priority(&cfg.amux_home);
     {
         let dir = crate::api::session_verbs::tmux_fleet_shim_dir();
         match crate::api::session_verbs::refresh_fleet_shims(&dir) {
@@ -660,9 +717,18 @@ async fn async_main() {
     // to be automatic"). Sweeps for lanes with human messages but no board card
     // and steers each to open one — server-side, so it reaches any group. One
     // nudge per lane per 24h. Held like board-drive so the loop is not dropped.
-    drop(api::messages::accountability_spawn(state.clone()));
+    drop(api::accountability::accountability_spawn(state.clone()));
     // Outcome threads (o:<id>) resolve their worker from this registry.
     api::intent_store::load_registry(&state);
+    // The retired worker channels' files become Messages direct messages
+    // (ww:<a>|<b>), once: each imported file is renamed `.imported`.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let home = crate::config::amux_home();
+            api::conversations::import_worker_channels(&state, &home).await;
+        });
+    }
 
     // Pane-size restoration (AMUX-2634): a peek resizes the worker's tmux
     // window to the READER's viewport and tmux pins `window-size manual`, so
@@ -694,6 +760,7 @@ async fn async_main() {
     // AMUX-5240: one daily owner digest of pending outbound-email approvals.
     drop(runtime_jobs::email_approval_digest::spawn(state.clone()));
     drop(runtime_jobs::email_scheduled_send::spawn(state.clone()));
+    drop(runtime_jobs::outbound_sender::spawn(state.clone()));
     // Z15: daily digest of needsyou cards, dry run until the owner opts in.
     drop(runtime_jobs::decision_digest::spawn(state.clone()));
     drop(runtime_jobs::directive::spawn(state.clone()));
@@ -717,6 +784,7 @@ async fn async_main() {
     drop(crate::api::tiering::spawn(state.clone()));
     crate::api::file_visits::spawn_seed(state.store.clone());
     drop(runtime_jobs::host_metrics::spawn(state.clone()));
+    drop(runtime_jobs::clipboard::spawn(state.clone()));
     drop(runtime_jobs::trace_archive::spawn(state.clone()));
     drop(runtime_jobs::ledger_checkpoint::spawn(state.clone()));
     // Encryption at rest (governance PR 18): seal any plain connector grant
@@ -743,12 +811,10 @@ async fn async_main() {
     drop(bridge::adapters::spawn_discord(state.clone()));
     // The owner's WhatsApp self chat, read from the WhatsApp app on this Mac.
     drop(bridge::whatsapp_app::spawn(state.clone()));
+    bridge::whatsapp_native::spawn();
     // The owner's own iMessage thread and email to themselves (bridge/self_chat.rs).
     drop(bridge::imessage::spawn(state.clone()));
     drop(bridge::email::spawn(state.clone()));
-    // Auto-relay: send session replies back to Telegram when linked sessions respond
-    // to Telegram-routed messages. Works for all workers without per-session configuration.
-    drop(runtime_jobs::telegram_relay::spawn(state.clone()));
     // Compaction-generation watch (AMUX-3742): the reason "amux claude performs
     // worse than raw claude" was invisible for months is that nothing counted
     // how many times a lane's conversation had been summarized away.
@@ -880,6 +946,7 @@ async fn async_main() {
     drop(runtime_jobs::event_dispatch::spawn(state.clone()));
     drop(runtime_jobs::email_events::spawn(state.clone()));
     drop(runtime_jobs::linkedin_events::spawn(state.clone()));
+    drop(runtime_jobs::crm_sender::spawn(state.clone()));
     drop(runtime_jobs::crm_watch::spawn(state.clone()));
     boot_watch::step("router");
     let app = api::router(state);
@@ -939,6 +1006,16 @@ async fn async_main() {
         .unwrap_or(amux_core::circuit::FleetState::Normal)
     };
     boot_watch::step("orchestrator_runtime");
+    // The tick loop is off unless AMUX_RS_ORCH=1 (primitive integrity audit
+    // 2026-11-26, step 2): it planned over rust-managed workers while the board
+    // dispatcher does the real dispatch. Reconciliation below still runs, it is
+    // what /health's `reconciled` waits on.
+    let orch_loop = orchestrator::runtime::loop_decision(
+        cfg.env.get(orchestrator::runtime::LOOP_SWITCH).map(String::as_str),
+    );
+    orchestrator::runtime::record_loop_decision(&orch_loop);
+    tracing::warn!(job = jobs::ids::ORCH_RUNTIME, on = orch_loop.on, measured = true, n_considered = 1,
+        verdict = orch_loop.verdict, "{}", orch_loop.reason);
     let runtime = Arc::new(orchestrator::runtime::Runtime {
         store: store.clone(),
         backends: backends.clone(),
@@ -1008,11 +1085,17 @@ async fn async_main() {
             crate::api::reclaim::reap_orphaned_scans(&store);
             reconciled.store(true, std::sync::atomic::Ordering::Release);
             let orch_tick_secs = runtime.tick_secs.max(1);
-            jobs::spawn_loop(
-                jobs::ids::ORCH_RUNTIME,
-                Some(secs(orch_tick_secs)),
-                move || runtime.clone().run(),
-            );
+            if orch_loop.on {
+                jobs::spawn_loop(
+                    jobs::ids::ORCH_RUNTIME,
+                    Some(secs(orch_tick_secs)),
+                    move || runtime.clone().run(),
+                );
+            } else {
+                // Inert but visible: /api/system-jobs shows it `disabled` with
+                // the reason, never a loop that reads `stalled`.
+                jobs::register_disabled(jobs::ids::ORCH_RUNTIME, "loop", Some(secs(orch_tick_secs)), orch_loop.reason);
+            }
         });
     }
 

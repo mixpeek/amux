@@ -42,6 +42,12 @@ impl Wire {
                     | "slack.com"
                     | "api.telegram.org"
                     | "public-api.granola.ai"
+                    | "graph.instagram.com"
+                    | "graph.facebook.com"
+                    | "graph.threads.net"
+                    | "open.tiktokapis.com"
+                    | "api.x.com"
+                    | "api.linkedin.com"
                     | "127.0.0.1"
             )
         ));
@@ -538,6 +544,14 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
         "telegram",
         "mattermost",
         "devto",
+        "instagram",
+        "facebook",
+        "threads",
+        "tiktok",
+        "x",
+        "linkedin",
+        "bluesky",
+        "reddit",
         "phone",
     ];
     let (_, list) = rig
@@ -606,6 +620,36 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
     let (_, t) = rig.post("/api/connectors/devto/test", json!({})).await;
     assert_eq!((t["status"].clone(), t["measured"].clone()), (json!("untested"), json!(false)), "devto: {t}");
     println!("PASS devto: key saved, never echoed, key-only auth, no token, honest untested");
+    // The social publishers (api/social_*.rs): one token each, tested against
+    // the provider's own "who am I" URL (through the fixture); Bluesky and
+    // Reddit paste several keys and have no test URL, so their Test says so.
+    for (id, keys) in [
+        ("instagram", vec!["INSTAGRAM_ACCESS_TOKEN"]),
+        ("facebook", vec!["FACEBOOK_PAGE_TOKEN"]),
+        ("threads", vec!["THREADS_ACCESS_TOKEN"]),
+        ("tiktok", vec!["TIKTOK_ACCESS_TOKEN"]),
+        ("x", vec!["X_ACCESS_TOKEN"]),
+        ("linkedin", vec!["LINKEDIN_ACCESS_TOKEN"]),
+        ("bluesky", vec!["BLUESKY_HANDLE", "BLUESKY_APP_PASSWORD"]),
+        ("reddit", vec!["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USERNAME", "REDDIT_PASSWORD"]),
+    ] {
+        let mut body = serde_json::Map::new();
+        for k in &keys {
+            body.insert(k.to_string(), json!(if keys.len() == 1 { "access-matrix-social".to_string() } else { format!("matrix-{k}") }));
+        }
+        assert_eq!(rig.post(&format!("/api/connectors/{id}/credentials"), Value::Object(body)).await.0, 200, "{id} keys");
+        let (_, list) = rig.call(reqwest::Method::GET, "/api/connectors", json!({}), false).await;
+        let row = list["connectors"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+        assert!(!row.to_string().contains("access-matrix-social") && !row.to_string().contains("matrix-REDDIT"), "{id}: a pasted key is never echoed");
+        assert_eq!(rig.post(&format!("/api/connectors/{id}/token"), json!({})).await.0, 400, "{id}: no token to mint");
+        let (_, t) = rig.post(&format!("/api/connectors/{id}/test"), json!({})).await;
+        if keys.len() == 1 {
+            assert_eq!(t["ok"], true, "{id}: its token passes its provider's check: {t}");
+        } else {
+            assert_eq!((t["status"].clone(), t["measured"].clone()), (json!("untested"), json!(false)), "{id}: {t}");
+        }
+    }
+    println!("PASS social publishers: tokens saved, never echoed, no token to mint, tested against the provider (or honest untested)");
     for (id, key, value) in [
         ("granola", "GRANOLA_API_KEY", "matrix-api-key"),
         ("telegram", "TELEGRAM_BOT_TOKEN", "matrix-bot"),
@@ -719,34 +763,34 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
         .1["bot_token_set"],
         true
     );
-    assert_eq!(
-        rig.post(
-            "/api/telegram/mappings",
-            json!({"chat_id":-100,"session":"matrix-worker","chat_type":"group"})
-        )
-        .await
-        .0,
-        409,
-        "group requires a private link"
-    );
+    // A group /link before any private link is refused; the private one is
+    // a chat bridge link, read back from the bridge.
     fixture.lock().unwrap().updates = vec![
+        json!({"update_id":40,"message":{"chat":{"id":-100,"type":"group"},"text":"/link matrix-worker","from":{"username":"fixture"}}}),
         json!({"update_id":41,"message":{"chat":{"id":100,"type":"private"},"text":"/link matrix-worker","from":{"username":"fixture"}}}),
     ];
     assert_eq!(rig.post("/matrix/poll", json!({})).await.0, 200);
-    let mappings = rig
-        .call(
-            reqwest::Method::GET,
-            "/api/telegram/mappings",
-            json!({}),
-            false,
-        )
+    let links = rig
+        .call(reqwest::Method::GET, "/api/bridge", json!({}), false)
         .await
-        .1;
-    assert_eq!(mappings["mappings"][0]["session"], "matrix-worker");
+        .1["links"]
+        .clone();
+    let telegram: Vec<(String, String)> = links
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["platform"] == "telegram")
+        .map(|l| (l["conversation"].as_str().unwrap().to_string(), l["conv"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        telegram,
+        vec![("100".to_string(), "w:matrix-worker".to_string())],
+        "group requires a private link; the private /link is a bridge link"
+    );
     assert_eq!(
         rig.post(
-            "/api/telegram/mappings",
-            json!({"chat_id":-100,"session":"matrix-worker","chat_type":"group"})
+            "/api/bridge/links",
+            json!({"platform":"telegram","conversation":"-100","target":"matrix-worker","is_group":true})
         )
         .await
         .0,
@@ -1015,7 +1059,7 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
     );
 
     for id in ids {
-        if id == "whatsapp" || id == "discord" || id == "devto" || id == "phone" {
+        if matches!(id, "whatsapp" | "discord" | "devto" | "phone" | "bluesky" | "reddit") {
             // No test endpoint: the keys surviving SIGKILL is what "untested"
             // (not "needs_credentials") proves here.
             assert_eq!(
@@ -1115,7 +1159,7 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
     );
     for id in ids {
         let (_, t) = rig.post(&format!("/api/connectors/{id}/test"), json!({})).await;
-        if id == "whatsapp" || id == "discord" || id == "devto" || id == "phone" {
+        if matches!(id, "whatsapp" | "discord" | "devto" | "phone" | "bluesky" | "reddit") {
             assert_eq!(t["status"], "untested", "{id}: keys kept, no test endpoint");
         } else {
             assert_eq!(t["ok"], true, "{id}: {t}");
@@ -1127,13 +1171,13 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
     assert_eq!(
         rig.call(
             reqwest::Method::DELETE,
-            "/api/telegram/mappings/100",
+            "/api/bridge/links/telegram/100",
             json!({}),
             false
         )
         .await
         .0,
-        204
+        200
     );
     assert_eq!(
         rig.post(

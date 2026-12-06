@@ -483,14 +483,28 @@ def cmd_statusline():
 
 # ---------------------------------------------------------------- policy
 
-def window(w, at):
+def window(w, at, observed=None):
+    """(used, reset) for one window at `at`. A window whose reset has passed
+    counts as 0 only when its reading was taken after that reset (or has no
+    time). A reading taken BEFORE the reset says nothing about the new window,
+    which another machine may be spending (two machines share these accounts):
+    it reads as unknown (None), ranked after every known account.
+    mixpeek-dev, 2026-12-01: a 96% reading from 11-07 read as 0% and made
+    `mixpeek` the target 70 times, though the VM had no login for it."""
     w = w or {}
     reset = w.get("resets_at")
     reset = dt.datetime.fromisoformat(reset) if reset else None
     used = w.get("used_percentage")
     if used is None:
         return None, reset
-    return (0.0 if reset and reset <= at else float(used)), reset
+    if reset and reset <= at:
+        seen = _reset(observed) if isinstance(observed, str) else observed
+        if seen is not None and seen.tzinfo is None and reset.tzinfo is not None:
+            seen = seen.replace(tzinfo=reset.tzinfo)
+        if seen is not None and seen < reset:
+            return None, reset
+        return 0.0, reset
+    return float(used), reset
 
 
 def held(a, at):
@@ -520,8 +534,8 @@ def rank(at=None):
     for email, a in accounts.items():
         if a.get("disabled") or held(a, at):
             continue
-        u5, r5 = window(a.get("five_hour"), at)
-        u7, r7 = window(a.get("seven_day"), at)
+        u5, r5 = window(a.get("five_hour"), at, a.get("observed_at"))
+        u7, r7 = window(a.get("seven_day"), at, a.get("observed_at"))
         known = u5 is not None or u7 is not None
         head = min(SWITCH_AT - (u5 or 0), SWITCH_AT - (u7 or 0))
         usable = head > MIN_HEADROOM
@@ -649,7 +663,13 @@ def decide(current, rows, state, at=None, unreachable=()):
     # "no_usable_account" while hello@amux.io (76 points free) sat in a backoff
     # earned during a browser outage. With nothing else usable, a backed-off
     # account is tried again; a dead mailbox still is not.
-    if not any(r["usable"] and r["email"] != current for r in marked):
+    # Only when the current account is spent: on a routine preempt the current
+    # one still works, and retrying a target that keeps failing costs a switch
+    # attempt every tick (mixpeek-dev, 2026-12-01: 70 failed preempt_limit
+    # switches to a backed-off account while getmixpeek still had room).
+    cur_row = next((r for r in rows if r["email"] == current), None)
+    spent = cur_row is None or not cur_row["usable"]
+    if spent and not any(r["usable"] and r["email"] != current for r in marked):
         marked = [dict(r, usable=False) if r["email"] in dead else r for r in rows]
     rows = marked
     # A target already over the preempt line would be preempted on the next
@@ -905,15 +925,21 @@ def heal_stale(current, limit=1):
     and the usage endpoint under its rate limit."""
     state = load(STATE, {})
     healed = []
-    for email, why in stale_accounts(current, state)[:limit]:
-        state = load(STATE, {})
-        state.setdefault("heal_tried", {})[email] = time.time()
-        save(STATE, state)
+    # The slot goes to an account that CAN be re-read (owner, 12-02): from 04:58Z
+    # every tick spent its one slot on usemixpeek, which has no saved login, so no
+    # stale account was ever healed. One with no saved, unexpired login is passed
+    # over (logged) and the next stale one takes the slot.
+    for email, why in stale_accounts(current, state):
+        if len(healed) >= limit:
+            break
         saved = next((s for _via, s in login_candidates(email) if not _expired(s.get("claudeAiOauth") or {})), None)
         if saved is None:
             log("claude_rotate_heal_skipped", measured=False, account=email, why=why,
-                why_unmeasured="no saved login that has not expired")
+                why_unmeasured="no saved login that has not expired; the next stale account takes the slot")
             continue
+        state = load(STATE, {})
+        state.setdefault("heal_tried", {})[email] = time.time()
+        save(STATE, state)
         ok = trial_login(email, saved) is not None
         log("claude_rotate_heal", measured=ok, n_considered=1, account=email, why=why, read=ok)
         healed.append(email)
@@ -962,8 +988,17 @@ def parse_api_usage(d):
     out = {}
     for key in ("five_hour", "seven_day"):
         w = d.get(key)
-        if isinstance(w, dict) and w.get("utilization") is not None:
-            out[key] = {"used_percentage": float(w["utilization"]), "resets_at": _iso_s(w.get("resets_at"))}
+        # utilization_precise first (owner, 12-02 09:04 ET, "figure out why it
+        # didnt auto rotate"): at 14:07Z five accounts read 100.0 rounded and
+        # 99.1 precise, so the last-few-percent rule (a spare account under
+        # SWITCH_AT and below the current one) never fired and the last 0.9%
+        # of five weeks sat unused while the current account stopped every worker.
+        if isinstance(w, dict):
+            u = w.get("utilization_precise")
+            if u is None:
+                u = w.get("utilization")
+            if u is not None:
+                out[key] = {"used_percentage": float(u), "resets_at": _iso_s(w.get("resets_at"))}
     shares = [s.get("used_percent_of_weekly") for s in d.get("weekly_scoped_shares") or []
               if isinstance(s, dict) and s.get("used_percent_of_weekly") is not None]
     if shares:
@@ -973,10 +1008,15 @@ def parse_api_usage(d):
 
 def api_usage(email):
     """(reading or None, why_unmeasured)."""
-    import urllib.request
     token = api_token(email)
     if not token:
         return None, "no unexpired access token saved"
+    return api_usage_with(token)
+
+
+def api_usage_with(token):
+    """(reading or None, why_unmeasured) for one access token."""
+    import urllib.request
     req = urllib.request.Request(USAGE_API, headers={"Authorization": "Bearer " + token,
                                                      "anthropic-beta": "oauth-2025-04-20",
                                                      "User-Agent": "amux-claude-rotate"})
@@ -1391,6 +1431,12 @@ def cmd_tick():
                 rows, state = rank(), load(STATE, {})
         except Exception as e:
             log("claude_rotate_limit_reset", measured=False, why_unmeasured=str(e)[:200])
+    no_route = no_route_accounts(current, rows, state)
+    if no_route:
+        log("claude_rotate_no_route", measured=True, n_considered=len(rows), accounts=sorted(no_route),
+            why="no unexpired stored login, and its browser sign-in is backed off on this machine",
+            fix="capture a fresh login for it on a machine that can sign in, then copy it here")
+    dead = set(dead) | no_route
     target, reason = decide(current, rows, state, unreachable=dead)
     skipped = sorted((backed_off(state) | dead) - {current})
     if not target:
@@ -1444,6 +1490,12 @@ def stranded(sessions):
 # 1pm / Continuing shortly · esc to cancel"; the rotator logged eight workers
 # not_on_prompt_or_recent at 13:00 because only the "at <time>" form matched.
 AUTO_WAIT = re.compile(r"Continuing (?:automatically at|shortly)[^\n]{0,40}esc to cancel")
+# Claude Code 2026-12 opens /rate-limit-options instead: "Adjust monthly spend
+# limit: unavailable / Wait for limit to reset ... Enter to confirm, Esc to
+# cancel". On 12-02 seven mixpeek-dev workers sat on it after a switch, logged
+# not_on_prompt_or_recent, until a lane sent Escape and "continue" by hand.
+# Escape cancels; it can never pick the spend option.
+LIMIT_OPTIONS = re.compile(r"Wait for limit to reset[\s\S]{0,400}Enter to confirm[\s\S]{0,40}Esc to cancel", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -1453,7 +1505,7 @@ def resume_action(screen):
     plain = ANSI.sub("", screen or "")
     if LIMIT_PROMPT in plain:
         return "1"
-    if AUTO_WAIT.search(plain):
+    if AUTO_WAIT.search(plain) or LIMIT_OPTIONS.search(plain):
         return "Escape"
     return None
 
@@ -1748,7 +1800,14 @@ def profile_tab():
             return tab
     before = {l.split()[0] for l in listed.splitlines() if l.strip()}
     marker = "https://claude.ai/?amux-rotate=%d" % int(time.time())
-    subprocess.run(["open", "-na", "Google Chrome", "--args", "--profile-directory=" + CHROME_PROFILE, marker])
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-na", "Google Chrome", "--args", "--profile-directory=" + CHROME_PROFILE, marker])
+    else:
+        # No local Chrome here: `open` is xdg-open, which refused -na and ended
+        # the switch (mixpeek-dev, 12-02). The tab opens through amux's CDP
+        # relay in the Chrome it reaches.
+        log("claude_rotate_tab_via_cdp", measured=True, n_considered=1, platform=sys.platform)
+        cdp("open", marker, check=False)
     for _ in range(20):
         time.sleep(1.5)
         new = [l.split()[0] for l in cdp("list", check=False).splitlines()
@@ -2080,6 +2139,28 @@ def capture_login():
     return None
 
 
+def trial_api_proof(target, oauth):
+    """The usage API's reading for a saved login, using its own unexpired
+    access token, or None to fall back to the /usage screen. A good answer
+    proves the login as well as the screen does, needs no CLI, and cannot be
+    covered by a startup dialog: on 12-02 a new Claude Code modal (the
+    /autocompact threshold choice) covered /usage, every trial failed with
+    "no /usage screen parsed", and every VM worker sat on the weekly limit for
+    about 4 hours while targets existed (mixpeek-meta-worker). The dialog is
+    not answered: amux answers only the prompts the owner has set a policy for."""
+    token = oauth.get("accessToken")
+    if not token or float(oauth.get("expiresAt") or 0) <= time.time() * 1000 + 60000:
+        return None
+    reading, why = api_usage_with(token)
+    if reading is None:
+        log("claude_rotate_trial_api_unproven", measured=False, n_considered=1, target=target, why_unmeasured=why,
+            note="falling back to the /usage screen")
+        return None
+    log("claude_rotate_trial_api_proved", measured=True, n_considered=1, target=target,
+        weekly=(reading.get("seven_day") or {}).get("used_percentage"))
+    return reading
+
+
 def trial_login(target, saved):
     """Prove a saved login in a scratch config folder before it goes near the
     credential every running session reads. Returns the login as the trial
@@ -2102,7 +2183,9 @@ def trial_login(target, saved):
         if not (_kc_write(svc, CRED_ACCT, cred) if USE_KEYCHAIN else _file_write(_cli_cred_file(folder), cred)):
             log("claude_rotate_trial_failed", measured=False, target=target, why_unmeasured="scratch credential write failed")
             return None
-        windows = probe(config_dir=folder)
+        windows = trial_api_proof(target, oauth)
+        if windows is None:
+            windows = probe(config_dir=folder)
         if windows == {"rate_limited": True} and prompt_check(folder) == "refused":
             mark_refused(target, "trial")
             windows = None
@@ -2243,6 +2326,37 @@ def browser_unreachable(target, reason, upstream):
     return 1
 
 
+def script_argv(out_path, cmd, platform=None):
+    """script(1) running cmd with its output logged to out_path. BSD script
+    (macOS) takes the command after the file; util-linux script refuses extra
+    arguments ("unexpected number of arguments") and wants -c with one shell
+    string. On the Linux box every browser switch exited in about 4 s with no
+    steps, three fails backed the account off, and the box sat on a spent
+    account (mxp-mongo-migration, 2026-12-01)."""
+    platform = platform or sys.platform
+    if platform.startswith("linux"):
+        import shlex
+        return ["script", "-q", "-c", shlex.join(cmd), out_path]
+    return ["script", "-q", out_path, *cmd]
+
+
+def has_live_login(email):
+    """Whether a switch to `email` could use a saved login: one candidate whose
+    refresh token has not expired."""
+    return any(not _expired((saved.get("claudeAiOauth") or {})) for _, saved in login_candidates(email))
+
+
+def no_route_accounts(current, rows, state):
+    """Accounts a switch cannot reach from this machine: no unexpired stored
+    login, so only the browser sign-in could reach them, and that sign-in is
+    already backed off for them here. mixpeek-dev, 2026-12-01: `mixpeek` had
+    no login on the VM, its browser sign-in stopped at Cloudflare, and it was
+    still the target of 70 failed switches since 11-11. Only accounts already
+    backed off are looked up, since a login read touches the keychain."""
+    off = backed_off(state) - {current}
+    return {r["email"].lower() for r in rows if r["email"] in off and not has_live_login(r["email"])}
+
+
 def _switch_running():
     with locked(LOCK, nowait=True) as got:
         return not got
@@ -2284,8 +2398,12 @@ def _switch(target, reason):
         out_path = os.path.join(tmp, "cli.log")
         # `script` gives the CLI the terminal it expects; the old login stays
         # valid until this process completes, so killing it is a clean abort.
-        proc = subprocess.Popen(["script", "-q", out_path, CLAUDE, "auth", "login", "--email", target],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        # script's own refusal goes to stderr, which was dropped: the Linux
+        # failures logged steps [] and an empty cli_tail (2026-12-01).
+        err_path = os.path.join(tmp, "script.err")
+        err_f = open(err_path, "w")
+        proc = subprocess.Popen(script_argv(out_path, [CLAUDE, "auth", "login", "--email", target]),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err_f,
                                 env=dict(os.environ, BROWSER=opener))
         steps, tab, state, link_used, blank_since, waiting_since = [], None, None, False, None, None
         gap = LoginGapProbe()
@@ -2387,6 +2505,8 @@ def _switch(target, reason):
             if tab:  # park the reused tab so it holds no half-finished login
                 cdp("nav", tab, "https://claude.ai/", check=False)
             cli_out = open(out_path, errors="replace").read() if os.path.exists(out_path) else ""
+            err_f.close()
+            cli_out += open(err_path, errors="replace").read()
     after = cli_email()
     time.sleep(1)
     gap_info = gap.stop()

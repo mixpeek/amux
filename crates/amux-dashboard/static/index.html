@@ -101,7 +101,7 @@
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css" crossorigin="anonymous">
 <link id="hljs-theme" rel="stylesheet" crossorigin="anonymous" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/app.css?v=__AMUX_ASSET_VER__">
 <link rel="stylesheet" href="/state/feedback.css">
 <!-- AMUX-BOOTSTRAP-BEGIN (see extraction note at top of file) -->
 <script>window._AMUX_S3_ICAL_URL="";window._AMUX_AUTH_TOKEN="";window._AMUX_HOME="";window._AMUX_POSTHOG_KEY="";window._AMUX_POSTHOG_HOST="https://us.i.posthog.com";window._AMUX_USER_EMAIL="";window._AMUX_USER_ID="";window._AMUX_UI_TOKEN="";window._AMUX_DEFAULT_MODEL="sonnet";window._AMUX_AUTH_WITHHELD=false;window._AMUX_DATA_DIR="";</script>
@@ -319,12 +319,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="settings-btn" id="settings-btn" onclick="event.stopPropagation();toggleSettings()" aria-label="Settings" title="Settings">&#x2699;&#xFE0F;</button>
       <div class="settings-menu" id="settings-menu">
         <div class="settings-tabs" id="settings-tabs">
-          <button class="settings-tab-btn active" data-stab="account" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
-          <button class="settings-tab-btn" data-stab="integrations" onclick="event.stopPropagation();_settingsTab('integrations')">Connect</button>
-          <button class="settings-tab-btn" data-stab="device" onclick="event.stopPropagation();_settingsTab('device')">Device</button>
-          <button class="settings-tab-btn" data-stab="workers" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
-          <button class="settings-tab-btn" data-stab="notifications" onclick="event.stopPropagation();_settingsTab('notifications')">Alerts</button>
-          <button class="settings-tab-btn" data-stab="mac" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+          <!-- What this phone, browser or Mac keeps for itself (This device, This Mac) comes first,
+               then what the server keeps for everyone (owner, 2026-11-26). Plain tab buttons, no
+               group label (owner, 2026-11-28: "we dont need the server text"). -->
+          <button class="settings-tab-btn" data-stab="device" data-group="device" onclick="event.stopPropagation();_settingsTab('device')">This device</button>
+          <button class="settings-tab-btn" data-stab="mac" data-group="device" id="settings-tab-mac" hidden onclick="event.stopPropagation();_settingsTab('mac')">This Mac</button>
+          <button class="settings-tab-btn active" data-stab="account" data-group="server" onclick="event.stopPropagation();_settingsTab('account')">Account</button>
+          <button class="settings-tab-btn" data-stab="workers" data-group="server" onclick="event.stopPropagation();_settingsTab('workers')">Workers</button>
+          <button class="settings-tab-btn" data-stab="notifications" data-group="server" onclick="event.stopPropagation();_settingsTab('notifications')">Alerts</button>
+          <button class="settings-tab-btn" data-stab="integrations" data-group="server" onclick="event.stopPropagation();_settingsTab('integrations')">Connect</button>
         </div>
         <div class="settings-tab-panel active" id="stab-account" data-stab="account">
         <div class="settings-section" id="settings-usage-section">
@@ -498,21 +501,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           </label>
           <div id="settings-taskguard-status" style="font-size:var(--fs-xs);color:var(--dim);margin-top:var(--space-1);"></div>
         </div>
+        <div class="settings-sep"></div>
+        <div class="settings-section" id="settings-server-env-section">
+          <div class="settings-section-label">Every other server setting</div>
+          <div class="ui-help" style="margin-bottom:var(--space-2);">The server's own settings (its environment, such as limits, models and switches) for every worker. A group or one worker can override them in its Scope tab.</div>
+          <button class="btn" id="settings-server-env-btn" onclick="event.stopPropagation();_scopeEditOpen('global','','env')">Edit server settings</button>
+        </div>
         </div>
         <div class="settings-tab-panel" id="stab-notifications" data-stab="notifications">
-        <div class="settings-section" id="settings-device-notifs-section">
-          <div class="settings-section-label">This device</div>
-          <div class="ui-help" style="margin-bottom:var(--space-2);">Each phone, browser and Mac app keeps its own switches. Off here means nothing reaches this device: no lock-screen or background push, no Messages notifications, and in the Mac app no needs-you notifications either.</div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;">
-            <span style="font-size:var(--fs-lg);">Notifications on this device</span>
-            <label class="theme-toggle"><input type="checkbox" id="notif-device-native-cb" aria-label="Notifications on this device" onchange="_notifToggleNative()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
-            <span style="font-size:var(--fs-lg);">In-app pop-ups</span>
-            <label class="theme-toggle"><input type="checkbox" id="notif-device-banner-cb" aria-label="In-app pop-ups" onchange="_notifToggleBanners()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
-          </div>
-        </div>
-        <div class="settings-sep"></div>
         <div class="settings-section">
           <div class="settings-section-label">Alerts</div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-2);line-height:1.4;">Routine notifications use in-app amux Alerts. <b>Urgent alerts</b> are reserved for things that need your attention immediately — workers are told to use them sparingly.</div>
@@ -660,6 +656,27 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           </button>
         </div>
         <div class="settings-sep"></div>
+        <div class="settings-section" id="settings-device-notifs-section">
+          <div class="settings-section-label">Notifications</div>
+          <div class="ui-help" style="margin-bottom:var(--space-2);">Each phone, browser and Mac app keeps its own switches. Off here means nothing reaches this device: no lock-screen or background push, no Messages notifications, and in the Mac app no needs-you notifications either.</div>
+          <div class="settings-row" style="justify-content:space-between;align-items:center;">
+            <span style="font-size:var(--fs-lg);">Notifications on this device</span>
+            <label class="theme-toggle"><input type="checkbox" id="notif-device-native-cb" aria-label="Notifications on this device" onchange="_notifToggleNative()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          </div>
+          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
+            <span style="font-size:var(--fs-lg);">Only when amux is in the background</span>
+            <label class="theme-toggle"><input type="checkbox" id="notif-device-bgonly-cb" aria-label="Only when amux is in the background" onchange="_notifToggleBgOnly()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          </div>
+          <div class="ui-help" style="margin-top:var(--space-1);">While amux is open and in front you get in-app pop-ups instead, and nothing pops up for the worker you are looking at.</div>
+          <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-1);">
+            <span style="font-size:var(--fs-lg);">In-app pop-ups</span>
+            <label class="theme-toggle"><input type="checkbox" id="notif-device-banner-cb" aria-label="In-app pop-ups" onchange="_notifToggleBanners()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
+          </div>
+          <div style="font-weight:600;font-size:var(--fs-md);margin:var(--space-3) 0 var(--space-1);">Notify me when a worker</div>
+          <div id="notif-kinds-list" class="notif-kinds-list"></div>
+          <div class="ui-help" style="margin-top:var(--space-1);">Unchecked ones still appear in the bell list, without a pop-up or a device notification.</div>
+        </div>
+        <div class="settings-sep"></div>
         <div class="settings-section">
           <div class="settings-section-label">Appearance</div>
           <div class="settings-row" style="justify-content:space-between;align-items:center;">
@@ -702,7 +719,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               <button class="btn" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);min-width:28px;" onclick="zoomOut(); _zoomShare()">−</button>
               <span id="zoom-level-display" style="font-size:var(--fs-md);font-weight:600;min-width:38px;text-align:center;">100%</span>
               <button class="btn" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);min-width:28px;" onclick="zoomIn(); _zoomShare()">+</button>
-              <button class="btn" style="font-size:var(--fs-3xs);padding:var(--space-0-5) var(--space-1-5);color:var(--dim);" onclick="resetZoom(); _zoomShare()">Reset</button>
+              <button class="btn" id="zoom-reset-btn" title="Every window and tab back to 100%" onclick="resetZoom(); _zoomShare(true)">Reset</button>
             </div>
           </div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin-top:var(--space-0-5);">&#x2318;+/&#x2318;− or Ctrl+/Ctrl−</div>
@@ -767,6 +784,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-sessions" class="active" onclick="switchView('sessions')"><span class="tab-ico">▦</span><span class="tab-lbl">Workers</span></button>
   <button id="tab-board" onclick="switchView('board')"><span class="tab-ico">☷</span><span class="tab-lbl">Board</span></button>
   <button id="tab-crm" title="CRM: people, companies, deals and follow-ups, for Mixpeek, amux and personal" onclick="switchView('crm')"><span class="tab-ico">&#x1F465;</span><span class="tab-lbl">CRM</span></button>
+  <button id="tab-outbound" title="Outbound: every message a worker wants to send outside, on every channel, waiting for your approval" onclick="switchView('outbound')"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span></button>
+  <button id="tab-social" title="Social: the post queue by day, posting slots per account, and the last 30 days of results" onclick="switchView('social')"><span class="tab-ico">&#x1F4E3;</span><span class="tab-lbl">Social</span></button>
   <button id="tab-usage" title="Usage & Optimization: where the spend goes, what it produces, what to change" onclick="openUsage()"><span class="tab-ico">$</span><span class="tab-lbl">Usage</span></button>
   <button id="tab-tasks" onclick="switchView('tasks')"><span class="tab-ico">&#x2611;</span><span class="tab-lbl">Tasks</span></button>
   <button id="tab-groups" onclick="switchView('groups')"><span class="tab-ico">&#x2756;</span><span class="tab-lbl">Groups</span></button>
@@ -778,10 +797,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
   <button id="tab-pages" title="Apps: apps with a backend, and files shared outside amux" onclick="switchView('pages')"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span></button>
+  <button id="tab-artifacts" title="Artifacts: the decks, PDFs, pages and images your workers made" onclick="switchView('artifacts')"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
   <button id="tab-photos" onclick="switchView('photos')"><span class="tab-ico">&#x1F5BC;</span><span class="tab-lbl">Photos</span></button>
   <button id="tab-email" onclick="switchView('email')"><span class="tab-ico">📥</span><span class="tab-lbl">Email</span></button>
   <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico">&#x260E;</span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico">🔌</span><span class="tab-lbl">Connectors</span></button>
+  <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico">&#x2696;</span><span class="tab-lbl">Policies</span></button>
   <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico">&#x1F510;</span><span class="tab-lbl">Vault</span></button>
   <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico">&#x2318;</span><span class="tab-lbl">Hotkeys</span></button>
   <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico">≡</span><span class="tab-lbl">Logs</span></button>
@@ -836,7 +857,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="tile-btn" id="tile-sort-btn" onclick="event.stopPropagation();toggleSortMenu()" title="Sort workers" style="font-size:var(--fs-xs);font-weight:700;">A&#x2193;</button>
       <div class="sort-menu" id="sort-menu" style="display:none;"></div>
     </div>
-    <button class="tile-btn" id="tile-freeze-btn" onclick="toggleFreeze()" title="Freeze worker order — click again to unfreeze and reset">&#x2744;</button>
     <button class="tile-btn" id="tile-expand-btn" onclick="toggleExpand()" title="Expand active workers — click again to collapse all">&#x26A1;</button>
   </div>
 </div>
@@ -1183,6 +1203,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="fe-tb-btn" id="files-back-session-btn" onclick="closeExplore()" title="Return to worker" style="display:none;background:var(--purple);color:var(--on-solid);border-color:var(--purple);font-size:var(--fs-xs);white-space:nowrap;gap:var(--space-1);font-weight:600;">
       &#x2190; <span id="files-back-session-label">Back</span>
     </button>
+    <button class="fe-tb-btn fe-worker-only-btn" id="files-worker-only-btn" onclick="_filesToggleWorkerOnly()" aria-pressed="false" aria-label="Only this worker's files" style="display:none;">
+      <span class="fe-worker-only-dot"></span><span class="fe-worker-only-lbl">Only this worker</span><span class="fe-worker-only-lbl-short">This worker</span>
+    </button>
     <div id="files-breadcrumb" class="fe-breadcrumb"></div>
     <!-- Primary labeled actions (hidden on mobile, where they move into the More menu) -->
     <div class="fe-tb-actions">
@@ -1517,16 +1540,43 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 <!-- Photos: a media library on the owner's own Mixpeek (photos.js, loaded on first open). -->
 <div id="photos-view" class="ph-host" style="display:none;"></div>
-<!-- CRM (docs/design/crm.md): people, companies, deals, follow-ups. One row of
-     controls on a phone: search, then the views and filters, scrolling sideways. -->
+<!-- CRM (docs/design/crm.md): an agentic CRM run by workers. On a desktop a
+     rail of sections, a list and the open record beside it; on a phone one row
+     of controls (search, sections and filters scrolling sideways) over the list,
+     and the record opens over it. -->
 <div id="crm-view" class="crm-view">
-  <div id="crm-bar" class="crm-bar" role="toolbar" aria-label="CRM views and filters">
-    <input id="crm-q" class="input crm-q" type="search" placeholder="Search" aria-label="Search the CRM" oninput="_crmSearch(this.value)">
-    <div id="crm-chips" class="crm-chips"></div>
-    <button class="btn primary crm-new" onclick="_crmNew()" aria-label="Add to the CRM">+ New</button>
+  <nav id="crm-nav" class="crm-nav" aria-label="CRM sections"></nav>
+  <div class="crm-col">
+    <div id="crm-head" class="crm-head"></div>
+    <div id="crm-bar" class="crm-bar" role="toolbar" aria-label="CRM views and filters">
+      <input id="crm-q" class="input crm-q" type="search" placeholder="Search" aria-label="Search the CRM" oninput="_crmSearch(this.value)">
+      <div id="crm-chips" class="crm-chips"></div>
+      <button class="btn primary crm-new" onclick="_crmNew()" aria-label="Add to the CRM">+ New</button>
+    </div>
+    <div id="crm-note" class="crm-note"></div>
+    <div class="crm-panes">
+      <div id="crm-list" class="crm-list"></div>
+      <div id="crm-detail" class="crm-detail"></div>
+    </div>
   </div>
-  <div id="crm-note" class="crm-note"></div>
-  <div id="crm-list" class="crm-list"></div>
+</div>
+<div id="outbound-view" class="ob-view-root">
+  <div class="ob-bar" role="toolbar" aria-label="Outbound views and filters">
+    <div id="ob-views" class="ob-views" role="tablist" aria-label="Outbound by state"></div>
+    <input class="input ob-search" type="search" placeholder="Search outbound" aria-label="Search outbound" oninput="_obSearch(this.value)">
+    <div id="ob-channels" class="ob-channels"></div>
+    <select id="ob-worker" class="input ob-worker" aria-label="Worker" onchange="_obSetWorker(this.value)"></select>
+    <button class="btn ob-refresh" onclick="_obLoad()" aria-label="Refresh outbound">&#x21BB;</button>
+  </div>
+  <div id="ob-note" class="ob-note" hidden></div>
+  <div class="ob-panes">
+    <div class="ob-list-pane">
+      <div id="ob-list-head" class="ob-list-head"></div>
+      <div id="ob-list" class="ob-list"></div>
+    </div>
+    <div id="ob-detail" class="ob-detail"></div>
+    <div id="ob-side" class="ob-side"></div>
+  </div>
 </div>
 <div id="calls-view" class="calls-view">
   <div id="calls-bar" class="calls-bar" role="toolbar" aria-label="Filter calls">
@@ -1535,6 +1585,29 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div id="calls-note" class="calls-note"></div>
   <div id="calls-list" class="calls-list"></div>
+</div>
+<div id="social-view" class="sq-view">
+  <div class="sq-top">
+    <div id="sq-bar" class="sq-bar" role="toolbar" aria-label="Filter the social post queue">
+      <div id="sq-filters" class="sq-filters"></div>
+      <button class="btn sq-refresh" id="sq-refresh" onclick="_sqLoad()" aria-label="Refresh the queue">&#x21BB;</button>
+    </div>
+    <div class="sq-actions" id="sq-actions" onclick="if(event.target.closest('button'))_sqMoreClose()">
+      <button class="btn" id="sq-slots-btn" onclick="_sqSlotsEdit()">Posting slots</button>
+    </div>
+    <button class="btn sq-more-btn" id="sq-more-btn" onclick="_sqMoreToggle(event)" aria-label="More queue actions" aria-haspopup="true" aria-expanded="false">&#x22EF;</button>
+  </div>
+  <div id="sq-note" class="sq-note sq-hidden"></div>
+  <div id="sq-list" class="sq-list"></div>
+</div>
+<div id="policies-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="pol-bar">
+    <div class="pol-title">Policies</div>
+    <button class="btn" onclick="_polEdit(-1)">+ Rule</button>
+    <button class="btn" onclick="_polRunCases()">Check</button>
+    <button class="btn primary" id="pol-save" onclick="_polSave()" disabled>Saved</button>
+  </div>
+  <div id="policies-body" class="pol-body"></div>
 </div>
 <div id="connectors-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;">
   <div class="cx-page">
@@ -1944,6 +2017,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Apps view (internal id 'pages', api/pages.rs): apps with a backend, inside
      amux or public, and files shared outside amux. HTML apps whose backend is
      a worker and a database live here too. The open page is mounted by pages-host.js in a sandboxed frame. -->
+<!-- Artifacts (docs/design/artifacts.md): every worker's decks, PDFs, pages
+     and images as cards. The worker detail view has the same grid, one worker. -->
+<div id="artifacts-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div id="art-main" class="art-root" data-where="main"></div>
+</div>
 <div id="pages-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div id="pages-list-wrap" class="pages-list-wrap">
     <div class="pages-top">
@@ -3424,6 +3502,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
     <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
     <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
+    <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
     <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico">&#128172;</span><span class="tab-lbl">Chat</span></button>
     <button class="peek-tab" id="peek-tab-converse" onclick="setPeekTab('converse')" title="Talk with this worker hands-free by voice; every conversation is logged to replay and expires automatically"><span class="tab-ico">&#x1F399;</span><span class="tab-lbl">Converse</span></button>
@@ -3797,6 +3876,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Past read-alouds: replay any clip; auto-flushes after 30 days (Ethan 2026-08-13). -->
   <!-- Intent: the conversations from Intent routed to this worker (owner,
        2026-11-19: "These should be in a separate intent tab"). -->
+  <div id="peek-artifacts-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
+    <div id="art-peek" class="art-root" data-where="peek"></div>
+  </div>
   <div id="peek-intent-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-msg-convs" class="peek-msg-convs"></div>
   </div>
@@ -4193,28 +4275,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 
 <!-- Channel drawer (session-to-session DM) -->
-<div id="channel-drawer" class="channel-drawer" onmousedown="this.dataset.bdMousedown=event.target===this?'1':''" onclick="if(event.target===this&&this.dataset.bdMousedown==='1'&&!this.dataset.justOpened)channelClose();this.dataset.bdMousedown=''">
-  <div class="channel-panel" role="dialog" aria-label="Worker channel">
-    <div class="channel-header">
-      <div class="channel-header-title">
-        <span class="channel-header-icon">#</span>
-        <span id="channel-header-pair">channel</span>
-      </div>
-      <div style="display:flex;gap:var(--space-1-5);">
-        <button class="btn" onclick="channelEnd()" aria-label="End channel" title="End channel and clear history" style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);color:var(--red);">End</button>
-        <button class="btn" onclick="channelClose()" aria-label="Close" style="font-size:var(--fs-2xl);padding:var(--space-1) var(--space-2-5);">&#x2715;</button>
-      </div>
-    </div>
-    <div id="channel-thread" class="channel-thread"></div>
-    <form class="channel-input-row" onsubmit="event.preventDefault(); channelSend();">
-      <textarea id="channel-input" class="channel-input" placeholder="Message..." rows="1"
-        oninput="try{localStorage.setItem('amux_draft_channel_'+(_channelMe||'')+'_'+(_channelOther||''),this.value)}catch(e){}"
-        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();channelSend();}"></textarea>
-      <button type="submit" class="btn primary" id="channel-send-btn">Send</button>
-    </form>
-  </div>
-</div>
-
 <!-- Confirm / alert modal -->
 <!-- Configuration editor: one editor UX at global, group, and worker level (AMUX-2436).
      Same shape as the peek Memory panel — full-height textarea, Preview, Save —
@@ -4294,6 +4354,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <button id="file-save-btn" onclick="_fileSave()" style="display:none;">Save</button>
     <button id="file-present-btn" onclick="_filePresent()" title="Present full screen (arrow keys to move, Esc to exit)" style="display:none;">&#x25B6; Present</button>
+    <!-- On a phone the markdown view's Preview/Edit/Diff/History switch is this
+         one control in the title row, so the header stays one row (owner,
+         2026-12-02). Desktop keeps the segmented switch in the pane bar. -->
+    <select id="mdx-mode-sel" class="input mdx-mode-sel" aria-label="View" title="View" onchange="_mdxView(this.value)">
+      <option value="preview">Preview</option><option value="edit">Edit</option><option value="diff">Diff</option><option value="history">History</option></select>
     <button class="file-menu-btn" id="file-menu-btn" onclick="_toggleFileMenu(event)" title="More actions" aria-label="More actions">&#x22EF;</button>
     <div class="file-actions" id="file-actions" role="menu">
       <button class="file-view-tab" id="file-tab-newwin" onclick="_fileOpenNewWindow()" title="Open this file in a new window">&#x29C9; Open in new window</button>
@@ -4301,6 +4366,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="file-view-tab" id="file-tab-askall" onclick="_mdAskAll()" title="Ask every @worker in this file one question; each reply shows under its line" hidden>Ask every @worker&#x2026;</button>
       <button class="file-view-tab" id="file-tab-worker" onclick="_fileOpenInWorker()" title="Hand this file to a worker with instructions">Open in worker&#x2026;</button>
       <div class="file-actions-sep" role="separator"></div>
+      <button class="file-view-tab mdx-phone-copy" id="file-tab-mdxcopy" onclick="document.getElementById('mdx-copy').click()" title="Copy the note">&#x29C9; Copy</button>
       <button class="file-view-tab" id="file-tab-print" onclick="_filePrint()" title="Print this file">&#x2399; Print&#x2026;</button>
       <button class="file-view-tab" id="file-download-btn" onclick="_fileDownload()" title="Save a copy of this file to this device" style="display:none;">&#x2B07; Download</button>
       <button class="file-view-tab" id="file-tab-share" onclick="_fileShare()" title="Share this file">&#x2197; Share&#x2026;</button>
@@ -4375,6 +4441,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="mdx-alt" id="mdx-alt" hidden></div>
     </section>
   </div>
+  <!-- Comments on this file, sent to workers (app.js _fvAnn*). Shown once there is one. -->
+  <div id="fv-ann-bar" class="fv-ann-bar" hidden></div>
 </div>
 
 <!-- MDAI node overlay: open a .mdai node, run its chain, browse run history, and

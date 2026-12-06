@@ -13,9 +13,13 @@
 //! Touches: one planned action on one channel.
 //!   GET    /api/crm/touches[?status=&assignee=&contact_id=&account_id=]
 //!   POST   /api/crm/touches             {contact_id|account_id, channel, action, body?, due_date?, assignee?, sequence?, step?}
-//!   PATCH  /api/crm/touches/{id}        body, due date, assignee, status (not approved)
+//!   PATCH  /api/crm/touches/{id}        body, due date, assignee, result, status (not approved)
 //!   POST   /api/crm/touches/{id}/approve   owner only
 //!   POST   /api/crm/touches/{id}/done      {result?, result_url?, failed?}
+//!   POST   /api/crm/touches/{id}/accepted  a sent LinkedIn connect was accepted
+//!
+//! Activity: the CRM events themselves, newest first, as a worker's subscription sees them.
+//!   GET    /api/crm/activity[?limit=&type=]
 //!
 //! Real time is amux's event subscriptions (api/event_subs.rs). The server
 //! emits, as source `crm`, so any worker's subscription can match:
@@ -26,7 +30,8 @@
 //!   crm.touch.due         an open touch's day has come (api/crm_outbound.rs)
 //!   crm.signup            an amux Cloud order arrived or changed status (api/crm_signups.rs)
 //!
-//! Websites and careers pages are fetched by the server (runtime job crm-watch);
+//! Websites and careers pages, RSS or Atom feeds (`feed`) and Google News
+//! queries (`news`, api/crm_feeds.rs) are fetched by the server (runtime job crm-watch);
 //! a social profile is checked by a worker through a signed-in browser route,
 //! which reports through /observed, because those sites need a login and limit
 //! automation. Mail and LinkedIn messages are captured into each person's
@@ -62,15 +67,24 @@ pub fn routes() -> Router<AppState> {
         .route("/touches/{id}", axum::routing::patch(patch_touch))
         .route("/touches/{id}/approve", post(approve_touch))
         .route("/touches/{id}/done", post(done_touch))
+        .route("/touches/{id}/accepted", post(accepted_touch))
+        .route("/activity", get(activity))
 }
 
 // Online and offline touch points (owner 2026-11-24: "it should support multiple
 // touch points too offline and online"): a sequence can mix an email, a LinkedIn
 // DM, a call, a letter by post and a meeting at an event.
-pub const KINDS: &[&str] = &["linkedin", "x", "instagram", "website", "careers", "email", "phone", "youtube", "tiktok", "github",
-    "sms", "whatsapp", "slack", "discord", "community", "post", "event", "in_person", "other"];
+// `feed` is an RSS or Atom URL and `news` a Google News query (api/crm_feeds.rs):
+// a company's press and announcements, read beside its pages (row 25).
+pub const KINDS: &[&str] = &["linkedin", "x", "instagram", "website", "careers", "feed", "news", "email", "phone", "youtube", "tiktok", "github",
+    "sms", "imessage", "whatsapp", "slack", "telegram", "discord", "community", "post", "event", "in_person", "other"];
+/// Channels whose approved touches the CRM sends itself (runtime_jobs/crm_sender.rs
+/// `send_messages`): iMessage and SMS through Messages on this Mac, WhatsApp
+/// through the Business API when it is set up or the owner's WhatsApp app,
+/// Slack, Telegram and Discord through the chat bridge's bot.
+pub const SERVER_SENT: &[&str] = &["imessage", "sms", "whatsapp", "slack", "telegram", "discord"];
 pub const ACTIONS: &[&str] = &["dm", "comment", "connect", "email", "followup", "follow", "like", "call", "note",
-    "text", "voicemail", "letter", "gift", "meet", "invite", "intro", "visit"];
+    "text", "voicemail", "letter", "gift", "meet", "invite", "intro", "visit", "watch"];
 /// Touch points that happen off a screen: the owner or a worker records them done.
 pub const OFFLINE: &[&str] = &["post", "event", "in_person"];
 const STATUSES: &[&str] = &["planned", "drafted", "approved", "done", "skipped", "failed"];
@@ -89,7 +103,7 @@ fn slot<T>(s: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// checks anything behind a login.
 pub fn default_how(kind: &str) -> &'static str {
     match kind {
-        "website" | "careers" | "github" => "fetch",
+        "website" | "careers" | "github" | "feed" | "news" => "fetch",
         _ => "browser",
     }
 }
@@ -143,7 +157,16 @@ async fn create_channel(State(state): State<AppState>, Json(body): Json<Value>) 
     if !KINDS.contains(&kind.as_str()) {
         return err(StatusCode::BAD_REQUEST, json!({ "error": format!("kind must be one of {}", KINDS.join(", ")) }));
     }
-    let (handle, url) = (s("handle"), s("url"));
+    let (mut handle, mut url) = (s("handle"), s("url"));
+    // A Google News channel is its query; the server builds the RSS search URL.
+    if kind == "news" {
+        if handle.is_empty() {
+            handle = s("query");
+        }
+        if url.is_empty() && !handle.is_empty() {
+            url = super::crm_feeds::google_news_url(&handle);
+        }
+    }
     if handle.is_empty() && url.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "send a handle or a url" }));
     }
@@ -281,8 +304,10 @@ pub(crate) fn record_observation(conn: &rusqlite::Connection, id: &str, items: &
         conn.execute("UPDATE crm_channels SET last_checked_at=?1, last_error=?2 WHERE id=?3", rusqlite::params![now, error, id])?;
         return Ok(None);
     }
+    // An item is the same item by its guid (a feed's), else its link, else its text.
     let key = |v: &Value| -> String {
-        v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty())
+        v.get("guid").and_then(Value::as_str).filter(|g| !g.trim().is_empty())
+            .or_else(|| v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()))
             .or_else(|| v.get("title").and_then(Value::as_str))
             .unwrap_or("").trim().to_string()
     };
@@ -367,8 +392,11 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
     let joined = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
         let conn = store.read()?;
         let mut sql = String::from(
-            "SELECT t.*, COALESCE(c.name,'') AS contact_name, COALESCE(a.name,'') AS account_name FROM crm_touches t \
-             LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id WHERE t.deleted IS NULL",
+            "SELECT t.*, COALESCE(c.name,'') AS contact_name, COALESCE(a.name, ca.name, c.company, '') AS account_name, \
+             COALESCE(c.icp_grade, a.icp_grade, '') AS icp_grade, COALESCE(c.email,'') AS contact_email, \
+             c.unsubscribed_at AS contact_unsubscribed_at, c.bounced_at AS contact_bounced_at, COALESCE(c.status,'') AS contact_status, COALESCE(c.email_check,'') AS contact_email_check FROM crm_touches t \
+             LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id \
+             LEFT JOIN crm_accounts ca ON ca.id=c.account_id WHERE t.deleted IS NULL",
         );
         let mut args: Vec<String> = Vec::new();
         for (k, col) in [("status", "t.status"), ("assignee", "t.assignee"), ("contact_id", "t.contact_id"), ("account_id", "t.account_id"), ("channel", "t.channel")] {
@@ -381,8 +409,32 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
             sql.push_str(" AND t.status IN ('planned','drafted','approved')");
         }
         sql.push_str(" ORDER BY CASE t.status WHEN 'drafted' THEN 0 WHEN 'approved' THEN 1 WHEN 'planned' THEN 2 ELSE 3 END, CASE WHEN t.due_date='' THEN '9999' ELSE t.due_date END, t.created");
+        // A cap only when asked: the person and company views want every touch.
+        if let Some(n) = q.get("limit").and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0) {
+            sql.push_str(&format!(" LIMIT {}", n.min(2000)));
+        }
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a as &dyn rusqlite::ToSql).collect();
-        Ok(query_rows_json(&conn, &sql, &refs)?)
+        let mut rows = query_rows_json(&conn, &sql, &refs)?;
+        // A touch planned from a person's own copy shows the later steps an
+        // approval of it approves with it (crm_outbound::approve_copy), so the
+        // owner reads every email before one click sends the sequence.
+        for t in rows.iter_mut().filter(|t| matches!(t["status"].as_str(), Some("planned" | "drafted"))) {
+            let (seq, contact, step) = (t["sequence"].as_str().unwrap_or(""), t["contact_id"].as_str().unwrap_or(""), t["step"].as_i64().unwrap_or(0));
+            if seq.is_empty() {
+                continue;
+            }
+            let copy: Option<String> = conn
+                .query_row("SELECT copy FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND copy_approved_at IS NULL AND copy<>''", [seq, contact], |r| r.get(0))
+                .ok();
+            let v: Value = copy.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+            let Some(o) = v.as_object().filter(|o| o.contains_key(&step.to_string())) else { continue };
+            let mut later: Vec<(i64, String)> = o.iter().filter_map(|(k, x)| Some((k.parse::<i64>().ok()?, x.as_str()?.to_string()))).filter(|(k, _)| *k > step).collect();
+            later.sort();
+            if !later.is_empty() {
+                t["later_copy"] = json!(later.into_iter().map(|(k, x)| json!({ "step": k, "body": x })).collect::<Vec<_>>());
+            }
+        }
+        Ok(rows)
     })
     .await;
     match joined {
@@ -430,6 +482,20 @@ async fn create_touch(State(state): State<AppState>, headers: HeaderMap, Json(bo
                 *slot(&wr) = Some(g);
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
+            // A comment with no post named comments on the newest one a check
+            // recorded on that channel (row 12), and is refused when there is none.
+            let target = if action == "comment" && target.is_empty() {
+                let (kind, owner) = if contact.is_empty() { ("account", &account) } else { ("contact", &contact) };
+                match super::crm_outbound::comment_target(conn, kind, owner, &channel) {
+                    Some(u) => u,
+                    None => {
+                        *slot(&wr) = Some(super::crm_outbound::no_comment_target(&channel));
+                        return Ok(WriteOutcome { applied: false, events: vec![] });
+                    }
+                }
+            } else {
+                target.clone()
+            };
             let id = next_issue_id(conn, "TCH")?;
             let now = now_secs();
             conn.execute(
@@ -454,7 +520,7 @@ async fn create_touch(State(state): State<AppState>, headers: HeaderMap, Json(bo
 }
 
 /// The touch as a JSON row with the person's and company's names.
-fn touch_row(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+pub(crate) fn touch_row(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<Value>> {
     Ok(query_rows_json(conn,
         "SELECT t.*, COALESCE(c.name,'') AS contact_name, COALESCE(a.name,'') AS account_name FROM crm_touches t \
          LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id WHERE t.id=?1 AND t.deleted IS NULL",
@@ -462,6 +528,13 @@ fn touch_row(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<V
 }
 
 async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    patch_touch_impl(state, headers, id, body, true).await
+}
+
+/// `sync` false: a batch decision (crm_approvals::decide) syncs its card once,
+/// itself, so the card is closed as the owner's decision rather than as the
+/// CRM tab's by the last draft's own sync (land review F1, 2026-12-01).
+async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body: Value, sync: bool) -> Response {
     let mut sets: Vec<(&'static str, SqlValue)> = Vec::new();
     let owner = super::standing_approvals::is_owner_request(&headers);
     // A new text is checked against the voice before it is stored; the
@@ -489,7 +562,8 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
             sets.push(("voice_check", SqlValue::Text(c.to_string())));
         }
     }
-    for f in ["body", "due_date", "assignee", "target_url", "sequence"] {
+    // `result` carries why the owner declined a draft (Skip with a note), which its worker reads.
+    for f in ["body", "due_date", "assignee", "target_url", "sequence", "result"] {
         if let Some(v) = body.get(f).and_then(Value::as_str) {
             sets.push((f, SqlValue::Text(v.to_string())));
         }
@@ -508,16 +582,19 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
     if sets.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "nothing to change" }));
     }
+    let skipping = body.get("status").and_then(Value::as_str) == Some("skipped");
     let res = state
         .store
         .write_async(move |conn| {
             if let (true, Some(after)) = (owner, &new_text) {
-                let prev: Option<(String, String, String, i64)> = conn
-                    .query_row("SELECT body, status, channel, action, step FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
-                        |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?))).ok();
-                if let Some((before, _, key, step)) = prev.filter(|p| matches!(p.1.as_str(), "drafted" | "approved") && !p.0.trim().is_empty()) {
+                let prev: Option<(String, String, String, i64, String)> = conn
+                    .query_row("SELECT body, status, channel, action, step, assignee FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?, r.get(5)?))).ok();
+                if let Some((before, _, key, step, assignee)) = prev.filter(|p| matches!(p.1.as_str(), "drafted" | "approved") && !p.0.trim().is_empty()) {
                     let (ch, ac) = key.split_once('/').unwrap_or((&key, ""));
                     super::crm_voice::keep_example(conn, &voice_id, &super::crm_voice::key_of(ch, ac, step.max(1)), "owner_edit", &before, after, &id)?;
+                    // The worker that drafted it hears the change too, not only the voice's examples.
+                    super::edit_feedback::note(&assignee, &format!("CRM touch ({ch} {ac})"), &id, &before, after);
                 }
             }
             let mut params: Vec<SqlValue> = sets.iter().map(|(_, v)| v.clone()).collect();
@@ -529,18 +606,119 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
                     set_sql.join(", "), params.len() - 1, params.len()),
                 rusqlite::params_from_iter(params.iter()),
             )?;
+            // A skipped sequence touch whose person cannot be reached frees them
+            // to be enrolled again (amux-gtm, 2026-11-28).
+            if n > 0 && skipping {
+                super::crm_outbound::skip_touch(conn, &id)?;
+            }
             Ok(WriteOutcome { applied: n > 0, events: if n > 0 { vec![ev("crm_touch", &id, MutationKind::Updated)] } else { vec![] } })
         })
         .await;
     match res {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Ok(_) => {
+            if sync {
+                super::crm_approvals::sync(&state).await;
+            }
+            super::edit_feedback::deliver(&state).await;
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(e) => internal(e),
     }
 }
 
+/// Approve one touch as the approve route does (crm_approvals.rs, a batch card).
+pub(crate) async fn approve_one(state: &AppState, headers: &HeaderMap, id: &str) -> Result<(), String> {
+    let uri: axum::http::Uri = format!("/api/crm/touches/{id}/approve").parse().map_err(|e| format!("{e}"))?;
+    answer(approve_touch_impl(state.clone(), uri, headers.clone(), id.to_string(), false).await).await
+}
+
+/// Decline one draft with a note its worker reads, as Skip with a note does.
+pub(crate) async fn decline_one(state: &AppState, headers: &HeaderMap, id: &str, note: &str) -> Result<(), String> {
+    answer(patch_touch_impl(state.clone(), headers.clone(), id.to_string(), json!({ "status": "skipped", "result": note }), false).await).await
+}
+
+async fn answer(r: Response) -> Result<(), String> {
+    if r.status().is_success() {
+        return Ok(());
+    }
+    let code = r.status();
+    let b = axum::body::to_bytes(r.into_body(), 64 * 1024).await.unwrap_or_default();
+    let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+    Err(v["error"].as_str().map(String::from).unwrap_or_else(|| code.to_string()))
+}
+
+/// Approve one planned or drafted touch: its campaign is not paused, a cold
+/// email gets its inbox from the pool (and has a subject or a thread), and
+/// the person may still be reached. Ok(rows changed) or the refusal. Shared by
+/// the owner's approve and a step planned from copy the owner already approved.
+pub(crate) fn approve_in(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Result<usize, super::crm_outbound::Refusal>> {
+    // A paused or finished campaign holds its touches until it is active again.
+    if let Some(why) = super::crm_campaigns::hold_refusal(conn, id) {
+        return Ok(Err(("crm_campaign_paused", why, String::new())));
+    }
+    // A cold email in a campaign with mailboxes goes out from the
+    // ready inbox with the fewest sends today (crm_mailboxes.rs).
+    match super::crm_mailboxes::pick(conn, id) {
+        Ok(Some(m)) => {
+            // The CRM sends this one itself (runtime_jobs/crm_sender.rs),
+            // exactly as approved, so its subject has to be in it: a
+            // first email starts with a `Subject:` line; a follow-up
+            // without one goes in the same thread as "Re:".
+            conn.execute("UPDATE crm_touches SET mailbox=?2 WHERE id=?1", rusqlite::params![id, &m])?;
+            if let Some(why) = super::crm_mailboxes::subject_refusal(conn, id) {
+                conn.execute("UPDATE crm_touches SET mailbox='' WHERE id=?1", [id])?;
+                return Ok(Err(("crm_email_no_subject", why, String::new())));
+            }
+        }
+        Ok(None) => {}
+        Err(why) => {
+            return Ok(Err(("crm_mailbox_cap", why, String::new())));
+        }
+    }
+    // The person may have opted out since the draft was written.
+    let who: Option<(String, String, String)> = conn
+        .query_row("SELECT contact_id, channel, action FROM crm_touches WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok();
+    if let Some((c, ch, ac)) = who {
+        if let Some(g) = super::crm_outbound::guard(conn, &c, &ch, &ac, "", true) {
+            return Ok(Err(g));
+        }
+    }
+    let n = conn.execute(
+        "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
+        rusqlite::params![now_secs(), id],
+    )?;
+    // A message on a chat channel is the CRM's to send, not its worker's.
+    if n > 0 {
+        conn.execute(
+            &format!("UPDATE crm_touches SET send_via=channel WHERE id=?1 AND channel IN ({})", SERVER_SENT.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(",")),
+            [id],
+        )?;
+    }
+    Ok(Ok(n))
+}
+
 async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): OriginalUri, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    approve_touch_impl(state, uri, headers, id, true).await
+}
+
+async fn approve_touch_impl(state: AppState, uri: axum::http::Uri, headers: HeaderMap, id: String, sync: bool) -> Response {
     if let Err(r) = super::land_approvals::owner_only(&state, &headers, &uri, "crm_touch_approve_refused", "approve an outreach touch") {
         return *r;
+    }
+    // An email that would go to an unchecked address is checked first (plan
+    // section 15); the guard below refuses it when the check failed.
+    let unchecked: Option<String> = {
+        let store = state.store.clone();
+        let tid = id.clone();
+        tokio::task::spawn_blocking(move || -> Option<String> {
+            store.read().ok()?.query_row(
+                "SELECT t.contact_id FROM crm_touches t JOIN crm_contacts c ON c.id=t.contact_id WHERE t.id=?1 AND t.channel='email' AND c.email_check=''",
+                [&tid], |r| r.get(0)).ok()
+        }).await.ok().flatten()
+    };
+    if let Some(c) = unchecked {
+        super::crm_close::check_and_store(&state, &c).await;
     }
     let out: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let w = out.clone();
@@ -549,21 +727,17 @@ async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): Original
     let res = state
         .store
         .write_async(move |conn| {
-            // The person may have opted out since the draft was written.
-            let who: Option<(String, String, String)> = conn
-                .query_row("SELECT contact_id, channel, action FROM crm_touches WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .ok();
-            if let Some((c, ch, ac)) = who {
-                if let Some(g) = super::crm_outbound::guard(conn, &c, &ch, &ac, "", true) {
-                    *slot(&wr) = Some(g);
+            let n = match approve_in(conn, &id)? {
+                Ok(n) => n,
+                Err(r) => {
+                    *slot(&wr) = Some(r);
                     return Ok(WriteOutcome { applied: false, events: vec![] });
                 }
-            }
-            let n = conn.execute(
-                "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
-                rusqlite::params![now_secs(), &id],
-            )?;
-            *slot(&w) = if n > 0 { touch_row(conn, &id)? } else { None };
+            };
+            // The rest of this person's own copy is approved with it, as written
+            // (an Instantly campaign's one activation; crm_outbound::plan_step_due).
+            let later = if n > 0 { super::crm_outbound::approve_copy(conn, &id)? } else { 0 };
+            *slot(&w) = if n > 0 { touch_row(conn, &id)?.map(|mut t| { t["later_steps_approved"] = json!(later); t }) } else { None };
             // What the owner approves is the voice too.
             if let Some(t) = slot(&w).as_ref() {
                 let s = |k: &str| t[k].as_str().unwrap_or("").to_string();
@@ -587,10 +761,115 @@ async fn approve_touch(State(state): State<AppState>, OriginalUri(uri): Original
     match row {
         Some(t) => {
             emit(&state, "crm.touch.approved", t.clone()).await;
+            if sync {
+                super::crm_approvals::sync(&state).await;
+            }
             Json(json!({ "ok": true, "touch": t })).into_response()
         }
         None => err(StatusCode::CONFLICT, json!({ "error": "no planned or drafted touch with that id", "code": "not_approvable" })),
     }
+}
+
+/// A LinkedIn connection request was accepted (plan: the accept rate is the
+/// first check of a list; "under 1 in 5 accepting ur request means the list is
+/// wrong"). The worker that checks the profile records it; a LinkedIn message
+/// from the person records it too (see [`mark_accepted`]). Emits crm.touch.accepted.
+/// The touch after an accept, whether this call was the first to record it,
+/// and the sequence step it planned (a step that waited for the accept); or why not.
+type AcceptOutcome = Result<(Value, bool, Option<String>), &'static str>;
+
+async fn accepted_touch(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let out: Arc<Mutex<Option<AcceptOutcome>>> = Arc::new(Mutex::new(None));
+    let w = out.clone();
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let row: Option<(String, String)> = conn.query_row("SELECT action, status FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+            match row {
+                None => { *slot(&w) = Some(Err("not_found")); return Ok(WriteOutcome { applied: false, events: vec![] }); }
+                Some((a, st)) if a != "connect" || st != "done" => { *slot(&w) = Some(Err("not_a_sent_connect")); return Ok(WriteOutcome { applied: false, events: vec![] }); }
+                _ => {}
+            }
+            let n = conn.execute("UPDATE crm_touches SET accepted_at=?2, updated=?2 WHERE id=?1 AND accepted_at IS NULL", rusqlite::params![&id, now_secs()])?;
+            let planned = if n > 0 { super::crm_outbound::on_accepted(conn, &id)? } else { None };
+            let mut events = if n > 0 { vec![ev("crm_touch", &id, MutationKind::Updated)] } else { vec![] };
+            if let Some(p) = &planned {
+                events.push(ev("crm_touch", p, MutationKind::Created));
+            }
+            // Only the first record is news: a repeat reads back the same touch and emits nothing.
+            *slot(&w) = Some(Ok((touch_row(conn, &id)?.unwrap_or(Value::Null), n > 0, planned)));
+            Ok(WriteOutcome { applied: n > 0, events })
+        })
+        .await;
+    if let Err(e) = res {
+        return internal(e);
+    }
+    let taken = slot(&out).take();
+    match taken {
+        Some(Ok((t, false, _))) => Json(json!({ "ok": true, "already": true, "touch": t })).into_response(),
+        Some(Ok((t, true, planned))) => {
+            emit(&state, "crm.touch.accepted", json!({ "id": t["id"], "contact_id": t["contact_id"], "contact_name": t["contact_name"], "channel": t["channel"], "by": "worker", "planned": planned })).await;
+            super::crm_close::emit_funnel_changed(&state, "accepted", t["contact_id"].as_str().unwrap_or("")).await;
+            Json(json!({ "ok": true, "touch": t, "planned": planned })).into_response()
+        }
+        Some(Err("not_found")) => err(StatusCode::NOT_FOUND, json!({ "error": "no touch with that id", "code": "not_found" })),
+        _ => err(StatusCode::CONFLICT, json!({ "error": "only a sent LinkedIn connect can be accepted: record the connect done first", "code": "crm_touch_not_a_sent_connect" })),
+    }
+}
+
+/// A message from the person means they are connected: their sent connects
+/// read accepted, and a sequence step waiting for one is planned (the reply
+/// may then stop that sequence, as any reply does). Returns the touches it
+/// planned, so the caller can announce them.
+pub(crate) fn mark_accepted(conn: &rusqlite::Connection, contact: &str) -> rusqlite::Result<Vec<String>> {
+    let ids: Vec<String> = conn
+        .prepare("SELECT id FROM crm_touches WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL")?
+        .query_map([contact], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    conn.execute(
+        "UPDATE crm_touches SET accepted_at=?2 WHERE contact_id=?1 AND action='connect' AND status='done' AND accepted_at IS NULL AND deleted IS NULL",
+        rusqlite::params![contact, now_secs()],
+    )?;
+    let mut planned = vec![];
+    for id in &ids {
+        planned.extend(super::crm_outbound::on_accepted(conn, id)?);
+    }
+    Ok(planned)
+}
+
+/// Mark a touch done (or failed): its activity line, and its sequence's next
+/// step planned. Err("not_found") or Err("not_approved") (an outward touch the
+/// owner has not approved). Shared by `/done` and the CRM's own sender
+/// (runtime_jobs/crm_sender.rs), so a send the server makes reads exactly like
+/// one a worker reports.
+pub(crate) fn record_done(conn: &rusqlite::Connection, id: &str, failed: bool, result: &str, url: &str) -> rusqlite::Result<Result<Value, &'static str>> {
+    let cur: Option<(String, String, String, String, String)> = conn.query_row(
+        "SELECT status, action, channel, contact_id, body FROM crm_touches WHERE id=?1 AND deleted IS NULL", [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).ok();
+    let Some((status, action, channel, contact, text)) = cur else { return Ok(Err("not_found")) };
+    // Reaching someone outside needs the owner's approval first; a note
+    // or a follow is the worker's own business.
+    if !failed && super::crm_outbound::outward(&action) && status != "approved" {
+        return Ok(Err("not_approved"));
+    }
+    let now = now_secs();
+    conn.execute(
+        "UPDATE crm_touches SET status=?1, done_at=?2, result=?3, result_url=?4, updated=?2 WHERE id=?5",
+        rusqlite::params![if failed { "failed" } else { "done" }, now, result, url, id],
+    )?;
+    if !failed && !contact.is_empty() {
+        conn.execute(
+            "INSERT OR IGNORE INTO crm_interactions (id,contact_id,date,type,notes,created,updated,direction,subject,message_id) VALUES (?1,?2,?3,?4,?5,?6,?6,'out',?7,?8)",
+            rusqlite::params![ulid::Ulid::new().to_string(), &contact, chrono::Local::now().format("%Y-%m-%d").to_string(),
+                if channel == "email" { "email" } else { "dm" }, if result.is_empty() { text.clone() } else { format!("{text}\n\n{result}") },
+                now, format!("{channel} {action}"), format!("touch:{id}")],
+        )?;
+    }
+    // Its sequence's next step is planned now, due its days later.
+    let next = if failed { None } else { super::crm_outbound::advance(conn, id)? };
+    let mut row = touch_row(conn, id)?.unwrap_or(json!({ "id": id }));
+    row["next_touch"] = json!(next);
+    Ok(Ok(row))
 }
 
 async fn done_touch(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
@@ -603,38 +882,19 @@ async fn done_touch(State(state): State<AppState>, headers: HeaderMap, Path(id):
     let res = state
         .store
         .write_async(move |conn| {
-            let cur: Option<(String, String, String, String, String, String)> = conn.query_row(
-                "SELECT status, action, channel, contact_id, body, account_id FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).ok();
-            let Some((status, action, channel, contact, text, account)) = cur else { *slot(&w) = Some(Err("not_found")); return Ok(WriteOutcome { applied: false, events: vec![] }) };
-            // Reaching someone outside needs the owner's approval first; a note
-            // or a follow is the worker's own business.
-            let outward = !matches!(action.as_str(), "note" | "follow" | "like");
-            if !failed && outward && status != "approved" {
-                *slot(&w) = Some(Err("not_approved"));
-                return Ok(WriteOutcome { applied: false, events: vec![] });
-            }
-            let now = now_secs();
-            conn.execute(
-                "UPDATE crm_touches SET status=?1, done_at=?2, result=?3, result_url=?4, updated=?2 WHERE id=?5",
-                rusqlite::params![if failed { "failed" } else { "done" }, now, &result, &url, &id],
-            )?;
-            if !failed && !contact.is_empty() {
-                conn.execute(
-                    "INSERT OR IGNORE INTO crm_interactions (id,contact_id,date,type,notes,created,updated,direction,subject,message_id) VALUES (?1,?2,?3,?4,?5,?6,?6,'out',?7,?8)",
-                    rusqlite::params![ulid::Ulid::new().to_string(), &contact, chrono::Local::now().format("%Y-%m-%d").to_string(),
-                        if channel == "email" { "email" } else { "dm" }, if result.is_empty() { text.clone() } else { format!("{text}\n\n{result}") },
-                        now, format!("{channel} {action}"), format!("touch:{id}")],
-                )?;
-            }
-            // Its sequence's next step is planned now, due its days later.
-            let next = if failed { None } else { super::crm_outbound::advance(conn, &id)? };
-            let mut row = touch_row(conn, &id)?.unwrap_or(json!({ "id": id }));
-            row["next_touch"] = json!(next);
-            *slot(&w) = Some(Ok(row));
-            // The touch's owner refreshes: the person, or the company for a company touch.
-            let owner = if contact.is_empty() { ev("crm_account", &account, MutationKind::Updated) } else { ev("crm_contact", &contact, MutationKind::Updated) };
-            Ok(WriteOutcome { applied: true, events: vec![ev("crm_touch", &id, MutationKind::Updated), owner] })
+            let r = record_done(conn, &id, failed, &result, &url)?;
+            let applied = r.is_ok();
+            let events = match &r {
+                Ok(t) => {
+                    let (contact, account) = (t["contact_id"].as_str().unwrap_or("").to_string(), t["account_id"].as_str().unwrap_or("").to_string());
+                    // The touch's owner refreshes: the person, or the company for a company touch.
+                    let owner = if contact.is_empty() { ev("crm_account", &account, MutationKind::Updated) } else { ev("crm_contact", &contact, MutationKind::Updated) };
+                    vec![ev("crm_touch", &id, MutationKind::Updated), owner]
+                }
+                Err(_) => vec![],
+            };
+            *slot(&w) = Some(r);
+            Ok(WriteOutcome { applied, events })
         })
         .await;
     if let Err(e) = res {
@@ -696,9 +956,21 @@ pub(crate) fn page_items(html: &str) -> Vec<Value> {
         .collect()
 }
 
-/// One pass: fetch each due public page, and capture new mail and LinkedIn
-/// messages into the people they came from.
+/// One pass: fetch each due public page and feed, and capture new mail and
+/// LinkedIn messages into the people they came from.
 pub(crate) async fn tick(state: &AppState) {
+    watch_due(state).await;
+    capture(state).await;
+    super::crm_outbound::announce_due(state).await;
+    super::crm_approvals::sync(state).await;
+    super::crm_voice::recheck_planned(state).await;
+    super::crm_signups::pull(state).await;
+}
+
+/// Fetch each watched channel the server checks (`how=fetch`) that is due: a
+/// page reads as its visible lines, a `feed` or `news` channel as its RSS or
+/// Atom items. What is new emits crm.channel.changed. Returns how many were checked.
+pub(crate) async fn watch_due(state: &AppState) -> usize {
     let store = state.store.clone();
     let due = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> { Ok(due_channels(&*store.read()?, "fetch", now_secs())?) }).await;
     let due = match due {
@@ -712,10 +984,21 @@ pub(crate) async fn tick(state: &AppState) {
     for ch in &due {
         let id = ch["id"].as_str().unwrap_or("").to_string();
         let url = ch["url"].as_str().unwrap_or("").to_string();
+        let feed = super::crm_feeds::is_feed_kind(ch["kind"].as_str().unwrap_or(""));
         let (items, error) = match &client {
             Ok(c) => match c.get(&url).send().await {
                 Ok(r) if r.status().is_success() => match r.text().await {
-                    Ok(t) => (page_items(&t.chars().take(2_000_000).collect::<String>()), String::new()),
+                    Ok(t) => {
+                        let t: String = t.chars().take(2_000_000).collect();
+                        if feed {
+                            match super::crm_feeds::feed_items(&t) {
+                                Ok(items) => (items, String::new()),
+                                Err(e) => (vec![], e),
+                            }
+                        } else {
+                            (page_items(&t), String::new())
+                        }
+                    }
                     Err(e) => (vec![], format!("read failed: {e}")),
                 },
                 Ok(r) => (vec![], format!("HTTP {}", r.status())),
@@ -724,16 +1007,20 @@ pub(crate) async fn tick(state: &AppState) {
             Err(e) => (vec![], format!("no http client: {e}")),
         };
         let (id2, err2) = (id.clone(), error.clone());
+        // Per check, not a shared static: two passes at once (a test beside the
+        // job) must not read each other's result.
+        let out: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let w = out.clone();
         let ev_data = state
             .store
             .write_async(move |conn| {
                 let d = record_observation(conn, &id2, &items, &err2, now_secs())?;
-                *slot(&CHANGED) = d;
+                *slot(&w) = d;
                 Ok(WriteOutcome { applied: true, events: vec![] })
             })
             .await
             .ok()
-            .and_then(|_| slot(&CHANGED).take());
+            .and_then(|_| slot(&out).take());
         if !error.is_empty() {
             tracing::info!(target: "amux::crm", channel = %id, url = %url, error = %error, measured = true, n_considered = 1, verdict = "crm_watch_fetch_failed", "a watched page could not be read");
         }
@@ -742,13 +1029,9 @@ pub(crate) async fn tick(state: &AppState) {
             emit(state, "crm.channel.changed", d).await;
         }
     }
-    capture(state).await;
-    super::crm_outbound::announce_due(state).await;
-    super::crm_voice::recheck_planned(state).await;
-    super::crm_signups::pull(state).await;
+    due.len()
 }
 
-static CHANGED: Mutex<Option<Value>> = Mutex::new(None);
 
 /// New email.received and linkedin.message_received events, and new rows of
 /// the sent-mail log, become activity on the person they are from or to.
@@ -760,12 +1043,16 @@ async fn capture(state: &AppState) {
         .write_async(move |conn| {
             let (n_in, replied) = capture_events(conn)?;
             let n_out = capture_sent(conn, &sent_log)?;
+            // A touch a LinkedIn message's accept planned (mark_accepted) is news
+            // to every open dashboard, as it is from the accepted route.
+            let events = replied.iter().flat_map(|r| r["planned"].as_array().cloned().unwrap_or_default())
+                .filter_map(|id| id.as_str().map(|id| ev("crm_touch", id, MutationKind::Created))).collect();
             *slot(&REPLIED) = replied;
             if n_in + n_out > 0 {
                 tracing::info!(target: "amux::crm", captured_in = n_in, captured_out = n_out, measured = true, n_considered = n_in + n_out,
                     verdict = "crm_capture", "mail and messages attached to people in the CRM");
             }
-            Ok(WriteOutcome { applied: n_in + n_out > 0, events: vec![] })
+            Ok(WriteOutcome { applied: n_in + n_out > 0, events })
         })
         .await;
     if let Err(e) = res {
@@ -776,7 +1063,16 @@ async fn capture(state: &AppState) {
     for r in replied {
         emit(state, "crm.contact.replied", r).await;
     }
+    let paused = std::mem::take(&mut *slot(&PAUSED));
+    for p in paused {
+        tracing::warn!(target: "amux::crm", address = p["address"].as_str().unwrap_or(""), measured = true, n_considered = p["sent_7d"].as_i64().unwrap_or(0),
+            verdict = "crm_mailbox_paused_bounces", "a sending inbox bounced too much and was paused");
+        emit(state, "crm.mailbox.paused", p).await;
+    }
 }
+
+/// Inboxes a bounce pass paused, emitted as crm.mailbox.paused after the write.
+static PAUSED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 static REPLIED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
@@ -802,7 +1098,7 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
         }
     };
     let mut st = conn.prepare(
-        "SELECT id, type, data FROM session_events WHERE id>?1 AND type IN ('email.received','linkedin.message_received') ORDER BY id LIMIT 500",
+        "SELECT id, type, data FROM session_events WHERE id>?1 AND (type='email.received' OR type LIKE '%.message_received') ORDER BY id LIMIT 500",
     )?;
     let rows: Vec<(i64, String, String)> = st.query_map([cursor], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))?.filter_map(Result::ok).collect();
     let mut last = cursor;
@@ -811,6 +1107,15 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
         last = id;
         let d: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
         let (contact, name, channel, subject, snippet, msg) = if ty == "email.received" {
+            // A bounce of a cold email lands in the inbox that sent it: the
+            // person reads bounced, and an inbox bouncing too much is paused.
+            if let Some(failed) = super::crm_mailboxes::bounce_of(&d) {
+                let inbox = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                if let Some(p) = super::crm_mailboxes::record_bounce(conn, &inbox, &failed)? {
+                    slot(&PAUSED).push(p);
+                }
+                continue;
+            }
             if d.get("bulk").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
@@ -830,20 +1135,28 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
                 continue;
             }
             let (cid, name) = hits[0].clone();
-            (cid, name, "linkedin", "LinkedIn message".to_string(), unescape_html(d.get("snippet").and_then(Value::as_str).unwrap_or("")),
-                format!("linkedin:{}", d.get("key").and_then(Value::as_str).unwrap_or("")))
+            // Any source's `<source>.message_received` (linkedin, x, ...): the
+            // shape every inbound message source writes (from_name, snippet or
+            // text, key).
+            let source = ty.trim_end_matches(".message_received");
+            let text = d.get("snippet").or_else(|| d.get("text")).and_then(Value::as_str).unwrap_or("");
+            let label = if source == "linkedin" { "LinkedIn message".to_string() } else { format!("{source} message") };
+            (cid, name, if source == "linkedin" { "linkedin" } else { source }, label, unescape_html(text),
+                format!("{source}:{}", d.get("key").and_then(Value::as_str).unwrap_or("")))
         };
+        let ix = ulid::Ulid::new().to_string();
         let added = conn.execute(
             "INSERT OR IGNORE INTO crm_interactions (id,contact_id,date,type,notes,created,updated,direction,subject,message_id) VALUES (?1,?2,?3,?4,?5,?6,?6,'in',?7,?8)",
-            rusqlite::params![ulid::Ulid::new().to_string(), &contact, chrono::Local::now().format("%Y-%m-%d").to_string(),
+            rusqlite::params![&ix, &contact, chrono::Local::now().format("%Y-%m-%d").to_string(),
                 if channel == "email" { "email" } else { "dm" }, &snippet, now_secs(), &subject, &msg],
         )?;
         if added > 0 {
             n += 1;
+            let planned = if channel == "linkedin" { mark_accepted(conn, &contact)? } else { vec![] };
             // A reply stops the sequences that stop on one, and a request to stop is honoured.
             let stopped = super::crm_outbound::on_reply(conn, &contact, &format!("{subject}\n{snippet}"))?;
             let open: i64 = conn.query_row("SELECT COUNT(*) FROM crm_touches WHERE contact_id=?1 AND deleted IS NULL AND status IN ('planned','drafted','approved')", [&contact], |r| r.get(0))?;
-            replied.push(json!({ "contact_id": contact, "name": name, "channel": channel, "subject": subject, "snippet": snippet, "open_touches": open, "stopped_touches": stopped }));
+            replied.push(json!({ "contact_id": contact, "name": name, "interaction_id": ix, "channel": channel, "subject": subject, "snippet": snippet, "open_touches": open, "stopped_touches": stopped, "planned": planned }));
         }
     }
     state_set(conn, "events_id", &last.to_string())?;
@@ -885,7 +1198,9 @@ pub(crate) fn capture_sent(conn: &rusqlite::Connection, path: &std::path::Path) 
     let mut n = 0;
     for line in buf[..upto].lines() {
         let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
-        if r.get("blocked").is_some() || r.get("delivered") == Some(&json!(false)) {
+        // The CRM sender's own sends are recorded on their touch already
+        // (record_done), and warm-up mail is between the pool's own inboxes.
+        if r.get("blocked").is_some() || r.get("delivered") == Some(&json!(false)) || r.get("crm_touch").is_some() || r.get("endpoint").and_then(Value::as_str) == Some("crm-warmup") {
             continue;
         }
         let subject = r.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
@@ -909,6 +1224,46 @@ pub(crate) fn capture_sent(conn: &rusqlite::Connection, path: &std::path::Path) 
     }
     state_set(conn, "sent_offset", &(off + upto as u64).to_string())?;
     Ok(n)
+}
+
+// ---- activity ------------------------------------------------------------------------
+
+/// The CRM's own events (`emit` above writes them as session `crm`), newest
+/// first: what a worker's subscription would have matched. `total` counts every
+/// one, so a capped list says how much it left out.
+async fn activity(State(state): State<AppState>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let limit = q.get("limit").and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0).unwrap_or(200).min(1000);
+    let etype = q.get("type").map(|s| s.trim().to_string()).filter(|s| s.starts_with("crm."));
+    let store = state.store.clone();
+    let joined = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+        let conn = store.read()?;
+        let like = etype.clone().unwrap_or_else(|| "crm.%".into());
+        let rows: Vec<Value> = conn
+            .prepare("SELECT id, ts, type, data FROM session_events WHERE session='crm' AND type LIKE ?1 ORDER BY id DESC LIMIT ?2")?
+            .query_map(rusqlite::params![&like, limit], |r| {
+                let data: Option<String> = r.get(3)?;
+                Ok(json!({ "id": r.get::<_, i64>(0)?, "ts": r.get::<_, f64>(1)?, "type": r.get::<_, String>(2)?,
+                    "data": data.and_then(|d| serde_json::from_str::<Value>(&d).ok()).unwrap_or(Value::Null) }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let total: i64 = conn.query_row("SELECT COUNT(*) FROM session_events WHERE session='crm' AND type LIKE ?1", [&like], |r| r.get(0))?;
+        let mut types = serde_json::Map::new();
+        let mut st = conn.prepare("SELECT type, COUNT(*) FROM session_events WHERE session='crm' AND type LIKE 'crm.%' GROUP BY type")?;
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (t, n) = row?;
+            types.insert(t, json!(n));
+        }
+        Ok(json!({ "events": rows, "total": total, "types": types, "measured": true, "n_considered": total }))
+    })
+    .await;
+    match joined {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => {
+            tracing::warn!(target: "amux::crm", measured = false, verdict = "crm_activity_failed", "the CRM activity could not be read: {e}");
+            internal(e)
+        }
+        Err(e) => internal(anyhow::anyhow!(e)),
+    }
 }
 
 #[cfg(test)]
@@ -953,6 +1308,69 @@ mod tests {
         assert_eq!((ev["owner_name"].as_str(), ev["summary"].as_str(), ev["kind"].as_str()), (Some("Acme"), Some("Head of Search"), Some("careers")));
         let (st, _) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "x", "handle": "@acme", "watch": true}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "a watched channel needs a url");
+    }
+
+    // Owner, 2026-12-02: an edit in the approval flow goes back to the worker
+    // that drafted it, as feedback, with its draft and what the owner saved.
+    #[tokio::test]
+    async fn the_owners_edit_of_a_draft_is_sent_to_the_worker_that_wrote_it() {
+        // Its own home: the worker exists (a queue takes messages only for a
+        // worker with an env file) and no live group makes it an admin.
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        std::fs::write(crate::api::session_verbs::env_path("crm-edit-drafter-t"), "CC_DIR=\"/tmp\"\n").unwrap();
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
+        let owner = [("authorization", "Bearer owner-secret")];
+        // A drafter no group lists: an admin-group worker passes owner gates (admin_origin),
+        // and the live fleet config is read here, so a real lane name can be one.
+        let w = [("x-amux-session", "crm-edit-drafter-t")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io"}))).await;
+        let ada = p["id"].as_str().unwrap().to_string();
+        let (_, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada, circling back"}))).await;
+        let id = t["id"].as_str().unwrap().to_string();
+        let queued = |state: &AppState| -> Vec<String> {
+            let c = state.store.read().unwrap();
+            let mut st = c.prepare("SELECT text FROM steering_queue WHERE session='crm-edit-drafter-t' AND text LIKE '%edited your%'").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
+        };
+        // A worker rewriting its own draft is not owner feedback.
+        call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"body": "Hi Ada, a second try"}))).await;
+        assert!(queued(&state).is_empty(), "{:?}", queued(&state));
+        let (st, _) = call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let q = queued(&state);
+        assert_eq!(q.len(), 1, "{q:?}");
+        assert!(q[0].contains(&id) && q[0].contains("<<<\nHi Ada, a second try\n>>>") && q[0].contains("<<<\nHi Ada, saw your post on search. Worth a look?\n>>>"), "{}", q[0]);
+        // The same text saved again is not told twice.
+        call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
+        assert_eq!(queued(&state).len(), 1);
+    }
+
+    // Owner, 2026-12-02: "outbound slack, whatsapp text message imessage
+    // everything". The CRM sends an approved chat message itself; its worker
+    // is told so and does not send it too.
+    #[tokio::test]
+    async fn an_approved_chat_message_is_the_crms_to_send_and_a_linkedin_dm_stays_the_workers() {
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "crm-msg-drafter-t")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "phone": "+14155550101", "linkedin": "linkedin.com/in/ada"}))).await;
+        let ada = p["id"].as_str().unwrap().to_string();
+        let mut sent_via = vec![];
+        for ch in ["imessage", "sms", "whatsapp", "linkedin"] {
+            let (st, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": ch, "action": "dm", "body": format!("Hi Ada ({ch})"), "force": true}))).await;
+            assert_eq!(st, StatusCode::CREATED, "{ch}: {t}");
+            let id = t["id"].as_str().unwrap().to_string();
+            let (st, a) = call(&app, "POST", &format!("/touches/{id}/approve"), &owner, None).await;
+            assert_eq!(st, StatusCode::OK, "{ch}: {a}");
+            sent_via.push((ch, a["touch"]["send_via"].as_str().unwrap_or("").to_string()));
+        }
+        assert_eq!(sent_via, vec![("imessage", "imessage".into()), ("sms", "sms".into()), ("whatsapp", "whatsapp".into()), ("linkedin", String::new())]);
     }
 
     #[tokio::test]
@@ -1025,5 +1443,131 @@ mod tests {
         assert_eq!(capture_sent(&conn, &log).unwrap(), 1);
         let note: String = conn.query_row("SELECT notes FROM crm_interactions WHERE message_id='g1'", [], |r| r.get(0)).unwrap();
         assert_eq!(note, "Understood, thanks.");
+    }
+    #[tokio::test]
+    async fn activity_lists_the_crm_events_and_the_outbound_counts_name_what_is_blocked() {
+        let mut state = test_state();
+        state.auth_token = Some("owner-secret".into());
+        let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm-engine")];
+        let (_, a) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io", "company": "Acme"}))).await;
+        let (_, b) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Bo", "email": "bo@acme.io"}))).await;
+        let (ada, bo) = (a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string());
+        let (_, t1) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada"}))).await;
+        let (_, t2) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": bo, "channel": "linkedin", "action": "dm", "body": "Hi Bo"}))).await;
+        assert_eq!(t2["status"].as_str(), Some("drafted"));
+        state.store.write_async(move |c| { c.execute("UPDATE crm_contacts SET unsubscribed_at=1 WHERE id=?1", [&bo])?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+        let (_, s) = call(&app, "GET", "/summary", &owner, None).await;
+        assert_eq!((s["to_approve"].as_i64(), s["blocked"].as_i64(), s["decided"].as_i64()), (Some(2), Some(1), Some(0)), "an opted-out person's draft is blocked");
+        let (_, rows) = call(&app, "GET", "/touches?status=drafted&limit=1", &owner, None).await;
+        assert_eq!(rows.as_array().map(Vec::len), Some(1), "limit caps the list when asked");
+        let (_, rows) = call(&app, "GET", "/touches?status=drafted", &owner, None).await;
+        let bo_row = rows.as_array().unwrap().iter().find(|r| r["contact_name"] == "Bo").unwrap();
+        assert!(bo_row["contact_unsubscribed_at"].as_i64().is_some(), "a touch row says its person opted out");
+        let id = t1["id"].as_str().unwrap();
+        let (st, _) = call(&app, "POST", &format!("/touches/{id}/approve"), &owner, None).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, s) = call(&app, "GET", "/summary", &owner, None).await;
+        assert_eq!(s["decided"].as_i64(), Some(1), "an approval moves into the history count");
+        let id2 = t2["id"].as_str().unwrap();
+        let (st, _) = call(&app, "PATCH", &format!("/touches/{id2}"), &owner, Some(json!({"status": "skipped", "result": "declined: too pushy"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, rows) = call(&app, "GET", "/touches?status=skipped", &owner, None).await;
+        assert_eq!(rows[0]["result"].as_str(), Some("declined: too pushy"), "a decline keeps its reason for the worker");
+        let (st, act) = call(&app, "GET", "/activity", &owner, None).await;
+        assert_eq!((st, act["measured"].as_bool()), (StatusCode::OK, Some(true)));
+        let ev = &act["events"][0];
+        assert_eq!((ev["type"].as_str(), ev["data"]["contact_name"].as_str()), (Some("crm.touch.approved"), Some("Ada")));
+        assert_eq!(act["total"].as_i64(), Some(act["events"].as_array().unwrap().len() as i64));
+        assert_eq!(act["types"]["crm.touch.approved"].as_i64(), Some(1));
+        let (_, none) = call(&app, "GET", "/activity?type=crm.signup", &owner, None).await;
+        assert_eq!((none["total"].as_i64(), none["measured"].as_bool()), (Some(0), Some(true)), "an empty filter still says it measured");
+    }
+
+    // Row 25: a press feed beside the page watch. An RSS feed (the company's)
+    // and an Atom feed (the person's) are fetched by crm-watch; each new item
+    // is reported once, emits crm.channel.changed and reaches the timeline.
+    #[tokio::test]
+    async fn rss_and_atom_feeds_yield_new_items_once_emit_the_event_and_reach_the_timeline() {
+        use crate::api::crm_feeds::tests::{ATOM, RSS};
+        let feeds: Arc<Mutex<(String, String)>> = Arc::new(Mutex::new((RSS.to_string(), ATOM.to_string())));
+        let (f1, f2) = (feeds.clone(), feeds.clone());
+        let fake = Router::new()
+            .route("/press.rss", get(move || { let f = f1.clone(); async move { slot(&f).0.clone() } }))
+            .route("/news.atom", get(move || { let f = f2.clone(); async move { slot(&f).1.clone() } }))
+            .route("/page", get(|| async { "<html><body>not a feed</body></html>" }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, fake).await.ok() });
+
+        let state = test_state();
+        let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
+        let (_, a) = call(&app, "POST", "/accounts", &[], Some(json!({"name": "Acme", "domain": "acme.io"}))).await;
+        let acme = a["id"].as_str().unwrap().to_string();
+        let (_, p) = call(&app, "POST", "/contacts", &[], Some(json!({"name": "Bea Beta", "email": "bea@beta.io"}))).await;
+        let bea = p["id"].as_str().unwrap().to_string();
+        let (st, c) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "feed", "url": format!("{base}/press.rss"), "watch": true}))).await;
+        assert_eq!((st, c["how"].as_str()), (StatusCode::CREATED, Some("fetch")), "a feed is fetched by the server: {c}");
+        call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "contact", "owner_id": bea, "kind": "feed", "url": format!("{base}/news.atom"), "watch": true}))).await;
+        let (_, bad) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "feed", "url": format!("{base}/page"), "watch": true}))).await;
+        let bad = bad["id"].as_str().unwrap().to_string();
+        let events = |state: &AppState| -> Vec<Value> {
+            let conn = state.store.read().unwrap();
+            let mut st = conn.prepare("SELECT data FROM session_events WHERE type='crm.channel.changed' ORDER BY id").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(Result::ok).filter_map(|d| serde_json::from_str(&d).ok()).collect()
+        };
+        let make_due = |state: &AppState| {
+            let store = state.store.clone();
+            async move {
+                store.write_async(|c| { c.execute("UPDATE crm_channels SET last_checked_at=last_checked_at-1000000", [])?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
+            }
+        };
+
+        assert_eq!(watch_due(&state).await, 3);
+        assert!(events(&state).is_empty(), "the first check only records");
+        let err: String = state.store.read().unwrap().query_row("SELECT last_error FROM crm_channels WHERE id=?1", [&bad], |r| r.get(0)).unwrap();
+        assert!(err.contains("not an RSS or Atom feed"), "a page given as a feed says so: {err}");
+
+        // One new item on each feed.
+        {
+            let mut g = slot(&feeds);
+            g.0 = RSS.replacen("<item>", "<item><title>Acme opens Berlin</title><link>https://acme.io/press/berlin</link><guid>acme-3</guid></item><item>", 1);
+            g.1 = ATOM.replacen("<entry>", "<entry><title>Beta hires a CTO</title><link href=\"https://beta.io/news/cto\"/><id>tag:beta.io,2026:2</id></entry><entry>", 1);
+        }
+        make_due(&state).await;
+        watch_due(&state).await;
+        let ev = events(&state);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        let acme_ev = ev.iter().find(|e| e["owner_id"] == acme.as_str()).unwrap();
+        assert_eq!((acme_ev["kind"].as_str(), acme_ev["n_added"].as_i64(), acme_ev["checked_by"].as_str()), (Some("feed"), Some(1), Some("crm-watch")), "{acme_ev}");
+        assert_eq!(acme_ev["added"][0]["url"], "https://acme.io/press/berlin");
+        let bea_ev = ev.iter().find(|e| e["owner_id"] == bea.as_str()).unwrap();
+        assert_eq!((bea_ev["summary"].as_str(), bea_ev["added"][0]["guid"].as_str()), (Some("Beta hires a CTO"), Some("tag:beta.io,2026:2")));
+
+        // The same feeds again: nothing new, nothing emitted.
+        make_due(&state).await;
+        watch_due(&state).await;
+        assert_eq!(events(&state).len(), 2, "each item is reported once");
+
+        // It reached the company's and the person's timelines.
+        let (_, acct) = call(&app, "GET", &format!("/accounts/{acme}"), &[], None).await;
+        assert!(acct["activity"].as_array().unwrap().iter().any(|x| x["type"] == "signal" && x["notes"].as_str().unwrap_or("").contains("Acme opens Berlin")), "{acct}");
+        let (_, person) = call(&app, "GET", &format!("/contacts/{bea}"), &[], None).await;
+        assert!(person["interactions"].as_array().unwrap().iter().any(|x| x["type"] == "signal" && x["notes"].as_str().unwrap_or("").contains("Beta hires a CTO")), "{person}");
+    }
+
+    // Row 25: a Google News channel is its query; the server builds the RSS search URL.
+    #[tokio::test]
+    async fn a_google_news_query_channel_builds_the_rss_search_url() {
+        let state = test_state();
+        let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
+        let (_, a) = call(&app, "POST", "/accounts", &[], Some(json!({"name": "Acme", "domain": "acme.io"}))).await;
+        let acme = a["id"].as_str().unwrap().to_string();
+        let (st, c) = call(&app, "POST", "/channels", &[], Some(json!({"owner_kind": "account", "owner_id": acme, "kind": "news", "query": "\"Acme Corp\" funding"}))).await;
+        assert_eq!((st, c["how"].as_str()), (StatusCode::CREATED, Some("fetch")), "{c}");
+        let (_, l) = call(&app, "GET", "/channels?kind=news", &[], None).await;
+        assert_eq!((l[0]["url"].as_str(), l[0]["handle"].as_str()),
+            (Some("https://news.google.com/rss/search?q=%22Acme%20Corp%22%20funding"), Some("\"Acme Corp\" funding")));
     }
 }

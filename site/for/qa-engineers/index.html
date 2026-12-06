@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux for QA Engineers — Parallel Test Generation and AI-Driven Code Review">
   <meta property="og:description" content="Run parallel Claude Code agents to generate test suites, find coverage gaps, and review PRs for logic bugs — at codebase scale, overnight.">
   <meta property="og:url" content="https://amux.io/for/qa-engineers/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/for-qa-engineers.jpg">
+  <meta property="og:image:alt" content="amux for QA Engineers">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can AI agents write reliable unit tests?","acceptedAnswer":{"@type":"Answer","text":"Yes, for well-defined modules with clear inputs and outputs. Claude Code generates tests that exercise public APIs, expected behaviors, and error paths. The tests should be reviewed and run against your CI pipeline before merging — treat them like code from a junior developer: useful, but needs review. amux's quality gates can enforce running tests before closing a task."}},{"@type":"Question","name":"How does amux help QA engineers differently from GitHub Copilot?","acceptedAnswer":{"@type":"Answer","text":"GitHub Copilot assists you while you write tests interactively in your IDE. amux runs agents that generate tests autonomously, in parallel, overnight — without you being present. For large codebases with poor test coverage, amux can run 20 agents simultaneously, each targeting a different module, and produce comprehensive test suites while you sleep."}},{"@type":"Question","name":"What kinds of tests can AI agents generate?","acceptedAnswer":{"@type":"Answer","text":"AI coding agents like Claude Code generate unit tests (pytest, Jest, JUnit, RSpec), integration tests, API endpoint tests, snapshot tests for UI components, and edge case coverage for specific functions. They can also analyze existing tests to find gaps and generate tests that specifically cover uncovered branches."}},{"@type":"Question","name":"How do I ensure generated tests are correct?","acceptedAnswer":{"@type":"Answer","text":"Define acceptance criteria in the task description: 'all tests must pass on the current codebase', 'coverage must increase by at least 10%'. Configure amux quality gates to run pytest or npm test before marking a task done. The agent will see test failures and fix the tests before completing. This loop typically converges within 2-3 iterations per module."}},{"@type":"Question","name":"How many parallel agents can I run for test generation?","acceptedAnswer":{"@type":"Answer","text":"On a laptop: 5-10 agents comfortably. On a cloud VM or dedicated machine: 20-50. The bottleneck is usually Claude API rate limits, not local compute. amux staggers task claiming naturally — agents start tasks at different times as they claim from the shared board, which distributes API load over time."}},{"@type":"Question","name":"Can agents do code review for QA as well as test generation?","acceptedAnswer":{"@type":"Answer","text":"Yes. You can run a dedicated code-review agent per PR: 'Review PR #42, checking for missing error handling, race conditions, and boundary conditions not covered by existing tests.' Multiple review dimensions can run in parallel — one agent checking security, another checking logic, another checking performance — with findings collected in the amux board."}},{"@type":"Question","name":"Is amux open source?","acceptedAnswer":{"@type":"Answer","text":"amux is source-available (MIT + Commons Clause), self-hostable on any Mac or Linux machine, and free to use. You pay only for Claude API tokens consumed by your sessions — typically $0.50–$5 per test generation session depending on module size."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/for-qa-engineers.jpg">
+  <meta name="twitter:title" content="amux for QA Engineers — Parallel Test Generation and AI-Driven Code Review">
+  <meta name="twitter:description" content="Run parallel Claude Code agents to generate test suites, find coverage gaps, and review PRs for logic bugs — at codebase scale, overnight.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

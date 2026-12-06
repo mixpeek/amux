@@ -313,6 +313,12 @@ fn resolve_url(explicit: Option<String>) -> String {
 }
 
 fn main() {
+    // Hybrid post-quantum key exchange (X25519MLKEM768) for every request this
+    // CLI makes, including to a remote amux server. Without an installed
+    // default, reqwest falls back to ring, which has no post-quantum group.
+    if rustls::crypto::aws_lc_rs::default_provider().install_default().is_err() {
+        eprintln!("amux: a TLS provider was already installed; post-quantum key exchange depends on it");
+    }
     restore_default_sigpipe();
     let cli = Cli::parse();
     let client = Client::new(resolve_url(cli.url.clone()), cli.session.clone());
@@ -381,10 +387,12 @@ fn run(cmd: &Cmd, c: &Client) -> anyhow::Result<i32> {
                     buf
                 }
             };
+            // The ordinary send, the same route the bash `amux send` uses
+            // (`/api/messages` was removed, primitive integrity audit 2026-11-26).
             let (status, v) = c.send_json(
                 reqwest::Method::POST,
-                "/api/messages",
-                json!({"target": {"worker_name": worker}, "body": body_text}),
+                &format!("/api/sessions/{worker}/send"),
+                json!({"text": body_text}),
             )?;
             if (200..300).contains(&status) {
                 println!("sent to {worker}");

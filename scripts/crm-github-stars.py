@@ -88,20 +88,34 @@ def main():
         stars = stars[:limit]
     # Who is already here: by email from the list, and by GitHub login from the
     # people a previous run tagged (the list carries no `external`, one GET each).
+    # The tagged people come from their own filtered read: the full list stops
+    # at 5000 of the CRM's 5751 people (x-amux-truncated), so a tagged person
+    # past it was invisible and re-processed.
+    tag = f"github-star:{repo}"
     _, people = crm("GET", "/contacts?limit=5000")
-    by_login, by_email = {}, {}
+    _, starred = crm("GET", "/contacts?tag=github-star&limit=5000")
+    by_login, by_email, done = {}, {}, set()
     for p in people if isinstance(people, list) else []:
         if p.get("email"):
             by_email[p["email"].lower()] = p["id"]
-        if "github-star" in (p.get("tags") or []):
-            _, full = crm("GET", f"/contacts/{p['id']}")
-            gl = ext_of((full or {}).get("external")).get("github", "")
-            if gl:
-                by_login[gl.lower()] = p["id"]
+    for p in starred if isinstance(starred, list) else []:
+        _, full = crm("GET", f"/contacts/{p['id']}")
+        gl = ext_of((full or {}).get("external")).get("github", "")
+        if gl:
+            by_login[gl.lower()] = p["id"]
+            if tag in (p.get("tags") or []):
+                done.add(gl.lower())
+    # A star a previous run recorded (tagged for this repo, login on file) is
+    # done: its channel and its "starred" line are already there. Re-reading
+    # every stargazer's GitHub profile and six CRM calls each made the daily
+    # run time out at 600 s on 11-30 with 579 stars (SCHED-1874).
+    skipped = 0
     created, matched, enrolled, failed = [], [], [], []
-    tag = f"github-star:{repo}"
     for s in stars:
         login = s["user"]["login"]
+        if login.lower() in done:
+            skipped += 1
+            continue
         u = gh(f"users/{login}", env)
         email = (u.get("email") or "").strip().lower()
         pid = by_login.get(login.lower()) or (by_email.get(email) if email else None)
@@ -146,7 +160,7 @@ def main():
             st, r = crm("POST", f"/sequences/{seq}/enroll", {"contact_ids": [pid]})
             if st == 200 and r.get("enrolled"):
                 enrolled.append(pid)
-    print(json.dumps({"measured": True, "repo": repo, "n_considered": len(stars), "created": len(created), "matched": len(matched),
+    print(json.dumps({"measured": True, "repo": repo, "n_considered": len(stars), "already_recorded": skipped, "created": len(created), "matched": len(matched),
                       "enrolled": len(enrolled), "failed": failed[:10], "n_failed": len(failed), "dry_run": dry}))
 
 

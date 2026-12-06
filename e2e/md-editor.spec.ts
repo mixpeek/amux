@@ -9,6 +9,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView, expectMdxView, mdxNarrow } from './mdx-view';
 
 const W = 'mdx-w';
 const SRC = '# To-Do\n\n## 2026-10-12\n\n- [ ] #gtm MomentBench wrap up\n- [x] #ops finances health check\n- ask @' + W + ' about it\n\nSee https://example.com/docs\n';
@@ -31,7 +32,9 @@ async function open(page: Page, f: string) {
   await expect(page.locator('#mdx')).toBeVisible();
 }
 const wide = (page: Page) => (page.viewportSize()?.width || 1280) > 700;
-const mode = (page: Page, m: string) => page.locator('#mdx-mode [data-m="' + m + '"]').click();
+const narrow = mdxNarrow;
+const mode = mdxView;
+const expectView = expectMdxView;
 
 test('a markdown file opens in Preview, with tags, worker links, tasks and heading links', async ({ page }) => {
   await open(page, freshFile());
@@ -124,7 +127,7 @@ test('Diff shows what changed against the saved file', async ({ page }) => {
   await ta.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 7); });
   await page.keyboard.type('# Done');
   await mode(page, wide(page) ? 'split' : 'preview');
-  await page.locator('#mdx-mode [data-m="diff"]').click();
+  await mdxView(page, 'diff');
   await expect(page.locator('.mdx-diff-head')).toContainText('+1');
   await expect(page.locator('.mdx-diff-head')).toContainText('−1');
   await expect(page.locator('.mdx-row-del')).toContainText('# To-Do');
@@ -141,7 +144,7 @@ test('History lists the commits; Diff against one; Restore puts it back unsaved'
   writeFileSync(f, '# Log\n\n- first\n'); git('add', '.'); git('commit', '-qm', 'start the log');
   writeFileSync(f, '# Log\n\n- first\n- second\n'); git('commit', '-qam', 'add the second');
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   const commits = page.locator('.mdx-commit');
   await expect(commits).toHaveCount(2);
   await expect(commits.nth(0)).toContainText('add the second');
@@ -150,7 +153,7 @@ test('History lists the commits; Diff against one; Restore puts it back unsaved'
   await expect(page.locator('.mdx-diff-head')).toContainText('start the log');
   await expect(page.locator('.mdx-row-add')).toContainText('- second');
   await expect(page.locator('.mdx-diff-ends')).toHaveText(/start the log.*→ the text now/);
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   // The row reads by its time first; Restore asks, and Cancel changes nothing.
   await expect(page.locator('.mdx-commit').nth(1).locator('.mdx-commit-when')).toHaveText(/ago$/);
   await page.locator('.mdx-commit').nth(1).locator('[data-act="restore"]').click();
@@ -161,7 +164,7 @@ test('History lists the commits; Diff against one; Restore puts it back unsaved'
   await page.locator('#modal-btns button', { hasText: 'Restore' }).click();
   await expect(page.locator('#file-edit-ta')).toHaveValue('# Log\n\n- first\n');
   // The text before is kept: Diff opens against it.
-  await expect(page.locator('#mdx-mode [data-m="diff"]')).toHaveClass(/active/);
+  await expectMdxView(page, 'diff');
   await expect(page.locator('.mdx-diff-ends')).toContainText('the text before restoring');
   await expect(page.locator('.mdx-row-del')).toContainText('- second');
   // It saves like any edit.
@@ -171,7 +174,7 @@ test('History lists the commits; Diff against one; Restore puts it back unsaved'
 
 test('a file outside git says it has no history', async ({ page }) => {
   await open(page, freshFile());
-  await page.locator('#mdx-mode [data-m="history"]').click();
+  await mdxView(page, 'history');
   await expect(page.locator('#mdx-alt .mdx-empty')).toContainText('not in a git repository');
 });
 
@@ -227,20 +230,21 @@ test('a task ticked in Split can be undone with ⌘Z', async ({ page }) => {
 // sideways, and Diff did not say what it compared.
 test('one view bar: Preview, Edit, Diff, History once each; Split only on a wide screen', async ({ page }) => {
   await open(page, freshFile());
-  const tabs = page.locator('#mdx [role="tab"]:visible');
-  await expect(tabs).toHaveText(['Preview', 'Edit', 'Diff', 'History']);
-  await expect(page.locator('#mdx-mode [data-m="preview"]')).toHaveClass(/active/);
+  const views = narrow(page) ? page.locator('#mdx-mode-sel option') : page.locator('#mdx [role="tab"]:visible');
+  await expect(views).toHaveText(['Preview', 'Edit', 'Diff', 'History']);
+  if (narrow(page)) await expect(page.locator('#mdx [role="tab"]:visible')).toHaveCount(0);
+  await expectView(page, 'preview');
   await expect(page.locator('#mdx-mode .mdx-split')).toBeVisible({ visible: wide(page) });
   await mode(page, 'edit');
-  await expect(page.locator('#mdx-mode [data-m="edit"]')).toHaveClass(/active/);
-  await expect(page.locator('#mdx [role="tab"]:visible')).toHaveText(['Preview', 'Edit', 'Diff', 'History']);
+  await expectView(page, 'edit');
   await mode(page, 'history');
   await expect(page.locator('#mdx')).toHaveAttribute('data-mode', 'preview');
-  await expect(page.locator('#mdx-mode [data-m="history"]')).toHaveClass(/active/);
-  // Copy acts on the rendered note, so it shows only in Preview.
+  await expectView(page, 'history');
+  // Copy acts on the rendered note, so it shows only in Preview (on a phone, from the ⋯ menu).
   await expect(page.locator('#mdx-copy')).toBeHidden();
   await mode(page, 'preview');
-  await expect(page.locator('#mdx-copy')).toBeVisible();
+  if (narrow(page)) await expect(page.locator('#file-tab-mdxcopy')).toHaveCount(1);
+  else await expect(page.locator('#mdx-copy')).toBeVisible();
   // Nothing scrolls sideways, the page or the bar.
   const over = await page.evaluate(() => {
     const bar = document.getElementById('mdx-view-bar')!;
@@ -273,7 +277,7 @@ test('Diff names both ends it compares', async ({ page }) => {
   await page.keyboard.type('# Done');
   await mode(page, 'diff');
   await expect(page.locator('.mdx-diff-ends')).toHaveText('the file as you opened it → the text now');
-  await expect(page.locator('#mdx-mode [data-m="diff"]')).toHaveClass(/active/);
+  await expectView(page, 'diff');
 });
 
 test('a copy saved on this device says whose and how old it is, and the label goes once the file loads', async ({ page }) => {

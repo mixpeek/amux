@@ -11,8 +11,9 @@
 //!   owner's note to self and is left alone.
 //! - Only answers to what the chat started come back (`self_chat::pending`),
 //!   never the channel's chatter.
-//! - Send: `~/.amux/whatsapp/send-whatsapp.sh` pastes into the app and
-//!   confirms the message landed in its database. It can only type while the
+//! - Send: the linked device (`whatsapp_native`) when amux is linked, which
+//!   works while the Mac is locked; else `~/.amux/whatsapp/send-whatsapp.sh`
+//!   pastes into the app and confirms the message landed in its database. It can only type while the
 //!   Mac is unlocked and idle, so a locked or busy Mac is a WAIT, not a failed
 //!   attempt: the answer goes out when the Mac is free.
 //!
@@ -148,23 +149,40 @@ pub async fn poll_once(state: &crate::api::AppState) -> Result<usize, String> {
 }
 
 /// The database is current only while the app runs: open it, hidden, at most
-/// every ten minutes.
+/// every ten minutes, and only once it has stayed closed for [`DOWN_FOR`].
 async fn ensure_running() {
+    static DOWN_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let running = tokio::process::Command::new("/usr/bin/pgrep").args(["-xq", "WhatsApp"]).status().await.map(|s| s.success()).unwrap_or(true);
-    if running {
-        return;
-    }
     {
-        let Ok(mut g) = LAST.lock() else { return };
-        if g.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+        let (Ok(mut down), Ok(mut last)) = (DOWN_SINCE.lock(), LAST.lock()) else { return };
+        if running {
+            *down = None;
             return;
         }
-        *g = Some(Instant::now());
+        let now = Instant::now();
+        let since = *down.get_or_insert(now);
+        if !launch_due(since, *last, now) {
+            return;
+        }
+        *last = Some(now);
     }
     let ok = tokio::process::Command::new("/usr/bin/open").args(["-gja", "WhatsApp"]).status().await.map(|s| s.success()).unwrap_or(false);
     tracing::info!(ok, measured = true, n_considered = 1, verdict = "bridge_whatsapp_app_launched",
         "bridge: WhatsApp was not running, so its database was stale; it was opened in the background");
+}
+
+/// How long WhatsApp must stay closed before the bridge opens it. The poll
+/// runs every 3 s, and on 12-02 it saw the app 1.8 s into a quit (it came
+/// back by itself a second later): `open` raced LaunchServices tearing it
+/// down, and the owner got macOS's "The application can't be opened. -50".
+const DOWN_FOR: Duration = Duration::from_secs(60);
+
+/// Open WhatsApp now? Only after it has been closed for [`DOWN_FOR`], and
+/// at most once every ten minutes.
+fn launch_due(down_since: Instant, last_launch: Option<Instant>, now: Instant) -> bool {
+    now.saturating_duration_since(down_since) >= DOWN_FOR
+        && last_launch.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(600))
 }
 
 pub async fn run(state: crate::api::AppState) {
@@ -230,12 +248,36 @@ pub fn classify(rc: Option<i32>, out: &str) -> Result<(), String> {
 /// Mac could not take keystrokes and nothing was typed; `final:` means it may
 /// have been sent and must not be retried.
 pub async fn send(text: &str) -> Result<String, String> {
+    let phone = owner_digits().ok_or("AMUX_OWNER_PHONE is not set")?;
+    send_to(&phone, text).await
+}
+
+/// Send to any number from the owner's WhatsApp app. Besides the self chat
+/// ([`send`]), only the CRM sender calls this, for a touch the owner approved
+/// (runtime_jobs/crm_sender.rs). The same `wait:` and `final:` meanings.
+pub async fn send_to(phone: &str, text: &str) -> Result<String, String> {
+    // The linked device first: it needs no screen, so a locked Mac is no
+    // longer a wait (owner, 2026-12-05). Only when it cannot send at all does
+    // the app path below type into WhatsApp.
+    match super::whatsapp_native::send_to(phone, text).await {
+        Ok(id) => {
+            remember_sent(text);
+            return Ok(id);
+        }
+        Err(e) if !e.starts_with("unavailable:") => return Err(e),
+        Err(_) => {}
+    }
     static WAITED: Mutex<Option<Instant>> = Mutex::new(None);
     if WAITED.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < WAIT_BACKOFF) {
         return Err("wait: the last try found the Mac locked or in use".into());
     }
-    let phone = owner_digits().ok_or("AMUX_OWNER_PHONE is not set")?;
-    let run = tokio::process::Command::new(script()).arg(&phone).arg(text).kill_on_drop(true).output();
+    let phone: String = phone.chars().filter(char::is_ascii_digit).collect();
+    if phone.is_empty() {
+        return Err("final: no phone number".into());
+    }
+    // AMUX_WHATSAPP_DIRECT: the script's own first step asks this server to
+    // send; from here it must type into the app, or it would loop.
+    let run = tokio::process::Command::new(script()).arg(&phone).arg(text).env("AMUX_WHATSAPP_DIRECT", "1").kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(240), run).await
         .map_err(|_| "send-whatsapp.sh took over 240 s".to_string())?.map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&out.stdout).to_string();
@@ -244,6 +286,13 @@ pub async fn send(text: &str) -> Result<String, String> {
         *g = matches!(&r, Err(e) if e.starts_with("wait:")).then(Instant::now);
     }
     r?;
+    remember_sent(text);
+    Ok(format!("app:{}", super::now_ms()))
+}
+
+/// What amux sent, so the self-chat reader does not take its own answer as
+/// the owner's command.
+fn remember_sent(text: &str) {
     if let Ok(mut s) = sent_recently().lock() {
         s.push(text.trim().to_string());
         let len = s.len();
@@ -251,7 +300,6 @@ pub async fn send(text: &str) -> Result<String, String> {
             s.drain(..len - 50);
         }
     }
-    Ok(format!("app:{}", super::now_ms()))
 }
 
 #[cfg(test)]
@@ -306,5 +354,18 @@ mod tests {
     fn the_loop_declares_the_wait_it_keeps() {
         assert_eq!(wait_for(true), Duration::from_secs(3));
         assert_eq!(wait_for(false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn whatsapp_is_opened_only_after_it_has_stayed_closed() {
+        // 12-02 09:57:40 the app quit, 1.8 s later the bridge ran `open` and
+        // the owner got "The application can't be opened. -50".
+        let t0 = Instant::now();
+        assert!(!launch_due(t0, None, t0 + Duration::from_millis(1800)), "not while it is quitting");
+        assert!(!launch_due(t0, None, t0 + Duration::from_secs(59)), "not inside a minute");
+        assert!(launch_due(t0, None, t0 + Duration::from_secs(60)), "closed a minute: open it");
+        let opened = t0 + Duration::from_secs(60);
+        assert!(!launch_due(t0, Some(opened), opened + Duration::from_secs(300)), "at most every ten minutes");
+        assert!(launch_due(t0, Some(opened), opened + Duration::from_secs(600)));
     }
 }

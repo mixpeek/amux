@@ -12,7 +12,10 @@
   <meta property="og:title" content="Automated Code Review with AI Agents — amux">
   <meta property="og:description" content="Run parallel Claude Code agents to review PRs for security bugs, logic errors, and missing tests — one agent per PR, multiple dimensions in parallel.">
   <meta property="og:url" content="https://amux.io/use-cases/automated-code-review/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/use-cases-automated-code-review.jpg">
+  <meta property="og:image:alt" content="Automated Code Review with AI Agents">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is automated code review with AI agents?","acceptedAnswer":{"@type":"Answer","text":"Automated code review with AI agents means running a coding agent like Claude Code against a pull request diff to identify bugs, security vulnerabilities, missing error handling, race conditions, and test coverage gaps — without requiring a human reviewer to do the first pass. The agent reads the diff, understands the surrounding codebase context, and produces a structured report of findings with file and line references."}},{"@type":"Question","name":"How is AI code review different from static analysis tools?","acceptedAnswer":{"@type":"Answer","text":"Static analysis tools (ESLint, Bandit, Semgrep) apply pattern-matching rules to find known issues. AI agents understand code semantics and context: they can reason about whether an error case is actually reachable, whether a race condition is exploitable in practice, or whether a missing test covers a path that matters for the business logic. AI review catches issues that require understanding intent, not just pattern matching."}},{"@type":"Question","name":"Can amux run code review agents on every PR automatically?","acceptedAnswer":{"@type":"Answer","text":"Yes, with a CI/CD webhook. When a PR is opened, a webhook triggers an amux task that runs a Claude Code review agent on the diff. The agent's findings are posted back as PR comments or to the amux board. This gives every PR a first-pass AI review before a human reviewer looks at it."}},{"@type":"Question","name":"What review dimensions can an AI agent check?","acceptedAnswer":{"@type":"Answer","text":"An AI review agent can check: security vulnerabilities (injection, XSS, insecure dependencies), error handling gaps (uncaught exceptions, missing null checks), race conditions in concurrent code, logic errors and off-by-one bugs, missing test coverage, performance issues (N+1 queries, unnecessary re-renders), API contract violations, and adherence to team conventions in CLAUDE.md."}},{"@type":"Question","name":"Does automated AI review replace human code review?","acceptedAnswer":{"@type":"Answer","text":"No — it augments it. AI review catches routine issues (missing error handling, obvious security flaws, style violations) so human reviewers can focus on architecture, business logic, and design decisions. The best setup is AI review first pass, then human review that focuses on the things AI flagged plus higher-level concerns."}},{"@type":"Question","name":"How accurate is AI code review?","acceptedAnswer":{"@type":"Answer","text":"AI code review has a meaningful false positive rate — it flags issues that turn out to not be problems in context. Treat AI findings like suggestions from a smart intern: worth reading, worth verifying, not to be merged blindly. For security-critical code, always have a human expert review AI findings before closing the PR."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/use-cases-automated-code-review.jpg">
+  <meta name="twitter:title" content="Automated Code Review with AI Agents — amux">
+  <meta name="twitter:description" content="Run parallel Claude Code agents to review PRs for security bugs, logic errors, and missing tests — one agent per PR, multiple dimensions in parallel.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

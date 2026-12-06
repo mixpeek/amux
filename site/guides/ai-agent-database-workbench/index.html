@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Agent Database Workbench — Query Your Agent Data with SQL (2026)">
   <meta property="og:description" content="amux stores all agent data in SQLite. The Database tab lets you run SQL queries directly: find stuck tasks, count sessions by provider, or pull a weekly report.">
   <meta property="og:url" content="https://amux.io/guides/ai-agent-database-workbench/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-agent-database-workbench.jpg">
+  <meta property="og:image:alt" content="AI Agent Database Workbench — Query Your Agent Data with SQL (2026)">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Where is amux.db located?","acceptedAnswer":{"@type":"Answer","text":"amux.db lives at ~/.amux/amux.db on your machine. It is a standard SQLite 3 database. You can open it with any SQLite client (sqlite3 CLI, DB Browser for SQLite, TablePlus) in addition to the built-in Database tab in the amux dashboard."}},{"@type":"Question","name":"Can I modify data via the Database tab?","acceptedAnswer":{"@type":"Answer","text":"The Database tab supports any SQL statement — SELECT, INSERT, UPDATE, DELETE, and DDL. For read-only analysis, stick to SELECT queries. Modifying data directly bypasses amux's API layer and may break application invariants (e.g. session status signals that drive stall detection and usage-limit resume). Use the amux REST API or board UI for writes where possible; use the Database tab for ad-hoc queries and reporting."}},{"@type":"Question","name":"Is the Database tab read-only?","acceptedAnswer":{"@type":"Answer","text":"No — you can run any SQL statement. The tab does not enforce read-only mode. Treat it like a direct sqlite3 connection: powerful for queries and reporting, but use with care for writes."}},{"@type":"Question","name":"What happens if amux.db gets corrupted?","acceptedAnswer":{"@type":"Answer","text":"amux.db uses SQLite's WAL (write-ahead log) mode for durability. In practice, corruption is rare and occurs only on abrupt power loss during a write. To protect data: run sqlite3 ~/.amux/amux.db '.backup ~/.amux/amux-backup.db' periodically, or pipe the backup command into the amux scheduler to run nightly."}},{"@type":"Question","name":"Can I export query results from the Database tab?","acceptedAnswer":{"@type":"Answer","text":"Yes. The results table in the Database tab supports copying selected rows. For bulk export, use the sqlite3 CLI: sqlite3 ~/.amux/amux.db -csv 'SELECT * FROM board_issues WHERE status=\"done\"' > done-issues.csv — or use the amux board REST API which returns JSON."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-database-workbench.jpg">
+  <meta name="twitter:title" content="AI Agent Database Workbench — Query Your Agent Data with SQL (2026)">
+  <meta name="twitter:description" content="amux stores all agent data in SQLite. The Database tab lets you run SQL queries directly: find stuck tasks, count sessions by provider, or pull a weekly report.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

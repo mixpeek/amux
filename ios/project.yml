@@ -95,6 +95,11 @@ targets:
           - location
           - audio
         ITSAppUsesNonExemptEncryption: false
+        # Downloads from the dashboard are saved in the app's Documents folder
+        # (Downloads.swift); these two make that folder show in the Files app
+        # as On My iPhone > amux, so a download is a local file on the phone.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         CFBundleIconName: AppIcon
     entitlements:
       # XcodeGen GENERATES this file and overwrites hand edits, exactly like
@@ -145,6 +150,7 @@ targets:
       - path: AmuxApp/Sources/AmuxStore.swift
       - path: AmuxApp/Sources/LocationHistory.swift
       - path: AmuxApp/Sources/DeepLink.swift
+      - path: AmuxApp/Sources/Downloads.swift
       - path: AmuxApp/Sources/DashboardPage.swift
       - path: AmuxApp/Sources/OfflineCopy.swift
       - path: AmuxApp/Sources/ServerPanes.swift

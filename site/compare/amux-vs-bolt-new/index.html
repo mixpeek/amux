@@ -12,7 +12,10 @@
   <meta property="og:title" content="amux vs Bolt.new (2026) — Existing Codebase vs Greenfield AI Coding">
   <meta property="og:description" content="amux runs parallel AI agents on your existing codebase overnight. Bolt.new generates new apps in the browser. Different tools for different moments.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-bolt-new/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-bolt-new.jpg">
+  <meta property="og:image:alt" content="amux vs Bolt.new">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -25,6 +28,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the main difference between amux and Bolt.new?","acceptedAnswer":{"@type":"Answer","text":"Bolt.new generates brand-new web applications from prompts inside a browser sandbox. amux runs a fleet of parallel AI coding agents (Claude Code, Codex, Gemini CLI) on your existing local codebase with overnight usage-limit resume, a shared kanban board, and mobile management. Bolt.new is for greenfield prototypes; amux is for iterating on real production codebases at fleet scale."}},{"@type":"Question","name":"Can amux replace Bolt.new for prototyping?","acceptedAnswer":{"@type":"Answer","text":"Not directly. Bolt.new's strength is zero-setup, instant full-stack generation from a blank canvas. amux requires a local environment and existing codebase. For rapid prototyping without any local setup, Bolt.new is the right tool. For extending a prototype into a production codebase with parallel agents, switch to amux."}},{"@type":"Question","name":"Does Bolt.new support parallel AI agents?","acceptedAnswer":{"@type":"Answer","text":"No. Bolt.new is a single-session, single-agent tool. One conversation, one editing window. amux is purpose-built for parallelism: atomic task claiming via SQLite compare-and-swap prevents two agents from duplicating work, git worktree isolation prevents merge conflicts, and stall detection flags any session that stops overnight."}},{"@type":"Question","name":"Is there an open-source version of Bolt.new?","acceptedAnswer":{"@type":"Answer","text":"Yes. Bolt.diy (formerly oai-like) is an open-source fork of the Bolt interface that you can self-host. It supports multiple AI providers. However, it is still a single-session tool and runs in the browser — it does not add fleet orchestration, overnight runs, or a shared kanban board."}},{"@type":"Question","name":"Is amux a Bolt.new alternative?","acceptedAnswer":{"@type":"Answer","text":"For existing codebases: yes. amux runs parallel Claude Code, Codex, and Gemini CLI agents against your local repository, with usage-limit and reboot recovery, a shared kanban board, and mobile monitoring. For greenfield prototyping in the browser with zero local setup, Bolt.new has no equivalent in amux. Most developers use both: Bolt.new to draft a prototype quickly, then amux to run parallel agents on the exported code."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-bolt-new.jpg">
+  <meta name="twitter:title" content="amux vs Bolt.new (2026) — Existing Codebase vs Greenfield AI Coding">
+  <meta name="twitter:description" content="amux runs parallel AI agents on your existing codebase overnight. Bolt.new generates new apps in the browser. Different tools for different moments.">
 </head>
 <body>
   <header class="site-header">
@@ -39,6 +46,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

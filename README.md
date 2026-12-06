@@ -75,6 +75,17 @@ Gemini CLI:   gemini extensions install https://github.com/mixpeek/amux-plugins
 
 Local-first: one Rust binary and SQLite on your own machine.
 
+## Your system of record for agent work
+
+amux keeps one record of every agent's work on your own server: each request gets an `MSG-<id>`, each board card records who made and moved it, each commit carries the `Amux-Request` it closes, and `amux audit <worker>` shows what a worker did. Personal agents plug into that same record. If an agent can reach your amux server, on your [Tailscale](https://amux.io/guides/remote-access-tailscale/) network or through the connector, it can file a card, message a worker and read the answer.
+
+- **Muse.** The `/muse` skill sends Muse a command and returns its answer to the worker that asked; `muse-reply --to <worker>` lets Muse start work itself.
+- **ChatGPT and Dots.** An MCP connector at `/mcp` on your own amux, with OAuth and a code you approve, gives ChatGPT six tools: list and read workers, message one, list the board, add and move cards. Nothing it can call deletes.
+- **Codex.** The `/codex` skill lists, reads, searches and messages Codex threads, and starts new named ones.
+- **Instinct, and any other agent.** Call the REST API from a machine on your tailnet with the token in `~/.amux/auth_token`.
+
+Guide: [Use amux as the system of record for your AI agents](https://amux.io/guides/amux-system-of-record/)
+
 ## Learn more
 
 - [Getting started](https://amux.io/guides/getting-started/) · [Docs](https://amux.io/docs/) · [How amux compares](https://amux.io/compare/)

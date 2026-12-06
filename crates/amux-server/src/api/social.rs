@@ -15,6 +15,10 @@
 //! - `GET  /api/social/posts/{id}/metrics` — a live read, not stored.
 //! - `GET  /api/social/queue` — posts waiting for their publish time, and what
 //!   became of them; `POST /api/social/queue/{id}/cancel` and `/reschedule`.
+//! - `GET/PUT /api/social/slots/{platform}/{account}`: the account's weekly
+//!   posting times; `scheduled_at: "next"` queues into the next free one.
+//! - `GET  /api/social/analytics`: stored windows summed per account
+//!   (api/social_slots.rs).
 //!
 //! `POST /api/social/posts` with `scheduled_at`, or with several `platforms`,
 //! queues instead of publishing now (api/social_publish.rs). Each platform is a
@@ -58,10 +62,10 @@ const MAX_UPLOAD_BYTES: u64 = 1 << 30;
 const PLATFORMS: &[(&str, &str, &str)] = &[
     ("youtube", "built", "google-youtube connector. Uploads stay private until Google's YouTube API audit passes."),
     ("devto", "built", "devto connector (DEVTO_API_KEY). Articles are saved as drafts until AMUX_SOCIAL_PUBLIC=1."),
-    ("instagram", "not_built", "Graph API content publishing: @amux_io as a Business account linked to a Facebook Page, and a Meta app with publishing approved."),
+    ("instagram", "built", "native API only (Instagram API with Instagram Login): needs the instagram connector's INSTAGRAM_ACCESS_TOKEN, AMUX_SOCIAL_MEDIA_BUCKET (a gs:// bucket the media is served from by signed URL) and AMUX_SOCIAL_PUBLIC=1. One JPEG is an image post, one video a Reel, several files (`files`) a carousel. Metrics from the media insights (reach, likes, comments, shares, saved, total_interactions, views for Reels)."),
     ("tiktok", "not_built", "Content Posting API: posts are visible only to the account until TikTok audits the app."),
-    ("x", "built", "browser publisher on the `ethan` profile, posting as @ethansteininger only with account \"ethan\" (his sign-off per post); needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). No amux X account is signed in; metrics are not built."),
-    ("linkedin", "built", "browser publisher on the `ethan` profile: account \"amux\" posts as the amux company page, \"ethan\" on Ethan Steininger's own profile; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics come from the amux page's analytics table (page posts only, last 14 days)."),
+    ("x", "built", "native X API v2 when the x connector's X_ACCESS_TOKEN (or X_ACCESS_TOKEN_<ACCOUNT>) is set: text, up to 4 images or one video by chunked upload, metrics from public and owner-only tweet metrics. Otherwise the browser publisher: account \"ethan\" posts as @ethansteininger from the `ethan` profile; account \"amux\" posts as the company account from the `amux-x` profile (AMUX_X_AMUX_PROFILE) once AMUX_X_AMUX_HANDLE names its handle. A worker's post waits for the owner; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Browser posts have no metrics."),
+    ("linkedin", "built", "native Posts API when the linkedin connector's LINKEDIN_ACCESS_TOKEN (or LINKEDIN_ACCESS_TOKEN_<ACCOUNT>) is set: account \"amux\" posts as the company page (AMUX_SOCIAL_LINKEDIN_ORG, or AMUX_SOCIAL_LINKEDIN_ORG_<ACCOUNT> for another page), any other as the token's member; one image or video; likes and comments from socialActions. Otherwise the browser publisher on the `ethan` profile: account \"amux\" posts as the amux company page, \"ethan\" on Ethan Steininger's own profile; needs AMUX_SOCIAL_PUBLIC=1 (privacy draft composes and discards). Metrics come from the amux page's analytics table (page posts only, last 14 days)."),
 ];
 
 /// Every platform call names amux. dev.to answers 403 to a request with no
@@ -86,12 +90,26 @@ pub struct SocialCtx {
     pub devto_api: String,
     pub youtube_upload: String,
     pub youtube_analytics: String,
+    /// X API v2, and its media upload endpoint.
+    pub x_api: String,
+    pub x_upload: String,
+    /// LinkedIn's API root (`/rest/...`, `/v2/userinfo`).
+    pub linkedin_api: String,
+    /// The Instagram API with Instagram Login (graph.instagram.com).
+    pub instagram_api: String,
+    /// How long a publisher waits between checks on media a platform is
+    /// still processing.
+    pub poll_interval: std::time::Duration,
     pub token: TokenSource,
     /// The token for reading a post's numbers, with no upload scope.
     pub read_token: TokenSource,
     /// Owner settings (`AMUX_SOCIAL_*`): server.env, then the process env.
     pub env: EnvSource,
     pub http: reqwest::Client,
+    /// The amux home whose server.env holds browser-granted social tokens,
+    /// refreshed before use when close to expiry (api/social_oauth.rs).
+    /// None in tests that fake the platform: nothing is refreshed.
+    pub oauth_home: Option<std::path::PathBuf>,
 }
 
 impl SocialCtx {
@@ -101,6 +119,11 @@ impl SocialCtx {
             devto_api: "https://dev.to/api".into(),
             youtube_upload: "https://www.googleapis.com/upload/youtube/v3".into(),
             youtube_analytics: "https://youtubeanalytics.googleapis.com/v2".into(),
+            x_api: "https://api.x.com/2".into(),
+            x_upload: "https://api.x.com/2/media/upload".into(),
+            linkedin_api: "https://api.linkedin.com".into(),
+            instagram_api: "https://graph.instagram.com/v21.0".into(),
+            poll_interval: std::time::Duration::from_secs(5),
             token: Arc::new(|state, headers, account| {
                 Box::pin(async move {
                     super::connectors::bearer_for(state, headers, "google-youtube", &account).await
@@ -120,6 +143,7 @@ impl SocialCtx {
                 let env = crate::config::parse_env_file(&crate::config::amux_home().join("server.env"));
                 env.get(key).cloned().or_else(|| std::env::var(key).ok())
             }),
+            oauth_home: Some(crate::config::amux_home()),
         }
     }
 
@@ -134,6 +158,11 @@ impl SocialCtx {
             devto_api: format!("{origin}/devto/api"),
             youtube_upload: format!("{origin}/upload/youtube/v3"),
             youtube_analytics: format!("{origin}/v2"),
+            x_api: format!("{origin}/x/2"),
+            x_upload: format!("{origin}/x/2/media/upload"),
+            linkedin_api: format!("{origin}/linkedin"),
+            instagram_api: format!("{origin}/instagram"),
+            poll_interval: std::time::Duration::from_millis(5),
             token: Arc::new(move |_, _, _| {
                 let b = bearer.clone();
                 Box::pin(async move { Ok(b) })
@@ -144,6 +173,7 @@ impl SocialCtx {
             }),
             env: Arc::new(move |key| env.get(key).cloned()),
             http: reqwest::Client::builder().user_agent(USER_AGENT).build().unwrap_or_default(),
+            oauth_home: None,
         }
     }
 }
@@ -164,7 +194,31 @@ pub fn routes_with(ctx: SocialCtx) -> Router<AppState> {
         .route("/queue/{id}/reschedule", axum::routing::post(super::social_publish::reschedule))
         .route("/queue/{id}/approve", axum::routing::post(super::social_publish::approve_route))
         .route("/queue/{id}/reject", axum::routing::post(super::social_publish::reject_route))
+        .route("/slots", axum::routing::get(super::social_slots::list_slots))
+        .route("/slots/{platform}/{account}", axum::routing::get(super::social_slots::get_slots).put(super::social_slots::put_slots))
+        .route("/analytics", axum::routing::get(super::social_slots::analytics_route))
+        .route("/tokens", axum::routing::get(tokens_list))
+        .route("/tokens/refresh", axum::routing::post(tokens_refresh))
+        .route("/{platform}/{verb}", axum::routing::post(super::social_verbs::verb_route))
         .layer(Extension(Arc::new(ctx)))
+}
+
+/// `GET /api/social/tokens`: every browser-granted social token and when it
+/// runs out. `POST /api/social/tokens/refresh` refreshes the due ones first;
+/// a daily shell schedule runs it and fails when `warn` is not empty.
+async fn tokens_list(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
+    tokens_sweep(&ctx, false).await
+}
+
+async fn tokens_refresh(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
+    tokens_sweep(&ctx, true).await
+}
+
+async fn tokens_sweep(ctx: &SocialCtx, refresh: bool) -> Response {
+    match &ctx.oauth_home {
+        Some(home) => Json(super::connectors::sweep_social_tokens(home, refresh).await).into_response(),
+        None => Json(json!({"measured": false, "why_unmeasured": "no amux home with social tokens on this server", "n_considered": 0, "tokens": [], "warn": []})).into_response(),
+    }
 }
 
 pub(crate) fn now() -> i64 {
@@ -202,6 +256,16 @@ pub(crate) fn credential(ctx: &SocialCtx, key: &str, account: &str) -> Option<St
         .or_else(|| env_val(ctx, key))
 }
 
+/// Refresh a browser-granted token for `platform`/`account` when its stored
+/// expiry is near, before a publisher reads it. A pasted token (no expiry
+/// key) is left alone; a failed refresh is logged and the stored token is
+/// still tried.
+pub(crate) async fn refresh_oauth(ctx: &SocialCtx, platform: &str, account: &str) {
+    if let Some(home) = &ctx.oauth_home {
+        super::connectors::refresh_social_token(home, platform, account).await;
+    }
+}
+
 pub(crate) fn caller(headers: &HeaderMap) -> String {
     headers
         .get("x-amux-session")
@@ -229,7 +293,11 @@ async fn discover(Extension(ctx): Extension<Arc<SocialCtx>>) -> Response {
         "public_posting_switch": "AMUX_SOCIAL_PUBLIC=1 in server.env (owner)",
         "windows": WINDOWS.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
         "post": "POST /api/social/posts {platform, file, caption, title?, privacy?, tags?, account?}",
-        "queue": "POST /api/social/posts {platforms: [...], scheduled_at: epoch|RFC 3339|YYYY-MM-DDTHH:MM, ...}; GET /api/social/queue; POST /api/social/queue/{id}/cancel; POST /api/social/queue/{id}/reschedule {scheduled_at, force?}",
+        "queue": "POST /api/social/posts {platforms: [...], scheduled_at: epoch|RFC 3339|YYYY-MM-DDTHH:MM|next, tz?, ...}; GET /api/social/queue?status=all&since=; POST /api/social/queue/{id}/cancel; POST /api/social/queue/{id}/reschedule {scheduled_at, force?}",
+        "slots": "GET /api/social/slots; GET|PUT /api/social/slots/{platform}/{account} {times: [\"mon 09:00\"] or {days, times}, tz?} (account _ is none); scheduled_at \"next\" queues into the next free slot",
+        "analytics": "GET /api/social/analytics?platform=&account=&days=30",
+        "tokens": "GET /api/social/tokens (expiry per stored token); POST /api/social/tokens/refresh refreshes the due ones; `warn` lists tokens that need a reconnect",
+        "verbs": "POST /api/social/{platform}/{comment|reply|dm|like|follow} {target, text?, subject?}: the API backend when the connector is connected (Bluesky, Reddit), the browser otherwise; `backend` says which ran; comment, reply and dm wait for the owner",
         "track": "POST /api/social/posts/track {platform, post_id, posted_at?, url?, caption?, account?}",
     }))
     .into_response()
@@ -242,13 +310,23 @@ struct PublishBody {
     /// Several platforms in one call: one queued row each, sharing a group_id.
     #[serde(default)]
     platforms: Vec<String>,
-    /// Queue for this time instead of publishing now.
+    /// Queue for this time instead of publishing now. `"next"` puts each
+    /// platform's draft into its account's next free posting slot.
     #[serde(default)]
     scheduled_at: Option<Value>,
+    /// Same as `scheduled_at: "next"`.
+    #[serde(default)]
+    slot: bool,
+    /// The zone slots are read in for this request (default: the schedule's own).
+    #[serde(default)]
+    tz: Option<String>,
     #[serde(default)]
     account: Option<String>,
     #[serde(default)]
     file: String,
+    /// More media for one post: an Instagram carousel, X's up to four images.
+    #[serde(default)]
+    files: Vec<String>,
     #[serde(default)]
     caption: String,
     #[serde(default)]
@@ -301,6 +379,7 @@ async fn publish(
             platform: p.clone(),
             account: account_for(&ctx, p, body.account.as_deref()).unwrap_or_default(),
             file: body.file.clone(),
+            files: body.files.clone(),
             caption: body.caption.clone(),
             title: body.title.clone(),
             privacy: body.privacy.clone(),
@@ -310,10 +389,18 @@ async fn publish(
     // A worker's public post waits in the queue for the owner's approval
     // (social_publish::needs_owner), so it goes through enqueue even when it
     // was asked for now.
-    if body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::needs_owner(&ctx, &headers, &drafts) {
-        let when = match body.scheduled_at.as_ref().map(social_publish::parse_when).unwrap_or_else(|| Ok(now())) {
-            Ok(w) => w,
-            Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    let next = body.scheduled_at.as_ref().and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("next"));
+    if body.slot && body.scheduled_at.is_some() && !next {
+        return err(StatusCode::BAD_REQUEST, "slot: true picks the time; leave scheduled_at out (or set it to \"next\")");
+    }
+    if next || body.slot || body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::needs_owner(&ctx, &headers, &drafts) {
+        let when = if next || body.slot {
+            social_publish::When::NextSlot(body.tz.clone())
+        } else {
+            match body.scheduled_at.as_ref().map(social_publish::parse_when).unwrap_or_else(|| Ok(now())) {
+                Ok(w) => social_publish::When::At(w),
+                Err(e) => return err(StatusCode::BAD_REQUEST, e),
+            }
         };
         return social_publish::enqueue(&state, &ctx, &headers, drafts, when, body.reason.as_deref().unwrap_or("")).await;
     }
@@ -432,13 +519,19 @@ impl Publisher for YouTube {
                 notes.push(format!("YouTube applied {applied} instead of {sent_privacy}; an unaudited API project's uploads are locked private until Google's audit passes"));
             }
             tracing::debug!(platform = "youtube", bytes = len, "youtube upload sent");
+            let processing = youtube_processing(ctx, &token, &post_id).await;
+            match processing.as_str() {
+                "succeeded" => {}
+                "failed" | "rejected" => notes.push(format!("YouTube {processing} the upload; the link will not play")),
+                other => notes.push(format!("YouTube was still processing the video ({other}); the link plays once it finishes")),
+            }
             Ok(Published {
                 url: format!("https://www.youtube.com/watch?v={post_id}"),
                 post_id,
                 visibility: applied.clone(),
                 title,
                 notes,
-                extra: json!({"privacy_requested": requested, "privacy_status": applied}),
+                extra: json!({"privacy_requested": requested, "privacy_status": applied, "processing_status": processing}),
             })
         })
     }
@@ -756,6 +849,34 @@ async fn get_json(ctx: &SocialCtx, token: &str, url: &str) -> Result<Value, Stri
         return Err(format!("HTTP {status}: {}", google_error(text)));
     }
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Poll the video's processing until YouTube says it succeeded or failed, so
+/// the post record carries a link that plays. Gives up after about two
+/// minutes at the live interval and returns the last status it read
+/// (`unreadable` when it could not read one).
+async fn youtube_processing(ctx: &SocialCtx, token: &str, video: &str) -> String {
+    let mut last = "unreadable".to_string();
+    for i in 0..24 {
+        if i > 0 {
+            tokio::time::sleep(ctx.poll_interval).await;
+        }
+        let Ok(v) = get_json(ctx, token, &format!("{}/videos?part=processingDetails,status&id={video}", ctx.youtube_api)).await else {
+            break;
+        };
+        let item = &v["items"][0];
+        let upload = item["status"]["uploadStatus"].as_str().unwrap_or("");
+        let processing = item["processingDetails"]["processingStatus"].as_str().unwrap_or("");
+        last = match (upload, processing) {
+            ("processed", _) | (_, "succeeded") => return "succeeded".into(),
+            ("failed", _) | (_, "failed") | (_, "terminated") => return "failed".into(),
+            ("rejected", _) => return "rejected".into(),
+            (u, "") if !u.is_empty() => u.to_string(),
+            (_, p) if !p.is_empty() => p.to_string(),
+            _ => last,
+        };
+    }
+    last
 }
 
 /// Data API counters (live) plus Analytics totals (which lag one to three days).

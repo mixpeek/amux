@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Agent Scratchpad: Persistent Notes for Your Coding Agent Fleet">
   <meta property="og:description" content="amux's built-in scratchpad gives your AI agent fleet a shared markdown workspace — store context, track decisions, and coordinate without consuming agent memory.">
   <meta property="og:url" content="https://amux.io/guides/ai-agent-scratchpad/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-ai-agent-scratchpad.jpg">
+  <meta property="og:image:alt" content="AI Agent Scratchpad: Persistent Notes for Your Coding Agent Fleet">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the amux scratchpad?","acceptedAnswer":{"@type":"Answer","text":"The amux scratchpad is a global tab in the amux dashboard that provides a shared markdown file workspace at ~/.amux/scratchpad/. It lets you create, browse, and edit notes without leaving the dashboard. All agents running on the same machine can read from and write to scratchpad files."}},{"@type":"Question","name":"How is the scratchpad different from pinned notes?","acceptedAnswer":{"@type":"Answer","text":"Pinned notes are injected automatically into agent context at session start — they consume tokens on every session. The scratchpad is a passive file store: agents only read it when you tell them to. Use pinned notes for standing instructions that every agent always needs, and the scratchpad for larger documents, reference material, or ad-hoc notes that agents access on demand."}},{"@type":"Question","name":"Can multiple AI agents share the same scratchpad?","acceptedAnswer":{"@type":"Answer","text":"Yes. All agents on the same machine share the same ~/.amux/scratchpad/ directory. One agent can write a decision log, another can read it. For large teams with workspace isolation enabled (AMUX_WORKSPACE_ISOLATION=1), each agent gets its own worktree but still shares the scratchpad."}},{"@type":"Question","name":"Does the scratchpad survive an agent restart?","acceptedAnswer":{"@type":"Answer","text":"Yes. The scratchpad is a directory of plain files at ~/.amux/scratchpad/ — it exists independently of any agent session and persists across restarts, context compactions, and server upgrades."}},{"@type":"Question","name":"Can I use the scratchpad from my phone?","acceptedAnswer":{"@type":"Answer","text":"The scratchpad is available in the amux dashboard, which is accessible from any browser. The iOS app focuses on agent monitoring and control; for scratchpad editing, use the mobile web dashboard at your amux server address."}},{"@type":"Question","name":"What file types can I store in the scratchpad?","acceptedAnswer":{"@type":"Answer","text":"The scratchpad uses the same file viewer and editor as the rest of amux. Markdown (.md), plain text (.txt), JSON, YAML, and other text formats work well. Binary files and images are stored but not rendered inline."}},{"@type":"Question","name":"How does the scratchpad relate to amux memory?","acceptedAnswer":{"@type":"Answer","text":"amux memory (the ~/.claude/projects/*/memory/ directories) is used by Claude Code itself for cross-session memory between Claude Code sessions. The scratchpad is a separate, lighter-weight workspace managed by amux — use it for shared reference documents, task logs, and coordination notes that are not specific to one agent's memory."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-scratchpad.jpg">
+  <meta name="twitter:title" content="AI Agent Scratchpad: Persistent Notes for Your Coding Agent Fleet">
+  <meta name="twitter:description" content="amux&#x27;s built-in scratchpad gives your AI agent fleet a shared markdown workspace — store context, track decisions, and coordinate without consuming agent memory.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

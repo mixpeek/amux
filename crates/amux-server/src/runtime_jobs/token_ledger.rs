@@ -39,6 +39,12 @@ const MODEL_PRICES_DEFAULT: &[(&str, [f64; 4])] = &[
     ("sonnet", [3.0, 0.30, 3.75, 15.0]),
     ("haiku", [0.80, 0.08, 1.00, 4.0]),
     ("fable", [3.0, 0.30, 3.75, 15.0]),
+    // Google's Gemini API list price for gemini-4-neon (standard tier, as
+    // reported 2026-11): $3 input, $0.15 cached input, $15 output. Gemini has
+    // no cache-write charge, so a write is priced as input. Unpriced, one
+    // lane's ~100 USD in two hours reached no spend total (mixpeek-dev,
+    // 2026-11-29). Other Gemini models stay unmetered until someone names a rate.
+    ("gemini-4-neon", [3.0, 0.15, 3.0, 15.0]),
     // LOCAL INFERENCE IS A KNOWN RATE THAT HAPPENS TO BE ZERO, not a missing
     // one (AMUX-4806). An ollama model runs on this Mac and produces no vendor
     // bill, so $0 is a measured fact and belongs IN the table. Being in the
@@ -218,13 +224,13 @@ pub(crate) fn warn_unpriced(
     let expected: usize = batches.iter().map(|b| b.rows.len()).sum();
     if guessed > 0 {
         tracing::warn!(
-            verdict = %format!("{provider}_rows_priced_by_default"),
+            verdict = %format!("{provider}_rows_unmetered"),
             rows = guessed,
             models = %models.into_iter().collect::<Vec<_>>().join(","),
             measured = true,
             n_considered = expected,
-            "{provider} turns carry the DEFAULT price: their token counts are measured, their cost is not. \
-             Set real rates for these models in ~/.amux/prices.json (config, no redeploy)."
+            "{provider} turns are UNMETERED: their token counts are measured, their cost is withheld, so no spend \
+             total counts them. Set real rates for these models in ~/.amux/prices.json (config, no redeploy)."
         );
     }
 }
@@ -1096,12 +1102,16 @@ pub fn spawn(state: crate::api::AppState) -> Option<super::PeriodicTask> {
                 // AMUX-4583: codex lanes spend through a different file tree, and
                 // their turns were in no ledger at all. Same tick, same table,
                 // counted separately so "0 codex rows" is readable as a state.
-                match super::codex_ledger::index_once(&store, &home).await {
-                    Ok(0) => {}
-                    Ok(n) => tracing::info!(rows = n, provider = "codex", "token-ledger indexed"),
-                    Err(e) => {
-                        tracing::warn!(error = %e, provider = "codex", "token-ledger index failed")
-                    }
+                // Its rollout scan is held after a restart (startup stagger).
+                match super::boot_hold(super::BOOT_CODEX_LEDGER) {
+                    Some(_) => {}
+                    None => match super::codex_ledger::index_once(&store, &home).await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(rows = n, provider = "codex", "token-ledger indexed"),
+                        Err(e) => {
+                            tracing::warn!(error = %e, provider = "codex", "token-ledger index failed")
+                        }
+                    },
                 }
                 // AMUX-4679, the same shape a third time. The gemini ADAPTER
                 // declares it reports no usage, which is true of the provider
@@ -1347,6 +1357,11 @@ mod tests {
             );
         }
 
+        // A Gemini model with a published rate is metered: one lane's two
+        // hours on gemini-4-neon reached no spend total while it was not.
+        assert!(model_is_priced(&t, "gemini-4-neon"));
+        assert!((turn_cost_usd(&t, "gemini-4-neon", [1_000_000, 1_000_000, 0, 1_000_000]) - 18.15).abs() < 1e-9);
+
         // LOCAL: a known rate that happens to be zero. $0 is a FACT here, so it
         // must read as PRICED, which is what separates it from the rows above.
         for m in ["qwen3.8:27b", "qwen3-coder:30b-65k", "llama3.3:70b"] {
@@ -1570,7 +1585,6 @@ mod tests {
                  task TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', session TEXT NOT NULL DEFAULT '', \
                  entered_doing INTEGER NOT NULL, left_doing INTEGER);",
             )?;
-            crate::db::attempts::ensure_table(conn)?;
             // The two absorbing windows, never closed, exactly as measured.
             conn.execute(
                 "INSERT INTO task_windows (task, session, entered_doing, left_doing) \
@@ -1636,7 +1650,6 @@ mod tests {
         let st = store();
         let now = chrono::Utc::now().timestamp();
         st.write(move |conn| {
-            crate::db::attempts::ensure_table(conn)?;
             conn.execute(
                 "INSERT INTO task_attempts (card, attempt, worker, generation, started_at, ended_at) \
                  VALUES ('AMUX-9001', 1, 'lane-a', 1, ?1, NULL)",

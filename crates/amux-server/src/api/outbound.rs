@@ -59,6 +59,15 @@ pub const HOSTS: &[&str] = &[
 ];
 
 const WINDOW_ENV: &str = "AMUX_OUTBOUND_WINDOW_S";
+
+/// Channels the server sends itself once the owner approves: no worker types
+/// anything, so the owner may also edit the text and schedule the send, as
+/// with email (owner, 2026-12-05: "run thru same outbound flow ... all the
+/// same primitives we allow like scheduling"). runtime_jobs/outbound_sender.rs
+/// sends them.
+pub fn server_sends(channel: &str) -> bool {
+    matches!(channel, "whatsapp" | "imessage" | "sms")
+}
 const MAX_TEXT: usize = 40_000;
 
 fn now() -> i64 {
@@ -220,11 +229,12 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "decided_at": r.get::<_, Option<i64>>(13)?, "decided_by": r.get::<_, String>(14)?,
         "decision_note": r.get::<_, String>(15)?, "window_until": r.get::<_, Option<i64>>(16)?,
         "done_at": r.get::<_, Option<i64>>(17)?, "result_url": r.get::<_, String>(18)?,
+        "send_at": r.get::<_, Option<i64>>(19)?, "draft_body": r.get::<_, String>(20)?, "result_note": r.get::<_, String>(21)?,
     }))
 }
 
 const COLS: &str = "id, worker, channel, action, account, recipient, target_url, host, body, context, crm_touch, state, \
-    created_at, decided_at, decided_by, decision_note, window_until, done_at, result_url";
+    created_at, decided_at, decided_by, decision_note, window_until, done_at, result_url, send_at, draft_body, result_note";
 
 pub fn get_in(conn: &Connection, id: i64) -> rusqlite::Result<Option<Value>> {
     conn.query_row(&format!("SELECT {COLS} FROM outbound_requests WHERE id = ?1"), [id], row_json).optional()
@@ -310,7 +320,7 @@ fn caller(headers: &HeaderMap) -> Option<String> {
 }
 
 /// POST /api/outbound: hold a direct outbound message for the owner.
-async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
+pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
     let Some(worker) = caller(&headers) else {
         return bad(StatusCode::BAD_REQUEST, "worker_required",
             "send X-Amux-Session: an outbound request is a worker's ask to the owner (the owner sends directly)".into());
@@ -324,9 +334,14 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json
             missing.push(k);
         }
     }
-    if target.is_empty() && to.is_empty() {
+    if server_sends(&channel) && to.is_empty() {
+        missing.push("to (the phone number or handle)");
+    } else if target.is_empty() && to.is_empty() {
         missing.push("target_url or to");
     }
+    // A time the worker proposes (the owner asked for it then); the owner
+    // sees it and may change it when approving.
+    let send_at = b.get("send_at").and_then(Value::as_f64).map(|v| v as i64).filter(|v| *v > now());
     let extra = caller_context(&b);
     if extra["reason"].as_str().unwrap_or("").is_empty() {
         missing.push("reason");
@@ -349,6 +364,7 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json
     let w = cell.clone();
     let (wk, ch, ac, acct, rcp, tg, hs, tx, cx, tc) =
         (worker.clone(), channel.clone(), action.clone(), s("account"), to.clone(), target.clone(), host.clone(), text.clone(), ctx.to_string(), touch.clone());
+    let sa = send_at;
     let res = state
         .store
         .write_async(move |conn| {
@@ -363,9 +379,9 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json
                 return Ok(crate::db::WriteOutcome { applied: false, events: vec![] });
             }
             conn.execute(
-                "INSERT INTO outbound_requests (worker, channel, action, account, recipient, target_url, host, body, context, crm_touch, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                rusqlite::params![wk, ch, ac, acct, rcp, tg, hs, tx, cx, tc, at],
+                "INSERT INTO outbound_requests (worker, channel, action, account, recipient, target_url, host, body, context, crm_touch, created_at, send_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                rusqlite::params![wk, ch, ac, acct, rcp, tg, hs, tx, cx, tc, at, sa],
             )?;
             *w.lock().unwrap_or_else(|e| e.into_inner()) = Some((conn.last_insert_rowid(), true));
             Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
@@ -386,8 +402,13 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json
             requester: worker.clone(),
             title: format!("{worker}: {channel} {action} to {}: {}", clip(&where_, 60), clip(&text.replace('\n', " "), 70)),
             question: format!("Let {worker} send this {channel} {action} to {}?", clip(&where_, 120)),
-            unblocks: format!("{worker} may post exactly this text on {} for {} minutes. Rejecting tells it not to; nothing is sent.",
-                if host.is_empty() { channel.clone() } else { host.clone() }, window_s() / 60),
+            unblocks: if server_sends(&channel) {
+                format!("amux sends this {channel} message from your own account{}. You can edit it or schedule it first. Rejecting sends nothing.",
+                    send_at.map(|t| format!(" at the time {worker} proposed ({t})")).unwrap_or_default())
+            } else {
+                format!("{worker} may post exactly this text on {} for {} minutes. Rejecting tells it not to; nothing is sent.",
+                    if host.is_empty() { channel.clone() } else { host.clone() }, window_s() / 60)
+            },
             desc: context_desc(&ctx),
             ask_type: "customer_outbound",
             expires_at: None,
@@ -399,7 +420,11 @@ async fn create(State(state): State<AppState>, headers: HeaderMap, Json(b): Json
     }
     (StatusCode::ACCEPTED, Json(json!({
         "ok": true, "id": id, "state": "held", "reused": !fresh,
-        "next": "wait: you are told when the owner approves or rejects it. Do not post it before then.",
+        "next": if server_sends(&channel) {
+            "wait: the owner approves, edits or schedules it in Outbound and amux sends it itself. Do not send it yourself."
+        } else {
+            "wait: you are told when the owner approves or rejects it. Do not post it before then."
+        },
     }))).into_response()
 }
 
@@ -435,9 +460,30 @@ async fn one(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Respo
     }
 }
 
+/// What the owner may change when approving a message the server sends
+/// itself ([`server_sends`]): the text, and when it goes out.
+#[derive(Default, Clone, Debug)]
+pub struct Edit {
+    pub body: Option<String>,
+    pub send_at: Option<i64>,
+}
+
+impl Edit {
+    pub fn from_json(b: &Value) -> Self {
+        Edit {
+            body: b.get("body").and_then(Value::as_str).map(str::to_string),
+            send_at: b.get("send_at").and_then(Value::as_f64).map(|v| v as i64),
+        }
+    }
+}
+
 /// Decide a held request: the owner's approve or reject, through the card
 /// (approval_cards dispatch) or these routes. A worker never decides.
 pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bool, note: Option<String>) -> Response {
+    decide_with(state, headers, id, approve, note, Edit::default()).await
+}
+
+pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approve: bool, note: Option<String>, edit: Edit) -> Response {
     if let Some(w) = super::capabilities::acting_worker(&crate::config::amux_home(), headers) {
         return bad(StatusCode::FORBIDDEN, "worker_cannot_decide", format!("{w} is a worker; only a person decides {id}"));
     }
@@ -451,16 +497,37 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bo
     };
     let Some(n) = parse_id(id) else { return bad(StatusCode::BAD_REQUEST, "bad_id", format!("{id} is not OUT-<n>")) };
     let at = now();
-    let until = at + window_s();
-    let (by2, note2) = (by.clone(), note.clone().unwrap_or_default());
+    let current = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten());
+    let channel = current.as_ref().and_then(|r| r["channel"].as_str().map(str::to_string)).unwrap_or_default();
+    let direct = server_sends(&channel);
+    if approve && !direct && (edit.body.is_some() || edit.send_at.is_some()) {
+        return bad(StatusCode::BAD_REQUEST, "not_editable",
+            format!("{id} is a {channel} message the worker posts itself; only its exact text can be approved"));
+    }
+    let new_body = edit.body.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
+    if new_body.as_ref().is_some_and(|b| b.chars().count() > MAX_TEXT) {
+        return bad(StatusCode::BAD_REQUEST, "text_too_long", format!("text is over {MAX_TEXT} characters"));
+    }
+    // The owner's time wins; else the time the worker proposed; a time that
+    // has already passed means now.
+    let send_at = edit.send_at.or_else(|| current.as_ref().and_then(|r| r["send_at"].as_i64())).filter(|t| *t > at);
+    let new_state = match (approve, direct, send_at.is_some()) {
+        (false, _, _) => "rejected",
+        (true, true, true) => "scheduled",
+        (true, _, _) => "approved",
+    };
+    let until = if direct { at } else { at + window_s() };
+    let (by2, note2, nb, st2) = (by.clone(), note.clone().unwrap_or_default(), new_body.clone(), new_state);
     let res = state
         .store
         .write_async(move |conn| {
             let n_rows = conn.execute(
                 "UPDATE outbound_requests SET state = ?2, decided_at = ?3, decided_by = ?4, decision_note = ?5,
-                   window_until = CASE WHEN ?2 = 'approved' THEN ?6 ELSE NULL END
+                   window_until = CASE WHEN ?2 = 'approved' THEN ?6 ELSE NULL END,
+                   draft_body = CASE WHEN ?7 IS NOT NULL AND ?7 <> body THEN body ELSE draft_body END,
+                   body = COALESCE(?7, body), send_at = ?8
                  WHERE id = ?1 AND state = 'held'",
-                rusqlite::params![n, if approve { "approved" } else { "rejected" }, at, by2, note2, until],
+                rusqlite::params![n, st2, at, by2, note2, until, nb, send_at],
             )?;
             if n_rows > 0 && approve {
                 // A CRM touch filed through here is approved with it.
@@ -486,7 +553,15 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bo
     crate::api::approval_cards::resolved("outbound", id, decision, &by, note.clone()).await;
     let worker = row["worker"].as_str().unwrap_or("").to_string();
     let host = row["host"].as_str().unwrap_or("").to_string();
-    let text = if approve {
+    let edited = !row["draft_body"].as_str().unwrap_or("").is_empty();
+    let text = if approve && direct {
+        format!(
+            "[amux outbound] {id} approved by {by}: amux sends your {channel} message itself{}. Do not send it yourself.{}{}",
+            send_at.map(|t| format!(" at {}", chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&chrono::Local).format("%a %b %-d %-I:%M %p").to_string()).unwrap_or_else(|| t.to_string()))).unwrap_or_else(|| " now".into()),
+            if edited { format!("\nThe owner edited it. Your draft:\n<<<\n{}\n>>>\nWhat goes out:\n<<<\n{}\n>>>", row["draft_body"].as_str().unwrap_or(""), row["text"].as_str().unwrap_or("")) } else { String::new() },
+            note.as_deref().map(|n| format!("\nOwner's note: {n}")).unwrap_or_default()
+        )
+    } else if approve {
         format!(
             "[amux outbound] {id} approved by {by}: send your {} {} now, exactly as approved, within {} minutes ({} accepts your typing until then). When it is posted: curl -sk -X POST -H 'Content-Type: application/json' -H \"X-Amux-Session: $AMUX_SESSION\" -d '{{\"url\":\"<the post's URL>\"}}' $AMUX_URL/api/outbound/{id}/done{}",
             row["channel"].as_str().unwrap_or(""), row["action"].as_str().unwrap_or(""), window_s() / 60,
@@ -496,14 +571,18 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, id: &str, approve: bo
     } else {
         format!("[amux outbound] {id} rejected by {by}: do not send it.{}", note.as_deref().map(|n| format!(" Owner's note: {n}")).unwrap_or_default())
     };
-    let told = super::session_verbs::steer_enqueue_idempotent(state, &worker, &text, "", "outbound", &format!("outbound-{decision}-{id}")).await;
+    let told = super::session_verbs::steer_enqueue_idempotent(state, &worker, &text, "", "harness:outbound", &format!("outbound-{decision}-{id}")).await;
     if let Err(e) = &told {
         tracing::warn!(worker = %worker, id = %id, error = %e, measured = true, n_considered = 1, verdict = "outbound_decision_undelivered",
             "outbound: the decision is recorded but the worker could not be told");
     }
-    tracing::info!(worker = %worker, id = %id, decision, by = %by, measured = true, n_considered = 1, verdict = "outbound_decided",
+    tracing::info!(worker = %worker, id = %id, decision, state = new_state, edited, by = %by, measured = true, n_considered = 1, verdict = "outbound_decided",
         "outbound: the owner decided a held outbound message");
-    Json(json!({"ok": true, "id": id, "state": decision, "window_until": row["window_until"], "worker_told": told.is_ok()})).into_response()
+    if new_state == "approved" && direct {
+        crate::runtime_jobs::outbound_sender::kick();
+    }
+    Json(json!({"ok": true, "id": id, "state": new_state, "send_at": row["send_at"], "edited": edited, "server_sends": direct,
+        "window_until": row["window_until"], "worker_told": told.is_ok(), "worker_told_error": told.err()})).into_response()
 }
 
 /// The server sent an approved message itself (a Telegram send): record it
@@ -528,18 +607,61 @@ pub async fn mark_sent(state: &AppState, id: &str, worker: &str, note: &str) {
     }
 }
 
-#[derive(serde::Deserialize, Default)]
-struct DecideBody {
-    #[serde(default)]
-    reason: Option<String>,
+fn reason_of(b: &Value) -> Option<String> {
+    b.get("reason").and_then(Value::as_str).map(str::to_string)
 }
 
-async fn approve_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<DecideBody>>) -> Response {
-    decide(&state, &headers, &id, true, b.and_then(|Json(b)| b.reason)).await
+/// POST /api/outbound/<id>/approve {reason?, body?, send_at?}: `body` and
+/// `send_at` (unix seconds) only for a message the server sends itself.
+async fn approve_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<Value>>) -> Response {
+    let b = b.map(|Json(v)| v).unwrap_or(Value::Null);
+    decide_with(&state, &headers, &id, true, reason_of(&b), Edit::from_json(&b)).await
 }
 
-async fn reject_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<DecideBody>>) -> Response {
-    decide(&state, &headers, &id, false, b.and_then(|Json(b)| b.reason)).await
+async fn reject_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<Value>>) -> Response {
+    let b = b.map(|Json(v)| v).unwrap_or(Value::Null);
+    decide(&state, &headers, &id, false, reason_of(&b)).await
+}
+
+/// POST /api/outbound/<id>/cancel {reason?}: the owner calls off a scheduled
+/// send before it goes out. Nothing is sent and the worker is told.
+async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<Value>>) -> Response {
+    if let Some(w) = super::capabilities::acting_worker(&crate::config::amux_home(), &headers) {
+        return bad(StatusCode::FORBIDDEN, "worker_cannot_decide", format!("{w} is a worker; only a person cancels {id}"));
+    }
+    let Some(n) = parse_id(&id) else { return bad(StatusCode::BAD_REQUEST, "bad_id", format!("{id} is not OUT-<n>")) };
+    let note = b.map(|Json(v)| v).as_ref().and_then(reason_of).unwrap_or_default();
+    let (at, nt) = (now(), note.clone());
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let k = conn.execute(
+                "UPDATE outbound_requests SET state='cancelled', done_at=?2, result_note='cancelled before it was sent', decision_note=CASE WHEN ?3='' THEN decision_note ELSE ?3 END
+                 WHERE id=?1 AND state IN ('scheduled', 'approved')",
+                rusqlite::params![n, at, nt],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+        })
+        .await;
+    let row = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten());
+    match res {
+        Ok(r) if r.applied => {
+            let worker = row.as_ref().and_then(|r| r["worker"].as_str().map(str::to_string)).unwrap_or_default();
+            let text = format!("[amux outbound] {id} was cancelled by the owner before it went out: nothing was sent.{}",
+                if note.is_empty() { String::new() } else { format!(" Owner's note: {note}") });
+            if let Err(e) = super::session_verbs::steer_enqueue_idempotent(&state, &worker, &text, "", "harness:outbound", &format!("outbound-cancelled-{id}")).await {
+                tracing::warn!(worker = %worker, id = %id, error = %e, measured = true, n_considered = 1, verdict = "outbound_decision_undelivered",
+                    "outbound: the cancel is recorded but the worker could not be told");
+            }
+            tracing::info!(id = %id, worker = %worker, measured = true, n_considered = 1, verdict = "outbound_cancelled",
+                "outbound: the owner cancelled a scheduled message before it was sent");
+            Json(json!({"ok": true, "id": id, "state": "cancelled"})).into_response()
+        }
+        Ok(_) => (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "not_cancellable", "id": id,
+            "state": row.as_ref().map(|r| r["state"].clone()).unwrap_or(Value::Null),
+            "error": "only a scheduled or approved message that has not started sending can be cancelled"}))).into_response(),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, "write_failed", e.to_string()),
+    }
 }
 
 /// POST /api/outbound/<id>/done {url?, note?, failed?}: the worker reports the
@@ -600,6 +722,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/outbound/{id}", get(one))
         .route("/api/outbound/{id}/approve", post(approve_route))
         .route("/api/outbound/{id}/reject", post(reject_route))
+        .route("/api/outbound/{id}/cancel", post(cancel_route))
         .route("/api/outbound/{id}/done", post(done))
 }
 
@@ -743,6 +866,9 @@ mod tests {
         let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, Some("fine".into())).await).await;
         assert_eq!(code, StatusCode::OK, "{v}");
         assert_eq!(v["state"], "approved");
+        // This fixture's worker has no env file, so it cannot be told, and the
+        // response says why rather than a bare false.
+        assert_eq!((v["worker_told"].as_bool(), v["worker_told_error"].as_str()), (Some(false), Some("no-env-file")), "{v}");
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_none(), "approved: it may type on x.com");
         assert!(browser_gate(&st, "ops", "https://x.com/jane/status/9", "type", &typing).is_some(), "another worker may not");
         assert!(browser_gate(&st, "gtm", "https://www.linkedin.com/feed/", "type", &typing).is_some(), "nor on another site");
@@ -754,6 +880,43 @@ mod tests {
         let (code, v) = json_of(done(State(st.clone()), worker("gtm"), AxPath(id.clone()), Some(Json(json!({"url": "https://x.com/e/status/10"})))).await).await;
         assert_eq!((code, v["state"].as_str()), (StatusCode::OK, Some("sent")));
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_some(), "a sent message closes its window");
+    }
+
+    /// A WhatsApp message amux sends itself: the owner edits and schedules it
+    /// with the approval, the worker's draft is kept, the scheduled send can
+    /// be cancelled, and a browser-typed message cannot be edited.
+    #[tokio::test]
+    async fn a_whatsapp_message_is_edited_scheduled_and_cancelled_by_the_owner() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let body = json!({"channel": "whatsapp", "action": "message", "to": "+1 415 555 0101", "text": "hey, running late", "reason": "the owner asked"});
+        let (code, v) = json_of(create(State(st.clone()), worker("ops"), Json(body)).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        assert!(v["next"].as_str().unwrap_or("").contains("amux sends it itself"), "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let at = now() + 3600;
+        let edit = Edit { body: Some("Running 10 minutes late, sorry!".into()), send_at: Some(at) };
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, edit).await).await;
+        assert_eq!((code, v["state"].as_str(), v["edited"].as_bool()), (StatusCode::OK, Some("scheduled"), Some(true)), "{v}");
+        let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
+        assert_eq!((row["text"].as_str(), row["draft_body"].as_str(), row["send_at"].as_i64()),
+            (Some("Running 10 minutes late, sorry!"), Some("hey, running late"), Some(at)));
+        let c = st.store.read().unwrap();
+        assert!(crate::runtime_jobs::outbound_sender::claim(&c, now()).unwrap().is_none(), "not before its time");
+        drop(c);
+        let (code, v) = json_of(cancel_route(State(st.clone()), worker("ops"), AxPath(id.clone()), None).await).await;
+        assert_eq!(code, StatusCode::FORBIDDEN, "a worker cannot cancel: {v}");
+        let (code, v) = json_of(cancel_route(State(st.clone()), HeaderMap::new(), AxPath(id.clone()), None).await).await;
+        assert_eq!((code, v["state"].as_str()), (StatusCode::OK, Some("cancelled")), "{v}");
+        let c = st.store.read().unwrap();
+        assert!(crate::runtime_jobs::outbound_sender::claim(&c, at + 1).unwrap().is_none(), "a cancelled message never sends");
+        drop(c);
+
+        let x = json!({"channel": "x", "action": "dm", "to": "@jane", "text": "hi", "reason": "r"});
+        let (_, v) = json_of(create(State(st.clone()), worker("ops"), Json(x)).await).await;
+        let xid = v["id"].as_str().unwrap().to_string();
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: None }).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_editable")), "{v}");
     }
 
     #[tokio::test]

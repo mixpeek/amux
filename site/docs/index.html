@@ -12,7 +12,10 @@
   <meta property="og:title" content="Documentation — amux">
   <meta property="og:description" content="Complete documentation for amux — CLI reference, REST API, dashboard, board, sessions, notes, CRM, browser automation, scheduler.">
   <meta property="og:url" content="https://amux.io/docs/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/docs.jpg">
+  <meta property="og:image:alt" content="Documentation">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -35,6 +38,10 @@
   </style>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/docs.jpg">
+  <meta name="twitter:title" content="Documentation — amux">
+  <meta name="twitter:description" content="Complete documentation for amux — CLI reference, REST API, dashboard, board, sessions, notes, CRM, browser automation, scheduler.">
 </head>
 <body>
   <header class="site-header">
@@ -49,6 +56,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -451,7 +459,7 @@ response says how many moved.</p>
 <tr><td>GET</td><td><code>/api/skills</code></td><td>List available skills</td></tr>
 <tr><td>GET</td><td><code>/api/logs</code></td><td>Query the request log</td></tr>
 <tr><td>GET</td><td><code>/api/metrics</code></td><td>Token usage metrics</td></tr>
-<tr><td>GET</td><td><code>/api/channels</code></td><td>List inter-session channels</td></tr>
+<tr><td>GET</td><td><code>/api/conversations</code></td><td>List Messages conversations, including two workers' direct messages (<code>ww:a|b</code>)</td></tr>
 <tr><td>GET</td><td><code>/api/memory/global</code></td><td>Read global shared memory</td></tr>
 <tr><td>POST</td><td><code>/api/memory/global</code></td><td>Write global shared memory</td></tr>
 <tr><td>GET</td><td><code>/api/calendar.ics</code></td><td>iCal feed of board items with due dates</td></tr>

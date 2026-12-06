@@ -12,7 +12,10 @@
   <meta property="og:title" content="AI Agents for Business Automation Beyond Coding (2026) — amux">
   <meta property="og:description" content="CRM, email, browser automation, notes, and scheduled tasks — all driven by AI agents through amux. Your full business ops stack, unattended overnight.">
   <meta property="og:url" content="https://amux.io/use-cases/ai-agent-business-automation/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/use-cases-ai-agent-business-automation.jpg">
+  <meta property="og:image:alt" content="AI Agents for Business Automation Beyond Coding">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -26,6 +29,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can AI agents automate business tasks beyond coding?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux includes built-in APIs for CRM contact management, Gmail API email (send, reply, search, read), browser automation via Playwright, notes/documents, and a scheduler for recurring tasks. AI agents running in amux sessions can access all of these capabilities through the REST API at $AMUX_URL, making them effective for sales follow-ups, investor updates, lead research, and document drafting — not just software development."}},{"@type":"Question","name":"How does amux handle email automation for AI agents?","acceptedAnswer":{"@type":"Answer","text":"amux includes a Gmail API integration at /api/email/*. Agents can send new emails, reply in-thread (with correct In-Reply-To/References headers), search by query, and read individual messages. The Gmail API backend auto-appends your account signature. Connected accounts (ethan@mixpeek.com, info@mixpeek.com) use the Gmail API directly — robust threading, no Mail.app fragility. Connect a new account with GET /api/gmail/auth?account=<email>."}},{"@type":"Question","name":"What is the amux CRM and how do AI agents use it?","acceptedAnswer":{"@type":"Answer","text":"amux includes a lightweight CRM at /api/crm/contacts with auto-assigned PPL-N IDs. AI agents can add contacts (name, company, email, phone, LinkedIn), update fields, log interactions (call, email, meeting, DM), and check pending follow-ups. Agents use this for tasks like 'add all speakers from last week's conference as CRM contacts' or 'log a follow-up interaction with every lead we emailed this month.'"}},{"@type":"Question","name":"How do AI agents do browser automation in amux?","acceptedAnswer":{"@type":"Answer","text":"amux includes a Playwright-based browser API at /api/browser/*. Agents start a browser session with a saved auth profile (no re-login needed), navigate to URLs, take screenshots, click, type, scroll, and evaluate JavaScript. The browser API uses persistent auth profiles from ~/.amux/playwright-auth/, so agents can access sites where you're already logged in — LinkedIn, Stripe, GitHub, internal tools."}},{"@type":"Question","name":"Can I schedule AI agents to run business tasks automatically?","acceptedAnswer":{"@type":"Answer","text":"Yes. The amux scheduler at /api/schedules runs tasks on a cron or natural-language schedule ('daily at 9am', 'every weekday at 8:30am'). Each schedule specifies which amux session receives the prompt and what it says. Example: daily at 9am, send 'Check the inbox, reply to any leads from the last 24 hours, and update CRM' to the biz-ops session."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/use-cases-ai-agent-business-automation.jpg">
+  <meta name="twitter:title" content="AI Agents for Business Automation Beyond Coding (2026) — amux">
+  <meta name="twitter:description" content="CRM, email, browser automation, notes, and scheduled tasks — all driven by AI agents through amux. Your full business ops stack, unattended overnight.">
 </head>
 <body>
   <header class="site-header">
@@ -40,6 +47,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

@@ -18,6 +18,10 @@ Add a line when the review keeps missing, or keeps flagging, the same thing.
   - a new timestamp column with no unit in `invariants/checks.rs` `TIMESTAMP_COLUMNS`
   - a background loop in `lib.rs` outside the system job registry
   - a new tree-walking test missing from `scripts/ci-affected.mjs`
+- **A turn nobody needed:** a new or changed producer of turns into a worker (a nudge,
+  continue, re-prompt, wake, notice) that does not compute what changed since its last
+  send, counts a read-only check as progress, or has no stop condition and backoff
+  (ethos rule 9). Each one is a full model turn over the worker's context.
 - **Harm to other lanes:** killing processes by pattern, a fixed path in a shared
   `/tmp`, rewriting a script in place while it may be running, `8822`.
 - **The dashboard:** an SSE data source with no polling fallback, a second row of

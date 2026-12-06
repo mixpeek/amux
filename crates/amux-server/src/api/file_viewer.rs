@@ -88,6 +88,7 @@ pub fn routes() -> Router<AppState> {
         .route("/prepare", any(prepare))
         .route("/transcode", any(transcode))
         .route("/history", any(history))
+        .route("/creator", any(creator))
         // Previews of files a browser cannot show itself (file_viewer/preview.rs).
         .route("/preview-image", any(preview::image))
         .route("/archive", any(preview::archive))
@@ -96,6 +97,81 @@ pub fn routes() -> Router<AppState> {
         // Python has no body cap on PUT /api/file; axum's 2MB default would
         // 413 a large markdown save the python origin accepts.
         .layer(DefaultBodyLimit::disable())
+}
+
+// ---------------------------------------------------------------------------
+// Creator (who a file's comments go to by default, owner 2026-11-29)
+// ---------------------------------------------------------------------------
+
+/// The worker that made a file: the first worker whose Write or Edit of this
+/// path amux recorded (`_amux_tool_events`), else the `Amux-Session` trailer
+/// of the commit that added it. `worker` is null when neither knows, with
+/// `measured` saying whether the lookups ran.
+async fn creator(State(state): State<AppState>, req: Request) -> Response {
+    if req.method() != Method::GET {
+        return not_found().await;
+    }
+    let qs = parse_qs(req.uri().query().unwrap_or(""));
+    let p = match qpath(&qs) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    if !is_path_allowed(&p) {
+        return j(403, json!({"error": "access denied"}));
+    }
+    let path = p.to_string_lossy().to_string();
+    let (path2, store) = (path.clone(), state.store.clone());
+    let recorded: Result<Option<(String, String)>, String> = tokio::task::spawn_blocking(move || {
+        let c = store.read().map_err(|e| e.to_string())?;
+        c.query_row(
+            // INDEXED BY (0187): with statistics, SQLite scans the whole table
+            // for this IN list, 17 s on the live Mac; the index reads only the
+            // Write and Edit rows.
+            "SELECT worker_id, tool FROM _amux_tool_events INDEXED BY idx_amux_tool_events_tool \
+             WHERE tool IN ('Write','Edit','MultiEdit','write_file','replace') \
+             AND instr(detail, ?2) > 0 AND json_extract(detail, '$.input') = ?1 ORDER BY id LIMIT 1",
+            rusqlite::params![path2, serde_json::to_string(&path2).unwrap_or_default()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match &recorded {
+        Ok(Some((w, tool))) => {
+            return j(200, json!({"measured": true, "n_considered": 1, "worker": w, "source": "tool_events", "tool": tool}));
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(path = %path, error = %e, measured = false, verdict = "file_creator_events_unread",
+            "could not read the tool events for a file's creator"),
+    }
+    // Committed by a worker: the commit that added the file names it.
+    let mut git_ran = false;
+    if let Some((top, rel)) = abs_to_repo_rel(&p).await {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::process::Command::new("git").arg("-C").arg(&top)
+                .args(["log", "--all", "--diff-filter=A", "--format=%x1e%(trailers:key=Amux-Session,valueonly)", "--", &rel])
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .filter(|o| o.status.success());
+        if let Some(o) = out {
+            git_ran = true;
+            // Newest first: the last record is the commit that first added it.
+            let text = String::from_utf8_lossy(&o.stdout).to_string();
+            if let Some(w) = text.trim_end().rsplit('\x1e').next()
+                .and_then(|r| r.lines().map(str::trim).find(|l| !l.is_empty())) {
+                return j(200, json!({"measured": true, "n_considered": 1, "worker": w, "source": "git"}));
+            }
+        }
+    }
+    let measured = recorded.is_ok();
+    j(200, json!({"measured": measured, "n_considered": 0, "worker": null, "source": null, "git_checked": git_ran,
+                  "why_unmeasured": if measured { Value::Null } else { json!("the tool events could not be read") }}))
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,7 +1347,7 @@ pub(crate) async fn serve_file(path: &Path, headers: &axum::http::HeaderMap) -> 
     }
 }
 
-async fn raw(req: Request) -> Response {
+pub(crate) async fn raw(req: Request) -> Response {
     if req.method() != Method::GET {
         return not_found().await;
     }
@@ -1303,6 +1379,13 @@ async fn raw(req: Request) -> Response {
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())
             .expect("static 304");
+    }
+    // A client revalidating a copy it holds of an older version: the file
+    // changed under an open viewer. Logged so a stale-copy report can be
+    // checked against whether the browser asked at all.
+    if req.headers().contains_key("if-none-match") {
+        tracing::info!(path = %p.display(), measured = true, n_considered = 1, verdict = "file_raw_changed_since_cached",
+            "a file was revalidated by a client holding an older version; the new version was sent");
     }
     // Render in place for anything the browser can display; force download only
     // for true binaries — or when ?download=1 is explicitly requested. Before
@@ -1340,10 +1423,14 @@ async fn raw(req: Request) -> Response {
         ("content-type", mime.to_string()),
         ("accept-ranges", "bytes".to_string()),
         ("etag", etag),
-        (
-            "cache-control",
-            "private, max-age=3600, immutable".to_string(),
-        ),
+        // REVALIDATE EVERY TIME, never `immutable`. This URL is keyed by PATH,
+        // and the file at a path changes: `max-age=3600, immutable` let the
+        // browser reuse an hour-old copy without asking, so a regenerated HTML
+        // page reopened in the file viewer kept showing its first version
+        // (owner, 2026-12-01, a design page rewritten four times in 70
+        // minutes). The ETag above makes the revalidation a 304 when nothing
+        // changed, so an unchanged video or image costs one round trip.
+        ("cache-control", "private, no-cache".to_string()),
     ];
     if force_dl || !renderable {
         common.push((
@@ -2682,6 +2769,49 @@ pub(crate) mod tests {
 
     // -- range/streaming semantics (the pinned 206 contract) ---------------
 
+    /// A regenerated HTML page reopened in the file viewer showed its first
+    /// version for over an hour (owner, 2026-12-01). The viewer frames
+    /// `/api/file/raw-path/<file>`, a URL that stays the same while the file
+    /// changes, and it was sent `max-age=3600, immutable`, so the browser
+    /// never asked again. Pinned on the route the viewer frames: a cache must
+    /// revalidate, an unchanged file answers 304, and a changed file answers
+    /// its new bytes to a client still holding the old ETag.
+    #[tokio::test]
+    async fn raw_path_html_is_revalidated_so_an_edit_shows_on_reopen() {
+        let app = app();
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("index.html");
+        std::fs::write(&p, "<p>Members only</p>").unwrap();
+        let uri = format!("/api/file/raw-path{}", p.to_str().unwrap());
+        let get = |inm: Option<String>| {
+            let mut b = HttpRequest::builder().uri(&uri);
+            if let Some(t) = inm {
+                b = b.header("if-none-match", t);
+            }
+            b.body(Body::empty()).unwrap()
+        };
+
+        let (status, h, body) = send(&app, get(None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"<p>Members only</p>");
+        let cc = h["cache-control"].to_str().unwrap();
+        assert!(cc.contains("no-cache"), "a path-keyed file must be revalidated before reuse: {cc}");
+        assert!(!cc.contains("immutable"), "a file at a path changes; `immutable` skips revalidation: {cc}");
+        let first = h["etag"].to_str().unwrap().to_string();
+
+        // Unchanged: the revalidation is cheap.
+        let (status, _, body) = send(&app, get(Some(first.clone()))).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
+        assert!(body.is_empty());
+
+        // Rewritten on disk (same length, so only the content hash tells).
+        std::fs::write(&p, "<p>Everyone ok!</p>").unwrap();
+        let (status, h, body) = send(&app, get(Some(first.clone()))).await;
+        assert_eq!(status, StatusCode::OK, "a client holding the old version must get the new one");
+        assert_eq!(body, b"<p>Everyone ok!</p>");
+        assert_ne!(h["etag"].to_str().unwrap(), first);
+    }
+
     #[tokio::test]
     async fn raw_range_206_headers_are_exact() {
         let app = app();
@@ -2711,7 +2841,7 @@ pub(crate) mod tests {
         // Chrome-over-CDP into a download; amux-gtm 2026-08-13).
         assert!(h.get("content-disposition").is_none());
         assert_eq!(h["etag"], etag.as_str());
-        assert_eq!(h["cache-control"], "private, max-age=3600, immutable");
+        assert_eq!(h["cache-control"], "private, no-cache");
         assert_eq!(body, payload[10..20].to_vec());
 
         // Open-ended range (what scrubbing players send).
@@ -3289,6 +3419,40 @@ pub(crate) mod tests {
             "content_base64": b64(b"hi")}))).await;
         let v: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    }
+
+    /// A file's creator is the first worker amux saw write it; a file nobody
+    /// was seen writing answers null, measured.
+    #[tokio::test]
+    async fn creator_is_the_first_worker_that_wrote_the_file() {
+        let st = state();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plan.md");
+        std::fs::write(&file, "x").unwrap();
+        let other = dir.path().join("plan.md.bak");
+        std::fs::write(&other, "x").unwrap();
+        let f = file.to_str().unwrap().to_string();
+        let o = other.to_str().unwrap().to_string();
+        st.store.write(move |c| {
+            for (w, tool, path) in [("someone-else", "Write", o.as_str()), ("maker", "Write", f.as_str()), ("editor", "Edit", f.as_str())] {
+                c.execute("INSERT INTO _amux_tool_events (worker_id, tool, detail, created_at) VALUES (?1, ?2, ?3, '2026-11-29T00:00:00Z')",
+                    rusqlite::params![w, tool, json!({"input": path, "ok": true}).to_string()])?;
+            }
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let app = Router::new().nest("/api/file", routes()).with_state(st);
+        let get = |p: &str| HttpRequest::builder().uri(format!("/api/file/creator?path={}", pct_encode_query(p))).body(Body::empty()).unwrap();
+        let (status, _, body) = send(&app, get(file.to_str().unwrap())).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["worker"], json!("maker"), "the first writer, not a later editor or a longer path: {v}");
+        assert_eq!(v["source"], json!("tool_events"));
+        let lone = dir.path().join("nobody.md");
+        std::fs::write(&lone, "x").unwrap();
+        let (_, _, body) = send(&app, get(lone.to_str().unwrap())).await;
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["worker"], Value::Null, "{v}");
+        assert_eq!(v["measured"], json!(true), "nobody known is a measured answer: {v}");
     }
 
     #[tokio::test]

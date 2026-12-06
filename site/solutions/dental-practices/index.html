@@ -76,6 +76,9 @@
     }
   </style>
   <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "Service", "name": "amux Concierge for Dental practices", "serviceType": "Done-for-you workflow automation", "provider": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "audience": {"@type": "BusinessAudience", "name": "Dental practices"}, "url": "https://amux.io/solutions/dental-practices/", "description": "amux Concierge automates insurance eligibility checks, predeterminations, denial follow-up and multi-location reporting for dental practices, on your own computer with a BAA.", "offers": [{"@type": "Offer", "name": "Onboarding", "price": "5000", "priceCurrency": "USD"}, {"@type": "Offer", "name": "Monthly support and new automations", "priceCurrency": "USD", "priceSpecification": {"@type": "UnitPriceSpecification", "price": "5000", "priceCurrency": "USD", "unitText": "MONTH"}}]}, {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is patient data safe?", "acceptedAnswer": {"@type": "Answer", "text": "amux runs on a computer in your practice, under your own logins. When AI reads a document, it goes to a HIPAA-eligible provider under a Business Associate Agreement, and we sign a BAA before touching any protected health information."}}, {"@type": "Question", "name": "Does it work with our practice software?", "acceptedAnswer": {"@type": "Answer", "text": "It works with the systems your team already uses, through the same logins and screens, so your vendor does not need to offer an integration."}}, {"@type": "Question", "name": "Who should take the first call?", "acceptedAnswer": {"@type": "Answer", "text": "The practice owner or office manager."}}]}, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Solutions", "item": "https://amux.io/solutions/"}, {"@type": "ListItem", "position": 3, "name": "Dental practices", "item": "https://amux.io/solutions/dental-practices/"}]}]</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Insurance check for tomorrow's schedule, run by amux workers (sample)", "description": "A dental office's insurance check for tomorrow's schedule in amux: eligibility and benefits verified, breakdowns noted, the patient text sent only after approval.", "thumbnailUrl": "https://amux.io/solutions/dental-practices/workflow-desktop.jpg", "contentUrl": "https://amux.io/solutions/dental-practices/workflow-desktop.mp4", "uploadDate": "2026-12-05", "duration": "PT38S"}</script>
+  <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
+  <script defer src="/lightbox.js?v=224481c0"></script>
   <script src="/site.js?v=20261108"></script>
 </head>
 <body class="sol">
@@ -91,6 +94,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>
@@ -117,6 +121,21 @@
     <p class="sol-lede">Benefits checks and predetermination packets eat your front office&#x27;s week. We automate them and hand your team finished work to review.</p>
     <div data-cta-loc="sol-top"><a class="sol-btn" href="/concierge/?source=solutions-dental-practices">Talk to us about Concierge &rarr;</a></div>
     <p class="sol-note">We build it, run it and maintain it. You approve what matters from your phone.</p>
+
+    <figure class="sv" aria-label="Insurance check for tomorrow&#x27;s schedule: a sample run in amux">
+      <div class="sv-stage">
+        <div class="sv-browser">
+          <div class="sv-bar" aria-hidden="true"><i></i><i></i><i></i><span class="sv-url">yourname.amux.io</span></div>
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/dental-practices/workflow-desktop.jpg?v=2" data-src="/solutions/dental-practices/workflow-desktop.mp4?v=2" title="Insurance check for tomorrow&#x27;s schedule in the amux dashboard"><track kind="captions" srclang="en" label="English" src="/solutions/dental-practices/workflow-desktop.vtt?v=2"></video>
+        </div>
+        <div class="sv-phone">
+          <video data-lightbox muted loop playsinline preload="none" data-poster="/solutions/dental-practices/workflow-phone.jpg?v=2" data-src="/solutions/dental-practices/workflow-phone.mp4?v=2" title="Insurance check for tomorrow&#x27;s schedule, approved from a phone"><track kind="captions" srclang="en" label="English" src="/solutions/dental-practices/workflow-phone.vtt?v=2"></video>
+        </div>
+      </div>
+      <button type="button" class="sv-sound" aria-pressed="false">Sound on</button>
+      <figcaption class="sv-cap"><b>Insurance check for tomorrow&#x27;s schedule.</b> The eligibility worker pulls the schedule from Dentrix, checks benefits through DentalXChange and payer portals, and the text to a patient whose coverage ended waits for the front desk.<small>Sample data. A typical setup, not a customer recording.</small></figcaption>
+      <details class="sv-tr"><summary>Transcript</summary><p>Here&#x27;s tomorrow&#x27;s insurance check, run by amux. Brightside Dental has a worker for each front-office job. The eligibility worker pulls tomorrow&#x27;s schedule from Dentrix. It checks each patient&#x27;s benefits through DentalXChange and the payer portals. A text to a patient waits for the front desk. So it asks. One tap to approve. It sends the text and adds a benefits breakdown to each appointment. Tomorrow&#x27;s breakdowns are in Artifacts.</p></details>
+    </figure>
 
     <h2>What changes for your business</h2>
     <div class="ocards">
@@ -198,5 +217,6 @@
 </footer>
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script src="/solutions/stage.js?v=2"></script>
 </body>
 </html>

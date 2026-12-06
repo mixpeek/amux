@@ -48,6 +48,16 @@ const RUNTIME_SCOPE = process.env.CDP_PORT
 const RUNTIME_DIR = RUNTIME_SCOPE ? resolve(RUNTIME_BASE, RUNTIME_SCOPE) : RUNTIME_BASE;
 try { mkdirSync(RUNTIME_DIR, { recursive: true, mode: 0o700 }); } catch {}
 const PAGES_CACHE = resolve(RUNTIME_DIR, 'pages.json');
+// The tabs a worker opened, so it can close them when it is done (GitHub #469:
+// "a million chrome windows", nothing closed what workers left behind).
+const WORKER = (process.env.AMUX_SESSION || '').replace(/[^a-zA-Z0-9_.@-]/g, '_');
+const TABS_FILE = WORKER ? resolve(RUNTIME_DIR, `tabs-${WORKER}.json`) : '';
+function workerTabs() {
+  try { return JSON.parse(readFileSync(TABS_FILE, 'utf8')); } catch { return []; }
+}
+function saveWorkerTabs(ids) {
+  if (TABS_FILE) writeFileSync(TABS_FILE, JSON.stringify(ids), { mode: 0o600 });
+}
 
 function sockPath(targetId) {
   return IS_WINDOWS
@@ -969,8 +979,9 @@ Usage: cdp <command> [args]
                                     Optional interval in ms between clicks (default 1500)
   evalraw <target> <method> [json]  Send a raw CDP command; returns JSON result
                                     e.g. evalraw <t> "DOM.getDocument" '{}'
-  open  [url]                       Open a new tab (default: about:blank)
+  open  [url] [--no-wait]           Open a new tab (default: about:blank) and wait for it to load
   close <target>                    Close a tab (Target.closeTarget)
+  close-mine                        Close every tab this worker (AMUX_SESSION) opened
                                     Note: each new tab triggers a fresh "Allow debugging?" prompt
   stop  [target]                    Stop daemon(s)
 
@@ -1114,7 +1125,8 @@ async function main() {
 
   // Open new tab
   if (cmd === 'open') {
-    const url = args[0] || 'about:blank';
+    const noWait = args.includes('--no-wait');
+    const url = args.filter(a => a !== '--no-wait')[0] || 'about:blank';
     const cdp = new CDP();
     await cdp.connect(getWsUrl());
     // A worker's tab goes in a new background window. A plain createTarget lands
@@ -1132,7 +1144,50 @@ async function main() {
     }
     cdp.close();
     writeFileSync(PAGES_CACHE, JSON.stringify(pages), { mode: 0o600 });
-    console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}`);
+    if (worker) saveWorkerTabs([...new Set([...workerTabs(), targetId])]);
+    // `open` used to return before the page loaded, so every worker followed it
+    // with a hand-written `sleep 6` to `sleep 9` (GitHub #469). It now returns
+    // when the load event has fired, like `nav`.
+    if (!noWait && url !== 'about:blank') {
+      const started = Date.now();
+      const conn = await getOrStartTabDaemon(targetId);
+      // Bounded like `nav` (NAVIGATION_TIMEOUT): a subresource that never
+      // completes holds the load event forever.
+      const limit = Number(process.env.CDP_OPEN_LOAD_TIMEOUT_MS) || NAVIGATION_TIMEOUT;
+      const r = await sendCommand(conn, { cmd: 'eval', args: [`new Promise(r => { if (document.readyState === 'complete') return r('complete'); addEventListener('load', () => r('complete'), { once: true }); setTimeout(() => r('timeout'), ${limit}); })`] });
+      if (!r.ok || r.result !== 'complete') {
+        const why = r.ok ? `did not finish loading within ${limit} ms (the tab is open; use it, or close it)` : `did not finish loading: ${r.error}`;
+        console.error(`Opened new tab: ${targetId.slice(0, 8)}  ${url}, but it ${why}`);
+        process.exitCode = 1;
+        return;
+      }
+      console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}  (loaded in ${Date.now() - started} ms)`);
+    } else {
+      console.log(`Opened new tab: ${targetId.slice(0, 8)}  ${url}`);
+    }
+    if (worker) process.stderr.write(`[amux] close the tabs you opened when you are done: amux cdp close-mine\n`);
+    return;
+  }
+
+  // Close every tab this worker opened (GitHub #469).
+  if (cmd === 'close-mine') {
+    if (!WORKER) { console.error('close-mine needs AMUX_SESSION (the worker whose tabs to close)'); process.exit(1); }
+    const mine = workerTabs();
+    const cdp = new CDP();
+    await cdp.connect(getWsUrl());
+    const live = new Set((await getPages(cdp)).map(p => p.targetId));
+    let closed = 0;
+    for (const id of mine) {
+      if (!live.has(id)) continue;
+      try { await cdp.send('Target.closeTarget', { targetId: id }); closed++; } catch {}
+    }
+    const closedSet = new Set(mine);
+    writeFileSync(PAGES_CACHE, JSON.stringify((await getPages(cdp)).filter(p => !closedSet.has(p.targetId))), { mode: 0o600 });
+    cdp.close();
+    saveWorkerTabs([]);
+    process.stderr.write(`[amux] verdict=cdp_tabs_closed worker=${WORKER} closed=${closed} recorded=${mine.length}\n`);
+    console.log(`Closed ${closed} tab(s) ${WORKER} opened (${mine.length - closed} were already gone)`);
+    setTimeout(() => process.exit(0), 100);
     return;
   }
 
@@ -1147,7 +1202,9 @@ async function main() {
     const pages = await getPages(cdp);
     const target = resolvePrefix(prefix, pages.map(p => p.targetId), 'target');
     await cdp.send('Target.closeTarget', { targetId: target });
+    writeFileSync(PAGES_CACHE, JSON.stringify(pages.filter(p => p.targetId !== target)), { mode: 0o600 });
     cdp.close();
+    if (WORKER) saveWorkerTabs(workerTabs().filter(id => id !== target));
     console.log(`Closed tab ${target.slice(0, 8)}`);
     return;
   }
@@ -1176,8 +1233,28 @@ async function main() {
     console.error('No page list cached. Run "cdp list" first.');
     process.exit(1);
   }
-  const pages = JSON.parse(readFileSync(PAGES_CACHE, 'utf8'));
-  const targetId = resolvePrefix(targetPrefix, pages.map(p => p.targetId), 'target', 'Run "cdp list".');
+  let pages = JSON.parse(readFileSync(PAGES_CACHE, 'utf8'));
+  let targetId;
+  try {
+    targetId = resolvePrefix(targetPrefix, pages.map(p => p.targetId), 'target', 'Run "cdp list".');
+  } catch (e) {
+    if (!e.message.startsWith('No target')) throw e;
+    // The page cache is one file every caller rewrites, so another worker's
+    // `list` or `open` dropped a tab this caller had just opened and the next
+    // call answered "No target matching prefix" (GitHub #469). Ask Chrome.
+    const cdp = new CDP();
+    await cdp.connect(getWsUrl());
+    pages = await getPages(cdp);
+    cdp.close();
+    writeFileSync(PAGES_CACHE, JSON.stringify(pages), { mode: 0o600 });
+    const ids = pages.map(p => p.targetId);
+    if (!ids.some(id => id.toUpperCase().startsWith(targetPrefix.toUpperCase()))) {
+      process.stderr.write(`[amux] verdict=cdp_tab_gone target=${targetPrefix}\n`);
+      throw new Error(`Tab "${targetPrefix}" is not open in Chrome any more: it was closed, or Chrome discarded it. Open the page again with: amux cdp open <url>`);
+    }
+    process.stderr.write(`[amux] verdict=cdp_page_cache_refreshed target=${targetPrefix}\n`);
+    targetId = resolvePrefix(targetPrefix, ids, 'target', 'Run "cdp list".');
+  }
 
   const conn = await getOrStartTabDaemon(targetId);
 

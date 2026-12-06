@@ -472,10 +472,23 @@ _amux_staged_recheck() {
   fi
   # No `timeout` on macOS by default, so bound it with a watchdog: a wedged
   # build must cost 5 minutes, not the session.
+  # THE BUILD IS ITS OWN PROCESS GROUP, AND THE WATCHDOG KILLS THE GROUP (cpu
+  # RCA 20261201-111538). It killed only the subshell, so a timed-out cargo
+  # was reparented to launchd and kept running, at full priority, in the
+  # worktree the trap had just deleted: one such clippy held ~80% of a core
+  # with no commit left to answer. perl's setpgrp makes the build's pid its
+  # group id, so `kill -- -pid` reaches cargo and every rustc under it. The
+  # build runs at nice 10 (AMUX_STAGED_RECHECK_NICE), like the builder and
+  # the land gate. AMUX_STAGED_RECHECK_TIMEOUT_S bounds it (default 300).
   ( cd "$_sw" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}" \
-      eval "$_cmd" >/dev/null 2>&1 ) &
+      exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' nice -n "${AMUX_STAGED_RECHECK_NICE:-10}" \
+      bash -c "$_cmd" >/dev/null 2>&1 ) &
   _bpid=$!
-  ( sleep 300; kill -9 "$_bpid" >/dev/null 2>&1 ) & _wpid=$!
+  ( sleep "${AMUX_STAGED_RECHECK_TIMEOUT_S:-300}"
+    if kill -0 "$_bpid" 2>/dev/null; then
+      echo "amux: the staged re-check ran past ${AMUX_STAGED_RECHECK_TIMEOUT_S:-300}s; stopping it and every process under it (verdict=staged_recheck_timed_out)" >&2
+      kill -9 -- "-$_bpid" >/dev/null 2>&1 || kill -9 "$_bpid" >/dev/null 2>&1
+    fi ) & _wpid=$!
   # `disown` the watchdog: killing it below is the NORMAL path (the build
   # finished first), and without this bash prints "Terminated: 15" to the
   # committer's terminal every single time. A gate that cries wolf on its happy

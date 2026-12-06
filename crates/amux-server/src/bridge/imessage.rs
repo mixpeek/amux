@@ -257,6 +257,29 @@ pub async fn send(handle: &str, text: &str) -> Result<String, String> {
     Ok(format!("imessage:{}", super::now_ms()))
 }
 
+/// Send an owner-approved CRM touch to a person by iMessage or, with `sms`,
+/// as a text through the iPhone this Mac relays for (Messages' SMS service).
+/// Only the CRM sender calls this, for a touch the owner approved
+/// (runtime_jobs/crm_sender.rs); the bridge's own [`send`] stays limited to the
+/// owner's thread. The text goes to Messages as an argument, never as script.
+pub async fn send_to_person(handle: &str, text: &str, sms: bool) -> Result<String, String> {
+    if handle.trim().is_empty() || text.trim().is_empty() {
+        return Err("final: no handle or no text".into());
+    }
+    let service = if sms { "SMS" } else { "iMessage" };
+    let script = format!(
+        "on run argv\n  tell application \"Messages\"\n    set s to 1st service whose service type = {service}\n    send (item 2 of argv) to buddy (item 1 of argv) of s\n  end tell\nend run"
+    );
+    let run = tokio::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).arg(handle.trim()).arg(text).kill_on_drop(true).output();
+    let out = tokio::time::timeout(Duration::from_secs(60), run).await
+        .map_err(|_| format!("Messages took over 60 s to take the {service}"))?.map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return Err(format!("Messages refused the {service}: {}", said.trim()));
+    }
+    Ok(format!("{}:{}", if sms { "sms" } else { "imessage" }, super::now_ms()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,7 +12,10 @@
   <meta property="og:title" content="How to Run an AI Engineering Team (2026 Guide) — amux">
   <meta property="og:description" content="Set up amux as the shared control plane for an AI engineering team. Run dozens of coding agents in parallel, coordinate via kanban, monitor from your phone.">
   <meta property="og:url" content="https://amux.io/guides/team-workflow-setup/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/guides-team-workflow-setup.jpg">
+  <meta property="og:image:alt" content="How to Run an AI Engineering Team">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -30,6 +33,10 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is an AI engineering team?","acceptedAnswer":{"@type":"Answer","text":"An AI engineering team is a development team — solo or collaborative — that uses AI coding agents (Claude Code, Codex, Gemini CLI) as the primary unit of work rather than human developers writing code directly. The human role shifts from writing code to defining tasks, reviewing output, and making architectural decisions. One developer running 10 parallel agents has the throughput of a 5-person traditional team."}},{"@type":"Question","name":"How does amux work as a team control plane?","acceptedAnswer":{"@type":"Answer","text":"amux is a single Rust binary that provides: a tmux-based session manager for running dozens of parallel agent sessions, a SQLite-backed kanban board for work coordination, a REST API for inter-agent communication, resume after usage limits and stall alerts for unattended overnight operation, a web dashboard accessible from any browser, and a mobile PWA and native iOS app. The dashboard is the shared status board for the whole team — every agent's state, board task, and output visible in one place."}},{"@type":"Question","name":"Should we run one amux per developer or a shared amux server?","acceptedAnswer":{"@type":"Answer","text":"Both configurations work. Per-developer installs are simpler — each developer runs their own amux and agents, coordinates via the shared board URL. A shared server centralizes everything: one machine runs all agents, the whole team monitors one dashboard. Shared servers are better for teams with dedicated compute or who want unified oversight. Per-developer installs are better for teams where developers use different machines or prefer isolation."}},{"@type":"Question","name":"How do multiple agents avoid working on the same task?","acceptedAnswer":{"@type":"Answer","text":"The amux board uses atomic task claiming: POST /api/board/TASK-ID/claim is a compare-and-swap operation. Even with 20 agents polling the same queue simultaneously, each task gets claimed exactly once. The session field shows which agent owns which task. Agents can also use session naming conventions to communicate ownership without a central lock."}},{"@type":"Question","name":"Can I manage agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The amux dashboard is a mobile-optimized PWA that works as a home screen app on iOS and Android. There is also a native amux iOS app on the App Store. Both give you real-time session status, board management (add/move/complete tasks), the ability to send messages to running agents, and log access. With Tailscale, you can access your team's agents from anywhere — coffee shop, commute, or bed."}},{"@type":"Question","name":"What AI coding agents does amux support?","acceptedAnswer":{"@type":"Answer","text":"amux is runtime-agnostic — it manages tmux sessions, and any CLI-based agent runs inside one. Current common runtimes: Claude Code (Anthropic), Codex CLI (OpenAI), Gemini CLI (Google), and Aider. You can mix runtimes on the same amux instance — run Claude Code for architecture-heavy tasks and Gemini CLI for refactoring, for example, all visible on the same dashboard."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-team-workflow-setup.jpg">
+  <meta name="twitter:title" content="How to Run an AI Engineering Team (2026 Guide) — amux">
+  <meta name="twitter:description" content="Set up amux as the shared control plane for an AI engineering team. Run dozens of coding agents in parallel, coordinate via kanban, monitor from your phone.">
 </head>
 <body>
   <header class="site-header">
@@ -44,6 +51,7 @@
           <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
           <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
           <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
           <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
           <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
         </div>

@@ -7,9 +7,10 @@
 // Real files, the real file viewer and the real save route; the "someone
 // else" is a write to the file on disk, which is what a worker's edit is.
 import { test, expect, Page, allowUnusedRoute } from './fixtures';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mdxView } from './mdx-view';
 
 const W = 'collab-w';
 const SRC = '# Plan\n\nline one\nline two\nline three\nline four\n';
@@ -29,7 +30,7 @@ async function open(page: Page, f: string) {
   await page.waitForFunction(() => typeof (window as any).openFilePreview === 'function');
   await page.evaluate(p => (window as any).openFilePreview(p), f);
   await expect(page.locator('#mdx')).toBeVisible();
-  await page.locator('#mdx-mode [data-m="edit"]').click();
+  await mdxView(page, 'edit');
 }
 
 // Type `text` at the start of line `n` (0-based) of the source.
@@ -101,7 +102,7 @@ test('Take theirs replaces the edit with the other version', async ({ page }) =>
 test('with nothing unsaved, a save made elsewhere shows up on its own', async ({ page }) => {
   const f = freshFile();
   await open(page, f);
-  await page.locator('#mdx-mode [data-m="preview"]').click();
+  await mdxView(page, 'preview');
   writeFileSync(f, SRC.replace('line two', 'line two, edited by a worker'));
   await expect(page.locator('#file-body')).toContainText('edited by a worker', { timeout: 10000 });
   await expect(page.locator('#file-edit-ta')).toHaveValue(/edited by a worker/);
@@ -145,4 +146,19 @@ test('after a conflict, Diff compares with the file as opened again', async ({ p
   await expect(page.locator('.mdx-diff-head')).toContainText('their version');
   await bar.getByRole('button', { name: 'Keep mine' }).click();
   await expect(page.locator('.mdx-diff-head')).not.toContainText('their version');
+});
+
+// GitHub #472: a view left open on a file that was then deleted re-read it
+// every few seconds forever. One 404 ends the following and the view says so.
+test('a file deleted while open stops being re-read and says it is gone', async ({ page }) => {
+  const f = freshFile();
+  let reads404 = 0;
+  page.on('response', r => { if (r.url().includes('/api/file/raw') && r.status() === 404) reads404++; });
+  await open(page, f);
+  rmSync(f);
+  await expect(page.locator('#mdx-dirty')).toHaveText('Moved or deleted', { timeout: 12000 });
+  const seen = reads404;
+  await page.waitForTimeout(9000);
+  expect(reads404, 'no read after the first 404').toBe(seen);
+  expect(seen).toBe(1);
 });

@@ -1277,7 +1277,7 @@ fn due_schedules(conn: &Connection, now_str: &str) -> rusqlite::Result<Vec<Durab
 /// is still written, and the only behavioural difference is that an unset
 /// defaulted column now gets its default instead of failing the insert.
 pub fn insert_schedule(conn: &Connection, s: &DurableSchedule) -> rusqlite::Result<()> {
-    const COLS: [&str; 42] = [
+    const COLS: [&str; 43] = [
         "id",
         "title",
         "session",
@@ -1325,6 +1325,10 @@ pub fn insert_schedule(conn: &Connection, s: &DurableSchedule) -> rusqlite::Resu
         "created_by_verified",
         // 0173 fires through a critical host (shell only).
         "critical",
+        // 0181 the configuration key that keeps this row in step
+        // (goal_check.rs). Never in update_schedule: a PATCH cannot claim or
+        // drop it.
+        "managed_by",
     ];
     let present: Vec<&str> = COLS
         .iter()
@@ -1421,9 +1425,11 @@ pub fn resurrect_schedule(conn: &Connection, id: &str) -> rusqlite::Result<usize
     )
 }
 
-/// Audit a schedule mutation into `schedule_audit` (AMUX-1735/1812: every
-/// create/update/delete leaves a `by_who` trail; an unattributed write on
-/// this table is a forensics gap by definition).
+/// Audit a schedule mutation (AMUX-1735/1812: every create/update/delete
+/// leaves a `by_who` trail; an unattributed write on this table is a
+/// forensics gap by definition). A harness write: the ledger row's actor is
+/// `policy:scheduler`. API writes use [`insert_audit_as`] with the principal
+/// the server proved.
 pub fn insert_audit(
     conn: &Connection,
     schedule_id: &str,
@@ -1433,6 +1439,30 @@ pub fn insert_audit(
     source: &str,
     by_who: &str,
 ) -> rusqlite::Result<()> {
+    insert_audit_as(conn, schedule_id, field, old, new, source, by_who, None)
+}
+
+/// One schedule mutation, written twice in the same transaction (primitive
+/// integrity audit 2026-11-26, P2: schedule_audit folds into the ledger):
+///
+/// - `schedule_audit` keeps the redacted old and new VALUES, the working view
+///   the Schedules tab diffs. The ledger keeps hashes, never payloads, so the
+///   values cannot live there.
+/// - `_amux_ledger` keeps the RECORD: kind `schedule_audit`, resource
+///   `schedule:<id>`, action the field, the proven principal, SHA-256 of both
+///   redacted values, and `event_id = schedaudit:<schedule_audit.id>`, which
+///   is how readers join the two.
+#[allow(clippy::too_many_arguments)]
+pub fn insert_audit_as(
+    conn: &Connection,
+    schedule_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    source: &str,
+    by_who: &str,
+    principal: Option<&crate::api::ledger::Principal>,
+) -> rusqlite::Result<()> {
     // SEC-104: a schedule command that inlined a secret (e.g. CLERK_SECRET_KEY=sk_live_…)
     // left the raw key in old_value/new_value here. cmd_history is redacted at ingestion
     // but this audit table was NOT, so the value persisted in cleartext in a
@@ -1440,12 +1470,13 @@ pub fn insert_audit(
     // one choke point every schedule_audit write passes through.
     let (old_r, _) = crate::api::history::redact_secrets(old);
     let (new_r, _) = crate::api::history::redact_secrets(new);
+    let now = chrono::Utc::now();
     conn.execute(
         "INSERT INTO schedule_audit (schedule_id, ts, field, old_value, new_value, source, by_who)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             schedule_id,
-            chrono::Utc::now().timestamp(),
+            now.timestamp(),
             field,
             old_r,
             new_r,
@@ -1453,8 +1484,57 @@ pub fn insert_audit(
             by_who
         ],
     )?;
+    let rowid = conn.last_insert_rowid();
+    crate::api::ledger::append(
+        conn,
+        &schedule_audit_event(rowid, now.timestamp_millis(), schedule_id, field, &old_r, &new_r, source, by_who, principal),
+    );
     Ok(())
 }
+
+/// The ledger row for one `schedule_audit` row. Pure, for tests.
+#[allow(clippy::too_many_arguments)]
+pub fn schedule_audit_event(
+    rowid: i64,
+    ts_ms: i64,
+    schedule_id: &str,
+    field: &str,
+    old_redacted: &str,
+    new_redacted: &str,
+    source: &str,
+    by_who: &str,
+    principal: Option<&crate::api::ledger::Principal>,
+) -> crate::api::ledger::Event {
+    use crate::api::ledger::{sha256_hex, Event};
+    let ev = Event {
+        event_id: format!("{SCHEDULE_AUDIT_EVENT_PREFIX}{rowid}"),
+        ts_ms,
+        kind: "schedule_audit".into(),
+        action: Some(field.to_string()),
+        resource: Some(format!("schedule:{schedule_id}")),
+        input_hash: Some(sha256_hex(old_redacted.as_bytes())),
+        output_hash: Some(sha256_hex(new_redacted.as_bytes())),
+        decision: Some("applied".into()),
+        outcome: Some(source.to_string()),
+        source_table: Some("schedule_audit".into()),
+        source_id: Some(rowid.to_string()),
+        ..Default::default()
+    };
+    let claimed = Some(by_who.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+    match principal {
+        Some(p) => ev.with_principal(p),
+        None => Event {
+            actor: "policy:scheduler".into(),
+            authority: Some(format!("harness:{source}")),
+            claimed,
+            ..ev
+        },
+    }
+}
+
+/// `_amux_ledger.event_id` of a `schedule_audit` row is this prefix plus the
+/// row's id: the join key between the record and the working view.
+pub const SCHEDULE_AUDIT_EVENT_PREFIX: &str = "schedaudit:";
 
 /// Record a run into `schedule_runs` WITH its source (ethos rule 4: a
 /// manual tap and a cron fire must never be byte-identical rows) and its
@@ -1711,6 +1791,70 @@ fn days_in_month(y: i32, mo: u32) -> Option<u32> {
 /// `subprocess.run(..., timeout=600)`.
 pub const SHELL_TIMEOUT_S: u64 = 600;
 
+/// The longest a goal check may ask for. Four hours: GS-12's checker reads
+/// 51 rows in 25 minutes and over two hours under load (2026-11-27).
+pub const GOAL_CHECK_TIMEOUT_MAX_S: u64 = 4 * 3600;
+
+/// How long one run of this schedule may take. Every shell schedule gets
+/// [`SHELL_TIMEOUT_S`], except a goal check (`managed_by = goal-check`),
+/// which honours its lane's `AMUX_GOAL_CHECK_TIMEOUT_S` as the checker did
+/// before it became a schedule (75cd5d17f). Without that, GS-12's checks were
+/// killed at 600s and every all-rows verdict would read unknown.
+pub fn shell_timeout_for(managed_by: &str, session: &str) -> u64 {
+    let process = crate::environment::process("AMUX_GOAL_CHECK_TIMEOUT_S");
+    shell_timeout_in(&crate::config::amux_home(), managed_by, session, process.as_deref())
+}
+
+/// [`shell_timeout_for`] over an explicit home and process value.
+fn shell_timeout_in(home: &std::path::Path, managed_by: &str, session: &str, process_value: Option<&str>) -> u64 {
+    if managed_by != "goal-check" || session.trim().is_empty() {
+        return SHELL_TIMEOUT_S;
+    }
+    let raw = crate::environment::resolve_in(
+        home,
+        crate::environment::Scope::Lane(session),
+        "AMUX_GOAL_CHECK_TIMEOUT_S",
+        process_value,
+    )
+    .map(|r| r.value);
+    match raw.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => SHELL_TIMEOUT_S,
+        Some(v) => match v.parse::<f64>() {
+            Ok(n) if n.is_finite() && n >= 1.0 => (n.ceil() as u64).min(GOAL_CHECK_TIMEOUT_MAX_S),
+            _ => {
+                tracing::warn!(session = %session, value = %v, verdict = "goal_check_timeout_unparsed", measured = true, n_considered = 1,
+                    "AMUX_GOAL_CHECK_TIMEOUT_S is not a number of seconds; the goal check runs under the default shell timeout");
+                SHELL_TIMEOUT_S
+            }
+        },
+    }
+}
+
+/// The lane's own scope env (global, then its groups, then the worker file,
+/// later layers winning) for a goal-check run, so a checker reads the same
+/// settings its worker does (for example GS12_ROWS). Other shell schedules
+/// keep the server's environment.
+fn goal_check_lane_env(managed_by: &str, session: &str) -> Vec<(String, String)> {
+    goal_check_lane_env_in(&crate::config::amux_home(), managed_by, session)
+}
+
+fn goal_check_lane_env_in(home: &std::path::Path, managed_by: &str, session: &str) -> Vec<(String, String)> {
+    if managed_by != "goal-check" || session.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut merged: Vec<(String, String)> = Vec::new();
+    for path in crate::environment::scope_env_layers(home, session) {
+        let f = crate::api::session_verbs::EnvFile::load(&path);
+        for k in f.keys() {
+            if let Some(v) = f.get(&k) {
+                merged.retain(|(have, _)| have != &k);
+                merged.push((k, v.to_string()));
+            }
+        }
+    }
+    merged
+}
+
 /// `/bin/bash -o pipefail -c <cmd>` in a process group of its own, so a run
 /// that times out can be stopped whole. `kill_on_drop` alone kills only this
 /// bash: SCHED-783's `bash "$R" | tail -60` kept running after its 600s
@@ -1923,7 +2067,16 @@ pub fn claim_manual_shell_run(
     source: &str,
 ) -> rusqlite::Result<ShellRunClaim> {
     let now = chrono::Utc::now().timestamp();
-    let stale_before = now - SHELL_TIMEOUT_S as i64 - 30;
+    // A goal check may run longer than the default (shell_timeout_for), and a
+    // Run now pressed during it must not mark that live run as dead.
+    let (managed_by, session): (String, String) = conn
+        .query_row(
+            "SELECT COALESCE(managed_by, ''), COALESCE(session, '') FROM schedules WHERE id=?1",
+            [schedule_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_default();
+    let stale_before = now - shell_timeout_for(&managed_by, &session) as i64 - 30;
     conn.execute(
         "UPDATE schedule_runs
          SET status='error', note='server stopped or the shell timeout elapsed before a result was recorded',
@@ -2304,6 +2457,14 @@ impl LiveDeliverer {
         // was most recently active: SCHED-550 (amux-helper's) sent 55 messages
         // stamped amux, canvas-app-use-cases, amux-app and gainz (2026-10-04).
         let owner = sched.str_field("session").trim().to_string();
+        let managed_by = sched.str_field("managed_by").trim().to_string();
+        let timeout_s = shell_timeout_for(&managed_by, &owner);
+        let lane_env = std::sync::Arc::new(goal_check_lane_env(&managed_by, &owner));
+        if timeout_s != SHELL_TIMEOUT_S || !lane_env.is_empty() {
+            tracing::info!(schedule = %sched_id, session = %owner, timeout_s, lane_env_keys = lane_env.len(),
+                verdict = "goal_check_run_scoped", measured = true, n_considered = 1,
+                "goal-check run uses its lane's timeout and environment");
+        }
         // The owner's vault secrets (AMUX-5375), resolved at every run so a
         // rotation applies to the next fire. They go into the child's
         // environment, never argv, and are masked out of every byte of output
@@ -2333,6 +2494,7 @@ impl LiveDeliverer {
             let sid = sched_id.clone();
             let owner = owner.clone();
             let vault_vals = vault_vals.clone();
+            let lane_env = lane_env.clone();
             async move {
                 let _in_flight = ShellRunInFlight::enter(&sid);
                 let _watched = det::Watched::enter(run_id);
@@ -2350,6 +2512,11 @@ impl LiveDeliverer {
                             .ok_or_else(|| format!("could not create {}", shell_runs_dir(&sid).display()))?;
                         let mut command = det::detached_command(&cmd, &files)
                             .map_err(|e| format!("could not prepare the run's output files: {e}"))?;
+                        // The lane's env first, so the owner's secrets and the
+                        // run identity set below win over a same-named key.
+                        for (k, v) in lane_env.iter() {
+                            command.env(k, v);
+                        }
                         for (k, v) in vault_vals.iter() {
                             command.env(k, v);
                         }
@@ -2392,7 +2559,7 @@ impl LiveDeliverer {
                         (files, meta, det::Proc::Child(child), log)
                     }
                 };
-                let end = det::watch(&files, meta.started_ms, proc, vault_vals.clone(), &mut log, SHELL_TIMEOUT_S,
+                let end = det::watch(&files, meta.started_ms, proc, vault_vals.clone(), &mut log, timeout_s,
                     SHELL_COMBINED_KEEP, SHELL_OUTPUT_TAIL_BYTES).await;
                 if let Some(t) = &meta.token_path {
                     let _ = std::fs::remove_file(t);
@@ -2416,8 +2583,8 @@ impl LiveDeliverer {
                     det::WatchEnd::Exited(code, o, e, tail) => Ok::<_, String>((code, o, e, tail)),
                     det::WatchEnd::TimedOut => {
                         tracing::warn!(schedule = %sid, verdict = "shell_schedule_timed_out_group_killed", measured = true, n_considered = 1,
-                            "shell schedule timed out after {SHELL_TIMEOUT_S}s; killed its whole process group, so nothing it started keeps running");
-                        Err(format!("timed out after {SHELL_TIMEOUT_S}s"))
+                            "shell schedule timed out after {timeout_s}s; killed its whole process group, so nothing it started keeps running");
+                        Err(format!("timed out after {timeout_s}s"))
                     }
                     det::WatchEnd::Vanished => {
                         tracing::warn!(schedule = %sid, verdict = "shell_run_lost", measured = true, n_considered = 1,
@@ -3186,7 +3353,7 @@ struct Claim {
 /// missing — a fire that is unrecorded rather than one that fires twice. A
 /// missing row is visible (the run history has a hole against `run_count`); a
 /// double delivery is not undoable.
-async fn fire_one(
+pub(crate) async fn fire_one(
     store: &SharedStore,
     deliverer: &dyn Deliverer,
     id: &str,
@@ -3935,6 +4102,61 @@ mod shell_output_tests {
 
 #[cfg(test)]
 mod tests {
+    /// The schedule_audit fold (primitive integrity audit 2026-11-26, P2):
+    /// every audited change has a ledger record keyed by its row id, a harness
+    /// change is the scheduler's, an API change is the proven principal's, and
+    /// the ledger holds hashes of the REDACTED values, never the values.
+    #[test]
+    fn every_schedule_audit_row_has_a_ledger_record_with_hashes_not_values() {
+        use crate::api::ledger::{sha256_hex, Principal};
+        let conn = crate::db::migrate::test_memdb();
+        super::insert_audit(&conn, "SCHED-7", "enabled", "1", "0", "wake-condition-rs", "").unwrap();
+        let owner = Principal { actor: "owner".into(), claimed: None, on_behalf_of: None, authority: "owner_credential".into() };
+        // Assembled at runtime so the source holds no key-shaped literal.
+        let secret = format!("export CLERK_SECRET_KEY={}{}", "sk_li", "ve_abcdefghijklmnop1234567890");
+        super::insert_audit_as(&conn, "SCHED-7", "command", "old cmd", &secret, "api-patch", "ethan", Some(&owner)).unwrap();
+
+        let rows: Vec<(i64, String, String)> = conn
+            .prepare("SELECT id, field, COALESCE(new_value,'') FROM schedule_audit WHERE schedule_id='SCHED-7' ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 2, "the working view keeps both values");
+        for (id, field, new_redacted) in &rows {
+            let (kind, actor, authority, claimed, resource, action, out_hash, src): (String, String, String, Option<String>, String, String, String, String) = conn
+                .query_row(
+                    "SELECT kind, actor, authority, claimed, resource, action, output_hash, source_id FROM _amux_ledger WHERE event_id = ?1",
+                    [format!("{}{id}", super::SCHEDULE_AUDIT_EVENT_PREFIX)],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+                )
+                .unwrap_or_else(|e| panic!("schedule_audit row {id} has no ledger record: {e}"));
+            assert_eq!(kind, "schedule_audit");
+            assert_eq!(resource, "schedule:SCHED-7");
+            assert_eq!(&action, field);
+            assert_eq!(src, id.to_string());
+            assert_eq!(out_hash, sha256_hex(new_redacted.as_bytes()), "the hash is of the redacted value");
+            if field == "enabled" {
+                assert_eq!(actor, "policy:scheduler");
+                assert_eq!(authority, "harness:wake-condition-rs");
+                assert_eq!(claimed, None);
+            } else {
+                assert_eq!(actor, "owner", "an API change is the proven principal's");
+                assert_eq!(authority, "owner_credential");
+            }
+        }
+        let leaked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM _amux_ledger WHERE (COALESCE(action,'')||COALESCE(outcome,'')||COALESCE(decision,'')||COALESCE(resource,'')) GLOB '*old cmd*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(leaked, 0, "no value reaches the ledger, only its hash");
+        assert!(!rows[1].2.contains("sk_live_abcdefghijklmnop"), "premise: the working view is redacted too");
+    }
+
     /// AF-1082: the startup reconcile's three status='running' statements run
     /// inside the single writer; on the migrated schema they use the partial
     /// index instead of scanning every run (149,741 rows, held up to 42 s).
@@ -7183,5 +7405,45 @@ mod sun_schedule_tests {
 
     fn chrono_tz_ny() -> chrono::FixedOffset {
         chrono::FixedOffset::west_opt(4 * 3600).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod goal_check_run_scope_tests {
+    use super::{goal_check_lane_env_in, shell_timeout_in, GOAL_CHECK_TIMEOUT_MAX_S, SHELL_TIMEOUT_S};
+
+    fn home_with(worker_env: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("sessions")).unwrap();
+        std::fs::write(d.path().join("amux.env"), "GS12_ROWS=1-51\nSHARED=global\n").unwrap();
+        std::fs::write(d.path().join("sessions").join("gs-lane.env"), worker_env).unwrap();
+        d
+    }
+
+    /// A goal check honours its lane's AMUX_GOAL_CHECK_TIMEOUT_S, clamped to
+    /// four hours; every other shell schedule keeps the 600s default.
+    #[test]
+    fn a_goal_check_runs_under_its_lanes_timeout_and_others_keep_the_default() {
+        let d = home_with("AMUX_GOAL_CHECK_TIMEOUT_S=2400\n");
+        assert_eq!(shell_timeout_in(d.path(), "goal-check", "gs-lane", None), 2400);
+        assert_eq!(shell_timeout_in(d.path(), "", "gs-lane", None), SHELL_TIMEOUT_S, "an ordinary schedule");
+        assert_eq!(shell_timeout_in(d.path(), "goal-check", "other-lane", None), SHELL_TIMEOUT_S, "no key set");
+        let big = home_with("AMUX_GOAL_CHECK_TIMEOUT_S=999999\n");
+        assert_eq!(shell_timeout_in(big.path(), "goal-check", "gs-lane", None), GOAL_CHECK_TIMEOUT_MAX_S);
+        let junk = home_with("AMUX_GOAL_CHECK_TIMEOUT_S=soon\n");
+        assert_eq!(shell_timeout_in(junk.path(), "goal-check", "gs-lane", None), SHELL_TIMEOUT_S);
+    }
+
+    /// The run gets the lane's scope env with the worker file winning, and an
+    /// ordinary schedule gets none of it.
+    #[test]
+    fn a_goal_check_gets_its_lanes_env_with_the_worker_layer_winning() {
+        let d = home_with("GS12_ROWS=59\nCC_DIR=/tmp\n");
+        let env = goal_check_lane_env_in(d.path(), "goal-check", "gs-lane");
+        let get = |k: &str| env.iter().find(|(have, _)| have == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("GS12_ROWS"), Some("59"), "the worker's own value wins over the global one");
+        assert_eq!(get("SHARED"), Some("global"));
+        assert_eq!(env.iter().filter(|(k, _)| k == "GS12_ROWS").count(), 1, "one value per key");
+        assert!(goal_check_lane_env_in(d.path(), "", "gs-lane").is_empty(), "an ordinary schedule gets none");
     }
 }

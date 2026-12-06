@@ -76,13 +76,28 @@ fn preview_cancellation_is_not_input_across_models() {
     }
 }
 
+/// Gemini CLI's untrusted-flags approval, which it raises even under --yolo,
+/// is a permission prompt with its question published beside the status, so a
+/// coordinator sees a stalled gemini lane without capturing its pane
+/// (mixpeek-optimize-neon, 11-29, AF-1464).
+#[test]
+fn a_gemini_untrusted_flags_approval_is_a_permission_prompt_with_its_question() {
+    let raw = "\u{26a0}\u{fe0f} CRITICAL SECURITY WARNING: Untrusted Command Flags Detected\n  \u{2022} -c\n\u{256d} Allow execution of [Shell]?\n\u{2502} \u{25cf} 1. Allow once\n\u{2502}   2. Allow for this session\n\u{2502}   3. No, suggest changes (esc)\n\u{2570}";
+    assert_eq!(derive_waiting_reason(raw), "permission_prompt", "{raw}");
+    let mut v = serde_json::json!({"name": "g", "running": true, "status": "idle"});
+    apply_preview_waiting_status(&mut v, raw);
+    assert_eq!(v["status"], "waiting", "{v}");
+    assert_eq!(v["waiting_reason"], "permission_prompt", "{v}");
+    assert_eq!(v["waiting_prompt"], "Allow execution of [Shell]?", "{v}");
+}
+
 #[test]
 fn current_questions_survive_but_quoted_questions_do_not() {
     for (raw, reason) in [
         (ASK, "user_input"),
         ("Do you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to select · Esc to cancel", "permission_prompt"),
         ("Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No\nPress enter to continue", "user_input"),
-        ("╭ Allow execution?\n│ ● 1. Allow once\n│   2. No\n╰ Enter to select", "user_input"),
+        ("╭ Allow execution?\n│ ● 1. Allow once\n│   2. No\n╰ Enter to select", "permission_prompt"),
     ] {
         assert_eq!(derive_waiting_reason(raw), reason, "{raw}");
         let quoted = format!("⏺ Example output:\n{raw}\n⏺ Finished normally.\n❯\n⏵⏵ bypass permissions on");

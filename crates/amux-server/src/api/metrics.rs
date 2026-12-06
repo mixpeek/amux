@@ -789,18 +789,17 @@ async fn metrics(State(state): State<AppState>) -> Response {
             "commands_queued": count(&conn, "SELECT COUNT(*) FROM _amux_commands WHERE state LIKE '%queued%'"),
             "commands_in_flight": count(&conn, "SELECT COUNT(*) FROM _amux_commands WHERE state LIKE '%dispatched%' OR state LIKE '%delivered%'"),
             "dead_letters": count(&conn, "SELECT COUNT(*) FROM _amux_commands WHERE state LIKE '%dead_lettered%'"),
-            "messages_undelivered": count(&conn, "SELECT COUNT(*) FROM _amux_messages WHERE delivery LIKE '%queued%'"),
+            // A message to a worker is its cmd_history row (`_amux_messages` was
+            // removed, primitive integrity audit 2026-11-26).
+            "messages_undelivered": count(&conn, "SELECT COUNT(*) FROM cmd_history WHERE delivery = 'queued' AND delivered_at IS NULL"),
         },
         "board": {
             "open": count(&conn, "SELECT COUNT(*) FROM issues WHERE deleted IS NULL AND COALESCE(archived,0)=0 AND status NOT IN ('done','verified','discarded')"),
             "quarantined": count(&conn, "SELECT COUNT(*) FROM issues WHERE deleted IS NULL AND status = 'quarantined'"),
         },
-        "leases": {
-            // Lease expiry is RFC3339, while datetime('now') uses a space.
-            // Compare instants: lexical comparison labels expired leases live.
-            "live": count(&conn, "SELECT COUNT(*) FROM _amux_leases WHERE julianday(expires_at) > julianday('now')"),
-            "total": count(&conn, "SELECT COUNT(*) FROM _amux_leases"),
-        },
+        // The board's leases (`issues.lease_*`), the ones cards hold. This
+        // used to count the orchestrator's `_amux_leases`, always 0 (audit P0).
+        "leases": board_leases_json(&conn),
         "turns_recorded": count(&conn, "SELECT COUNT(*) FROM _amux_turns"),
         "events_journal": count(&conn, "SELECT COUNT(*) FROM _amux_state_events"),
     });
@@ -824,7 +823,22 @@ async fn metrics(State(state): State<AppState>) -> Response {
             tracing::warn!("system metrics collection failed: {e}");
         }
     }
+    body["routes"] = crate::api::route_metrics::snapshot();
     Json(body).into_response()
+}
+
+/// Board lease counts for a metrics payload, with `measured` so a failed read
+/// cannot pass for a fleet holding no leases.
+fn board_leases_json(conn: &rusqlite::Connection) -> serde_json::Value {
+    match crate::db::board_store::board_lease_counts(conn, chrono::Utc::now().timestamp()) {
+        Ok(c) => json!({"live": c.live, "expired": c.expired, "total": c.live + c.expired,
+            "source": crate::orchestrator::runtime::LEASE_SOURCE, "measured": true}),
+        Err(e) => {
+            tracing::warn!(error = %e, measured = false, n_considered = 0, verdict = "board_lease_count_failed",
+                "metrics: could not count board leases");
+            json!({"source": crate::orchestrator::runtime::LEASE_SOURCE, "measured": false, "why_unmeasured": e.to_string()})
+        }
+    }
 }
 
 async fn fleet(State(state): State<AppState>) -> Response {
@@ -897,6 +911,14 @@ async fn fleet(State(state): State<AppState>) -> Response {
     };
 
     Json(json!({
+        // Measured now, so it is current whether or not the loop publishes a
+        // heartbeat (it is off by default; `orchestrator_loop` says which).
+        "board_leases": board_leases_json(&conn),
+        "orchestrator_loop": match crate::orchestrator::runtime::loop_running() {
+            Some(on) => json!({"running": on, "switch": crate::orchestrator::runtime::LOOP_SWITCH, "measured": true}),
+            None => json!({"running": null, "switch": crate::orchestrator::runtime::LOOP_SWITCH, "measured": false,
+                "why_unmeasured": "this process has not made the boot decision"}),
+        },
         "last_heartbeat": parse(last("fleet_progress")),
         "last_fleet_state_change": parse(last("fleet_state")),
         "last_exhaustion_action": parse(last("exhaustion")),
@@ -1226,6 +1248,63 @@ mod tests {
                 })
             })
             .unwrap();
+    }
+
+    /// RC-13: per-route request counters appear on the metrics endpoint.
+    #[tokio::test]
+    async fn metrics_endpoint_exposes_per_route_request_counters() {
+        let (app, _store, _dir) = app();
+        for _ in 0..3 {
+            let _ = app
+                .clone()
+                .oneshot(Request::builder().uri("/api/rc13zz/none/x").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+        }
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let by = &v["routes"]["by_route"];
+        // Unique label: no other test touches /api/rc13zz, so the count is exact.
+        assert_eq!(
+            by["GET /api/rc13zz/*"].as_u64(),
+            Some(3),
+            "three GETs under /api/rc13zz/ must be counted exactly: {v}"
+        );
+    }
+
+    /// RC-13 review: non-/api paths are not counted, so they cannot use up the
+    /// label cap or leak ids into /api/metrics.
+    #[tokio::test]
+    async fn non_api_paths_are_not_counted_and_api_route_keeps_its_label() {
+        let (app, _store, _dir) = app();
+        for i in 0..300 {
+            let _ = app
+                .clone()
+                .oneshot(Request::builder().uri(format!("/pub/rc13id{i}/a/b")).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+        }
+        let _ = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/sessions").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let by = v["routes"]["by_route"].as_object().unwrap();
+        assert!(by.keys().all(|k| !k.contains("rc13id") && !k.contains("/pub")), "{v}");
+        assert!(by["GET /api/sessions"].as_u64().unwrap_or(0) >= 1, "{v}");
     }
 
     /// RR-0044b metrics shape: /api/metrics/fleet reports per-provider

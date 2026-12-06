@@ -694,12 +694,15 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
     match link.kind.as_str() {
         "email" => {
             let ctx = std::sync::Arc::new(super::email::EmailCtx {
+                crm_store: None,
                 client: std::sync::Arc::new(crate::integrations::email::GmailClient::new_default()),
                 registry: crate::integrations::global_registry().clone(),
             });
             let b = (!body.is_null() && body.as_object().is_some_and(|o| !o.is_empty())).then_some(Json(body));
             if approve {
-                super::email::approve(axum::Extension(ctx), headers, AxPath(id), b).await
+                let r = super::email::approve(axum::Extension(ctx), headers, AxPath(id), b).await;
+                super::edit_feedback::deliver(state).await;
+                r
             } else {
                 super::email::reject(axum::Extension(ctx), headers, AxPath(id), b).await
             }
@@ -716,7 +719,9 @@ pub async fn dispatch(state: &AppState, headers: HeaderMap, link: &Link, approve
             Ok(n) => super::social_publish::decide(state, &headers, n, approve, body.get("reason").and_then(Value::as_str).map(str::to_string)).await,
             Err(_) => bad(StatusCode::BAD_REQUEST, &format!("{id} is not a social queue id")),
         },
-        "outbound" => super::outbound::decide(state, &headers, &id, approve, body.get("reason").and_then(Value::as_str).map(str::to_string)).await,
+        "outbound" => super::outbound::decide_with(state, &headers, &id, approve, body.get("reason").and_then(Value::as_str).map(str::to_string),
+            super::outbound::Edit::from_json(&body)).await,
+        "crm" => super::crm_approvals::decide(state, &headers, &id, approve, body.get("reason").and_then(Value::as_str).map(str::to_string)).await,
         "grant" => {
             if approve {
                 super::grants::approve(headers, AxPath(id)).await

@@ -63,6 +63,12 @@ const S3_LOCK_MODE_ENV: &str = "AMUX_LEDGER_CHECKPOINT_S3_LOCK_MODE";
 /// The signed message's first line. Changing the format means a new version
 /// here and in `amux ledger verify`; old checkpoints keep verifying as v1.
 pub const MESSAGE_FORMAT: &str = "amux-ledger-checkpoint-v1";
+/// v2: the same fields plus an ML-DSA-65 public key, signed by both keys.
+/// Ed25519 alone can be forged by a quantum computer, and checkpoints are
+/// evidence meant to stay checkable for years
+/// (docs/security/post-quantum-crypto-audit.md, row 4).
+pub const MESSAGE_FORMAT_V2: &str = "amux-ledger-checkpoint-v2";
+pub const PQ_ALGORITHM: &str = "ML-DSA-65";
 const KEYCHAIN_SERVICE: &str = "amux-ledger-signing";
 const JSONL: &str = "ledger-checkpoints.jsonl";
 
@@ -188,6 +194,17 @@ fn seed(home: &Path, create: bool) -> Result<Option<[u8; 32]>, String> {
     Ok(Some(s))
 }
 
+/// The ML-DSA-65 key, derived from the Ed25519 seed (HKDF-SHA256 with its own
+/// label), so it lives wherever that seed lives and adds no secret to keep.
+fn pq_keypair(seed: &[u8; 32]) -> Result<aws_lc_rs::signature::PqdsaKeyPair, String> {
+    let mut xi = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, seed)
+        .expand(b"amux ledger checkpoint ML-DSA-65 key v1", &mut xi)
+        .map_err(|e| format!("ml-dsa seed: {e}"))?;
+    aws_lc_rs::signature::PqdsaKeyPair::from_seed(&aws_lc_rs::signature::ML_DSA_65_SIGNING, &xi)
+        .map_err(|e| format!("ml-dsa key: {e}"))
+}
+
 fn keypair(seed: &[u8; 32]) -> Result<ring::signature::Ed25519KeyPair, String> {
     ring::signature::Ed25519KeyPair::from_seed_unchecked(seed).map_err(|e| format!("ed25519 key: {e}"))
 }
@@ -251,32 +268,58 @@ pub struct Checkpoint {
     pub public_key: String,
     pub signature: String,
     pub checkpoint_hash: String,
+    /// ML-DSA-65 public key and signature (hex), empty on a v1 checkpoint.
+    pub pq_public_key: String,
+    pub pq_signature: String,
 }
 
 impl Checkpoint {
     /// The exact bytes that are signed and hashed. `amux ledger verify`
     /// rebuilds the same string.
     pub fn message(&self) -> String {
+        if self.pq_public_key.is_empty() {
+            return format!(
+                "{MESSAGE_FORMAT}\nhost_id={}\nseq={}\nhead_hash={}\nts={}\nn_rows={}\nprev_checkpoint_hash={}\npublic_key={}",
+                self.host_id, self.seq, self.head_hash, self.ts, self.n_rows, self.prev_checkpoint_hash, self.public_key
+            );
+        }
         format!(
-            "{MESSAGE_FORMAT}\nhost_id={}\nseq={}\nhead_hash={}\nts={}\nn_rows={}\nprev_checkpoint_hash={}\npublic_key={}",
-            self.host_id, self.seq, self.head_hash, self.ts, self.n_rows, self.prev_checkpoint_hash, self.public_key
+            "{MESSAGE_FORMAT_V2}\nhost_id={}\nseq={}\nhead_hash={}\nts={}\nn_rows={}\nprev_checkpoint_hash={}\npublic_key={}\npq_algorithm={PQ_ALGORITHM}\npq_public_key={}",
+            self.host_id, self.seq, self.head_hash, self.ts, self.n_rows, self.prev_checkpoint_hash, self.public_key,
+            self.pq_public_key
         )
     }
 
+    pub fn is_v2(&self) -> bool {
+        !self.pq_public_key.is_empty()
+    }
+
+    /// Ed25519 verifies, and on a v2 checkpoint ML-DSA-65 verifies too: a
+    /// forged Ed25519 signature alone does not pass.
     pub fn signature_ok(&self) -> bool {
         let (Ok(pk), Ok(sig)) = (hex::decode(&self.public_key), hex::decode(&self.signature)) else {
             return false;
         };
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pk)
-            .verify(self.message().as_bytes(), &sig)
+        let msg = self.message();
+        if ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pk).verify(msg.as_bytes(), &sig).is_err() {
+            return false;
+        }
+        if !self.is_v2() {
+            return self.pq_signature.is_empty();
+        }
+        let (Ok(pk), Ok(sig)) = (hex::decode(&self.pq_public_key), hex::decode(&self.pq_signature)) else {
+            return false;
+        };
+        aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ML_DSA_65, pk)
+            .verify(msg.as_bytes(), &sig)
             .is_ok()
     }
 
     /// What every sink receives, one object per checkpoint.
     pub fn export(&self) -> Value {
-        json!({
-            "format": MESSAGE_FORMAT,
-            "algorithm": "ed25519",
+        let mut v = json!({
+            "format": if self.is_v2() { MESSAGE_FORMAT_V2 } else { MESSAGE_FORMAT },
+            "algorithm": if self.is_v2() { "ed25519+ml-dsa-65" } else { "ed25519" },
             "seq": self.seq,
             "head_hash": self.head_hash,
             "ts": self.ts,
@@ -286,7 +329,13 @@ impl Checkpoint {
             "public_key": self.public_key,
             "signature": self.signature,
             "checkpoint_hash": self.checkpoint_hash,
-        })
+        });
+        if self.is_v2() {
+            v["pq_algorithm"] = json!(PQ_ALGORITHM);
+            v["pq_public_key"] = json!(self.pq_public_key);
+            v["pq_signature"] = json!(self.pq_signature);
+        }
+        v
     }
 
     pub fn from_export(v: &Value) -> Option<Checkpoint> {
@@ -300,6 +349,8 @@ impl Checkpoint {
             public_key: v.get("public_key")?.as_str()?.to_string(),
             signature: v.get("signature")?.as_str()?.to_string(),
             checkpoint_hash: v.get("checkpoint_hash")?.as_str()?.to_string(),
+            pq_public_key: v.get("pq_public_key").and_then(Value::as_str).unwrap_or("").to_string(),
+            pq_signature: v.get("pq_signature").and_then(Value::as_str).unwrap_or("").to_string(),
         })
     }
 
@@ -311,7 +362,7 @@ impl Checkpoint {
 }
 
 const CP_COLS: &str =
-    "seq, head_hash, ts, n_rows, prev_checkpoint_hash, host_id, public_key, signature, checkpoint_hash";
+    "seq, head_hash, ts, n_rows, prev_checkpoint_hash, host_id, public_key, signature, checkpoint_hash, pq_public_key, pq_signature";
 
 fn cp_row(r: &rusqlite::Row) -> rusqlite::Result<Checkpoint> {
     Ok(Checkpoint {
@@ -324,6 +375,8 @@ fn cp_row(r: &rusqlite::Row) -> rusqlite::Result<Checkpoint> {
         public_key: r.get(6)?,
         signature: r.get(7)?,
         checkpoint_hash: r.get(8)?,
+        pq_public_key: r.get(9)?,
+        pq_signature: r.get(10)?,
     })
 }
 
@@ -399,6 +452,7 @@ pub fn create_counted(conn: &Connection, home: &Path, now_ms: i64, force: bool, 
     };
     let seed = seed(home, true)?.ok_or("no signing key")?;
     let kp = keypair(&seed)?;
+    let pq = pq_keypair(&seed)?;
     let mut cp = Checkpoint {
         seq,
         head_hash,
@@ -412,19 +466,28 @@ pub fn create_counted(conn: &Connection, home: &Path, now_ms: i64, force: bool, 
         },
         signature: String::new(),
         checkpoint_hash: String::new(),
+        pq_public_key: {
+            use aws_lc_rs::signature::KeyPair;
+            hex::encode(pq.public_key().as_ref())
+        },
+        pq_signature: String::new(),
     };
     let msg = cp.message();
     cp.signature = hex::encode(kp.sign(msg.as_bytes()).as_ref());
+    let mut pq_sig = vec![0u8; aws_lc_rs::signature::ML_DSA_65_SIGNING.signature_len()];
+    let n = pq.sign(msg.as_bytes(), &mut pq_sig).map_err(|e| format!("ml-dsa sign: {e}"))?;
+    cp.pq_signature = hex::encode(&pq_sig[..n]);
     cp.checkpoint_hash = sha256_hex(msg.as_bytes());
     conn.execute(
-        &format!("INSERT INTO _amux_ledger_checkpoints ({CP_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)"),
+        &format!("INSERT INTO _amux_ledger_checkpoints ({CP_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
         rusqlite::params![cp.seq, cp.head_hash, cp.ts, cp.n_rows, cp.prev_checkpoint_hash, cp.host_id,
-            cp.public_key, cp.signature, cp.checkpoint_hash],
+            cp.public_key, cp.signature, cp.checkpoint_hash, cp.pq_public_key, cp.pq_signature],
     )
     .map_err(|e| e.to_string())?;
     counters::bump(&counters::CREATED);
     tracing::info!(verdict = "ledger_checkpoint_created", seq = cp.seq, checkpoint = %cp.checkpoint_hash,
-        measured = true, n_considered = 1, "ledger head signed");
+        format = MESSAGE_FORMAT_V2, pq_algorithm = PQ_ALGORITHM, measured = true, n_considered = 1,
+        "ledger head signed with Ed25519 and ML-DSA-65");
     Ok(Some(cp))
 }
 
@@ -454,8 +517,26 @@ pub fn check(
     let mut prev = "genesis".to_string();
     let mut prev_seq = 0i64;
     let first_key = cps.first().map(|c| c.public_key.clone());
+    let mut pq_key: Option<String> = None;
     for cp in cps {
-        let reason: Option<&str> = if sha256_hex(cp.message().as_bytes()) != cp.checkpoint_hash {
+        // Once a v2 checkpoint exists, every later one is v2 under the same
+        // ML-DSA key: a v1 after it would be a downgrade to a forgeable signature.
+        let pq_reason = if cp.is_v2() {
+            match &pq_key {
+                Some(k) if *k != cp.pq_public_key => Some("signed by a different post-quantum key than the checkpoints before it"),
+                _ => {
+                    pq_key = Some(cp.pq_public_key.clone());
+                    None
+                }
+            }
+        } else if pq_key.is_some() {
+            Some("a v1 (Ed25519 only) checkpoint after a v2 one: the post-quantum signature was dropped")
+        } else {
+            None
+        };
+        let reason: Option<&str> = if let Some(r) = pq_reason {
+            Some(r)
+        } else if sha256_hex(cp.message().as_bytes()) != cp.checkpoint_hash {
             Some("the checkpoint's fields no longer hash to its checkpoint_hash (it was edited)")
         } else if pinned_key.is_some_and(|k| k != cp.public_key)
             || (pinned_key.is_none() && first_key.as_deref() != Some(cp.public_key.as_str()))
@@ -1230,10 +1311,85 @@ mod tests {
         assert_eq!(v["checkpoints"]["first_bad"]["checkpoint_seq"], json!(4));
     }
 
+    /// A v2 checkpoint signed the way `create_counted` signs it.
+    fn v2(seed: &[u8; 32], seq: i64, prev: &str) -> Checkpoint {
+        use ring::signature::KeyPair as _;
+        let kp = keypair(seed).unwrap();
+        let pq = pq_keypair(seed).unwrap();
+        let mut c = Checkpoint { seq, head_hash: format!("h{seq}"), ts: seq, n_rows: seq, prev_checkpoint_hash: prev.into(),
+            host_id: "x".into(), public_key: hex::encode(kp.public_key().as_ref()), signature: String::new(),
+            checkpoint_hash: String::new(),
+            pq_public_key: { use aws_lc_rs::signature::KeyPair as _; hex::encode(pq.public_key().as_ref()) },
+            pq_signature: String::new() };
+        let msg = c.message();
+        c.signature = hex::encode(kp.sign(msg.as_bytes()).as_ref());
+        let mut sig = vec![0u8; aws_lc_rs::signature::ML_DSA_65_SIGNING.signature_len()];
+        let n = pq.sign(msg.as_bytes(), &mut sig).unwrap();
+        c.pq_signature = hex::encode(&sig[..n]);
+        c.checkpoint_hash = sha256_hex(msg.as_bytes());
+        c
+    }
+
+    /// Writes a two-checkpoint v2 export for checking `amux ledger verify`
+    /// by hand: `AMUX_V2_FIXTURE=/path cargo test write_v2_fixture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn write_v2_fixture() {
+        let Ok(path) = std::env::var("AMUX_V2_FIXTURE") else { return };
+        let a = v2(&[7u8; 32], 1, "genesis");
+        let b = v2(&[7u8; 32], 2, &a.checkpoint_hash);
+        std::fs::write(&path, format!("{}\n{}\n", a.export(), b.export())).unwrap();
+        println!("pubkey={}", a.public_key);
+    }
+
+    #[test]
+    fn a_v2_checkpoint_needs_both_signatures() {
+        let good = v2(&[7u8; 32], 1, "genesis");
+        assert!(good.message().starts_with(MESSAGE_FORMAT_V2) && good.message().contains("pq_public_key="));
+        assert!(good.signature_ok(), "Ed25519 and ML-DSA-65 both verify");
+        assert_eq!(pq_keypair(&[7u8; 32]).map(|k| { use aws_lc_rs::signature::KeyPair as _; hex::encode(k.public_key().as_ref()) }).unwrap(),
+            good.pq_public_key, "the ML-DSA key is derived from the seed, so it is stable");
+        // A forged post-quantum signature fails even though Ed25519 is genuine.
+        let mut forged = good.clone();
+        let mut sig = hex::decode(&forged.pq_signature).unwrap();
+        sig[10] ^= 1;
+        forged.pq_signature = hex::encode(sig);
+        assert!(!forged.signature_ok());
+        // Stripping the post-quantum half changes the message, so Ed25519 fails too.
+        let stripped = Checkpoint { pq_public_key: String::new(), pq_signature: String::new(), ..good.clone() };
+        assert!(!stripped.signature_ok());
+        // Exported and read back, it still verifies.
+        let back = Checkpoint::from_export(&good.export()).unwrap();
+        assert_eq!(back, good);
+        assert_eq!(good.export()["algorithm"], json!("ed25519+ml-dsa-65"));
+    }
+
+    #[test]
+    fn a_v1_checkpoint_after_a_v2_one_is_refused_as_a_downgrade() {
+        let seed = [7u8; 32];
+        let a = v2(&seed, 1, "genesis");
+        use ring::signature::KeyPair as _;
+        let kp = keypair(&seed).unwrap();
+        let mut b = Checkpoint { seq: 2, head_hash: "h2".into(), ts: 2, n_rows: 2, prev_checkpoint_hash: a.checkpoint_hash.clone(),
+            host_id: "x".into(), public_key: hex::encode(kp.public_key().as_ref()), signature: String::new(),
+            checkpoint_hash: String::new(), pq_public_key: String::new(), pq_signature: String::new() };
+        let msg = b.message();
+        b.signature = hex::encode(kp.sign(msg.as_bytes()).as_ref());
+        b.checkpoint_hash = sha256_hex(msg.as_bytes());
+        let captured: BTreeMap<i64, String> = [(1, "h1".to_string()), (2, "h2".to_string())].into();
+        let v = check(&[a.clone(), b], None, &captured, 2, &(0, String::new()));
+        assert_eq!(v["ok"], json!(false));
+        assert!(v["first_bad"]["reason"].as_str().unwrap().contains("post-quantum signature was dropped"), "{v}");
+        // A v2 chain under one key passes.
+        let c = v2(&seed, 2, &a.checkpoint_hash);
+        assert_eq!(check(&[a, c], None, &captured, 2, &(0, String::new()))["ok"], json!(true));
+    }
+
     #[test]
     fn a_forged_signature_or_a_foreign_key_is_refused() {
         let c = Checkpoint { seq: 1, head_hash: "h".into(), ts: 1, n_rows: 1, prev_checkpoint_hash: "genesis".into(),
-            host_id: "x".into(), public_key: String::new(), signature: String::new(), checkpoint_hash: String::new() };
+            host_id: "x".into(), public_key: String::new(), signature: String::new(), checkpoint_hash: String::new(),
+            pq_public_key: String::new(), pq_signature: String::new() };
         let kp = keypair(&[7u8; 32]).unwrap();
         let other = keypair(&[9u8; 32]).unwrap();
         use ring::signature::KeyPair;
