@@ -3,6 +3,11 @@
 //! PURE and not yet wired: nothing here reads the database or changes pickup.
 //! Wiring is CW-2983c; recording the version on receipts is CW-2983b.
 //!
+//! This is the one CW-2983a contract; a sibling receipt-presence module was
+//! dropped so `admit` exists exactly once. A pickup with no receipts is a
+//! first execution and is admitted: the gate limits re-execution, and a
+//! receipt-presence rule would refuse every first pickup.
+//!
 //! Contract (mirrors the factory retry gate, AMUX-366):
 //! * A receipt is binding only if it carries a well-formed 64-hex card version.
 //! * Two failures of the SAME version refuse the third attempt.
@@ -116,6 +121,11 @@ mod tests {
 
     fn rc(run: &str, version: Option<&str>, outcome: &str) -> Receipt {
         Receipt { run_id: Some(run.into()), version: version.map(Into::into), outcome: outcome.into() }
+    }
+
+    #[test]
+    fn a_first_pickup_with_no_receipts_is_admitted() {
+        assert_eq!(admit(&[], V1, Route::Execution), Admission::Admit);
     }
 
     #[test]
