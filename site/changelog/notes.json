@@ -1,5 +1,105 @@
 [
   {
+    "hash": "8fd02e2d09002c6f1f936c016e0ea08ebc57494d",
+    "short": "8fd02e2d",
+    "title": "Downloads in the iPhone app save to Files",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "ios",
+      "files"
+    ],
+    "description": "Tapping Download in the iPhone and iPad app now saves the file instead of doing nothing. Files from the file viewer, log exports and theme exports land in On My iPhone > amux in the Files app, and the page tells you where each one went. A second file with the same name is numbered, never overwritten."
+  },
+  {
+    "hash": "69011853b280cee47eadcb2c94d7eb14a034a193",
+    "short": "69011853",
+    "title": "WhatsApp messages send while your Mac is locked",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "whatsapp",
+      "messaging",
+      "outbound"
+    ],
+    "description": "amux now sends WhatsApp messages as a linked device on your own account, so scheduled and approved messages go out while the Mac is locked. WhatsApp, iMessage and SMS texts also get the same edit and schedule controls as email in Outbound."
+  },
+  {
+    "hash": "e9d1ad45c7f618e1c4d8c600a91904ccd47c6ed7",
+    "short": "e9d1ad45",
+    "title": "Shortcuts in the Markdown editor",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "editor",
+      "notes"
+    ],
+    "description": "Type a shortcut word such as today and press Enter or Tab, and the Markdown editor puts in what it stands for, like the date. Make your own from + > Shortcuts with date and time tokens; they are saved on the server, so every device has them. Typing past the suggestion leaves your text alone."
+  },
+  {
+    "hash": "be60898f88d8ec5f032b8beaf9bf756778702051",
+    "short": "be60898f",
+    "title": "Move one worker to another machine",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "migration",
+      "cli"
+    ],
+    "description": "amux export --worker packs one worker's open cards, schedules, memory, settings and goal, and importing it on another amux merges them into the same worker there. Schedules arrive paused, settings the new machine already has keep its value, and anything that looks like a credential stays behind and is listed by name."
+  },
+  {
+    "hash": "80bb57e26b2408f34c5be7e81f8b7dcf4d5640f0",
+    "short": "80bb57e2",
+    "title": "Follower and view counts for every social account",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "social",
+      "analytics",
+      "api"
+    ],
+    "description": "amux now records followers, posts and views for each connected account on Instagram, Facebook, Threads, TikTok, X, LinkedIn, Bluesky, Reddit and YouTube once a day, beside the per-post numbers it already kept. Read them at GET /api/social/{platform}/analytics. A failed read is stored as unmeasured and retried an hour later."
+  },
+  {
+    "hash": "d2a3c6e7eb82c4b8ef94fa99a23b82033417b11f",
+    "short": "d2a3c6e7",
+    "title": "A worker's new worker can report back to it",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "groups"
+    ],
+    "description": "When a worker starts another worker, the new one now joins the same groups, so the two can message each other without you changing membership. It never inherits admin, and a worker can no longer give a new worker groups wider than its own."
+  },
+  {
+    "hash": "8a285058331de5a4e52526af6d10585914e19745",
+    "short": "8a285058",
+    "title": "iMessage and WhatsApp texts wait for your approval",
+    "date": "2026-12-04",
+    "type": "feat",
+    "tags": [
+      "outbound",
+      "approvals",
+      "messaging"
+    ],
+    "description": "A text a worker wants to send by iMessage, SMS or WhatsApp is held with its exact recipient and wording until you approve it, the same way email and CRM touches are. Approved texts go out once and are recorded. Texts to your own number are not held."
+  },
+  {
+    "hash": "6a070d794a802fe9ecb9e7027db5f361b41499c7",
+    "short": "6a070d79",
+    "title": "One row of controls above a folder on your phone",
+    "date": "2026-12-04",
+    "type": "fix",
+    "tags": [
+      "mobile",
+      "files"
+    ],
+    "description": "On a phone, a worker's Files tab now shows one row above the list: the path, a search button and More. Back, the only-this-worker filter and pinned folders moved into More, so the files start right under the bar."
+  },
+  {
     "hash": "e06057c294bfe3a58df2272fe54c03a71020c391",
     "short": "e06057c2",
     "title": "A new device with the right password asks you in Needs you",
