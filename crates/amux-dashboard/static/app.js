@@ -28276,7 +28276,7 @@ async function _approvalsRefresh() {
       + 'transform:rotate(' + (collapsed ? '-90' : '0') + 'deg);">&#x25BE;</span>'
       + '<span>' + _apprHeadline(pending.length, grants.length) + '</span>'
       // Every channel's held messages, emails among them, in one tab.
-      + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" onclick="event.stopPropagation();switchView(\'outbound\')"><span class="appr-long">Open in </span>Outbound</button>' : '')
+      + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" aria-label="Open in Outbound" onclick="event.stopPropagation();switchView(\'outbound\')"><span class="appr-long">Open in </span>Outbound</button>' : '')
       + '<button class="appr-dismiss' + (pending.length ? '' : ' appr-dismiss-solo') + '" onclick="event.stopPropagation();_apprDismiss()" '
       + 'aria-label="Hide this banner" title="Hide until something new is held">&#x2715;</button>'
       + '</div>';
