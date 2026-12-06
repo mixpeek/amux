@@ -6781,3 +6781,14 @@ CARD: AF-1614
 SYMPTOM: mvs-infra filed two owner decisions on expiry rules as `amux board add "<title>"` then `amux board needsyou <id>`. The add carried no structure, so semantic intake folded each into the open card MI-6149 (card log 12:11: action=append target=MI-6149) and answered with MI-6149's id. The CLI printed that id the way it prints a new card, so the needsyou that followed rewrote MI-6149's ask and moved it to needsyou until mvs-infra moved it back. `board add` had no way to carry the ask, so the lane could not file the asks at all.
 COST: two owner asks never became cards; mixpeek-meta-worker carried them to the owner by hand, and MI-6149 sat in the owner's queue with someone else's question.
 FIX: `amux board add --actor --ask --question --unblocks` creates the card in needsyou with its typed ask in one POST. ask_* are structured keys, so intake never compares it, and the server's needsyou create gate validates the four fields in that request. Every create answered card_created=false now prints "NOT a new card", the target id and intake's reason, with verdict=board_create_folded. The server already logs the fold as "semantic intake: action=append" on the card and in server-rs.log. scripts/test-board-add-owner-ask.sh: 12 checks; dropping the warning fails 3, filing the ask as todo fails 1.
+
+## The land gate blames a change for a test that also fails on main when its rerun does not measure
+AREA: land
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-06
+SESSION: amux-frustrations
+CARD: AF-1629
+SYMPTOM: AF-1617's land (fcadfe5a7, 4 files in the order-fill path) read rust_fail on amux-server::dead_pane_status retained_dead_pane_cannot_remain_idle_in_worker_api with flaky=[] and inherited=[] (receipt d1807997560343a45fc34248c656a3f5397ca05d). The same test fails 2 of 2 on origin/main on this host. rust_leg reruns a failure on the change and then on origin/main, and a rerun that returns no result (non-zero exit with no FAIL line, or a timeout) counted as "still failing, and not on main". The report said nothing about it.
+COST: about 60 min of gate time over two runs on a loaded host; AF-1617 and AF-1621 stayed off main.
+FIX: rust_leg records rerun_unmeasured and base_unmeasured with the run's tail, the report prints an "unclassified" line naming which rerun could not judge, and the gate logs verdict=rust_failures_unclassified. It still blocks, since an unmeasured rerun cannot claim a pass. scripts/test-land-gate-rust-classify.py: 8 checks; dropping the record fails 3. The checks step that ran test-land-gate-revert-first.py on its own line under `set -uo pipefail` without -e never failed the step; both tests are now in its && chain.
