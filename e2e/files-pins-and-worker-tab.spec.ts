@@ -50,8 +50,9 @@ test('a worker has a Files tab that opens its directory, and its path still open
     return r.status; }, [path, method, body] as const);
   expect(await api('/api/sessions', 'POST', { name, dir: '/tmp' })).toBe(201);
   try {
-    // The page learns about the new worker from its session list.
-    await expect.poll(() => page.evaluate(async w => { await (window as any).fetchSessions(); return ((0, eval)('sessions') || []).some((s: any) => s.name === w); }, name)).toBe(true);
+    // The page learns about the new worker from its session list. 30 s, as in
+    // files-worker-only.spec.ts: on a loaded host the 5 s default ran out.
+    await expect.poll(() => page.evaluate(async w => { await (window as any).fetchSessions(); return ((0, eval)('sessions') || []).some((s: any) => s.name === w); }, name), { timeout: 30000 }).toBe(true);
     await page.evaluate(w => (window as any).openPeek(w), name);
     await page.waitForSelector('#peek-overlay', { state: 'visible', timeout: 15000 });
     const tab = page.locator('#peek-tab-files');
