@@ -1336,6 +1336,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Header + rows share ONE horizontal-scroll container so on a narrow
        (mobile) screen you scroll sideways to reveal Size/Modified with the
        header staying aligned, instead of those columns being hidden. -->
+  <!-- The list and, on desktop, the image preview drawer beside it (app.js _fd*). -->
+  <div id="fe-split" class="fe-split">
   <div id="fe-scroll" class="fe-scroll">
     <div id="fe-col-headers" class="fe-col-headers" style="display:none;">
       <div class="fe-col-hdr" id="fe-hdr-name" data-sort-col="name" onclick="_filesSetSort('name')"><input type="checkbox" class="fe-check-all" data-fsel-body="#files-body" title="Select all" aria-label="Select all" onclick="event.stopPropagation()">Name</div>
@@ -1346,6 +1348,19 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="files-body"></div>
   </div>
+  <aside id="fe-drawer" class="fe-drawer" aria-label="File preview" hidden>
+    <div id="fe-drawer-grip" class="fe-drawer-grip" role="separator" aria-orientation="vertical" aria-label="Resize the preview" title="Drag to resize; double-click to reset" tabindex="0"></div>
+    <div class="fe-drawer-head">
+      <div class="fe-drawer-title"><span id="fe-drawer-name" class="fe-drawer-name"></span><span id="fe-drawer-count" class="fe-drawer-count"></span></div>
+      <button id="fe-drawer-prev" class="btn fe-drawer-btn" type="button" onclick="_fdStep(-1)" aria-label="Previous file" title="Previous file (&#x2190; or &#x2191;)">&#x2039;</button>
+      <button id="fe-drawer-next" class="btn fe-drawer-btn" type="button" onclick="_fdStep(1)" aria-label="Next file" title="Next file (&#x2192; or &#x2193;). In text: Space, PgUp/PgDn, Home/End scroll">&#x203A;</button>
+      <button id="fe-drawer-open" class="btn fe-drawer-btn" type="button" onclick="_fdOpenFull()" title="Open in the viewer (Enter)">Open</button>
+      <button id="fe-drawer-close" class="btn fe-drawer-btn" type="button" onclick="_fdClose()" aria-label="Close the preview" title="Close the preview (Esc)">&#x2715;</button>
+    </div>
+    <div id="fe-drawer-body" class="fe-drawer-body"></div>
+    <div id="fe-drawer-meta" class="fe-drawer-meta"></div>
+  </aside>
+  </div><!-- /fe-split -->
   <div id="fe-status" class="fe-status"></div>
   <!-- Library view: flat, searchable, faceted cover grid (ebook folders) -->
   <div id="files-library" style="display:none;flex-direction:column;flex:1;min-height:0;">
@@ -4354,7 +4369,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
     <div class="file-title-wrap">
       <h2 id="file-title">file</h2>
-      <div class="file-meta-row"><div id="file-subpath" class="file-subpath"></div><span id="file-fresh" class="file-fresh" role="status" hidden></span></div>
+      <div class="file-meta-row"><div id="file-subpath" class="file-subpath"></div><span id="file-fresh" class="file-fresh" role="status" hidden></span><span id="file-nav-count" class="file-nav-count" hidden></span></div>
     </div>
     <div class="file-view-tabs" id="file-view-tabs" style="display:none;">
       <button class="file-view-tab active" id="file-tab-preview" onclick="setFileViewMode('preview')">Preview</button>
@@ -4407,6 +4422,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="btn" onclick="_mdSearchClose()" title="Close search">&#x2715;</button>
   </div>
   <div id="file-body" class="file-overlay-body"></div>
+  <!-- Previous / next image or video in the folder (app.js _fnavStep). -->
+  <button id="file-nav-prev" class="file-nav-btn prev" type="button" onclick="_fnavStep(-1)" aria-label="Previous in folder" title="Previous (&#x2190;)" hidden>&#x2039;</button>
+  <button id="file-nav-next" class="file-nav-btn next" type="button" onclick="_fnavStep(1)" aria-label="Next in folder" title="Next (&#x2192;)" hidden>&#x203A;</button>
   <div id="file-edit-wrap"><textarea id="file-edit-ta" class="file-edit-ta" spellcheck="false" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='s'){event.preventDefault();_fileSave();}"></textarea></div>
   <!-- The markdown editor (owner, 2026-10-29): source on the left with a
        formatting bar, line numbers and a status line; Preview, Diff and

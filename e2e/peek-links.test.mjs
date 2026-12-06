@@ -71,3 +71,17 @@ test('text and escaping are preserved', () => {
   const h = html('a <b> & https://x.com/?q=<1>');
   assert.equal(h.replace(/<[^>]+>/g, ''), 'a &lt;b&gt; &amp; https://x.com/?q=&lt;1&gt;'.replace('&lt;1&gt;', '&lt;1&gt;'));
 });
+// A folder in worker output links too (owner, 2026-12-05): the answer named
+// ".../screenshots/" and it was plain text.
+const dirs = h => [...h.matchAll(/data-path="([^"]+)"[^>]*data-dir="1"/g)].map(m => m[1]);
+test('a folder path in output is a folder link', () => {
+  const h = html('Screenshots are in "/Users/javan/Repos/marketplace/designs/2026-12-05-app-v2/screenshots/" now');
+  assert.deepEqual(dirs(h), ['/Users/javan/Repos/marketplace/designs/2026-12-05-app-v2/screenshots/']);
+  // Under a home root the slash is optional; elsewhere it is needed.
+  assert.deepEqual(dirs(html('cd /Users/javan/Dev/amux, then ~/Downloads/shots and /var/log/')), ['/Users/javan/Dev/amux', '~/Downloads/shots', '/var/log/']);
+  assert.deepEqual(paths(html('GET /api/fs/resolve and /dev/null and /Users/')), []);
+  // A file is still a file, not a folder.
+  const f = html('see /Users/javan/x/shot.png');
+  assert.deepEqual(paths(f), ['/Users/javan/x/shot.png']);
+  assert.deepEqual(dirs(f), []);
+});

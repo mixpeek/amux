@@ -14,7 +14,7 @@ vm.runInContext("var peekSessionDir = '/Users/ethan/Dev/amux';"
   + "function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}"
   + "function escJs(s){return String(s).replace(/\\\\/g,'\\\\\\\\').replace(/'/g,\"\\\\'\");}", ctx);
 vm.runInContext('var _outputHrefCache = new Map();', ctx);
-for (const n of ['_resolveOutputPath', '_encodeHashPath', '_outputFileHref', '_outputFileLink', '_linkifyPaths', '_chatLinkify']) vm.runInContext(fn(n), ctx);
+for (const n of ['_isOutputFolderPath', '_resolveOutputPath', '_encodeHashPath', '_outputFileHref', '_outputFileLink', '_linkifyPaths', '_chatLinkify']) vm.runInContext(fn(n), ctx);
 // A linked path is an <a> that opens through _openLinkedPath (2026-11-21: a
 // real link, so a middle click opens a tab). The path it opens is data-path.
 const links = h => [...h.matchAll(/<a class="(?:file|md)-link"([^>]*)onclick="_openLinkedPath\(this,event\)">/g)].map(m => m[1]);
@@ -44,4 +44,14 @@ test('Chat uses the worker cwd for Markdown files and binds delegated viewer cli
   assert.match(markdown, /renderMarkdown\(text, base\)/);
   const render = source.slice(source.indexOf('function _chatRender('), source.indexOf('function _chatRender(') + 400);
   assert.match(render, /_bindMdFileLinks\(body\)/);
+});
+
+// A folder in a chat reply links too, to the Files view (owner, 2026-12-05).
+test('a folder path in a chat reply is a folder link; a slashless one outside a home root is not', () => {
+  const h = ctx._chatLinkify('<p>Saved to <code>/Users/javan/Repos/marketplace/designs/2026-12-05-app-v2/screenshots/</code>.</p>');
+  assert.deepEqual(opens(h), ['/Users/javan/Repos/marketplace/designs/2026-12-05-app-v2/screenshots/']);
+  assert.match(h, /data-dir="1"/);
+  // The link's address is the folder, without the trailing slash.
+  assert.deepEqual(hrefOf(h), ['https://h/#path=/Users/javan/Repos/marketplace/designs/2026-12-05-app-v2/screenshots']);
+  assert.deepEqual(opens(ctx._chatLinkify('<p>see ~/Downloads/shots and /api/sessions here</p>')), ['~/Downloads/shots']);
 });
