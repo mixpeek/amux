@@ -682,6 +682,8 @@ struct Acc {
     files: u64,
     newest_mtime: i64,
     kinds: HashMap<&'static str, u64>,
+    /// Folders macOS guards that this total stepped over (see `subtree_totals`).
+    guarded: Vec<PathBuf>,
 }
 
 /// Bytes this file actually occupies on disk.
@@ -1056,8 +1058,9 @@ fn walk(
                 if md.is_dir() {
                     // Prune at a known build/dep dir: record it whole.
                     if BUILD_DIRS.contains(&name.as_str()) {
-                        let sub = subtree_totals(&path, root_dev, cancel, pos);
+                        let sub = subtree_totals(&path, root_dev, home, cancel, pos);
                         pos.set(&dir, "entries"); // back out of the pruned subtree
+                        out.skipped.extend(sub.guarded.iter().cloned());
                         out.bytes += sub.bytes;
                         out.files += sub.files;
                         local.bytes += sub.bytes;
@@ -1081,8 +1084,9 @@ fn walk(
                     // `tmp_orphan_stale_secs` for why this needs its own,
                     // much shorter staleness bar than BUILD_DIRS above.
                     if is_ephemeral_tmp_root(&dir) {
-                        let sub = subtree_totals(&path, root_dev, cancel, pos);
+                        let sub = subtree_totals(&path, root_dev, home, cancel, pos);
                         pos.set(&dir, "entries"); // back out of the pruned subtree
+                        out.skipped.extend(sub.guarded.iter().cloned());
                         out.bytes += sub.bytes;
                         out.files += sub.files;
                         local.bytes += sub.bytes;
@@ -1211,7 +1215,14 @@ fn walk(
             out.skipped.push(p.clone());
             continue;
         }
-        let sub = subtree_totals(p, 0, cancel, pos);
+        // A default store macOS guards (Application Support/MobileSync) is
+        // not the owner's ask, so it is stepped over like the walk does.
+        if crate::macos_privacy::guarded_root(p, home).is_some() {
+            out.skipped.push(p.clone());
+            continue;
+        }
+        let sub = subtree_totals(p, 0, home, cancel, pos);
+        out.skipped.extend(sub.guarded.iter().cloned());
         if sub.bytes >= 64 * 1024 * 1024 {
             let age_d = (now - sub.newest_mtime).max(0) / 86400;
             out.findings.push(Finding {
@@ -1272,9 +1283,21 @@ fn walk(
 /// Same accounting rules as the main walk: on-disk blocks rather than apparent
 /// size, and hardlinked files counted once. A cargo `target/` dir is full of
 /// hardlinks, so this is not a corner case here.
-fn subtree_totals(root: &FsPath, dev_filter: u64, cancel: &AtomicBool, pos: &ScanPos) -> Acc {
+///
+/// A folder macOS guards under `root` is stepped over and listed in
+/// `guarded`, unless `root` itself is in one (the owner named it). Measured
+/// 2026-12-06: sizing ~/Library/Caches read Caches/com.apple.Music, raised
+/// the "would like to access Apple Music" prompt and stalled the scan 301 s.
+fn subtree_totals(
+    root: &FsPath,
+    dev_filter: u64,
+    home: &FsPath,
+    cancel: &AtomicBool,
+    pos: &ScanPos,
+) -> Acc {
     use std::os::unix::fs::MetadataExt;
     let mut acc = Acc::default();
+    let explicit = crate::macos_privacy::guarded_root(root, home).is_some();
     let mut seen = SeenInodes::default();
     let mut stack = vec![root.to_path_buf()];
     let mut n = 0u32;
@@ -1290,6 +1313,10 @@ fn subtree_totals(root: &FsPath, dev_filter: u64, cancel: &AtomicBool, pos: &Sca
         // longer than the stall threshold. Without publishing here, the
         // watchdog would read a legitimately-working scan as wedged, which is
         // the false positive that turns a detector into noise.
+        if !explicit && crate::macos_privacy::guarded_root(&dir, home).is_some() {
+            acc.guarded.push(dir);
+            continue;
+        }
         pos.set(&dir, "prune");
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -2364,7 +2391,7 @@ async fn create_quarantine(
         }
         // Sizing one quarantine candidate, not a scan: no watchdog is reading
         // this position, so it gets its own throwaway.
-        let sz = subtree_totals(&p, 0, &cancel, &ScanPos::new())
+        let sz = subtree_totals(&p, 0, &home_dir(), &cancel, &ScanPos::new())
             .bytes
             .max(std::fs::symlink_metadata(&p).map(|m| m.len()).unwrap_or(0));
         // Preserve the original path shape under the batch dir so restore is
@@ -3013,6 +3040,30 @@ mod tests {
         let out = walk(&cfg, &cancel, &pos, &skip, &mut noop);
         assert!(out.skipped.is_empty(), "an explicit root was refused: {:?}", out.skipped);
         assert_eq!(out.files, 1, "Documents/notes/f.bin is counted");
+    }
+
+    /// Sizing a cache store whole (the `~/Library/Caches` dev-tool pass, a
+    /// pruned build dir) steps over guarded folders too. It did not on
+    /// 2026-12-06: the walk skipped Caches/com.apple.Music, then this total
+    /// read it, raised the Apple Music prompt and stalled the scan 301 s.
+    #[test]
+    fn sizing_a_store_whole_steps_over_folders_macos_guards() {
+        let home = tempfile::tempdir().expect("tempdir");
+        for d in ["Library/Caches/com.apple.Music/x", "Library/Caches/Google"] {
+            std::fs::create_dir_all(home.path().join(d)).expect("mkdir");
+            std::fs::write(home.path().join(d).join("f.bin"), vec![0u8; 512]).expect("write");
+        }
+        let cancel = AtomicBool::new(false);
+        let caches = home.path().join("Library/Caches");
+        let acc = subtree_totals(&caches, 0, home.path(), &cancel, &ScanPos::new());
+        assert_eq!(acc.files, 1, "only Caches/Google/f.bin is counted");
+        assert_eq!(acc.guarded, vec![caches.join("com.apple.Music")]);
+
+        // Named as the root (a quarantine the owner chose), it is read.
+        let music = caches.join("com.apple.Music");
+        let acc = subtree_totals(&music, 0, home.path(), &cancel, &ScanPos::new());
+        assert_eq!(acc.files, 1, "com.apple.Music/x/f.bin is counted");
+        assert!(acc.guarded.is_empty(), "an explicit root was refused: {:?}", acc.guarded);
     }
 
     /// A walk must stay inside the roots it was given.
