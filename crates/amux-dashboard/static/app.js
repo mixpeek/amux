@@ -38427,7 +38427,19 @@ function _fileHashSync(path) {
     // Closed while the address moved elsewhere: what the file covered is
     // gone already, and it must not be put back by a later close (land review F1).
     if (!path && !own) { _fileHashUnder = null; return; }
-    if (h !== want) history.replaceState(history.state, '', location.pathname + location.search + want);
+    // WHO OPENED THE FILE travels with the address (owner, 2026-12-05: "pressing X
+    // takes me back to the terminal"). After a reload (a deploy, a trial rebuild,
+    // an iOS resume) the boot could not tell this #path=<file> from a link pasted
+    // from outside, so its close cleared the address and went to the worker view.
+    // history.state survives a reload and a pasted link has none, so a file opened
+    // over the Files view says so here and its close goes back to its folder.
+    let st = history.state;
+    if (path) {
+      const from = activeView === 'files' ? 'files' : 'other';
+      const m = st && st.amuxFileFrom;
+      if (!m || m.path !== path || m.from !== from) st = Object.assign({}, st, { amuxFileFrom: { path, from } });
+    }
+    if (h !== want || st !== history.state) history.replaceState(st, '', location.pathname + location.search + want);
   } catch (e) {}
 }
 async function openFilePreview(path, options = {}) {
@@ -40265,6 +40277,10 @@ document.addEventListener('keydown', (e) => {
   const root = _fsel.root && document.contains(_fsel.root) && _fsel.root.offsetParent ? _fsel.root : null;
   // Esc with a selection only clears it, as in Finder: it used to reach the
   // worker view's own Esc handler too and close the whole view.
+  // A file open over the list takes Escape first: it closes the file and keeps
+  // the selection, so the folder comes back as it was left.
+  const fo = document.getElementById('file-overlay');
+  if (e.key === 'Escape' && fo && fo.classList.contains('active')) return;
   if (e.key === 'Escape' && _fsel.paths.size) { e.preventDefault(); e.stopImmediatePropagation(); _fselClear(); return; }
   if (root && (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); _fselSelectAll(root); }
 }, true);
@@ -66124,6 +66140,11 @@ function _navGo(i) { if (i >= 0 && i < _nav.list.length && i !== _nav.pos) histo
     if (cur && typeof cur.amuxNav === 'number' && !(state && typeof state.amuxNav === 'number')) {
       state = Object.assign({}, state && typeof state === 'object' ? state : {}, { amuxNav: cur.amuxNav });
     }
+    // Who opened the file at #path= (_fileHashSync) survives the same writes. It
+    // names its path, so a marker left on an entry that moved on never applies.
+    if (cur && cur.amuxFileFrom && !(state && 'amuxFileFrom' in state)) {
+      state = Object.assign({}, state && typeof state === 'object' ? state : {}, { amuxFileFrom: cur.amuxFileFrom });
+    }
     return rs(state, title, url);
   };
 })();
@@ -66515,8 +66536,20 @@ async function _handleDeeplink(hash) {
       const parent = dpath.split('/').slice(0, -1).join('/') || '/';
       _filesPath = parent;
       switchView('files');
+      // A file the Files view opened before the reload is not a link: closing it
+      // returns to its folder like any file opened there (see _fileHashSync).
+      const mark = history.state && history.state.amuxFileFrom;
+      const fromFiles = !!(mark && mark.from === 'files' && mark.path === dpath);
       await openFilePreview(dpath);
-      _fileBootLinkPath = (_fileData && _fileData.path) || null;
+      _fileBootLinkPath = fromFiles ? null : ((_fileData && _fileData.path) || null);
+      if (!fromFiles && _fileBootLinkPath) {
+        // Still a link after another reload: the open above wrote 'files'.
+        try { history.replaceState(Object.assign({}, history.state, { amuxFileFrom: { path: _fileBootLinkPath, from: 'link' } }), '', location.href); } catch (e) { console.warn('[amux] file link: state not kept', e); }
+      }
+      if (fromFiles) {
+        console.info('[amux] file_link_close', { verdict: 'reopened_from_files' });
+        amuxTrack('file_link_close', { verdict: 'reopened_from_files', measured: true, n_considered: 1 });
+      }
       if (edit) {
         const ok = !!(_fileData && _fileData.path && _fileEditable(_fileData));
         if (ok) setFileViewMode('edit');
