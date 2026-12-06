@@ -12032,6 +12032,9 @@ details.ob-section > summary { cursor: pointer; }
 .ob-card-btn { align-self: flex-start; }
 body.view-outbound #email-approvals-banner { display: none !important; }
 .appr-open-outbound { margin-left: auto; }
+/* A phone folds the long words, so the folded banner is one 44px line
+   ("✉️ 6 emails held · Outbound · ✕") instead of two (Ethan, 2026-12-06). */
+@media (max-width: 600px) { #email-approvals-banner .appr-long { display: none; } }
 .appr-dismiss {
   background: transparent; color: var(--on-solid); border: 0; border-radius: var(--radius-md);
   min-width: 44px; min-height: 44px; font-size: var(--fs-lg); cursor: pointer; opacity: 0.8;

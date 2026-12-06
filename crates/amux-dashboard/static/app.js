@@ -28276,7 +28276,7 @@ async function _approvalsRefresh() {
       + 'transform:rotate(' + (collapsed ? '-90' : '0') + 'deg);">&#x25BE;</span>'
       + '<span>' + _apprHeadline(pending.length, grants.length) + '</span>'
       // Every channel's held messages, emails among them, in one tab.
-      + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" onclick="event.stopPropagation();switchView(\'outbound\')">Open in Outbound</button>' : '')
+      + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" onclick="event.stopPropagation();switchView(\'outbound\')"><span class="appr-long">Open in </span>Outbound</button>' : '')
       + '<button class="appr-dismiss' + (pending.length ? '' : ' appr-dismiss-solo') + '" onclick="event.stopPropagation();_apprDismiss()" '
       + 'aria-label="Hide this banner" title="Hide until something new is held">&#x2715;</button>'
       + '</div>';
@@ -28496,11 +28496,13 @@ function _apprHeaders(pv) {
 }
 // Says what is waiting WITHOUT flattening two different asks into one noun. An
 // email draft and a permission grant need different decisions from the reader.
+// The words in .appr-long fold away on a phone (app.css), so the folded banner
+// is one line there: "✉️ 6 emails held". The full sentence stays in the DOM.
 function _apprHeadline(emails, grants) {
   const parts = [];
   if (grants) parts.push('\u{1F511} ' + grants + ' permission request' + (grants === 1 ? '' : 's'));
-  if (emails) parts.push('\u2709\uFE0F ' + emails + ' external email' + (emails === 1 ? '' : 's'));
-  return parts.join(' \u00B7 ') + ' held for your approval';
+  if (emails) parts.push('\u2709\uFE0F ' + emails + '<span class="appr-long"> external</span> email' + (emails === 1 ? '' : 's'));
+  return parts.join(' \u00B7 ') + ' held<span class="appr-long"> for your approval</span>';
 }
 
 async function _grantApprove(id, btn) {

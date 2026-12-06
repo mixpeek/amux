@@ -105,6 +105,8 @@ test('the approvals banner starts folded to one line and remembers being opened'
     await expect(banner.locator('details')).toHaveCount(0);
     const folded = (await banner.boundingBox())!;
     expect(folded.height, 'one line, not a block').toBeLessThanOrEqual(56);
+    // On a phone the long words fold too, so the line does not wrap.
+    if (page.viewportSize()!.width <= 600) expect(folded.height, 'one 44px line on a phone').toBeLessThanOrEqual(48);
     // A tap on the line opens the drafts.
     await banner.locator('[role=button]').first().click();
     await expect(banner.locator('details', { hasText: lane })).toBeVisible();
