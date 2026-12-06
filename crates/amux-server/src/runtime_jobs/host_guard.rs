@@ -564,6 +564,13 @@ pub fn utilization(procs: &[Proc], panes: &HashMap<u32, String>, ncpu: usize, se
     let mut roots: HashMap<u32, OtherUse> = HashMap::new();
     let mut total = 0.0;
     for p in procs {
+        // The sampler's own `ps`, a child of this server, is a few ms old when it
+        // reads itself, so Linux's %cpu (cputime over lifetime) puts it at 100 to
+        // 400% (mixpeek-dev, 2026-12-05: every sample showed a new ps pid as an
+        // amux_job on a box the guard already read as critical). It is not load.
+        if p.ppid == self_pid && p.comm.rsplit('/').next() == Some("ps") {
+            continue;
+        }
         total += p.pcpu;
         let rss = p.rss_kb as f64 / 1024.0;
         match owner(p.pid) {
@@ -967,7 +974,9 @@ mod tests {
         let procs = parse_ps(ps);
         let u = utilization(&procs, &HashMap::new(), 16, 900);
         assert_eq!(u.by_kind["amux_server"], 40.0, "the server carries only its own CPU: {:?}", u.top_unattributed);
-        assert_eq!(u.by_kind["amux_job"], 620.0);
+        assert_eq!(u.by_kind["amux_job"], 320.0, "the sampler's own ps (pid 930, 300%) is not a job");
+        assert!(!u.top_unattributed.iter().any(|o| o.root_pid == 930), "the sampler's ps is not listed");
+        assert_eq!(u.cpu_percent_total, 360.0, "nor counted in the machine total");
         let job = u.top_unattributed.iter().find(|o| o.root_pid == 910).expect("the shell run is its own row");
         assert_eq!((job.kind.as_str(), job.n_processes, job.top_pid, job.top_command.as_str()), ("amux_job", 2, 911, "/usr/bin/python3"));
         assert!(u.top_unattributed.iter().any(|o| o.root_pid == 920 && o.kind == "amux_job"), "a probe is a job too");

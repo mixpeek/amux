@@ -523,6 +523,10 @@ jobs:
           ./scripts/test-ci-fast-gate.sh
           ./scripts/test-mac-cleanup-vmhog.sh
           ./scripts/test-mac-cleanup-writers.sh
+      - name: amux resources prints the boundary guard's own verdict and limits
+        run: |
+          set -euo pipefail
+          ./scripts/test-resources-guard-line.sh
       - name: the scheduled disk reclaim moves only idle, unowned build output, through the server (SCHED-783)
         run: |
           set -uo pipefail

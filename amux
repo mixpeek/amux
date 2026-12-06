@@ -8324,6 +8324,36 @@ if w:
         print('  OVER    %s' % o)
 PY
 )"
+  _resources_guard_line
+}
+
+# _resources_guard_line: the verdict the installed boundary guard would give a
+# heavy command now, from the guard's own sample, classify and thresholds. The
+# server's level above and the guard's are judged separately with their own
+# limits, so `amux resources` read "ok" on a box whose guard refused heavy
+# commands as critical (mixpeek-meta-worker, 2026-12-05). Imported, never edited.
+_resources_guard_line() {
+  local g="${AMUX_HOME:-$HOME/.amux}/hooks/boundary-guard.py"
+  AMUX_GUARD_PATH="$g" python3 - <<'PY' 2>/dev/null || echo "Guard    unmeasured: the guard could not be read ($g)"
+import importlib.util, os
+p = os.environ['AMUX_GUARD_PATH']
+if not os.path.exists(p):
+    print('Guard    not installed (%s): heavy commands are not checked against the machine' % p); raise SystemExit(0)
+spec = importlib.util.spec_from_file_location('amux_boundary_guard', p)
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+bs, _ = g.load_registry()
+b = next((x for x in bs if x.get('kind') == 'resources'), None)
+if b is None:
+    print('Guard    the resources boundary is off: heavy commands run whatever the load'); raise SystemExit(0)
+cfg = b.get('resources') or {}
+lvl, why = g.classify(g.host_sample(), cfg)
+act = {'critical': 'heavy commands are REFUSED (AMUX_RESOURCES_ACK="<why>" overrides, recorded)', 'strained': 'heavy commands run with a warning', 'ok': 'heavy commands run'}.get(lvl, 'heavy commands run unchecked')
+print('Guard    %s%s: %s' % (lvl, ' (%s)' % '; '.join(why) if why else '', act))
+print('  limits  load/core strained %s, critical %s; swap strained %.0f%%, critical %.0f%%; memory level strained %s, critical %s (verdict=resources_guard_verdict)' % (
+    cfg.get('load_per_core_strained', 1.5), cfg.get('load_per_core_critical', 2.5),
+    100 * cfg.get('swap_used_strained', 0.85), 100 * cfg.get('swap_used_critical', 0.97),
+    cfg.get('mem_level_strained', 2), cfg.get('mem_level_critical', 4)))
+PY
 }
 
 # `amux boundaries`: the worker boundaries from boundaries.toml, whether the
