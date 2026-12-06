@@ -42,3 +42,39 @@ test('phone width folds explanations and shortens labels; desktop keeps them', a
   await go('scheduler');
   expect(await shown(page, '.sx-new-text')).toBe(true);
 });
+
+// Ethan, 2026-12-06: "maximize usable screen real estate ... eliminate
+// redundant headers". On a phone the Board has no second title (the tab says
+// Board) and its + rides in the control row; the columns open on the first
+// open column instead of on the collapsed Backlog and To Do stubs.
+test('phone Board: no second title, the + in reach, an open column on the first screen', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_col_collapsed', JSON.stringify(['backlog', 'todo']));
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (window as any).switchView('board'));
+  await expect(page.locator('#board-columns > .board-col.col-collapsed').first()).toBeAttached();
+  await expect(page.locator('#board-view .board-page-heading h1'), 'no second "Board" title').toBeHidden();
+  const plus = page.locator('#board-view .board-page-heading > button');
+  await expect(plus).toBeVisible();
+  const pb = (await plus.boundingBox())!;
+  expect(pb.width, 'touch target').toBeGreaterThanOrEqual(44);
+  expect(pb.x + pb.width, 'the + is on screen').toBeLessThanOrEqual(390);
+  const row = (await page.locator('#board-view .board-control-row').boundingBox())!;
+  expect(pb.y, 'the + shares the control row').toBeLessThan(row.y + row.height);
+  // The first open column starts at the left edge, not behind the stubs.
+  await expect.poll(() => page.evaluate(() => {
+    const c = document.getElementById('board-columns')!;
+    const f = c.querySelector(':scope > .board-col:not(.col-collapsed)') as HTMLElement;
+    return Math.round(f.getBoundingClientRect().left - c.getBoundingClientRect().left);
+  })).toBeLessThanOrEqual(24);
+  // The stubs are still one swipe left, in order.
+  await page.evaluate(() => { document.getElementById('board-columns')!.scrollLeft = 0; });
+  await expect(page.locator('#board-columns > .board-col').first()).toHaveAttribute('data-col', 'backlog');
+
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect(page.locator('#board-view .board-page-heading h1'), 'desktop keeps its title').toBeVisible();
+});

@@ -57493,6 +57493,35 @@ function exportBoard(fmt) {
   showToast(`Exported ${items.length} issue(s) as ${ext.toUpperCase()}${q.trim() ? ' (filtered)' : ''}`);
 }
 
+// ON A PHONE THE BOARD OPENS ON AN OPEN COLUMN (Ethan, 2026-12-06: "maximize
+// usable screen real estate"). The collapsed Backlog and To Do stubs lead the
+// column order and took 305 of 358px on an iPhone 13, so the first screen was
+// two labels and a 21px sliver of the first open column. Until the person
+// scrolls the row themselves, it starts at the first open column; the stubs
+// stay one swipe to the left, in order. Beaconed once per page so a sweep can
+// see it ran (verdict=board_phone_open_first).
+let _boardColsTouched = false, _boardOpenFirstBeaconed = false;
+function _boardPhoneOpenFirst(container) {
+  if (_boardColsTouched || !container || window.innerWidth > 600) return;
+  if (!container.dataset.touchWatch) {
+    container.dataset.touchWatch = '1';
+    const mark = () => { _boardColsTouched = true; };
+    ['touchstart', 'wheel', 'pointerdown', 'keydown'].forEach(ev => container.addEventListener(ev, mark, { passive: true }));
+  }
+  if (container.scrollLeft > 0) return;
+  const lead = container.querySelector(':scope > .board-col');
+  const first = container.querySelector(':scope > .board-col:not(.col-collapsed)');
+  if (!lead || !first || first === lead) return;
+  const pad = parseFloat(getComputedStyle(container).scrollPaddingLeft) || 0;
+  const x = first.getBoundingClientRect().left - container.getBoundingClientRect().left + container.scrollLeft - pad;
+  if (x <= 0) return;
+  container.scrollLeft = x;
+  if (!_boardOpenFirstBeaconed) {
+    _boardOpenFirstBeaconed = true;
+    try { fetch(API + '/api/client-debug', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'board-layout', verdict: 'board_phone_open_first', scrolled_px: Math.round(x), first_col: first.dataset.col || '', ver: APP_VER }) }).catch(() => {}); } catch (e) {}
+  }
+}
 function renderBoard() {
   _boardEnsureFull();
   // Skip re-render while a drag is in progress — queue it for when drag ends
@@ -57710,6 +57739,7 @@ function renderBoard() {
   // remembered too, or its counter re-fires the bump animation on every single
   // render because `prev` is permanently 0.
   bucket.renderCols.forEach(stObj => { _prevCardRects[stObj.id] = (cols[stObj.id] || []).length; });
+  _boardPhoneOpenFirst(container);
   // An open peek Board tab reads the same boardItems this render just consumed,
   // but nothing re-rendered IT when data arrived through the normal path
   // (fetchBoard/SSE both end here) — so a peek opened before the board loaded
