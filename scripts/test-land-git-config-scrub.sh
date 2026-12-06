@@ -43,8 +43,10 @@ ok "a non-empty core.sshCommand is kept, silently" 'grep -q "^cmd=ssh -i k err=0
 ) > "$TMP/c" 2>&1
 ok "a block holding only the blank entry is removed" 'grep -q "^count=unset k0=unset$" "$TMP/c"'
 
-# cmd_land calls the scrub before anything else.
-ok "cmd_land runs the scrub" 'declare -f cmd_land | grep -q "_land_scrub_git_config_env"'
+# cmd_land calls the scrub before anything else. Read the body into a string
+# first: under pipefail, `declare -f cmd_land | grep -q` fails with 141 once the
+# body (135 KB) outgrows the pipe and grep -q exits before declare finishes.
+ok "cmd_land runs the scrub" 'grep -q "_land_scrub_git_config_env" <<<"$(declare -f cmd_land)"'
 
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]
