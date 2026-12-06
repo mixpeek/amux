@@ -673,6 +673,12 @@ fn env_withheld(key: &str) -> bool {
     SECRETISH.iter().any(|s| k.contains(s))
 }
 
+/// A plain env name: [A-Za-z_][A-Za-z0-9_]*.
+fn env_key_ok(k: &str) -> bool {
+    let mut c = k.chars();
+    c.next().is_some_and(|f| f == '_' || f.is_ascii_alphabetic()) && c.all(|x| x == '_' || x.is_ascii_alphanumeric())
+}
+
 fn source_host() -> String {
     std::process::Command::new("hostname")
         .arg("-s")
@@ -870,6 +876,14 @@ fn plan_worker(
             Value::String(s) => s.clone(),
             other => other.to_string(),
         };
+        // One env line per key: a key that is not a shell name, or a value
+        // with a line break, would write lines of its own and slip past the
+        // checks below (land review F1: "SAFE\nAMUX_CAP_PAY" became
+        // AMUX_CAP_PAY=1 on the next read).
+        if !env_key_ok(k) || v.contains(['\n', '\r']) {
+            skipped.push(json!({"key": k, "reason": "not a plain NAME=value line; refused"}));
+            continue;
+        }
         if env_withheld(k) {
             skipped.push(json!({"key": k, "reason": "looks like a credential; carry it by hand"}));
             continue;
@@ -1160,6 +1174,22 @@ mod tests {
         assert!(again.env_added.is_empty() && again.writes.is_empty(), "{:?}", again.report);
         let env = std::fs::read_to_string(home.path().join("sessions/w.env")).unwrap();
         assert!(env.starts_with("CC_TAGS=mac\nSAME=1\n"), "target lines kept: {env}");
+    }
+
+    /// A key or value that would write a line of its own is refused before
+    /// any check reads it (land review F1).
+    #[test]
+    fn an_env_key_or_value_cannot_smuggle_a_second_line() {
+        let home = tempfile::tempdir().unwrap();
+        let w = json!({"name": "w", "env": {
+            "SAFE\nAMUX_CAP_PAY": "1", "OK": "1\nAMUX_CAP_PAY=1", "BAD KEY": "x", "1X": "x", "GOOD_1": "yes"}});
+        let p = plan_worker(home.path(), w.as_object().unwrap(), "s", true, None);
+        let added: Vec<&str> = p.env_added.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(added, ["GOOD_1"], "{:?}", p.report);
+        let refused = p.report["env"]["skipped"].as_array().unwrap().iter()
+            .filter(|s| s["reason"].as_str().unwrap_or("").contains("plain NAME=value")).count();
+        assert_eq!(refused, 4);
+        assert!(env_key_ok("CC_DIR") && env_key_ok("_x1") && !env_key_ok("") && !env_key_ok("a-b"));
     }
 
     #[test]
