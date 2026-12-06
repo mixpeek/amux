@@ -10799,7 +10799,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-06.68"
+LAND_BEHAVIOR_VERSION="2026-12-06.69"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -12655,8 +12655,80 @@ _land_ahead_host() { printf '%s' "${1:-$(hostname -s 2>/dev/null || hostname)}" 
 _land_ahead_field() { { git log -1 --format=%B "$1" 2>/dev/null || true; } | sed -n "s/^$2=//p" | head -1; }
 # From the holder's EXIT trap: a land that ends non-zero says so with the
 # command that ended it, so an errexit inside a helper is never silent.
+# _land_timeline <outcome> <sha>: one verdict=land_timeline line per land with
+# its spans in seconds, read back by `amux land stats` (docs/design/
+# ci-under-a-minute.md, "A land request on main in about a minute, p90"):
+#   gate_s       the land gate (scripts/land_gate.py), before queueing
+#   enqueue_s    the rest of the way to a ticket (precheck, landing window)
+#   queued_s     ticket to the local lock (a batched waiter: ticket to landed)
+#   lease_wait_s local lock to the remote lease (the other machine's lands)
+#   compose_s    lease to the push of the land that landed (replay, batch)
+#   push_s       that push, its hook included
+#   total_s      the land's start to main: what a lane waits
+# "-" is a span the land never entered. outcome: landed (it pushed), batched
+# (another holder's batch carried it), landed_elsewhere (it was on main while
+# it waited on the lease), failed (the holder ended rc != 0).
+_land_timeline() {
+  local now t0 tk lk ls ps g o="$1" sha="${2:-}"
+  now="$(date +%s)"; t0="${AMUX_LAND_T0:-}"; tk="${_LT_TICKET:-}"; lk="${_LT_LOCK:-}"; ls="${_LT_LEASE:-}"; ps="${_LT_PUSH:-}"; g="${AMUX_LAND_GATE_S:-}"
+  _lt_d() { [ -n "$1" ] && [ -n "$2" ] && [ "$2" -ge "$1" ] 2>/dev/null && echo $(( $2 - $1 )) || echo -; }
+  local q_end="$lk"; [ "$o" = batched ] && q_end="$now"
+  local enq=-; if [ -n "$t0" ] && [ -n "$tk" ]; then enq=$(( tk - t0 - ${g:-0} )); [ "$enq" -ge 0 ] || enq=0; fi
+  _land_ahead_say "verdict=land_timeline outcome=$o rc=${3:-0} sha=$(git rev-parse --short "$sha" 2>/dev/null || echo "${sha:0:10}") gate_s=${g:--} enqueue_s=$enq queued_s=$(_lt_d "$tk" "$q_end") lease_wait_s=$( [ "$o" = batched ] && echo - || _lt_d "$lk" "$ls") compose_s=$(_lt_d "$ls" "$ps") push_s=$( [ "$o" = landed ] && _lt_d "$ps" "$now" || echo -) total_s=$(_lt_d "$t0" "$now")"
+  _LT_DONE=1
+}
+
+# `amux land stats [--since-h N] [--log FILE]`: p50 and p90 of each timeline
+# span over the lands in land.log (verdict=land_timeline), split by outcome.
+_land_stats() {
+  local since=24 logf="$HOME/.amux/logs/land.log"
+  while [ $# -gt 0 ]; do case "$1" in
+    --since-h) since="${2:?}"; shift 2 ;;
+    --log) logf="${2:?}"; shift 2 ;;
+    -h|--help) echo "usage: amux land stats [--since-h N] [--log FILE]"; return 0 ;;
+    *) echo "amux land stats: unknown option $1" >&2; return 2 ;;
+  esac; done
+  python3 - "$logf" "$since" <<'PY'
+import sys, re, datetime, math
+path, since = sys.argv[1], float(sys.argv[2])
+cut = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since)
+spans = ["gate_s", "enqueue_s", "queued_s", "lease_wait_s", "compose_s", "push_s", "total_s"]
+rows, scanned = [], 0
+try:
+    fh = open(path, errors="replace")
+except OSError as e:
+    print("amux land stats: cannot read %s: %s (verdict=land_stats_unmeasured)" % (path, e)); sys.exit(1)
+for line in fh:
+    if "verdict=land_timeline" not in line: continue
+    scanned += 1
+    try: ts = datetime.datetime.strptime(line[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError: continue
+    if ts < cut: continue
+    kv = dict(re.findall(r"(\w+)=(\S+)", line.split("verdict=land_timeline", 1)[1]))
+    rows.append(kv)
+def pct(v, p):
+    # Nearest rank: the smallest value with at least p% of the lands at or below it.
+    v = sorted(v); i = max(0, min(len(v) - 1, math.ceil(p / 100.0 * len(v)) - 1)); return v[i]
+def fmt(s):
+    return "%dm%02ds" % (s // 60, s % 60) if s >= 60 else "%ds" % s
+print("land timeline, last %gh, %s: %d land(s) (%d timeline line(s) in the file) (verdict=land_stats measured=true n_considered=%d)" % (since, path, len(rows), scanned, len(rows)))
+if not rows:
+    print("  no land in the window wrote a timeline"); sys.exit(0)
+outs = {}
+for r in rows: outs[r.get("outcome", "?")] = outs.get(r.get("outcome", "?"), 0) + 1
+print("  outcomes: " + ", ".join("%s %d" % kv for kv in sorted(outs.items())))
+done = [r for r in rows if r.get("outcome") in ("landed", "batched", "landed_elsewhere")]
+print("  %-13s %5s %8s %8s %8s" % ("span (to main)", "n", "p50", "p90", "max"))
+for sp in spans:
+    v = [int(r[sp]) for r in done if r.get(sp, "-").isdigit()]
+    if not v: print("  %-13s %5d %8s %8s %8s" % (sp, 0, "-", "-", "-")); continue
+    print("  %-13s %5d %8s %8s %8s" % (sp, len(v), fmt(pct(v, 50)), fmt(pct(v, 90)), fmt(max(v))))
+PY
+}
+
 _land_exit_note() { # <rc> <last command>
   [ "$1" = 0 ] && return 0
+  [ -n "${_LT_LOCK:-}" ] && [ -z "${_LT_DONE:-}" ] && _land_timeline failed "${land_sha:-HEAD}" "$1"
   _land_ahead_say "verdict=land_exit_status rc=$1: the land ended here; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"
   echo "amux land: ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200) (verdict=land_exit_status)" >&2
 }
@@ -13313,6 +13385,7 @@ _land_scrub_git_config_env() {
 }
 
 cmd_land() {
+  if [ "${1:-}" = stats ]; then shift; _land_stats "$@"; return; fi
   # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
   # mvs-infra's holder 6839 held main's lease 103 min while `git fetch -q
   # origin main` hung 44 min (its clone's alternates named a deleted clone).
@@ -13605,6 +13678,9 @@ cmd_land() {
       "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$HOME/.amux/logs/land.log" || return 2
     export AMUX_LAND_PRIORITY_CHECKED=1
   fi
+  # The land's start, for its timeline (_land_timeline); a detached or
+  # re-queued land inherits its first start.
+  [ -n "${AMUX_LAND_T0:-}" ] || { AMUX_LAND_T0="$(date +%s)"; export AMUX_LAND_T0; }
   # LAND GATE (scripts/land_gate.py): in a repo whose origin/main has one, run
   # the checks main runs on origin/main plus this change before it queues, so
   # a red result comes back here instead of turning main red for every lane.
@@ -13624,7 +13700,9 @@ cmd_land() {
        && [ -f "$_lg_dir/scripts/land_gate.py" ]; then
       [ -x "$_lg_dir/scripts/safe-cargo.sh" ] \
         || echo "amux land: WARN origin/main has no executable scripts/safe-cargo.sh; the gate's cargo runs bare (verdict=land_gate_bare_cargo)" >&2
+      local _lg_t0; _lg_t0="$(date +%s)"
       land_gate_run python3 "$_lg_dir/scripts/land_gate.py" || _lg_rc=$?
+      AMUX_LAND_GATE_S=$(( $(date +%s) - _lg_t0 )); export AMUX_LAND_GATE_S
     else
       _lg_rc=5
       echo "amux land: could not snapshot origin/main's scripts/ for the land gate (verdict=land_gate_snapshot_failed)" >&2
@@ -14580,7 +14658,7 @@ p.communicate(msg.encode())
   # 8-lane batch (mixpeek-dev, 2026-11-24). _land_recheck_head moves _tk_ok.
   # Line 7: what the land precheck left unjudged in the commit line 2 names,
   # empty when it judged everything (_land_queue_head).
-  _land_ticket_to() { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" > "$1"; }
+  _land_ticket_to() { _LT_TICKET="${_LT_TICKET:-$(date +%s)}"; printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" > "$1"; }
   _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
@@ -14712,6 +14790,7 @@ p.communicate(msg.encode())
           if [ -n "$land_sha" ]; then
             rm -f -- "${q:?}/${tname:?}"
             _land_log "landed in a batch: ${res#landed } (--sha $(git rev-parse --short "$land_sha"))"
+            _land_timeline batched "${land_sha:-HEAD}"
             return 0
           fi
           # Bring a CLEAN checkout to the tip; a dirty one is left as it is
@@ -14725,12 +14804,14 @@ p.communicate(msg.encode())
             if [ -z "$(git log --format=%H --cherry-pick --right-only "$remote/$branch...HEAD" 2>/dev/null)" ]; then
               rm -f -- "${q:?}/${tname:?}"
               _land_log "landed in a batch: ${res#landed }; checkout left as is (uncommitted changes), rebase onto $remote/$branch when ready"
+              _land_timeline batched "${land_sha:-HEAD}"
               return 0
             fi
           fi
           if [ -z "$(git rev-list "$remote/$branch..HEAD" 2>/dev/null)" ]; then
             rm -f -- "${q:?}/${tname:?}"
             _land_log "landed in a batch: ${res#landed }; this checkout is now at $remote/$branch"
+            _land_timeline batched "${land_sha:-HEAD}"
             return 0
           fi
           # Committed more while queued: the rest keeps this ticket's place.
@@ -15037,6 +15118,7 @@ p.communicate(msg.encode())
   echo "$tname" > "$lock/tname"
   rm -f -- "${q:?}/${tname:?}"
   echo $$ > "$lock/pid"; date +%s > "$lock/since"; echo "$me" > "$lock/who"
+  _LT_LOCK="$(date +%s)"
   _LAND_PROGRESS="$lock/progress"; touch "$_LAND_PROGRESS" 2>/dev/null || true
   export AMUX_LAND_PROGRESS_FILE="$_LAND_PROGRESS"   # bounded steps (_LAND_PC_TIMEOUT_PL) keep it fresh
   ps -o lstart= -p $$ 2>/dev/null | tr -s ' ' > "$lock/start" || true
@@ -15542,9 +15624,11 @@ $f"
   _LAND_RL_OWN_SHA=""
   if [ "$_rl_rc" = 9 ]; then
     _land_log "$(git rev-parse --short "${land_sha:-${_tk_ok:-HEAD}}") landed while this land waited on the lease; nothing to push"
+    _land_timeline landed_elsewhere "${land_sha:-${_tk_ok:-HEAD}}"
     return 0
   fi
   [ "$_rl_rc" = 0 ] || return 7
+  _LT_LEASE="$(date +%s)"
 
   local i out rc full verdicts lanes solo=0 _force_replay=0 batch_skip=" " stack_map="" named
   # The merge queue's mode for this hold (see _land_mq_mode); off lands as before.
@@ -16017,7 +16101,7 @@ $f"
     # 2026-10-03) had no answer because the hook records no per-leg time.
     local _tl _t0p
     _tl="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-a$i-timed.log"; mkdir -p "${_tl%/*}"
-    _t0p=$(date +%s)
+    _t0p=$(date +%s); _LT_PUSH="$_t0p"
     # FAST GATE (Ethan, 2026-10-03 16:21 ET, for the goal-spec-12 build): with
     # `git config amux.landFastGate true` in the repository (or
     # AMUX_LAND_FAST_GATE=1) the push runs the repository's hook in its
@@ -16092,8 +16176,10 @@ $f"
       if [ -n "$lanes" ]; then
         _land_tell "landed $(git rev-parse --short "$stack_tip") on $branch, batched by $me"
         _land_log "landed $(git rev-parse --short "$stack_tip") on $branch (attempt $i), with ${lanes}. Hook output: $full"
+        _land_timeline landed "$stack_tip"
       else
         _land_log "landed $(git rev-parse --short "$stack_tip") on $branch (attempt $i). Hook output: $full"
+        _land_timeline landed "$stack_tip"
       fi
       printf '%s\n' "$out" | tail -3
       date +%s > "$lock.lastpush" 2>/dev/null || true
