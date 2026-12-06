@@ -28552,7 +28552,7 @@ function _apprCollapsed() {
 }
 function _apprToggle() {
   const now = _apprCollapsed() ? '0' : '1';
-  try { localStorage.setItem('amuxApprCollapsed', now); } catch (e) { /* private mode: this page only */ }
+  try { localStorage.setItem('amuxApprCollapsed', now); } catch (e) { console.warn('amux: banner fold not saved (private mode?); this page only', e); }
   _approvalsRefresh();
 }
 // `opts` (optional): {plain: true} words the toast without machinery names,
@@ -57521,7 +57521,8 @@ function _boardPhoneOpenFirst(container) {
   if (!_boardOpenFirstBeaconed) {
     _boardOpenFirstBeaconed = true;
     try { fetch(API + '/api/client-debug', { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'board-layout', verdict: 'board_phone_open_first', scrolled_px: Math.round(x), first_col: first.dataset.col || '', ver: APP_VER }) }).catch(() => {}); } catch (e) {}
+      body: JSON.stringify({ kind: 'board-layout', verdict: 'board_phone_open_first', scrolled_px: Math.round(x), first_col: first.dataset.col || '', ver: APP_VER }) })
+      .catch(e => console.warn('amux: board layout beacon not sent', e)); } catch (e) { console.warn('amux: board layout beacon not sent', e); }
   }
 }
 function renderBoard() {
