@@ -17,7 +17,6 @@ const width = async (page: Page) => (await drawer(page).boundingBox())!.width;
 async function setup(page: Page) {
   const dir = await mkdtemp(join(tmpdir(), 'amux-preview-drawer-'));
   for (const n of ['a.png', 'b.png', 'c.png', 'd.png']) await writeFile(join(dir, n), PNG);
-  await writeFile(join(dir, 'notes.md'), '# notes\n');
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).loadFiles === 'function');
   await page.evaluate(() => localStorage.removeItem('amux_files_drawer_w'));
@@ -59,9 +58,7 @@ test('desktop: a click on an image selects it and shows it in a resizable drawer
     await page.locator('#fe-drawer-next').click();
     await expect(page.locator('#fe-drawer-name')).toHaveText(shown[2]);
 
-    // A non-image file closes it; an image opens it again.
-    await row(page, 'notes.md').click();
-    await expect(drawer(page)).toBeHidden();
+    // (Text files and other kinds in the drawer: files-preview-text.spec.ts.)
     await row(page, shown[1]).click();
     await expect(page.locator('#fe-drawer-name')).toHaveText(shown[1]);
 

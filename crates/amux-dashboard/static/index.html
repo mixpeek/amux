@@ -1348,12 +1348,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="files-body"></div>
   </div>
-  <aside id="fe-drawer" class="fe-drawer" aria-label="Image preview" hidden>
+  <aside id="fe-drawer" class="fe-drawer" aria-label="File preview" hidden>
     <div id="fe-drawer-grip" class="fe-drawer-grip" role="separator" aria-orientation="vertical" aria-label="Resize the preview" title="Drag to resize; double-click to reset" tabindex="0"></div>
     <div class="fe-drawer-head">
       <div class="fe-drawer-title"><span id="fe-drawer-name" class="fe-drawer-name"></span><span id="fe-drawer-count" class="fe-drawer-count"></span></div>
-      <button id="fe-drawer-prev" class="btn fe-drawer-btn" type="button" onclick="_fdStep(-1)" aria-label="Previous image" title="Previous image (&#x2190;)">&#x2039;</button>
-      <button id="fe-drawer-next" class="btn fe-drawer-btn" type="button" onclick="_fdStep(1)" aria-label="Next image" title="Next image (&#x2192;)">&#x203A;</button>
+      <button id="fe-drawer-prev" class="btn fe-drawer-btn" type="button" onclick="_fdStep(-1)" aria-label="Previous file" title="Previous file (&#x2190; or &#x2191;)">&#x2039;</button>
+      <button id="fe-drawer-next" class="btn fe-drawer-btn" type="button" onclick="_fdStep(1)" aria-label="Next file" title="Next file (&#x2192; or &#x2193;). In text: Space, PgUp/PgDn, Home/End scroll">&#x203A;</button>
       <button id="fe-drawer-open" class="btn fe-drawer-btn" type="button" onclick="_fdOpenFull()" title="Open in the viewer (Enter)">Open</button>
       <button id="fe-drawer-close" class="btn fe-drawer-btn" type="button" onclick="_fdClose()" aria-label="Close the preview" title="Close the preview (Esc)">&#x2715;</button>
     </div>

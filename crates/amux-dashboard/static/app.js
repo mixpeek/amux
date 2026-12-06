@@ -34796,6 +34796,52 @@ function _fileHighlightHTML(data) {
     + '</div>';
 }
 
+// ONE TEXT PREVIEW for the viewer and the Files drawer (owner, 2026-12-05:
+// "Markdown, JSON, .txt and generally any text file should open in the
+// preview, nicely formatted"). Returns { kind, cls, html }: cls goes on a
+// .file-overlay-body. Markdown is rendered with its frontmatter, CSV is a table,
+// JSON is pretty-printed and highlighted (with a note when it does not parse),
+// code is highlighted. Options for the drawer: `plain` shows .txt, .log and
+// text with no known grammar as wrapped monospace rather than letting
+// highlightAuto guess colours; `cut` says only the head of the file is here,
+// so a JSON parse error means nothing; `readOnly` renders CSV as a plain table,
+// because renderCsvTable is the viewer's one interactive table (fixed ids and
+// module state for sort, filter and freeze) and a second copy would take them.
+const _PLAIN_TEXT_EXT = /^(txt|text|log|out|err)$/;
+function _fileTextPreviewHtml(data, opts) {
+  opts = opts || {};
+  const content = data.content || '';
+  const { name, ext } = _fileExtName(data);
+  if (data.is_csv) {
+    return { kind: 'csv', cls: 'file-csv', html: opts.readOnly ? _csvStaticTable(content, opts.cut) : renderCsvTable(content) };
+  }
+  if (data.is_markdown) {
+    const fm = _parseFrontmatter(content);
+    return { kind: 'markdown', cls: 'markdown md-content', html: _renderFrontmatterBlock(fm.meta) + renderMarkdown(fm.body, data.path, { workers: true }) };
+  }
+  if (opts.plain && (_PLAIN_TEXT_EXT.test(ext) || !(_HLJS_EXT[ext] || _HLJS_EXT[name]))) {
+    return { kind: 'text', cls: 'file-raw', html: esc(content) };
+  }
+  let note = '';
+  if (!opts.cut && !data.truncated && (ext === 'json' || ext === 'geojson') && content.trim() && content.length <= _HL_MAX) {
+    try { JSON.parse(content); }
+    catch (e) { note = '<div class="file-json-invalid" role="note">Not valid JSON: ' + esc(e.message) + '</div>'; }
+  }
+  return { kind: 'code', cls: 'file-code', html: note + _fileHighlightHTML(data) };
+}
+// A read-only CSV/TSV table in the viewer's table style, for the drawer.
+function _csvStaticTable(text, cut) {
+  if (cut) { const nl = text.lastIndexOf('\n'); if (nl > 0) text = text.slice(0, nl); }   // the last row may be half a row
+  const parsed = (window.Papa ? Papa.parse(text, { header: false, skipEmptyLines: true, dynamicTyping: false }) : { data: [] });
+  if (!parsed.data.length) return '<em style="color:var(--dim)">Empty file</em>';
+  const MAX = 500, head = parsed.data[0], rows = parsed.data.slice(1), shown = rows.slice(0, MAX);
+  const more = rows.length > MAX ? '<div class="csv-toolbar"><span class="csv-meta">First ' + MAX + ' of ' + rows.length.toLocaleString() + (cut ? '+' : '') + ' rows</span></div>' : '';
+  return more + '<div class="csv-wrap"><table class="csv-table"><thead><tr><th class="csv-rownum">#</th>'
+    + head.map(h => '<th><span class="csv-th-text" title="' + _csvEsc(h) + '">' + _csvEsc(h) + '</span></th>').join('') + '</tr></thead><tbody>'
+    + shown.map((r, ri) => '<tr><td class="csv-rownum">' + (ri + 1) + '</td>' + head.map((_, ci) => '<td title="' + _csvEsc(r[ci]) + '">' + _csvEsc(r[ci]) + '</td>').join('') + '</tr>').join('')
+    + '</tbody></table></div>';
+}
+
 // AMUX-3068: render PDFs with pdf.js so agent-produced reports preview on iOS.
 // The native <embed type=application/pdf> shows a blank box on iOS Safari / the
 // iOS PWA (mobile WebKit won't render inline PDFs), and amux is mobile-first, so
@@ -35739,19 +35785,7 @@ function _renderFileBody(data, mode) {
     return;
   }
   // Preview
-  if (data.is_csv) {
-    body.className = 'file-overlay-body file-csv';
-    body.innerHTML = renderCsvTable(data.content);
-    _bindReadPosDiv(body, data.path);
-  } else if (data.is_markdown) {
-    body.className = 'file-overlay-body markdown md-content';
-    const fm = _parseFrontmatter(data.content);
-    body.innerHTML = _renderFrontmatterBlock(fm.meta) + renderMarkdown(fm.body, data.path, { workers: true });
-    _bindMdFileLinks(body);
-    _fileBindAnchors(body);
-    _bindReadPosDiv(body, data.path);
-    _mdAskPaint();
-  } else if (data.is_html) {
+  if (data.is_html && !data.is_csv && !data.is_markdown) {
     body.className = 'file-overlay-body file-html-preview';
     const iframe = document.createElement('iframe');
     // allow-scripts (NOT allow-same-origin) → the page's own JS runs so it's
@@ -35789,11 +35823,19 @@ function _renderFileBody(data, mode) {
         });
       } catch(e) {}
     };
+  } else if (data.is_csv || data.is_markdown) {
+    const v = _fileTextPreviewHtml(data);
+    body.className = 'file-overlay-body ' + v.cls;
+    body.innerHTML = v.html;
+    if (v.kind === 'markdown') { _bindMdFileLinks(body); _fileBindAnchors(body); }
+    _bindReadPosDiv(body, data.path);
+    if (v.kind === 'markdown') _mdAskPaint();
   } else {
     // Code / plain text — syntax-highlighted preview (JSON/JSONL pretty-printed).
     // The Raw tab still shows unformatted text (mode==='raw' above).
-    body.className = 'file-overlay-body file-code';
-    body.innerHTML = _fileHighlightHTML(data);
+    const v = _fileTextPreviewHtml(data);
+    body.className = 'file-overlay-body ' + v.cls;
+    body.innerHTML = v.html;
     _bindReadPosDiv(body, data.path);
     // If this file's grammar is not in the common bundle, fetch it and re-render
     // once. Render-then-upgrade rather than await-then-render so the file is on
@@ -35804,7 +35846,7 @@ function _renderFileBody(data, mode) {
         if (!ok) return;
         const b2 = document.getElementById('file-body');
         if (!b2 || !b2.classList.contains('file-code')) return;   // user moved on
-        b2.innerHTML = _fileHighlightHTML(data);
+        b2.innerHTML = _fileTextPreviewHtml(data).html;
         _bindReadPosDiv(b2, data.path);
       });
     }
@@ -38893,7 +38935,7 @@ function closeFilePreview() {
   const closingPath = (_fileData && _fileData.path) || null;
   // The drawer follows the viewer: after stepping there, it shows the last image viewed.
   const viewed = document.getElementById('file-overlay').dataset.path || '';
-  if (_fd.path && viewed && viewed !== _fd.path && _fnavList(viewed, _FNAV_IMAGE).length) _fdShow(viewed);
+  if (_fd.path && viewed && viewed !== _fd.path && _fnavList(viewed, _FNAV_ANY).length) _fdShow(viewed);
   _fileData = null;
   _fileViewMode = 'preview';
   // A load still in flight belongs to a viewer that is gone: without this its
@@ -38934,6 +38976,7 @@ function _fileBootLinkClose() {
 // Only images and videos step: text, PDF and the editor keep their arrow keys.
 const _FNAV_MEDIA = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?|mp4|m4v|mov|webm|ogv)$/i;
 const _FNAV_IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?)$/i;
+const _FNAV_ANY = /[^/]$/;   // every file: the drawer steps through them all
 function _fnavDir(p) { return String(p || '').slice(0, String(p || '').lastIndexOf('/')); }
 // The media files beside `path` in the Files list, in the order shown. Empty
 // when the file did not come from the list that is showing.
@@ -39065,16 +39108,76 @@ function _fdSavedWidth() {
   try { w = parseInt(localStorage.getItem(_FD_WIDTH_KEY) || '', 10) || 0; } catch (e) { w = 0; }
   return w || _fdDefaultWidth();
 }
-// A single click on a row in the Files list: an image shows in the drawer, any
-// other file closes it. Folders never reach here (they open on click).
+// A single click on a file row shows it in the drawer: an image, a text file
+// formatted, anything else as a card. Folders never reach here (they open on
+// click).
 function _fdOnRowClick(row, ev) {
   if (!row || !row.closest('#files-body') || !_fdAvailable()) return;
   // A modifier click builds a multi-selection; the drawer stays on what it shows.
   // (The capture-phase selection listener usually takes these first.)
   if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey)) return;
   const p = row.dataset.path || '';
-  if (row.dataset.type === 'file' && _FNAV_IMAGE.test(p)) _fdShow(p);
+  if (row.dataset.type === 'file' && p) _fdShow(p);
   else if (_fd.path) _fdClose();
+}
+// What the drawer shows for a file. An image as itself; a known non-text kind
+// (archives, media, office, PDF, and HTML, which opens as a site in the viewer)
+// as a card; anything else is fetched and shown as text unless its first bytes
+// say it is binary.
+const _FD_CARD_EXT = /\.(html?|xhtml|pdf|zip|gz|tgz|bz2|xz|zst|tar|7z|rar|dmg|pkg|iso|exe|bin|so|dylib|dll|o|a|class|jar|wasm|mp3|wav|m4a|flac|ogg|oga|aac|opus|mp4|m4v|mov|webm|ogv|mkv|avi|docx?|xlsx?|xlsm|pptx?|odt|ods|odp|key|numbers|pages|sqlite3?|db|psd|ai|sketch|fig|ttf|otf|woff2?|eot|parquet|pkl|pickle|npy|npz|pt|pth|onnx|safetensors|gguf|epub|mobi|mdai)$/i;
+function _fdKind(path) {
+  if (_FNAV_IMAGE.test(path)) return 'image';
+  if (_FD_CARD_EXT.test(path)) return 'card';
+  return 'text';
+}
+function _fdRow(path) {
+  return Array.from(document.querySelectorAll('#files-body .fe-row')).find(r => r.dataset.path === path) || null;
+}
+// The keys, said where they are used (owner, 2026-12-05): in the footer and on ‹ ›.
+const _FD_KEYS_STEP = '← → ↑ ↓ step';
+function _fdFooter(path, kind) {
+  const row = _fdRow(path);
+  const size = row ? ((row.querySelector('.fe-cell-size') || {}).textContent || '').trim() : '';
+  const mod = row ? ((row.querySelector('.fe-cell-date') || {}).textContent || '').trim() : '';
+  const keys = kind === 'text' ? _FD_KEYS_STEP + ' · Space, PgUp/PgDn, Home/End scroll · Enter opens'
+    : kind === 'image' ? _FD_KEYS_STEP + ' · wheel zooms · Enter opens'
+    : _FD_KEYS_STEP + ' · Enter opens';
+  const meta = document.getElementById('fe-drawer-meta');
+  meta.innerHTML = '<span class="fe-drawer-facts">' + esc([size, mod && ('modified ' + mod)].filter(Boolean).join(' · ')) + '</span>'
+    + '<span class="fe-drawer-keys" title="' + esc(keys) + '">' + esc(keys) + '</span>';
+  return { size, mod };
+}
+// THE HEAD OF A TEXT FILE, not all of it: the drawer asks /api/file/raw for
+// the first 256 KB with a Range header, so a 5 MB log costs 256 KB and the
+// list never waits on it. Cut at the last whole line. Answers are kept 30 s
+// so stepping back is instant and the neighbours can load ahead.
+const _FD_TEXT_MAX = 256 * 1024;
+const _fdTextCache = new Map();
+function _fdFetchText(path) {
+  const hit = _fdTextCache.get(path);
+  if (hit && Date.now() - hit.at < 30000) return hit.p;
+  const p = (async () => {
+    const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path),
+      { headers: _authHeaders({ Range: 'bytes=0-' + (_FD_TEXT_MAX - 1) }), signal: AbortSignal.timeout(15000) });
+    if (r.status === 416) return { text: '', total: 0, shown: 0, cut: false };   // an empty file has no byte 0
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    let bytes = new Uint8Array(await r.arrayBuffer());
+    const m = /\/(\d+)\s*$/.exec(r.headers.get('content-range') || '');
+    const total = m ? Number(m[1]) : bytes.length;
+    if (bytes.length > _FD_TEXT_MAX) bytes = bytes.subarray(0, _FD_TEXT_MAX);   // a server that ignored the Range
+    if (bytes.subarray(0, 8192).includes(0)) return { binary: true, total };
+    let text = new TextDecoder('utf-8').decode(bytes);
+    const cut = total > bytes.length;
+    if (cut) {
+      const nl = text.lastIndexOf('\n');
+      text = nl > text.length / 2 ? text.slice(0, nl + 1) : text.replace(/�+$/, '');
+    }
+    return { text, total, shown: bytes.length, cut };
+  })();
+  if (_fdTextCache.size > 40) _fdTextCache.clear();
+  _fdTextCache.set(path, { at: Date.now(), p });
+  p.catch(() => _fdTextCache.delete(path));
+  return p;
 }
 function _fdShow(path) {
   const el = document.getElementById('fe-drawer');
@@ -39085,13 +39188,24 @@ function _fdShow(path) {
   if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); _fdFit(); }
   document.getElementById('fe-drawer-name').textContent = path.split('/').pop();
   document.getElementById('fe-drawer-name').title = path;
-  const list = _fnavList(path, _FNAV_IMAGE), i = list.indexOf(path);
+  const list = _fnavList(path, _FNAV_ANY), i = list.indexOf(path);
   const count = document.getElementById('fe-drawer-count');
   count.textContent = list.length > 1 ? (i + 1) + ' / ' + list.length : '';
   document.getElementById('fe-drawer-prev').disabled = i <= 0;
   document.getElementById('fe-drawer-next').disabled = i < 0 || i >= list.length - 1;
   const body = document.getElementById('fe-drawer-body');
   body.innerHTML = '';
+  const kind = _fdKind(path);
+  body.className = 'fe-drawer-body fe-drawer-body-' + kind;
+  _fdFooter(path, kind);
+  if (kind === 'image') _fdShowImage(path, gen, body);
+  else if (kind === 'card') _fdShowCard(path, gen, '');
+  else _fdShowText(path, gen, body);
+  _fnavPrefetchAround(path, true);
+  for (const q of [list[i + 1], list[i - 1]]) if (q && _fdKind(q) === 'text') _fdFetchText(q).catch(() => {});
+  if (opening) amuxTrack('files_drawer', { verdict: 'opened', kind, measured: true, n_considered: list.length });
+}
+function _fdShowImage(path, gen, body) {
   const wrap = document.createElement('div');
   wrap.className = 'img-zoom-wrap';
   const img = document.createElement('img');
@@ -39114,12 +39228,68 @@ function _fdShow(path) {
   wrap.appendChild(img);
   body.appendChild(wrap);
   _attachImageZoom(wrap, img, { full: true });
-  const row = Array.from(document.querySelectorAll('#files-body .fe-row')).find(r => r.dataset.path === path);
-  const size = row ? (row.querySelector('.fe-cell-size') || {}).textContent : '';
-  const mod = row ? (row.querySelector('.fe-cell-date') || {}).textContent : '';
-  document.getElementById('fe-drawer-meta').textContent = [size, mod && ('modified ' + mod)].filter(Boolean).join(' · ');
-  _fnavPrefetchAround(path, true);
-  if (opening) amuxTrack('files_drawer', { verdict: 'opened', measured: true, n_considered: list.length });
+}
+// A file the drawer does not draw: what it is, and the way to open it.
+function _fdShowCard(path, gen, why) {
+  if (gen !== _fd.gen) return;
+  const body = document.getElementById('fe-drawer-body');
+  body.className = 'fe-drawer-body fe-drawer-body-card';
+  const row = _fdRow(path);
+  const name = path.split('/').pop(), ext = name.includes('.') ? name.split('.').pop().toUpperCase() : '';
+  const type = why === 'binary' ? 'Binary file' + (ext ? ' (' + ext + ')' : '')
+    : /^X?HTML?$/.test(ext) ? 'Web page: opens as a site'
+    : ext ? ext + ' file' : 'File';
+  const f = _fdFooter(path, 'card');
+  const icon = row && row.querySelector('.fe-cell-name .fe-icon, .fe-cell-name svg, .fe-cell-name img');
+  const fact = (k, v) => v ? '<div class="fe-drawer-card-fact"><span>' + k + '</span><span>' + esc(v) + '</span></div>' : '';
+  body.innerHTML = '<div class="fe-drawer-card">'
+    + '<div class="fe-drawer-card-icon" aria-hidden="true">' + (icon ? icon.outerHTML : '&#x1F4C4;') + '</div>'
+    + '<div class="fe-drawer-card-name">' + esc(name) + '</div>'
+    + fact('Type', type) + fact('Size', f.size) + fact('Modified', f.mod)
+    + '<button type="button" class="btn btn-primary fe-drawer-card-open" onclick="_fdOpenFull()">Open</button>'
+    + '</div>';
+}
+// A text file: plain at once, then formatted after the frame paints (a big
+// file is highlighted off the click), with a bar when only its head is here.
+function _fdShowText(path, gen, body) {
+  body.innerHTML = '<div class="fe-drawer-empty">Loading…</div>';
+  _fdFetchText(path).then(res => {
+    if (gen !== _fd.gen) return;
+    if (res.binary) { _fdShowCard(path, gen, 'binary'); return; }
+    const ext = (path.split('/').pop().split('.').pop() || '').toLowerCase();
+    const data = { path, content: res.text, is_markdown: /^(md|markdown|mdx)$/.test(ext), is_csv: /^(csv|tsv)$/.test(ext) };
+    const box = document.createElement('div');
+    box.className = 'file-overlay-body file-raw fe-drawer-text';
+    box.textContent = res.text;
+    const parts = [];
+    if (res.cut) {
+      const bar = document.createElement('div');
+      bar.className = 'fe-drawer-cut';
+      bar.innerHTML = 'Showing the first ' + esc(_fmtBytes(res.shown)) + ' of ' + esc(_fmtBytes(res.total))
+        + ' · <button type="button" class="fe-drawer-cut-open" onclick="_fdOpenFull()">Open for all</button>';
+      parts.push(bar);
+    }
+    parts.push(box);
+    body.replaceChildren(...parts);
+    const format = () => {
+      if (gen !== _fd.gen) return;
+      const v = _fileTextPreviewHtml(data, { plain: true, cut: res.cut, readOnly: true });
+      box.className = 'file-overlay-body fe-drawer-text ' + v.cls;
+      box.innerHTML = v.html;
+      if (v.kind === 'markdown') _bindMdFileLinks(box);
+      const lang = v.kind === 'code' && (_HLJS_EXT[ext] || '');
+      if (lang && window.hljs && !hljs.getLanguage(lang)) {
+        _hljsEnsureLang(lang).then(ok => { if (ok && gen === _fd.gen) box.innerHTML = _fileTextPreviewHtml(data, { plain: true, cut: res.cut, readOnly: true }).html; });
+      }
+    };
+    if (res.text.length <= 32 * 1024) format(); else requestAnimationFrame(() => setTimeout(format, 0));
+    amuxTrack('files_drawer', { verdict: 'text_shown', cut: !!res.cut, bytes: res.shown, total: res.total, measured: true, n_considered: 1 });
+  }).catch(e => {
+    if (gen !== _fd.gen) return;
+    body.innerHTML = '<div class="fe-drawer-empty">Could not load this file.</div>';
+    console.warn('[files] drawer: text not loaded', path, e);
+    amuxTrack('files_drawer', { verdict: 'text_unavailable', measured: true, n_considered: 1 });
+  });
 }
 function _fdClose() {
   const el = document.getElementById('fe-drawer');
@@ -39128,10 +39298,11 @@ function _fdClose() {
   el.hidden = true; el.classList.remove('fe-drawer-in');
   document.getElementById('fe-drawer-body').innerHTML = '';
 }
-// Step the drawer through the folder's images in list order. A single
-// selection follows it, as Finder's arrow keys do; a multi-selection stays.
+// Step the drawer through the folder's files in list order (Up/Down and
+// Left/Right alike, as Quick Look does). A single selection follows it, as
+// Finder's arrow keys do; a multi-selection stays.
 function _fdStep(delta) {
-  const list = _fnavList(_fd.path, _FNAV_IMAGE), i = list.indexOf(_fd.path);
+  const list = _fnavList(_fd.path, _FNAV_ANY), i = list.indexOf(_fd.path);
   if (i < 0) return false;
   const j = i + delta;
   if (j < 0 || j >= list.length) return true;
@@ -39156,6 +39327,17 @@ document.addEventListener('keydown', (e) => {
   if (t && t.id === 'fe-drawer-grip') return;   // the grip's own arrows resize
   if (_imgZoomKey(e, document.getElementById('fe-drawer-body'))) return;
   const k = e.key;
+  // A text preview scrolls with the page keys; the arrows always step
+  // (owner, 2026-12-05), so holding Down never stalls on a long file.
+  const box = document.querySelector('#fe-drawer-body .fe-drawer-text');
+  if (box && !(t && /^(BUTTON|A)$/.test(t.tagName))) {
+    const page = Math.max(40, box.clientHeight * 0.9);
+    let dy = null;
+    if (k === ' ' || k === 'PageDown') dy = (k === ' ' && e.shiftKey) ? -page : page;
+    else if (k === 'PageUp') dy = -page;
+    if (dy !== null) { e.preventDefault(); box.scrollBy({ top: dy }); return; }
+    if (k === 'Home' || k === 'End') { e.preventDefault(); box.scrollTop = k === 'Home' ? 0 : box.scrollHeight; return; }
+  }
   if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); _fdStep(-1); }
   else if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); _fdStep(1); }
   else if (k === 'Enter') { e.preventDefault(); _fdOpenFull(); }
