@@ -1336,6 +1336,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Header + rows share ONE horizontal-scroll container so on a narrow
        (mobile) screen you scroll sideways to reveal Size/Modified with the
        header staying aligned, instead of those columns being hidden. -->
+  <!-- The list and, on desktop, the image preview drawer beside it (app.js _fd*). -->
+  <div id="fe-split" class="fe-split">
   <div id="fe-scroll" class="fe-scroll">
     <div id="fe-col-headers" class="fe-col-headers" style="display:none;">
       <div class="fe-col-hdr" id="fe-hdr-name" data-sort-col="name" onclick="_filesSetSort('name')"><input type="checkbox" class="fe-check-all" data-fsel-body="#files-body" title="Select all" aria-label="Select all" onclick="event.stopPropagation()">Name</div>
@@ -1346,6 +1348,19 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div id="files-body"></div>
   </div>
+  <aside id="fe-drawer" class="fe-drawer" aria-label="Image preview" hidden>
+    <div id="fe-drawer-grip" class="fe-drawer-grip" role="separator" aria-orientation="vertical" aria-label="Resize the preview" title="Drag to resize; double-click to reset" tabindex="0"></div>
+    <div class="fe-drawer-head">
+      <div class="fe-drawer-title"><span id="fe-drawer-name" class="fe-drawer-name"></span><span id="fe-drawer-count" class="fe-drawer-count"></span></div>
+      <button id="fe-drawer-prev" class="btn fe-drawer-btn" type="button" onclick="_fdStep(-1)" aria-label="Previous image" title="Previous image (&#x2190;)">&#x2039;</button>
+      <button id="fe-drawer-next" class="btn fe-drawer-btn" type="button" onclick="_fdStep(1)" aria-label="Next image" title="Next image (&#x2192;)">&#x203A;</button>
+      <button id="fe-drawer-open" class="btn fe-drawer-btn" type="button" onclick="_fdOpenFull()" title="Open in the viewer (Enter)">Open</button>
+      <button id="fe-drawer-close" class="btn fe-drawer-btn" type="button" onclick="_fdClose()" aria-label="Close the preview" title="Close the preview (Esc)">&#x2715;</button>
+    </div>
+    <div id="fe-drawer-body" class="fe-drawer-body"></div>
+    <div id="fe-drawer-meta" class="fe-drawer-meta"></div>
+  </aside>
+  </div><!-- /fe-split -->
   <div id="fe-status" class="fe-status"></div>
   <!-- Library view: flat, searchable, faceted cover grid (ebook folders) -->
   <div id="files-library" style="display:none;flex-direction:column;flex:1;min-height:0;">

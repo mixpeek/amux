@@ -38764,6 +38764,9 @@ function closeFilePreview() {
   document.getElementById('file-edit-wrap').style.display = 'none';
   document.getElementById('file-body').style.display = '';
   const closingPath = (_fileData && _fileData.path) || null;
+  // The drawer follows the viewer: after stepping there, it shows the last image viewed.
+  const viewed = document.getElementById('file-overlay').dataset.path || '';
+  if (_fd.path && viewed && viewed !== _fd.path && _fnavList(viewed, _FNAV_IMAGE).length) _fdShow(viewed);
   _fileData = null;
   _fileViewMode = 'preview';
   // A load still in flight belongs to a viewer that is gone: without this its
@@ -38807,14 +38810,15 @@ const _FNAV_IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?)$/i;
 function _fnavDir(p) { return String(p || '').slice(0, String(p || '').lastIndexOf('/')); }
 // The media files beside `path` in the Files list, in the order shown. Empty
 // when the file did not come from the list that is showing.
-function _fnavList(path) {
-  if (!path || !_FNAV_MEDIA.test(path) || activeView !== 'files') return [];
+function _fnavList(path, re) {
+  re = re || _FNAV_MEDIA;
+  if (!path || !re.test(path) || activeView !== 'files') return [];
   const body = document.getElementById('files-body');
   if (!body) return [];
   const dir = _fnavDir(path), out = [];
   for (const r of body.querySelectorAll('.fe-row[data-type="file"]')) {
     const p = r.dataset.path || '';
-    if (_fnavDir(p) === dir && _FNAV_MEDIA.test(p)) out.push(p);
+    if (_fnavDir(p) === dir && re.test(p)) out.push(p);
   }
   return out.includes(path) ? out : [];
 }
@@ -38858,6 +38862,184 @@ function _fnavStep(delta) {
   amuxTrack('file_step', { verdict: delta < 0 ? 'prev' : 'next', measured: true, n_considered: list.length });
   return true;
 }
+
+// ── THE PREVIEW DRAWER (owner, 2026-12-05: "when an image is clicked, keep the
+// selection, but also open a preview in a drawer that slides in from the side,
+// inside the page; resizable, especially on desktop"). Desktop pointer only: a
+// single click on an image row selects it (as before) and shows it here, beside
+// the list, which stays usable. Left/Right step through the folder's images,
+// Enter opens the full viewer, Escape closes the drawer before it clears the
+// selection. A phone has no room for it: a tap opens the full viewer, which
+// swipes (_fnavStep). The width is this device's, in localStorage.
+const _FD_WIDTH_KEY = 'amux_files_drawer_w';
+const _FD_MIN = 280;
+const _fd = { path: '', gen: 0 };
+function _fdAvailable() {
+  return !_feTouchDevice() && !(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
+}
+function _fdMaxWidth() {
+  const split = document.getElementById('fe-split');
+  return Math.max(_FD_MIN, Math.round((split ? split.clientWidth : innerWidth) * 0.7));
+}
+function _fdDefaultWidth() {
+  const split = document.getElementById('fe-split');
+  return Math.round((split ? split.clientWidth : innerWidth) * 0.4);
+}
+// From the drawer's top (or the sticky line once scrolled) to the window's bottom.
+function _fdFit() {
+  const el = document.getElementById('fe-drawer'), split = document.getElementById('fe-split');
+  if (!el || el.hidden || !split) return;
+  const stick = parseFloat(getComputedStyle(el).top) || 0;
+  const top = Math.max(split.getBoundingClientRect().top, stick);
+  el.style.height = Math.max(240, Math.round(innerHeight - top - 12)) + 'px';
+}
+let _fdFitRaf = 0;
+window.addEventListener('scroll', () => {
+  if (!_fd.path || _fdFitRaf) return;
+  _fdFitRaf = requestAnimationFrame(() => { _fdFitRaf = 0; _fdFit(); });
+}, { passive: true });
+function _fdApplyWidth(w, save) {
+  const el = document.getElementById('fe-drawer');
+  if (!el) return;
+  const px = Math.min(_fdMaxWidth(), Math.max(_FD_MIN, Math.round(w)));
+  el.style.width = px + 'px';
+  if (save) { try { localStorage.setItem(_FD_WIDTH_KEY, String(px)); } catch (e) { console.warn('[files] drawer width not saved', e); } }
+}
+function _fdSavedWidth() {
+  let w = 0;
+  try { w = parseInt(localStorage.getItem(_FD_WIDTH_KEY) || '', 10) || 0; } catch (e) { w = 0; }
+  return w || _fdDefaultWidth();
+}
+// A single click on a row in the Files list: an image shows in the drawer, any
+// other file closes it. Folders never reach here (they open on click).
+function _fdOnRowClick(row) {
+  if (!row || !row.closest('#files-body') || !_fdAvailable()) return;
+  const p = row.dataset.path || '';
+  if (row.dataset.type === 'file' && _FNAV_IMAGE.test(p)) _fdShow(p);
+  else if (_fd.path) _fdClose();
+}
+function _fdShow(path) {
+  const el = document.getElementById('fe-drawer');
+  if (!el || !path) return;
+  const opening = el.hidden;
+  _fd.path = path;
+  const gen = ++_fd.gen;
+  if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); _fdFit(); }
+  document.getElementById('fe-drawer-name').textContent = path.split('/').pop();
+  document.getElementById('fe-drawer-name').title = path;
+  const list = _fnavList(path, _FNAV_IMAGE), i = list.indexOf(path);
+  const count = document.getElementById('fe-drawer-count');
+  count.textContent = list.length > 1 ? (i + 1) + ' / ' + list.length : '';
+  document.getElementById('fe-drawer-prev').disabled = i <= 0;
+  document.getElementById('fe-drawer-next').disabled = i < 0 || i >= list.length - 1;
+  const body = document.getElementById('fe-drawer-body');
+  body.innerHTML = '';
+  const img = document.createElement('img');
+  img.className = 'fe-drawer-img';
+  img.alt = path.split('/').pop();
+  img.decoding = 'async';
+  // Offline, or the server gone: the copy saved on this device, if there is one.
+  img.onerror = () => {
+    if (gen !== _fd.gen) return;
+    _idb.getFile(path).then(c => {
+      if (gen !== _fd.gen) return;
+      const d = c && c.type === 'file' ? c.data : null;
+      const src = d && (d.data_url || (d.blob ? URL.createObjectURL(d.blob) : ''));
+      if (src) { img.onerror = null; img.src = src; return; }
+      body.innerHTML = '<div class="fe-drawer-empty">Could not load this image, and it has no saved copy on this device.</div>';
+      amuxTrack('files_drawer', { verdict: 'image_unavailable', measured: true, n_considered: 1 });
+    }).catch(() => {});
+  };
+  img.src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(path));
+  img.ondblclick = () => _fdOpenFull();
+  body.appendChild(img);
+  const row = Array.from(document.querySelectorAll('#files-body .fe-row')).find(r => r.dataset.path === path);
+  const size = row ? (row.querySelector('.fe-cell-size') || {}).textContent : '';
+  const mod = row ? (row.querySelector('.fe-cell-date') || {}).textContent : '';
+  document.getElementById('fe-drawer-meta').textContent = [size, mod && ('modified ' + mod)].filter(Boolean).join(' · ');
+  if (opening) amuxTrack('files_drawer', { verdict: 'opened', measured: true, n_considered: list.length });
+}
+function _fdClose() {
+  const el = document.getElementById('fe-drawer');
+  if (!el || el.hidden) { _fd.path = ''; return; }
+  _fd.path = ''; _fd.gen++;
+  el.hidden = true; el.classList.remove('fe-drawer-in');
+  document.getElementById('fe-drawer-body').innerHTML = '';
+}
+// Step the drawer through the folder's images in list order. A single
+// selection follows it, as Finder's arrow keys do; a multi-selection stays.
+function _fdStep(delta) {
+  const list = _fnavList(_fd.path, _FNAV_IMAGE), i = list.indexOf(_fd.path);
+  if (i < 0) return false;
+  const j = i + delta;
+  if (j < 0 || j >= list.length) return true;
+  const next = list[j], body = document.getElementById('files-body');
+  if (_fsel.paths.size <= 1) {
+    _fsel.root = body; _fsel.paths = new Set([next]); _fsel.anchor = next; _fselApply();
+  }
+  const row = Array.from(body.querySelectorAll('.fe-row')).find(r => r.dataset.path === next);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  _fdShow(next);
+  return true;
+}
+function _fdOpenFull() { if (_fd.path) openFilePreview(_fd.path); }
+document.addEventListener('keydown', (e) => {
+  if (!_fd.path || activeView !== 'files' || e.defaultPrevented) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const fo = document.getElementById('file-overlay');
+  if (fo && fo.classList.contains('active')) return;
+  if (document.querySelector('.modal-overlay.open, #modal-backdrop.open')) return;
+  const t = e.target;
+  if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  if (t && t.id === 'fe-drawer-grip') return;   // the grip's own arrows resize
+  const k = e.key;
+  if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); _fdStep(-1); }
+  else if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); _fdStep(1); }
+  else if (k === 'Enter') { e.preventDefault(); _fdOpenFull(); }
+});
+// Resize by dragging the left edge; double-click resets; arrows on the focused
+// grip move it by 24px for keyboard users.
+(function () {
+  const grip = document.getElementById('fe-drawer-grip');
+  if (!grip) return;
+  let startX = 0, startW = 0, dragging = false;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const el = document.getElementById('fe-drawer');
+    dragging = true; startX = e.clientX; startW = el.getBoundingClientRect().width;
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('fe-drawer-resizing');
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => { if (dragging) _fdApplyWidth(startW + (startX - e.clientX), false); });
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('fe-drawer-resizing');
+    try { grip.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+    _fdApplyWidth(document.getElementById('fe-drawer').getBoundingClientRect().width, true);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => {
+    try { localStorage.removeItem(_FD_WIDTH_KEY); } catch (e) { console.warn('[files] drawer width not reset', e); }
+    _fdApplyWidth(_fdDefaultWidth(), false);
+  });
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const w = document.getElementById('fe-drawer').getBoundingClientRect().width;
+    _fdApplyWidth(w + (e.key === 'ArrowLeft' ? 24 : -24), true);
+  });
+  // A narrower window keeps the drawer within its 70% cap; a phone-sized one closes it.
+  window.addEventListener('resize', () => {
+    if (!_fd.path) return;
+    if (!_fdAvailable()) { _fdClose(); return; }
+    const el = document.getElementById('fe-drawer');
+    _fdApplyWidth(el.getBoundingClientRect().width, false);
+    _fdFit();
+  });
+})();
 
 async function _downloadFileBytes(url, filename) {
   try {
@@ -39676,7 +39858,8 @@ async function _libOpen() {
     _libBuildFacet('lib-format', d.facets.formats, 'All formats');
     _libBuildFacet('lib-tag', d.facets.tags, 'All groups');
     document.getElementById('files-library').style.display = 'flex';
-    document.getElementById('fe-scroll').style.display = 'none';
+    _fdClose();
+    document.getElementById('fe-split').style.display = 'none';
     document.getElementById('fe-status').style.display = 'none';
     const searchWrap = document.getElementById('files-search').parentElement;
     if (searchWrap) searchWrap.style.display = 'none';
@@ -39686,7 +39869,7 @@ async function _libOpen() {
 }
 function _libClose() {
   document.getElementById('files-library').style.display = 'none';
-  document.getElementById('fe-scroll').style.display = '';
+  document.getElementById('fe-split').style.display = '';
   document.getElementById('fe-status').style.display = '';
   const searchWrap = document.getElementById('files-search').parentElement;
   if (searchWrap) searchWrap.style.display = '';
@@ -39924,6 +40107,7 @@ async function loadFiles(path) {
   const body = document.getElementById('files-body');
   body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
   _filesPath = path;
+  if (_fd.path && _fnavDir(_fd.path) !== String(path || '').replace(/\/$/, '')) _fdClose();
   _filesRecentAdd(path, 'dir');
   // Update URL hash so path is shareable / bookmarkable (hash works in PWA mode).
   // A file open over the listing keeps the address: the listing behind a
@@ -40078,7 +40262,7 @@ function _feBuildRow(entry, parentPath, depth, q, opts) {
       row.onclick = () => openFile(entryPath);
     } else {
       row.title = 'Double-click to open';
-      row.onclick = (ev) => _fselClick(row, ev || {});
+      row.onclick = (ev) => { _fselClick(row, ev || {}); _fdOnRowClick(row); };
       row.ondblclick = () => openFile(entryPath);
     }
   }
@@ -40346,6 +40530,7 @@ document.addEventListener('keydown', (e) => {
   // the selection, so the folder comes back as it was left.
   const fo = document.getElementById('file-overlay');
   if (e.key === 'Escape' && fo && fo.classList.contains('active')) return;
+  if (e.key === 'Escape' && _fd.path && activeView === 'files') { e.preventDefault(); e.stopImmediatePropagation(); _fdClose(); return; }
   if (e.key === 'Escape' && _fsel.paths.size) { e.preventDefault(); e.stopImmediatePropagation(); _fselClear(); return; }
   if (root && (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); _fselSelectAll(root); }
 }, true);
