@@ -4354,7 +4354,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
     <div class="file-title-wrap">
       <h2 id="file-title">file</h2>
-      <div class="file-meta-row"><div id="file-subpath" class="file-subpath"></div><span id="file-fresh" class="file-fresh" role="status" hidden></span></div>
+      <div class="file-meta-row"><div id="file-subpath" class="file-subpath"></div><span id="file-fresh" class="file-fresh" role="status" hidden></span><span id="file-nav-count" class="file-nav-count" hidden></span></div>
     </div>
     <div class="file-view-tabs" id="file-view-tabs" style="display:none;">
       <button class="file-view-tab active" id="file-tab-preview" onclick="setFileViewMode('preview')">Preview</button>
@@ -4407,6 +4407,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="btn" onclick="_mdSearchClose()" title="Close search">&#x2715;</button>
   </div>
   <div id="file-body" class="file-overlay-body"></div>
+  <!-- Previous / next image or video in the folder (app.js _fnavStep). -->
+  <button id="file-nav-prev" class="file-nav-btn prev" type="button" onclick="_fnavStep(-1)" aria-label="Previous in folder" title="Previous (&#x2190;)" hidden>&#x2039;</button>
+  <button id="file-nav-next" class="file-nav-btn next" type="button" onclick="_fnavStep(1)" aria-label="Next in folder" title="Next (&#x2192;)" hidden>&#x203A;</button>
   <div id="file-edit-wrap"><textarea id="file-edit-ta" class="file-edit-ta" spellcheck="false" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='s'){event.preventDefault();_fileSave();}"></textarea></div>
   <!-- The markdown editor (owner, 2026-10-29): source on the left with a
        formatting bar, line numbers and a status line; Preview, Diff and

@@ -1300,6 +1300,19 @@
   .file-meta-row { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
   .file-meta-row .file-subpath { flex: 0 1 auto; min-width: 0; }
   .file-fresh { flex-shrink: 0; font-size: var(--fs-2xs); color: var(--dim); white-space: nowrap; }
+  /* Previous / next in the folder (app.js _fnavStep): on the image's edges,
+     44px targets, dim until hovered so they never cover the picture's detail. */
+  .file-nav-count { flex-shrink: 0; font-size: var(--fs-2xs); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .file-nav-btn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+    width: 44px; height: 44px; border-radius: var(--radius-round); border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--card) 80%, transparent); color: var(--text);
+    font-size: var(--fs-2xl); line-height: 1; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; opacity: .55; box-shadow: var(--shadow-sm); padding: 0; }
+  .file-nav-btn[hidden] { display: none; }
+  .file-nav-btn:hover:not(:disabled), .file-nav-btn:focus-visible { opacity: 1; }
+  .file-nav-btn:disabled { opacity: .2; cursor: default; }
+  .file-nav-btn.prev { left: max(var(--space-3), env(safe-area-inset-left)); }
+  .file-nav-btn.next { right: max(var(--space-3), env(safe-area-inset-right)); }
   .file-fresh[hidden] { display: none; }
   .file-fresh.offline { color: var(--orange); }
   .file-subpath.clickable { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
