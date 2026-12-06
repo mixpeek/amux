@@ -194,3 +194,33 @@ test('reload-identity: a tab whose address already lost ?_tab= is still that tab
   await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[2]);
   expect((await tabShows(page, ids[2])).peek).toBe('w-third');
 });
+
+// Owner, 2026-12-05: after a deploy every browser tab came back on its first
+// in-page tab instead of the one that was open. The page tab need not be first
+// (a drag moves it), and a deploy reloads every frame at once. The open tab
+// comes back, and the page says what it left and what it restored
+// (kind=chrome-tab-restore), so a deploy that loses it names itself.
+test('open-tab: the open tab survives a reload of every frame, and the page reports it', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  test.setTimeout(90_000);
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  // What the server received (a beacon sent as the page goes is not routable).
+  const beacons = async () => ((await page.evaluate("fetch('/api/client-debug?kind=chrome-tab-restore&limit=200').then(r => r.json())") as any).beacons || [])
+    .map((r: any) => r.body || r).filter((b: any) => b.win === win);
+  const [first, second, third] = await threeTabs(page);
+  // The page tab dragged to second place: [second, page, third], third open.
+  await page.evaluate(`_chromeReorder([${second}, ${first}, ${third}])`);
+  await page.evaluate(id => (window as any)._chromeSwitchTab(id), third);
+  const win = await page.evaluate('_whereTab') as string;
+  await page.evaluate('window.__beforeReload = 1');
+  for (const fr of page.frames()) fr.evaluate('setTimeout(() => location.reload(), 0)').catch(() => { /* the frame went with its page */ });
+  await page.waitForFunction('!window.__beforeReload && typeof _chromeActiveId === "number"', null, {timeout: 20000});
+  expect(await page.evaluate('_chromeActiveId'), 'the open tab is the one that was open').toBe(third);
+  const g3 = await tabFrame(page, third);
+  await expect.poll(() => g3.evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
+  await expect.poll(async () => (await beacons()).map((b: any) => b.verdict).slice(-2), {timeout: 8000}).toEqual(['left', 'restored']);
+  const got = await beacons();
+  const left = got[got.length - 2], back = got[got.length - 1];
+  expect(left).toMatchObject({active: third, active_at: 2, page: first, page_at: 1, n_tabs: 3});
+  expect(back).toMatchObject({active: third, saved_active: third, source: 'session', nav: 'reload', link_boot_from: 0});
+});

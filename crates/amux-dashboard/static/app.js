@@ -19812,7 +19812,8 @@ const APP_VER = '__AMUX_ASSET_VER__';   // derived: the server stamps a content 
 // (found 2026-10-17 while fixing a git-check race).
 window._clientDebug = function (kind, fields) {
   try {
-    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true,
+    // keepalive: a beacon sent as the page is left (pagehide) still arrives.
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, _skipOutbox: true, keepalive: true,
       body: JSON.stringify(Object.assign({ kind: kind, ver: APP_VER }, fields || {})) }).catch(() => {});
   } catch (e) {}
 };
@@ -48429,16 +48430,19 @@ if (_nativePaneBridge()) {
 // with no bar of its own (a new one, or a PWA iOS evicted) starts from the
 // tabs last used. A tab's iframe reads nothing and seeds nothing here.
 const _CHROME_STATE_KEY = 'amux_chrome_state';
+// Where this load's bar came from, for the chrome-tab-restore beacon below.
+let _chromeLoadSource = 'default';
 function _chromeLoad() {
   const one = { tabs: [{id: 1, name: 'Tab 1'}], active: 1, page: 1 };
   if (_isInTab || _linkViewer) return one;
   try {
     const s = JSON.parse(sessionStorage.getItem(_CHROME_STATE_KEY) || 'null');
-    if (s && Array.isArray(s.tabs) && s.tabs.length) return { tabs: s.tabs, active: s.active, page: s.page };
-  } catch (e) {}
+    if (s && Array.isArray(s.tabs) && s.tabs.length) { _chromeLoadSource = 'session'; return { tabs: s.tabs, active: s.active, page: s.page }; }
+  } catch (e) { _chromeLoadSource = 'session_unreadable'; }
   let snap = null;
   try { snap = JSON.parse(localStorage.getItem('amux_chrome_tabs2') || 'null'); } catch (e) {}
   if (!Array.isArray(snap) || !snap.length) return one;
+  if (_chromeLoadSource === 'default') _chromeLoadSource = 'snapshot';
   // A snapshot from before the page tab was named had the page first.
   const pageTab = snap.find(t => t && t.page) || snap[0];
   snap.forEach(t => {
@@ -48468,6 +48472,7 @@ if (!_chromeTabs.some(t => t.id === _chromeActiveId)) _chromeActiveId = _chromeP
 // a new browser tab starts from had a later tab open, whose iframe covered
 // the page and the file it opened. A reload or a discarded tab coming back
 // keeps the tab that was open: only a fresh navigation is a link.
+let _chromeLinkBootFrom = 0;
 (function _chromeBootOnLink() {
   if (_isInTab || _nativeTabs || _chromeActiveId === _chromePageId) return;
   if (!_DEEPLINK_HASH_RE.test(location.hash) && !/[?&]view=/.test(location.search)) return;
@@ -48476,6 +48481,7 @@ if (!_chromeTabs.some(t => t.id === _chromeActiveId)) _chromeActiveId = _chromeP
   if (nav !== 'navigate' || document.wasDiscarded) return;
   const from = _chromeActiveId;
   _chromeActiveId = _chromePageId;
+  _chromeLinkBootFrom = from;
   console.info('[amux] chrome_tab_link_boot', { verdict: 'link_shown_on_page_tab', from, link: location.hash.slice(0, location.hash.indexOf('=') + 1) });
 })();
 let _chromeNextId = Math.max(..._chromeTabs.map(t => t.id), 0) + 1;
@@ -48761,13 +48767,38 @@ function _chromeSnapshot() {
   localStorage.setItem('amux_chrome_tabs2', snap);
   localStorage.setItem('amux_chrome_active2', String(_chromeActiveId));
 }
+let _chromeSaveFailed = 0;
 function _chromeSave() {
   if (_isInTab || _linkViewer) return;
   try {
     sessionStorage.setItem(_CHROME_STATE_KEY, JSON.stringify({ tabs: _chromeTabs, active: _chromeActiveId, page: _chromePageId }));
-    _chromeSnapLast = '';
-    _chromeSnapshot();
-  } catch(e) {}
+  } catch (e) {
+    // A bar that is not saved comes back after a reload on an older open tab.
+    // Said once per page, with the reason, instead of swallowed.
+    console.warn('[tabs] chrome_tab_state not saved; a reload restores an older open tab', e);
+    if (!_chromeSaveFailed++) _chromeTabBeacon('bar_not_saved', { error: String(e && e.name || e).slice(0, 60) });
+  }
+  _chromeSnapLast = '';
+  try { _chromeSnapshot(); } catch (e) { console.warn('[tabs] tab snapshot for new browser tabs not written', e); }
+}
+// THE OPEN TAB ACROSS A RELOAD (owner, 2026-12-05: after a deploy every
+// browser tab came back on its first in-page tab, not the one that was open).
+// Each browser tab reports its open tab when it is left and again when it
+// loads, under the same per-browser-tab id (_whereTab), so the next deploy
+// shows where the open tab changes: kind=chrome-tab-restore, verdicts
+// left / restored / restored_other_tab / bar_not_saved.
+function _chromeTabWhere() {
+  const at = _chromeTabs.findIndex(t => t.id === _chromeActiveId);
+  return { active: _chromeActiveId, active_at: at, page: _chromePageId, page_at: _chromeTabs.findIndex(t => t.id === _chromePageId), n_tabs: _chromeTabs.length };
+}
+function _chromeTabBeacon(verdict, extra) {
+  if (_isInTab || _linkViewer || _nativeTabs) return;
+  try {
+    // A report, not a command: through the shared beacon (keepalive, so the
+    // report of a page being left outlives the page).
+    window._clientDebug('chrome-tab-restore', Object.assign({ verdict, measured: true, n_considered: _chromeTabs.length,
+      win: typeof _whereTab === 'string' ? _whereTab : '' }, _chromeTabWhere(), extra || {}));
+  } catch (e) { console.warn('[tabs] chrome-tab-restore beacon not sent', e); }
 }
 // The query a worker-output link opens with in a new browser tab: the worker
 // and the in-page tab it was clicked in (the page itself is the first tab; an
@@ -48841,7 +48872,7 @@ function _linkViewerReturn() {
 // snapshot follows them, written only when it changed, and when the page is
 // left; a window opened next starts on what each tab shows now.
 if (!_isInTab) {
-  window.addEventListener('pagehide', _chromeSave);
+  window.addEventListener('pagehide', () => { _chromeSave(); _chromeTabBeacon('left'); });
   setInterval(() => { try { _chromeSnapshot(); } catch (e) {} }, 2000);
 }
 
@@ -63132,6 +63163,14 @@ _chromeRender();
 { const _ctb = document.getElementById('chrome-tabs-bar'); if (_ctb) _chromeTabDragSetup(_ctb); }
 // This browser tab owns its bar from its first load, so its reload reads its own.
 _chromeSave();
+{
+  let nav = '';
+  try { nav = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (e) { nav = 'unreadable'; }
+  const saved = parseInt(_chromeLoaded.active);
+  _chromeTabBeacon(saved === _chromeActiveId ? 'restored' : 'restored_other_tab', {
+    source: _chromeLoadSource, saved_active: Number.isFinite(saved) ? saved : null, nav,
+    discarded: document.wasDiscarded ? 1 : 0, hidden: document.hidden ? 1 : 0, link_boot_from: _chromeLinkBootFrom });
+}
 _chromeUpdateOffsets();
 window.addEventListener('resize', _chromeUpdateOffsets);
 window.addEventListener('orientationchange', () => setTimeout(_chromeUpdateOffsets, 100));
