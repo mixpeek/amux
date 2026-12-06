@@ -1716,6 +1716,39 @@
      header and rows share the exact same horizontal scroll, so columns can
      never desync (the two-container version misaligned on iOS). */
   .fe-scroll { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+  /* The list and the image preview drawer beside it (app.js _fd*, owner
+     2026-12-05). The drawer is part of the page, not an overlay: the list
+     narrows and stays usable. Desktop only; a phone opens the full viewer. */
+  .fe-split { display: flex; flex: 1; min-height: 0; min-width: 0; }
+  .fe-split > .fe-scroll { min-width: 0; }
+  /* The page scrolls, not the list, so the drawer is sticky and app.js
+     (_fdFit) sizes it from where it sits to the bottom of the window. */
+  .fe-drawer { position: sticky; top: var(--chrome-tab-h, 0px); align-self: flex-start; flex: none;
+    display: flex; flex-direction: column; min-height: 240px; height: 60vh;
+    width: 40%; border-left: 1px solid var(--border); background: var(--card); }
+  .fe-drawer[hidden] { display: none; }
+  .fe-drawer.fe-drawer-in { animation: fe-drawer-in .18s cubic-bezier(.2,.8,.2,1); }
+  @keyframes fe-drawer-in { from { transform: translateX(var(--space-4)); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .fe-drawer.fe-drawer-in { animation: none; } }
+  .fe-drawer-grip { position: absolute; left: -5px; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 1; touch-action: none; }
+  .fe-drawer-grip:hover, .fe-drawer-grip:focus-visible, body.fe-drawer-resizing .fe-drawer-grip {
+    background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); outline: none; }
+  body.fe-drawer-resizing { cursor: col-resize; user-select: none; }
+  body.fe-drawer-resizing .fe-drawer-img { pointer-events: none; }
+  .fe-drawer-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1-5) var(--space-2);
+    border-bottom: 1px solid var(--border); min-width: 0; }
+  .fe-drawer-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1-5); }
+  .fe-drawer-name { font-size: var(--fs-md); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fe-drawer-count { flex-shrink: 0; font-size: var(--fs-2xs); color: var(--dim); font-variant-numeric: tabular-nums; }
+  .fe-drawer-btn { flex-shrink: 0; min-width: 32px; }
+  .fe-drawer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    padding: var(--space-2); background: var(--bg); overflow: hidden; }
+  .fe-drawer-img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+  .fe-drawer-empty { color: var(--dim); font-size: var(--fs-sm); padding: var(--space-4); text-align: center; }
+  .fe-drawer-meta { padding: var(--space-1) var(--space-2); font-size: var(--fs-2xs); color: var(--dim); border-top: 1px solid var(--border);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fe-drawer-meta:empty { display: none; }
+  @media (max-width: 600px) { .fe-drawer { display: none !important; } }
   .fe-col-headers {
     display: grid; grid-template-columns: minmax(0,1fr) 60px 92px 92px 30px;
     padding: 0 var(--space-1); border-bottom: 2px solid var(--border); flex-shrink: 0;
