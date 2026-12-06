@@ -3164,6 +3164,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/social/{platform}/analytics",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/social/tokens",
         methods: &["GET"],
     },
