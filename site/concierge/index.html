@@ -240,7 +240,6 @@
   .final .cta-row{justify-content:center; margin-top:28px}
   .final .fine{margin-top:18px; font-size:13.5px; color:var(--ink-3)}
   .final .fine a{color:var(--accent-2); font-weight:600}
-  .final p.final-pill{display:inline-flex; align-items:center; gap:8px; background:var(--accent-soft); border:1px solid #e6c3ad; border-radius:8px; padding:6px 14px; font-size:13px; font-weight:600; color:var(--accent-2); margin:0 0 18px}
 
   /* ── FOOTER ── */
   footer.site{border-top:1px solid var(--line); padding:34px 0; background:var(--bg-soft); font-size:14px; color:var(--mute)}
@@ -437,7 +436,6 @@
   [data-theme="dark"] .hero h1 .grad { background-image: linear-gradient(100deg,#e07848,#d98a3d); }
   [data-theme="dark"] .const-bar { background: rgba(199,91,46,.10); border-color: #5a3a28; }
   [data-theme="dark"] .chip-live { background: rgba(95,138,74,.18); border-color: #5f8a4a; color: #9bc27f; }
-  [data-theme="dark"] .final p.final-pill { border-color: #6a3a20; color: #f0c9b0; }
   [data-theme="dark"] .final .fine a { color: var(--accent); }
   [data-theme="dark"] .syschip img { background: #fff; padding: 1px; border-radius: 4px; }
   /* Industry tabs */
@@ -497,7 +495,7 @@
           <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
         </div>
       </div>
-      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=nav&amp;utm_campaign=concierge" class="nav-cta nav-cta-primary" target="_blank" rel="noopener">Book a call</a>
       <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
     </nav>
   </header>
@@ -1228,7 +1226,7 @@
       </details>
       <details class="q">
         <summary>Which industries do you work with?</summary>
-        <div class="a">Accounting firms, skilled nursing facilities, healthcare recruiting, dental practices and merchant cash advance funders today, and any business that runs on repetitive work across screens and logins. <a href="/solutions/">See every industry we serve</a>.</div>
+        <div class="a">Accounting firms, skilled nursing facilities, healthcare recruiting, dental practices, merchant cash advance funders and property managers today, and any business that runs on repetitive work across screens and logins. <a href="/solutions/">See every industry we serve</a>.</div>
       </details>
     </div>
   </div>
@@ -1239,17 +1237,13 @@
   <div class="wrap">
     <div class="final">
       <span class="eyebrow">Let's build your first workflow</span>
-      <p class="final-pill">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        3 onboarding slots open this month
-      </p>
       <h2>Talk to us. We'll scope your first automation live.</h2>
       <p>Bring the owner or administrator. In one call we'll find your highest-leverage workflow and tell you honestly whether we're a fit, before you commit to anything.</p>
       <p><a href="/problems/">See the problems we fix most, with steps, timing and cost &rarr;</a></p>
       <div class="cta-row">
         <a class="btn btn-primary btn-lg js-schedule" href="#">Schedule a meeting →</a>
       </div>
-      <div class="fine">$5,000 onboarding · $5,000/month · AI usage at cost (~$200/mo) · Runs on your machine<br>Prefer email? <a class="js-schedule" href="#">Reach us directly →</a></div>
+      <div class="fine">$5,000 onboarding · $5,000/month · AI usage at cost (~$200/mo) · Runs on your machine<br>Prefer email? <a href="mailto:hello@amux.io?subject=amux%20Concierge">hello@amux.io</a></div>
     </div>
   </div>
 </section>
@@ -1275,7 +1269,11 @@
 
 <script>
   // ── Scheduling destination ──
-  var SCHEDULE_URL = "https://calendly.com/mixpeek";
+  var SCHEDULE_URL = "https://calendly.com/mixpeek/brief-chat";
+  // Carry ?source= (set by the solutions pages and ads) into the booking, so a
+  // booked call says which page it came from.
+  var src = new URLSearchParams(location.search).get("source");
+  SCHEDULE_URL += "?utm_source=amux.io&utm_medium=concierge" + (src ? "&utm_campaign=" + encodeURIComponent(src) : "");
   document.querySelectorAll("a.js-schedule").forEach(function(a){
     a.setAttribute("href", SCHEDULE_URL);
     if (/^https?:/.test(SCHEDULE_URL)) { a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener"); }
