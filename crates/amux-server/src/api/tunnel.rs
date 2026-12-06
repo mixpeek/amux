@@ -47,10 +47,23 @@ async fn status(State(_state): State<AppState>) -> Response {
 /// `running: false` with `configured: false` and `running: false` with a token
 /// set are different situations, so both facts ship together — the 404 this
 /// module replaced could express neither.
+/// Whether the relay can be reached, which `running` alone does not say: the
+/// loop runs while every registration fails, and then no URL exists (AF-1634).
+fn relay_verdict(running: bool, url: Option<&str>) -> &'static str {
+    match (running, url) {
+        (false, _) => "relay_stopped",
+        (true, None) => "relay_unregistered",
+        (true, Some(_)) => "relay_serving",
+    }
+}
+
 fn status_body() -> Value {
     let s = tun::snapshot();
+    let verdict = relay_verdict(s.running, s.url.as_deref());
     json!({
         "ok": true,
+        "verdict": verdict,
+        "reachable": verdict == "relay_serving",
         "running": s.running,
         "url": s.url,
         "tid": s.tid,
@@ -148,6 +161,17 @@ mod tests {
         // nothing" indistinguishable from "up and shedding everything".
         assert_eq!(b["requests"], json!(0));
         assert!(b["dropped"].is_number(), "{b}");
+    }
+
+    /// AF-1634: a relay that runs but never registered is not reachable, and the
+    /// status says so instead of reading like a working connector.
+    #[test]
+    fn a_running_relay_with_no_url_is_unregistered_and_unreachable() {
+        assert_eq!(relay_verdict(true, None), "relay_unregistered");
+        assert_eq!(relay_verdict(true, Some("https://g/t/x")), "relay_serving");
+        assert_eq!(relay_verdict(false, Some("https://g/t/x")), "relay_stopped");
+        let b = status_body();
+        assert_eq!(b["reachable"], json!(b["verdict"] == json!("relay_serving")), "{b}");
     }
 
     /// Starting without a token is a REFUSAL with a remedy, not a fault. The

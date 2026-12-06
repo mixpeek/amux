@@ -6814,3 +6814,14 @@ CARD: AF-1621
 SYMPTOM: mixpeek-meta-worker (groups admin, infra, mxp-cloud) messages any worker with owner reach. Its 18:00Z sweep reached mixpeek-studio, mxp-tubescience and mxp-canvas-apps; each answered at about 18:47Z and got "worker group boundary refused: mixpeek-studio [plg] -> mixpeek-meta-worker [admin, infra, mxp-cloud]". The refusal reached only the sender. The admin worker that asked saw silence and re-asked.
 COST: three answers unread for three hours, repeated re-asks to lanes that had already answered, and three lanes asking the owner to relay.
 FIX: when send_post refuses a worker's message to an admin-group worker on the group boundary, the admin worker gets a fixed notice naming the sender, the time and `amux peek <sender>`, with none of the sender's words (one per pair per hour, verdict=admin_reply_refused). The refusal itself is unchanged. An admin worker already reads any pane, so the notice reaches nothing it could not. Letting the answer through (a reply grant) is left to the owner: mention_grants.rs records the owner's rule that workers cannot open the boundary themselves.
+
+## The ChatGPT/Codex connector fails with -32603 because cloud.amux.io stopped serving /mcp, and the relay status read ok
+AREA: connectors
+SEVERITY: blocks-work
+STATUS: open
+DATE: 2026-12-06
+SESSION: amux-mentions bridge (Codex, on the owner's request)
+CARD: AF-1634
+SYMPTOM: codex_apps/amux.list_workers({}) failed three times with "Mcp error: -32603: Internal error" while the local API answered 200. No tool_call has reached the server since 2026-10-08 (chatgpt-app-audit.jsonl). /api/tunnel/status read running=true ok=true with url=null and error "register failed: 404 for https://cloud.amux.io/tunnel/register". cloud.amux.io is now the Cloudflare Worker: /mcp and the OAuth metadata 302 to amux.io/concierge (aa4e58578), POST /mcp is 404. gateway.py still carries the /mcp front door and /tunnel/register, but nothing routes that host to it.
+COST: the installed ChatGPT/Codex connector is dead with an opaque error; a lane built a separate local plugin to reach workers; the relay retried every 30 s for weeks with nothing in the log.
+FIX: partial. /api/tunnel/status gains verdict (relay_serving, relay_unregistered, relay_stopped) and reachable, and a failing registration logs WARN verdict=tunnel_register_failed (first failure, then every 120th). A public MCP endpoint needs the owner: route cloud.amux.io's /mcp, OAuth and /tunnel paths from the Worker to the gateway, or move the connector to another host.

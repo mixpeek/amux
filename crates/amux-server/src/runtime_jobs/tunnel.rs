@@ -405,6 +405,10 @@ async fn run(token: String, gw: String, target_base: String, generation: u64) {
     let localc = local_client();
     let inflight = Arc::new(tokio::sync::Semaphore::new(max_concurrent().max(1) as usize));
     let mut backoff = 1u64;
+    // AF-1634: a gateway that stopped serving /tunnel/register (cloud.amux.io
+    // became a Cloudflare Worker, 404) left this loop retrying every 30 s with
+    // nothing in the log, and status read running/ok while no URL existed.
+    let mut failed = 0u64;
 
     while live(generation) {
         // --- register -------------------------------------------------------
@@ -417,6 +421,12 @@ async fn run(token: String, gw: String, target_base: String, generation: u64) {
         let reg: serde_json::Value = match reg {
             Ok(r) => r.json().await.unwrap_or_default(),
             Err(e) => {
+                failed += 1;
+                if failed == 1 || failed.is_multiple_of(120) {
+                    tracing::warn!(target: "amux::tunnel", verdict = "tunnel_register_failed", gateway = %gw,
+                        failures = failed, error = %e, measured = true, n_considered = 1,
+                        "tunnel: the gateway refused registration, so the ChatGPT connector has no public URL");
+                }
                 set_err(generation, format!("register failed: {e}"));
                 tokio::time::sleep(Duration::from_secs(backoff.min(30))).await;
                 backoff = (backoff * 2).min(30);
@@ -440,7 +450,8 @@ async fn run(token: String, gw: String, target_base: String, generation: u64) {
             s.error = None;
         }
         backoff = 1;
-        tracing::info!(url = ?url, target = %target_base, "tunnel: registered");
+        tracing::info!(url = ?url, target = %target_base, after_failures = failed, "tunnel: registered");
+        failed = 0;
 
         // --- poll -----------------------------------------------------------
         while live(generation) {
