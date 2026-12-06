@@ -13,9 +13,11 @@ AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
 H="$(mktemp -d "${TMPDIR:-/tmp}/lpl.XXXXXX")"; mkdir -p "$H/.amux/logs/land"
 cd "$H" || exit 1
-# The loan helpers and the kept-ref release, taken from the script under test.
+# The loan helpers, the kept-ref release and the queue head the loan reads
+# (it lends only to a ticket that may lead), taken from the script under test.
 awk '/^# PRIORITY LOAN \(/{on=1} /^_land_mq_keep\(\)/{on=0} on' "$AM" > "$H/loan.sh"
 awk '/^_land_mq_release_kept\(\)/{on=1} on{print} on&&/^}/{exit}' "$AM" >> "$H/loan.sh"
+awk '/^_land_queue_head\(\)/{on=1} on{print} on&&/^}/{exit}' "$AM" >> "$H/loan.sh"
 grep -q '_land_prio_loan_start' "$H/loan.sh" || { echo "FAIL the loan helpers were not found in $AM"; exit 1; }
 git init -q --bare --initial-branch=main origin.git
 git clone -q origin.git base 2>/dev/null

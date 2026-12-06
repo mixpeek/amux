@@ -9452,9 +9452,31 @@ _land_precheck() {
   full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-precheck.log"
   mkdir -p "${full%/*}"; printf '%s\n' "$out" > "$full"
   case "$(_land_precheck_verdict "$rc" "$out")" in
-    pass) printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc, nice $(_land_work_nice), verdict=land_work_niced)" >> "$log"; return 0 ;;
+    pass)
+      # A pass that says it left a gate unjudged covers only the gates that ran
+      # (mixpeek-cicd, 2026-12-06: commits whose tests gate timed out at
+      # enqueue rode fast lands untested on 12-05 and 12-06, and only the
+      # tests after the land caught them). The ticket records what was left
+      # (AMUX_LAND_UNJUDGED, its 7th line) and waits out of batches until a
+      # recheck judges it. AMUX_LAND_UNJUDGED_WAIT=0 turns that off, for one
+      # land (a gate skipped on purpose) or for good.
+      local _nj=""
+      [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" = 0 ] || _nj="$(_land_precheck_unjudged "$out")"
+      if [ -n "$_nj" ]; then
+        AMUX_LAND_UNJUDGED="not judged: $_nj"; export AMUX_LAND_UNJUDGED
+        printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s but did not judge $_nj; the ticket waits out of batches until a recheck judges it (rc $rc, verdict=land_precheck_unjudged; AMUX_LAND_UNJUDGED_WAIT=0 lets it ride). Output: $full" >> "$log"
+      else
+        AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
+        printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck passed in $(( $(date +%s) - t0 ))s (rc $rc, nice $(_land_work_nice), verdict=land_work_niced)" >> "$log"
+      fi
+      return 0 ;;
     unmeasured)
-      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0 ;;
+      if [ "${AMUX_LAND_UNJUDGED_WAIT:-1}" = 0 ]; then
+        AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED
+        printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); queued anyway, the gate still runs every leg. Output: $full" >> "$log"; return 0
+      fi
+      AMUX_LAND_UNJUDGED="unmeasured: rc $rc after $(( $(date +%s) - t0 ))s"; export AMUX_LAND_UNJUDGED
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); the ticket waits out of batches until a recheck judges it (verdict=land_precheck_unjudged). Output: $full" >> "$log"; return 0 ;;
   esac
   printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck refused (rc $rc, $(( $(date +%s) - t0 ))s); not queued. Output: $full" >> "$log"
   printf '%s\n' "$out" | tail -30 >&2
@@ -9465,6 +9487,8 @@ _land_precheck() {
   fi
   if [ "$phase" = enqueue ]; then
     echo "amux land: refused before queueing: the repository's land precheck failed on this range (full output $full). Fix the commits and run amux land again." >&2
+  elif [ "$phase" = recheck ]; then
+    echo "amux land: $(git rev-parse --short "$_pc_tip") queued with part of its range unjudged, and the recheck's land precheck refused it (full output $full); it left the queue unlanded. Fix the commits and run amux land again." >&2
   else
     echo "amux land: the land precheck refused HEAD $(git rev-parse --short "$_pc_tip") (full output $full); the queued ticket keeps its last checked commit. Fix the new commits; the next HEAD is checked again." >&2
   fi
@@ -9538,6 +9562,34 @@ _land_precheck_resolve() {
     rm -rf -- "${_pc_tmp:?}"; _pc_tmp=""
   fi
   [ -n "$top" ] && [ -x "$top/.githooks/land-precheck" ] && _pc_chk="$top/.githooks/land-precheck"
+  return 0
+}
+
+# _land_precheck_unjudged <output>: what a passing land precheck says it did
+# not judge, from its "land-precheck: NOT JUDGED HERE: <what>." line (the first
+# sentence), or nothing. A repository's precheck prints that line when it passes
+# with a gate it never heard from (a gate that timed out under load, say), so
+# the pass covers only the gates that ran.
+_land_precheck_unjudged() {
+  printf '%s\n' "$1" | grep -a -m1 -E '^land-precheck: NOT JUDGED HERE: ' \
+    | sed -E 's/^land-precheck: NOT JUDGED HERE: //; s/\. .*$//; s/\.$//' | cut -c1-200
+}
+
+# _land_queue_head <queue dir>: the ticket that may take the lock, the oldest
+# whose land precheck judged its commits. A ticket's 7th line names what its
+# precheck left unjudged; such a ticket keeps its place but never leads and
+# never joins a batch until its own waiter's recheck judges it
+# (_land_recheck_unjudged). With every ticket unjudged it prints nothing.
+# Builtins only past ls and sort: every waiter calls it on every poll.
+_land_queue_head() {
+  local t l7 _x
+  for t in $(ls "$1" 2>/dev/null | sort); do
+    [ -f "$1/$t" ] || continue
+    l7=""
+    { read -r _x; read -r _x; read -r _x; read -r _x; read -r _x; read -r _x; read -r l7; } 2>/dev/null < "$1/$t" || true
+    [ -z "$l7" ] || continue
+    printf '%s\n' "$t"; return 0
+  done
   return 0
 }
 
@@ -10309,6 +10361,8 @@ _land_status() {
     local bflag="" bver
     case "$(sed -n 4p "$q/$t" 2>/dev/null || true)" in 1) ;; 0r) bflag=", solo after refusals" ;; *) bflag=", no-batch" ;; esac
     bver="$(sed -n 5p "$q/$t" 2>/dev/null || true)"
+    local bunj; bunj="$(sed -n 7p "$q/$t" 2>/dev/null || true)"
+    [ -z "$bunj" ] || bflag="$bflag, out of batches until its recheck ($(printf '%s' "$bunj" | cut -c1-60))"
     printf '%3d  %-24s %s%s\n' "$n" "$who" "$tag" "waiting $(( ($(date +%s) - since_t) / 60 )) min (pid ${t##*-}, land ${bver:-?}$bflag)"
     [ "$who" = "$me" ] && [ -z "$mine" ] && mine=$n
   done
@@ -10712,7 +10766,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-05.66"
+LAND_BEHAVIOR_VERSION="2026-12-06.67"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -12753,7 +12807,7 @@ _land_prio_loan_back() { # <lock>: 0 once the lock is this holder's again
 }
 _land_prio_loan_step() { # <lock>: lend when a priority ticket heads the queue; take back when none does
   local lk="$1" head
-  head="$(ls "$lk.q" 2>/dev/null | sort | head -1)"
+  head="$(_land_queue_head "$lk.q")"
   if [ ! -d "$lk.lent-$$" ]; then
     case "$head" in 000*) ;; *) return 0 ;; esac
     [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] || return 0
@@ -13493,6 +13547,9 @@ cmd_land() {
       echo "amux land: --sha $land_sha is not this checkout's HEAD, so the land gate does not run on it here; the push hook refuses it without a passing receipt. Check it out and run scripts/land_gate.py first (verdict=land_gate_skipped_sha)" >&2
     fi
   fi
+  # AMUX_LAND_UNJUDGED comes from this land's own precheck (or an adopted
+  # ticket); one inherited from a shell says nothing about these commits.
+  [ "${AMUX_LAND_PRECHECKED:-}" = 1 ] || [ -n "${AMUX_LAND_ADOPT:-}" ] || unset AMUX_LAND_UNJUDGED
   # PRECHECK FIRST: the repository's land precheck takes seconds and the gate
   # takes minutes, so a range the precheck refuses comes back before the gate
   # builds anything. On 2026-11-12 PR #448 passed a full gate and was then
@@ -14445,7 +14502,9 @@ p.communicate(msg.encode())
   # 19:21Z, it committed 4637b51e34 and 0a318ffbdd while waiting, and another
   # holder's 20:53Z batch replayed them unchecked into two red CI runs of an
   # 8-lane batch (mixpeek-dev, 2026-11-24). _land_recheck_head moves _tk_ok.
-  _land_ticket_to() { printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" > "$1"; }
+  # Line 7: what the land precheck left unjudged in the commit line 2 names,
+  # empty when it judged everything (_land_queue_head).
+  _land_ticket_to() { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$me" "${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}" "$common" "$batchable" "$LAND_BEHAVIOR_VERSION" "$prio_reason" "${AMUX_LAND_UNJUDGED:-}" > "$1"; }
   _land_ticket() { _land_ticket_to "${q:?}/${tname:?}"; }
   if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
     # --adopt: take over an old-code waiter's ticket, keeping its NAME (its
@@ -14467,6 +14526,11 @@ p.communicate(msg.encode())
       echo "$tname" > "${q:?}/.adopt-${_old##*-}"
       _land_log "adopted ticket ${_old} (land code $(sed -n 5p "${q:?}/${tname:?}" 2>/dev/null || echo ?)) at its place, now on $LAND_BEHAVIOR_VERSION"
     fi
+  fi
+  # Adopted or self-upgraded: the ticket also says what its precheck left
+  # unjudged, and the ticket is what every other waiter reads.
+  if [ -n "${AMUX_LAND_ADOPT:-}" ]; then
+    AMUX_LAND_UNJUDGED="$(sed -n 7p "${q:?}/${tname:?}" 2>/dev/null || true)"; export AMUX_LAND_UNJUDGED
   fi
   if [ -z "$land_sha" ]; then
     # Adopted or self-upgraded: the ticket already names the checked commit.
@@ -14490,6 +14554,46 @@ p.communicate(msg.encode())
     fi
     _land_log "WARN HEAD moved to $(git rev-parse --short "$_h") while queued and the land precheck refused it; the ticket keeps $(git rev-parse --short "${_tk_ok:-$_h}"), the last checked commit verdict=land_head_rechecked result=refused"
     _pc_bad="$_h"; return 1
+  }
+  # _land_recheck_unjudged: a waiter whose land precheck left part of its range
+  # unjudged (AMUX_LAND_UNJUDGED) runs the precheck again on the ticket's
+  # commit, AMUX_LAND_UNJUDGED_RECHECK_S (default 120) after it queued, then
+  # twice as long after each recheck that still leaves it unjudged, up to
+  # AMUX_LAND_UNJUDGED_RECHECK_MAX_S (default 900), so a loaded box is not
+  # loaded further. Each runs outside any hold with AMUX_LAND_RECHECK_TIMEOUT_S
+  # (default the precheck's own budget). A full pass clears line 7: the ticket
+  # leads and joins batches from its old place. A refusal takes it out of the
+  # queue unlanded (rc 1). Past AMUX_LAND_UNJUDGED_MAX_S (default 3600) it
+  # rides unjudged, logged, so a box too loaded to judge never parks a lane.
+  _uj_since=""; _uj_last=0; _uj_n=0; _uj_gap=0
+  _land_recheck_unjudged() {
+    local _s _t0 _was="${AMUX_LAND_UNJUDGED:-}" _gmax="${AMUX_LAND_UNJUDGED_RECHECK_MAX_S:-900}"
+    [ -n "$_was" ] && [ -f "${q:?}/${tname:?}" ] || return 0
+    _s="$(sed -n 2p "${q:?}/${tname:?}" 2>/dev/null)"; [ -n "$_s" ] || return 0
+    if [ -z "$_uj_since" ]; then
+      _uj_since=$(date +%s); _uj_last=$_uj_since; _uj_n=0; _uj_gap="${AMUX_LAND_UNJUDGED_RECHECK_S:-120}"
+    fi
+    if [ $(( $(date +%s) - _uj_since )) -ge "${AMUX_LAND_UNJUDGED_MAX_S:-3600}" ]; then
+      _land_log "WARN no land precheck judged $(git rev-parse --short "$_s") in $_uj_n recheck(s) over $(( $(date +%s) - _uj_since ))s ($_was); it leads and joins batches unjudged, as before this check verdict=land_unjudged_rides"
+      AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED; _land_ticket; _uj_since=""; return 0
+    fi
+    [ $(( $(date +%s) - _uj_last )) -ge "$_uj_gap" ] || return 0
+    _t0=$(date +%s); _uj_n=$((_uj_n + 1))
+    if AMUX_LAND_PRECHECK_TIMEOUT_S="${AMUX_LAND_RECHECK_TIMEOUT_S:-${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}}" \
+         _land_precheck "$remote" "$branch" "$_s" "$me" "$log" recheck; then
+      _uj_last=$(date +%s)
+      if [ -z "${AMUX_LAND_UNJUDGED:-}" ]; then
+        _land_log "the recheck judged $(git rev-parse --short "$_s") in $(( _uj_last - _t0 ))s (recheck $_uj_n, $(( _uj_last - _uj_since ))s after it queued with $_was); it leads and joins batches from its place verdict=land_unjudged_rechecked result=pass"
+        _uj_since=""
+      else
+        _uj_gap=$(( _uj_gap * 2 )); [ "$_uj_gap" -le "$_gmax" ] || _uj_gap="$_gmax"
+        _land_log "the recheck still left $(git rev-parse --short "$_s") unjudged ($AMUX_LAND_UNJUDGED; recheck $_uj_n); out of batches, next recheck in ${_uj_gap}s verdict=land_unjudged_rechecked result=unjudged"
+      fi
+      _land_ticket; return 0
+    fi
+    rm -f -- "${q:?}/${tname:?}"
+    _land_log "the recheck refused $(git rev-parse --short "$_s") (recheck $_uj_n; it queued with $_was); it leaves the queue unlanded verdict=land_unjudged_rechecked result=refused"
+    return 1
   }
   # NOTHING TO LAND HERE (velocity 2026-12-05): a land whose commit is already
   # on the remote branch when it queues has nothing of its own to push. It used
@@ -14620,11 +14724,15 @@ p.communicate(msg.encode())
       _land_log "already on $remote/$branch ($(git rev-parse --short "$_tk_sha") landed in another holder's batch); leaving the queue, nothing left to land"
       return 0
     fi
+    # Unjudged: this waiter's own recheck, while the queue drains past it.
+    if [ -n "${AMUX_LAND_UNJUDGED:-}" ]; then
+      _land_recheck_unjudged || return 1
+    fi
     for t in "$q"/*; do
       [ -e "$t" ] || continue
       kill -0 "${t##*-}" 2>/dev/null || { _land_log "dropped the ticket of a waiter that exited ($(head -1 "$t" 2>/dev/null || echo ?), pid ${t##*-})"; rm -f -- "${t:?}"; }
     done
-    head="$(ls "$q" | sort | head -1)"
+    head="$(_land_queue_head "$q")"
     # SELF-UPGRADE (mixpeek-override, 2026-10-02: every land release cost a
     # broadcast to 8-11 lanes, and lanes that missed it kept the old failure
     # mode in the batch). A WAITER whose installed CLI now carries a different
@@ -14704,7 +14812,7 @@ p.communicate(msg.encode())
         orig_args=(${_da[@]+"${_da[@]}"})
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
         trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
-        head="$(ls "$q" | sort | head -1)"
+        head="$(_land_queue_head "$q")"
       fi
       rm -f -- "${q:?}/.demote-$$"
     fi
@@ -14737,7 +14845,7 @@ p.communicate(msg.encode())
         tname="$_hd"; _demoted_self=1
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
         trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
-        head="$(ls "$q" | sort | head -1)"
+        head="$(_land_queue_head "$q")"
       fi
       rm -f -- "${q:?}/.tohead-$$"
     fi
@@ -14749,7 +14857,7 @@ p.communicate(msg.encode())
         tname="$aged"
         # shellcheck disable=SC2064  # expanded now on purpose: locals are gone when the trap runs
         trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
-        head="$(ls "$q" | sort | head -1)"
+        head="$(_land_queue_head "$q")"
       fi
     fi
     if [ "$head" = "$tname" ] && ! _land_loan_blocks "$lock" "$tname" && mkdir "$lock" 2>/dev/null; then break; fi
@@ -14821,6 +14929,7 @@ p.communicate(msg.encode())
     local _ps=5 _rank _base _per _cap
     _rank="$(ls "$q" 2>/dev/null | sort | grep -n -x -F "$tname" | cut -d: -f1)"
     case "$_rank" in ''|*[!0-9]*) _rank=3 ;; esac
+    [ "$head" != "$tname" ] || _rank=1
     if [ "$_rank" -gt 2 ]; then
       _base="${AMUX_LAND_WAIT_POLL_S:-30}"; _per="${AMUX_LAND_WAIT_POLL_PER_PLACE_S:-10}"; _cap="${AMUX_LAND_WAIT_POLL_MAX_S:-300}"
       case "$_base$_per$_cap" in *[!0-9]*) _base=30 _per=10 _cap=300 ;; esac
@@ -14929,7 +15038,7 @@ p.communicate(msg.encode())
     if [ -n "${_mq_prefix_cap:-}" ]; then
       max="$_mq_prefix_cap"; _mq_prefix_cap=""
     fi
-    local n=0 tk who wsha wcommon wbatch base c tree msg new t0 ok seen=" " made _left=""
+    local n=0 tk who wsha wcommon wbatch wunj base c tree msg new t0 ok seen=" " made _left=""
     stack_tip="$1"; stack_in=""; stack_map=""
     # Every skip names itself (mixpeek-override, 2026-10-02 16:09Z: 7 of 22
     # batchable waiters were left out with no log line, and no check rerun
@@ -14958,6 +15067,10 @@ p.communicate(msg.encode())
       who=""; wsha=""; wcommon=""; wbatch=""
       { read -r who; read -r wsha; read -r wcommon; read -r wbatch; } < "$q/$tk" 2>/dev/null || true
       [ "$wbatch" = 1 ] || { _sk "$tk" "not batchable (flag ${wbatch:-?})"; continue; }
+      # Its land precheck left part of its range unjudged: it waits for its
+      # own recheck (_land_recheck_unjudged) rather than ride a batch untested.
+      wunj="$(sed -n 7p "$q/$tk" 2>/dev/null || true)"
+      [ -z "$wunj" ] || { _sk "$tk" "its land precheck has not judged ${wsha:0:10} ($wunj); it waits for its recheck verdict=land_batch_skip_unjudged"; continue; }
       # A WAITER IN ANOTHER CLONE of the same remote (the queue key is the
       # remote's URL) is fetched from that clone. It was skipped: on
       # mixpeek-dev every lane lands from its own clone, so a queue 26 deep
