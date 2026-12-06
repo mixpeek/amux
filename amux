@@ -10740,7 +10740,10 @@ _land_cancel() {
       local powner
       powner="$(_land_pid_owner "$pid" "$pgid")"
       if [ "$powner" != "$me" ]; then
-        echo "amux land: land pid $pid (process group $pgid) in $here belongs to ${powner:-an owner nobody recorded}; not cancelled" >&2
+        # Name the sanctioned path (L15, mixpeek-meta-worker 12-05: mixpeek-cicd
+        # stopped a foreground revert land owned by "amux" with a raw
+        # kill -TERM of its group, believing --cancel could not reach it).
+        echo "amux land: land pid $pid (process group $pgid) in $here belongs to ${powner:-an owner nobody recorded}; not cancelled. To stop it anyway: amux land --cancel-for ${powner:-<lane>} $pid --reason \"<why>\"" >&2
         printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "left land pid $pid (pgid $pgid, $here) alone: owner ${powner:-unrecorded}, not $me" >> "$HOME/.amux/logs/land.log"
         continue
       fi
@@ -10796,7 +10799,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-06.67"
+LAND_BEHAVIOR_VERSION="2026-12-06.68"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13994,13 +13997,22 @@ p.communicate(msg.encode())
   # fix yielded main to an ordinary land on the Mac (mixpeek-meta-worker,
   # 2026-11-25 04:09Z). An announcement from before the field reads as ordinary.
   _land_rl_prio_only() { [ "${_LAND_RL_PRIO:-0}" = 1 ] && echo priority-only; return 0; }
-  _land_rl_other_waiter() { # <remote> <branch> [priority-only]: prints the waiter, 0 when another land announced it waits
-    local _ls _sha _name _mine _exp _pre="refs/amux/land-wait/$2"
-    _ls="$(git ls-remote "$1" "$_pre/*" 2>/dev/null)" || return 1
+  _land_rl_other_waiter() { # <remote> <branch> [priority-only]: prints the waiter, 0 when another land announced it waits; 2 when the remote could not be read
+    local _ls _sha _name _mine _exp _seen _pre="refs/amux/land-wait/$2"
+    # 2, not 1: an unreadable remote is not "nobody waits" (L13, mixpeek-meta-worker
+    # 12-05: half of mixpeek-dev's yields ended "stopped waiting" in 20-60 s
+    # while the Mac waiter went on waiting). The yield keeps waiting on a 2.
+    _ls="$(git ls-remote "$1" "$_pre/*" 2>/dev/null)" || return 2
     _mine="$(_land_rl_wref "$2")"
     while read -r _sha _name; do
       [ -n "$_sha" ] && [ "$_name" != "$_mine" ] && [ "${_name%/*}" = "$_pre" ] || continue
-      git fetch -q --no-tags "$1" "+$_name:refs/amux/land-wait-seen/$2/${_name##*/}" 2>/dev/null || continue
+      _seen="refs/amux/land-wait-seen/$2/${_name##*/}"
+      git fetch -q --no-tags "$1" "+$_name:$_seen" 2>/dev/null || continue
+      # Read the commit the fetch brought, not the sha ls-remote listed: a
+      # waiter's beat (every 20 s) can move its ref between the two calls, and
+      # the listed commit is then not here, so its expiry read empty and a
+      # live waiter was skipped as gone (L13).
+      _sha="$(git rev-parse -q --verify "$_seen^{commit}" 2>/dev/null)" || continue
       _exp="$(_land_rl_field "$_sha" expires_at)"; case "$_exp" in ''|*[!0-9]*) continue ;; esac
       # A waiter that stopped refreshing (killed) is gone past its expiry and
       # the skew; its ref is deleted so no other reader counts it.
@@ -14086,7 +14098,7 @@ p.communicate(msg.encode())
   }
   _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
     [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
-    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _p_b=""
+    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _p_b="" _own_chk=0
     # The lease state lives BESIDE the local lock, per process: a local
     # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
     # old holder's heartbeat exited and its lease stopped renewing (review item 1).
@@ -14130,6 +14142,18 @@ p.communicate(msg.encode())
             _land_rl_beat_start "$_r" "$2"
             _land_rl_say "verdict=land_remote_lease_wait_beat: $(_land_rl_wref "$2") is refreshed every ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}s in the background while this land waits"
           fi
+          # ALREADY ON MAIN? (L8, mixpeek-meta-worker 12-05: two lands waited 8-9
+          # min on the other machine's lease for commits its batch had already
+          # pushed.) Every AMUX_LAND_LANDED_CHECK_S (60) the waiting holder
+          # fetches the branch; once its own commit is on it, it leaves without
+          # the lease (rc 9 to the caller, which ends the land as landed).
+          if [ -n "${_LAND_RL_OWN_SHA:-}" ] && [ $(( _now - ${_own_chk:-0} )) -ge "${AMUX_LAND_LANDED_CHECK_S:-60}" ]; then
+            _own_chk="$_now"
+            if git fetch -q --no-tags "$_r" "$2" 2>/dev/null && git merge-base --is-ancestor "$_LAND_RL_OWN_SHA" "$_r/$2" 2>/dev/null; then
+              _land_rl_say "verdict=land_landed_while_waiting: $(git rev-parse --short "$_LAND_RL_OWN_SHA") is already on $_r/$2 (another land carried it) after ${_w}s waiting on the lease held by $_who; leaving without it"
+              return 9
+            fi
+          fi
           # A test seam: a slow step in the wait loop (cicd's item 4).
           case "${AMUX_LAND_TEST_WAIT_STEP_S:-}" in ''|*[!0-9]*) ;; *) sleep "$AMUX_LAND_TEST_WAIT_STEP_S" ;; esac
           if declare -F _land_ahead_wait_tick >/dev/null; then _land_ahead_wait_tick >/dev/null 2>&1 || true; fi
@@ -14163,7 +14187,11 @@ p.communicate(msg.encode())
             [ -e "$_LAND_RL_DIR/rl-wait" ] && _land_rl_announce "$_r" "$2" "$(date +%s)"
             _ycur="$(_land_rl_ls "$_r" "$_ref" 2>/dev/null)" || continue
             [ -n "$_ycur" ] && [ "$_ycur" != "$_cur" ] && { _yend="took it"; break; }
-            _land_rl_other_waiter "$_r" "$2" "$(_land_rl_prio_only)" >/dev/null || { _yend="stopped waiting"; break; }
+            local _orc=0; _land_rl_other_waiter "$_r" "$2" "$(_land_rl_prio_only)" >/dev/null || _orc=$?
+            # 2 is an unreadable remote: the waiter's state is unknown, so keep
+            # yielding (the cap still ends it) rather than read it as gone (L13).
+            if [ "$_orc" = 2 ]; then _land_rl_say "verdict=land_remote_lease_yield_unread: could not read the wait refs after ${_ys}s; still yielding"; continue; fi
+            [ "$_orc" = 0 ] || { _yend="stopped waiting"; break; }
           done
           _land_rl_say "verdict=land_remote_lease_yield_done: $_waiter $_yend after ${_ys}s"
           _w=$(( _w + _ys )); continue
@@ -14211,6 +14239,24 @@ p.communicate(msg.encode())
       _nap=""
       kill -0 "$_parent" 2>/dev/null || exit 0
       _cur="$(cat "$_LAND_RL_DIR/rl-sha" 2>/dev/null)"; [ -n "$_cur" ] || exit 0
+      # A HOLDER WHOSE LOCAL LOCK WAS TAKEN OVER STOPS RENEWING (L7,
+      # mixpeek-meta-worker 12-05). A local waiter takes the lock past
+      # --max-hold, and this beat went on renewing the remote lease for a land
+      # that no longer holds main here, so the new holder waited on it. Once
+      # $lock/pid names another land (not while this land lends the lock to a
+      # --priority ticket, nor in the instant between a mkdir and its pid
+      # write), the lease is released and rl-lost set, so this land pushes
+      # nothing. Its push.pid now belongs to the new holder: left alone.
+      local _lp; _lp="$(cat "$_LAND_RL_LOCK/pid" 2>/dev/null || true)"
+      if [ -n "$_lp" ] && [ "$_lp" != "$_parent" ] && [ ! -d "$_LAND_RL_LOCK.lent-$_parent" ]; then
+        : > "$_LAND_RL_DIR/rl-lost"
+        if _land_rl_push "$1" "$2" "$_cur" ""; then
+          _land_rl_say "ERROR verdict=land_remote_lease_lost_local_lock: the local lock is now held by pid $_lp (taken over past --max-hold); released $2 and stopped renewing; this land pushes nothing"
+        else
+          _land_rl_say "ERROR verdict=land_remote_lease_lost_local_lock_release_failed: the local lock is held by pid $_lp; could not delete $2, it expires on its own"
+        fi
+        exit 0
+      fi
       # A HOLDER THAT MAKES NO PROGRESS GIVES THE LEASE BACK (mixpeek-meta-worker,
       # 12-05): 6839's hung fetch held main 103 min while this beat renewed it.
       # Every logged step, network git call and gh poll touches $lock/progress,
@@ -14753,6 +14799,13 @@ p.communicate(msg.encode())
       rm -f -- "${q:?}/${tname:?}"
       _land_log "already on $remote/$branch ($(git rev-parse --short "$_tk_sha") landed in another holder's batch); leaving the queue, nothing left to land"
       return 0
+    fi
+    # Its working directory is gone (L9): a land cannot run git there, so it
+    # gives up its place now instead of taking the lock and failing (rc 7).
+    if ! [ . -ef "$PWD" ]; then
+      rm -f -- "${q:?}/${tname:?}"
+      _land_log "ERROR verdict=land_cwd_gone: this waiter's working directory $PWD is gone; dropped its ticket, nothing landed. Land again from a checkout that exists"
+      return 7
     fi
     # Unjudged: this waiter's own recheck, while the queue drains past it.
     if [ -n "${AMUX_LAND_UNJUDGED:-}" ]; then
@@ -15476,7 +15529,22 @@ $f"
   # 2026-11-06). Below the definitions, which do nothing else, so the take's
   # wait can publish this host's land-ahead composition (_land_ahead_wait_tick).
   _LAND_RL_REMOTE="$remote"; _LAND_RL_BRANCH="$branch"
-  _land_rl_take "$remote" "$branch" "$lock" || return 7
+  # A land whose working directory was deleted while it waited cannot run git
+  # here (L9, mixpeek-meta-worker 12-05: mvs-infra's pid 60006 took main and
+  # failed rc 7 after 35 s). It gives the lock back before taking the lease.
+  if ! [ . -ef "$PWD" ]; then
+    _land_log "ERROR verdict=land_cwd_gone: this land's working directory $PWD is gone; nothing to land from, leaving before the lease"
+    return 7
+  fi
+  local _rl_rc=0
+  _LAND_RL_OWN_SHA="${land_sha:-${_tk_ok:-$(git rev-parse HEAD)}}"
+  _land_rl_take "$remote" "$branch" "$lock" || _rl_rc=$?
+  _LAND_RL_OWN_SHA=""
+  if [ "$_rl_rc" = 9 ]; then
+    _land_log "$(git rev-parse --short "${land_sha:-${_tk_ok:-HEAD}}") landed while this land waited on the lease; nothing to push"
+    return 0
+  fi
+  [ "$_rl_rc" = 0 ] || return 7
 
   local i out rc full verdicts lanes solo=0 _force_replay=0 batch_skip=" " stack_map="" named
   # The merge queue's mode for this hold (see _land_mq_mode); off lands as before.

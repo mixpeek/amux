@@ -72,6 +72,16 @@
 #      alive through a background beat, so another machine never reads it as
 #      stale (mixpeek-cicd's CI-queue-silent-drop item 4, 12-05: mvs-infra's
 #      78172 had its live ref deleted three times)
+#  30. a holder waiting on another machine's lease whose commit reaches main
+#      meanwhile leaves at once, without the lease (L8, mixpeek-meta-worker
+#      12-05: two lands waited 8-9 min for commits already landed)
+#  31. a queued waiter whose working directory is deleted drops its ticket
+#      and never takes the lock (L9: mvs-infra's 60006 took main, rc 7)
+#  32. a holder whose local lock another land took over stops renewing the
+#      remote lease and releases it (L7)
+#  33. the fairness yield sees a waiter whose ref moved between ls-remote and
+#      the fetch: it reads the fetched commit (L13: half of mixpeek-dev's
+#      yields ended "stopped waiting" while the Mac waiter still waited)
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -552,6 +562,77 @@ wait "$pw" 2>/dev/null
   && ok "a waiter with a slow wait step keeps its ref unexpired, and removes it when it gives up" \
   || bad "29: ref=$wr expires_at=$wexp read_at=$tread waiters=$(waiters | tr '\n' ' '): $(grep -E 'lease_|beat' "$H/wbeat.out" | head -4)"
 git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
+
+# 30: another machine holds the lease; our commit lands on main meanwhile.
+commit a f l8
+theirs="$(other_lease vm-host:3030 $(( $(date +%s) + 600 )))"
+( land a l8 AMUX_LAND_LANDED_CHECK_S=1 AMUX_LAND_ANNOUNCE_PREP=0 ) & p30=$!
+for _ in $(seq 1 120); do grep -q 'lease_wait' "$H/l8.out" 2>/dev/null && break; sleep 0.25; done
+t30=$(date +%s); git -C "$H/a" push -q --no-verify origin HEAD:main
+wait "$p30"; rc=$?
+{ [ "$rc" = 0 ] && grep -q 'verdict=land_landed_while_waiting: .* is already on origin/main' "$H/l8.out" \
+  && [ $(( $(date +%s) - t30 )) -lt 30 ] && [ "$(lease_now)" = "$theirs" ] && [ -z "$(waiters)" ]; } \
+  && ok "a holder whose commit lands while it waits on the lease leaves without it" \
+  || bad "30: rc=$rc after $(( $(date +%s) - t30 ))s lease=$(lease_now) waiters=$(waiters | tr '\n' ' '): $(grep -E 'lease_|landed' "$H/l8.out" | head -4)"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
+
+# 31: a holds the local lock in its gate; a worktree of the same repository
+# queues behind it, then the worktree is deleted.
+commit a f l9a; touch "$H/hold"
+( land a l9a ) & p31a=$!
+for _ in $(seq 1 120); do [ -s "$H/lease-during-gate" ] && grep -q hook "$H/hook-runs" 2>/dev/null && break; sleep 0.25; done
+git -C "$H/a" worktree add -q --detach "$H/w9" HEAD 2>/dev/null
+echo l9 > "$H/w9/g9"; git -C "$H/w9" add g9; git -C "$H/w9" commit -qm g9
+( land w9 l9w ) & p31w=$!
+for _ in $(seq 1 120); do grep -qE 'waiting|queue position' "$H/l9w.out" 2>/dev/null && break; sleep 0.25; done
+rm -rf -- "${H:?}/w9"; sleep 3; rm -f "$H/hold"
+wait "$p31w"; rcw=$?; wait "$p31a"; rca=$?
+{ [ "$rcw" = 7 ] && [ "$rca" = 0 ] && grep -q 'verdict=land_cwd_gone' "$H/l9w.out" && ! grep -q 'lease_taken' "$H/l9w.out" \
+  && [ -z "$(ls "$H/.amux/locks/"*.q 2>/dev/null)" ]; } \
+  && ok "a waiter whose worktree is deleted drops its ticket and never takes the lock" \
+  || bad "31: rcw=$rcw rca=$rca queue=$(ls "$H/.amux/locks/"*.q 2>/dev/null | tr '\n' ' '): $(tail -3 "$H/l9w.out")"
+git -C "$H/a" worktree prune 2>/dev/null
+
+# 32: a holds the lease in its gate; its local lock's pid is overwritten, as a
+# --max-hold takeover leaves it.
+commit a f l7; touch "$H/hold"; before="$(main_has f)"
+( land a l7 AMUX_LAND_REMOTE_LEASE_RENEW_S=1 ) & p32=$!
+for _ in $(seq 1 120); do [ -n "$(lease_now)" ] && grep -q 'lease_taken' "$H/l7.out" 2>/dev/null && break; sleep 0.25; done
+sleep 600 & other=$!
+for lk in "$H/.amux/locks/"land-*; do case "$lk" in *.q|*.rl.*|*.lent-*|*.loan) continue ;; esac; [ -f "$lk/pid" ] && echo "$other" > "$lk/pid"; done
+for _ in $(seq 1 40); do grep -q 'land_remote_lease_lost_local_lock' "$L" 2>/dev/null && break; sleep 0.25; done
+gone=""; [ -z "$(lease_now)" ] && gone=1
+# The gate ends. The refused push ends the land (rc 7), or its next attempt
+# re-queues behind the lock's new holder ("lost the lock ... re-queuing") and
+# lands only after it; either way nothing lands while the new holder has it.
+rm -f "$H/hold"
+for _ in $(seq 1 60); do { grep -q 'lost the lock on main' "$L" 2>/dev/null || ! kill -0 "$p32" 2>/dev/null; } && break; sleep 0.25; done
+sleep 2; while_held="$(main_has f)"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+for lk in "$H/.amux/locks/"land-*; do case "$lk" in *.q) ;; *) [ "$(cat "$lk/pid" 2>/dev/null)" = "$other" ] && rm -rf -- "$lk" ;; esac; done
+wait "$p32"; rc=$?
+{ [ -n "$gone" ] && grep -q 'verdict=land_remote_lease_lost_local_lock: the local lock is now held by pid' "$L" \
+  && { [ "$rc" = 7 ] || grep -q 'lost the lock on main .* re-queuing' "$L"; } && [ "$while_held" = "$before" ]; } \
+  && ok "a holder whose local lock was taken over releases the lease, pushes nothing while the new holder has it, and re-queues (rc $rc, then f=$(main_has f))" \
+  || bad "32: rc=$rc gone=$gone f while held=$while_held was $before: $(grep -a 'lost_local_lock\|lost the lock\|lease_' "$L" | tail -3)"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
+
+# 33: the other machine's waiter ref is fresh, but ls-remote lists an older
+# commit of it, one this clone never fetched (the beat moved the ref in between).
+wa33() { local t c; t="$(git -C "$1" mktree </dev/null)"
+  c="$(printf 'amux land lease\n\nholder=vm:3333\nlane=vm-race\nhead=abc1234\ntaken_at=\nexpires_at=%s\npriority=0\nwait_since=\n' "$2" | git -C "$1" commit-tree "$t")"; echo "$c"; }
+stale="$(wa33 "$H/origin.git" $(( $(date +%s) + 601 )))"
+fresh="$(wa33 "$H/a" $(( $(date +%s) + 600 )))"; git -C "$H/a" push -q --no-verify --force origin "$fresh:refs/amux/land-wait/main/vm-3333"
+mkdir -p "$H/racebin"
+printf '#!/bin/sh\nif [ "$1" = ls-remote ]; then %s "$@" | sed "s#^[0-9a-f]*\\([[:space:]]*refs/amux/land-wait/main/vm-3333\\)\\$#%s\\1#"; exit 0; fi\nexec %s "$@"\n' \
+  "$(command -v git)" "$stale" "$(command -v git)" > "$H/racebin/git"; chmod +x "$H/racebin/git"
+commit a f l13
+land a l13 PATH="$H/racebin:$PATH" AMUX_LAND_REMOTE_LEASE_YIELD_MAX_S=3 AMUX_LAND_ANNOUNCE_PREP=0; rc=$?
+git -C "$H/a" push -q --no-verify origin ":refs/amux/land-wait/main/vm-3333" 2>/dev/null
+{ [ "$rc" = 0 ] && grep -q 'verdict=land_remote_lease_yield: .*vm:3333 (vm-race) waits' "$H/l13.out" \
+  && ! grep -q 'vm:3333 (vm-race) stopped waiting' "$H/l13.out" && [ "$(main_has f)" = l13 ]; } \
+  && ok "the yield reads the waiter's fetched commit, so a ref moved mid-read still counts" \
+  || bad "33: rc=$rc f=$(main_has f): $(grep 'lease_' "$H/l13.out" | head -4)"
 
 # 7
 commit a f off
