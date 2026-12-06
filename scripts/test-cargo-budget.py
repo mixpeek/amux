@@ -440,10 +440,12 @@ class CargoBudgetTests(unittest.TestCase):
         self.assertEqual(data['AMUX_CARGO_MAX_RSS_MB'], str(rss))
         self.assertIn('"max_rss_bytes": %d' % (rss * 1024**2), err)
 
-    def test_a_large_host_keeps_two_builds_and_the_12_gb_ceiling(self):
+    def test_a_large_host_keeps_two_builds_and_a_quarter_of_ram(self):
+        # A quarter of a 64 GB host (12-05: an amux-server test build peaks
+        # at 17-20 GB, past the old sixth), above the 12 GB floor.
         data, err = self.run_wrapper(65536)
         self.assertNotIn('AMUX_CARGO_MAX_CONCURRENT', data)
-        self.assertEqual(data['AMUX_CARGO_MAX_RSS_MB'], '18432' if 'cargo_scope_capped' in err else '12288')
+        self.assertEqual(data['AMUX_CARGO_MAX_RSS_MB'], '24576' if 'cargo_scope_capped' in err else '16384')
 
     def test_an_explicit_setting_outranks_the_host_size(self):
         data, err = self.run_wrapper(7745, AMUX_CARGO_MAX_CONCURRENT='3', AMUX_CARGO_MAX_RSS_MB='2048')
