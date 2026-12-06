@@ -14077,19 +14077,36 @@ p.communicate(msg.encode())
     printf 'refs/amux/land-wait/%s/%s' "$1" "$(printf '%s' "$_LAND_RL_ID" | tr -c 'A-Za-z0-9._-' '-')"
   }
   _land_rl_announce() { # <remote> <branch> <now>: say on the remote that this land waits
-    local _poll="${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" _exp _c
+    local _poll="${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" _exp _c _e _o
+    # ONE WRITER PER WAITER REF. While this land's beat runs, the beat alone
+    # pushes the ref. The wait loop and the yield pushed it too, and a push
+    # that overlapped the beat's lost the remote's compare-and-swap on the
+    # ref, so git failed it: every one of mixpeek-dev's 85
+    # land_remote_lease_announce_failed from 22:45Z 12-05 to 06:19Z 12-06 came
+    # while a beat refreshed the same ref, as did 29 of the Mac's 33, and none
+    # came before the wait loop's beat (a7844ae91).
+    if [ "${_LAND_RL_IN_BEAT:-0}" != 1 ] && _land_rl_beat_alive; then return 0; fi
     # `|| true`: no rl-wait yet is the first announcement, and under set -e a
     # failing read here ended a land called outside an `||` list.
     _exp="$(cat "$_LAND_RL_DIR/rl-wait" 2>/dev/null || true)"; case "$_exp" in ''|*[!0-9]*) _exp=0 ;; esac
     [ $(( _exp - $3 )) -ge $(( _poll * 2 )) ] && return 0
     _exp=$(( $3 + _poll * 4 )); [ -n "${_LAND_RL_WAIT_SINCE:-}" ] || _LAND_RL_WAIT_SINCE="$3"   # its place in line
-    if _c="$(_land_rl_commit "$_exp")" && git push --no-verify --porcelain --force "$1" "$_c:$(_land_rl_wref "$2")" >/dev/null 2>&1; then
+    # git's own words name the cause, so they are kept for the WARN: the
+    # failures above said only "could not push", and nothing told why.
+    _e="$(mktemp "${TMPDIR:-/tmp}/amux-rl-ann.XXXXXX")" || _e=/dev/null
+    if _c="$(_land_rl_commit "$_exp" 2>"$_e")" && git push --no-verify --porcelain --force "$1" "$_c:$(_land_rl_wref "$2")" >>"$_e" 2>&1; then
       echo "$_exp" > "$_LAND_RL_DIR/rl-wait"
     else
       # The holder's machine then sees no waiter and may land twice in a row:
-      # slower for this land, never unsafe, and said here.
-      _land_rl_say "WARN verdict=land_remote_lease_announce_failed: could not push $(_land_rl_wref "$2"); the holder's machine will not yield to this waiter"
+      # slower for this land, never unsafe, and said here. The porcelain's
+      # "!" line carries the remote's reason; "To", "Done" and git's generic
+      # "failed to push some refs" line say nothing more. Credentials in a URL
+      # are masked, as in _land_rl_ls.
+      _o="$(sed -E '/^[[:space:]]*$/d; /^To /d; /^Done$/d; /^error: failed to push some refs/d' "$_e" 2>/dev/null | tail -n 2 \
+        | tr '\t\n' '  ' | sed -E 's#://[^/@ ]*@#://***@#g; s/  +/ /g; s/ +$//' || true)"
+      _land_rl_say "WARN verdict=land_remote_lease_announce_failed: could not push $(_land_rl_wref "$2"); the holder's machine will not yield to this waiter; git said: ${_o:-nothing}"
     fi
+    [ "$_e" = /dev/null ] || rm -f -- "$_e"
   }
   _land_rl_unannounce() { # <remote> <branch>: delete this land's waiter ref, if it pushed one
     _land_rl_prep_stop
@@ -14182,11 +14199,14 @@ p.communicate(msg.encode())
   # 12-05) and that never noticed. One background beat, started while the
   # holder prepares or when the take starts waiting, re-announces every
   # POLL_S until the lease is taken or the land exits (_land_rl_unannounce).
+  _land_rl_beat_alive() { # 0 while this land's beat runs; it is then the waiter ref's only writer
+    local _p; _p="$(cat "${_LAND_RL_DIR:-/nonexistent}/rl-prep.pid" 2>/dev/null || true)"
+    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
+  }
   _land_rl_beat_start() { # <remote> <branch>
-    local _p; _p="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"
-    [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0
+    _land_rl_beat_alive && return 0
     (
-      _LAND_NO_PROGRESS=1
+      _LAND_NO_PROGRESS=1; _LAND_RL_IN_BEAT=1
       trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
       while kill -0 $$ 2>/dev/null; do
         sleep "${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}" & wait $! || exit 0
@@ -14204,7 +14224,7 @@ p.communicate(msg.encode())
   }
   _land_rl_take() { # <remote> <branch> <lock dir>: 0 holding (or off), 7 not held: nothing may be pushed
     [ "${AMUX_LAND_REMOTE_LEASE:-on}" = off ] && return 0
-    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _p_b="" _own_chk=0
+    local _r="$1" _ref _ttl _cap _skew _w=0 _cur _exp _age _who _new _said="" _now _yielded="" _cas_fail=0 _own_chk=0
     # The lease state lives BESIDE the local lock, per process: a local
     # takeover (rm -rf of the lock dir) deleted rl-sha and rl-hb.pid, so the
     # old holder's heartbeat exited and its lease stopped renewing (review item 1).
@@ -14243,8 +14263,9 @@ p.communicate(msg.encode())
           # lands from one machine wait for the remote lease (review item 1).
           date +%s > "$_LAND_RL_LOCK/since" 2>/dev/null || true
           [ "$_said" = "$_cur" ] || _land_rl_say "verdict=land_remote_lease_wait: $2 is being landed elsewhere by $_who, lease age $_age, expires $(( _exp - _now ))s from now; waiting"
+          # A no-op while the beat runs: the beat refreshes the ref then.
           _land_rl_announce "$_r" "$2" "$_now"
-          if [ -e "$_LAND_RL_DIR/rl-wait" ] && ! { _p_b="$(cat "$_LAND_RL_DIR/rl-prep.pid" 2>/dev/null || true)"; [ -n "$_p_b" ] && kill -0 "$_p_b" 2>/dev/null; }; then
+          if [ -e "$_LAND_RL_DIR/rl-wait" ] && ! _land_rl_beat_alive; then
             _land_rl_beat_start "$_r" "$2"
             _land_rl_say "verdict=land_remote_lease_wait_beat: $(_land_rl_wref "$2") is refreshed every ${AMUX_LAND_REMOTE_LEASE_POLL_S:-20}s in the background while this land waits"
           fi

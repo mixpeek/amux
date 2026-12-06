@@ -82,6 +82,11 @@
 #  33. the fairness yield sees a waiter whose ref moved between ls-remote and
 #      the fetch: it reads the fetched commit (L13: half of mixpeek-dev's
 #      yields ended "stopped waiting" while the Mac waiter still waited)
+#  34. while the beat runs it is the waiter ref's only writer, so no two pushes
+#      of the ref overlap (mixpeek-cicd, 12-06: the wait loop pushed it too,
+#      and the push that overlapped lost the remote's compare-and-swap, 85
+#      land_remote_lease_announce_failed on mixpeek-dev and 29 on the Mac)
+#  35. a waiter-ref push git refuses says what git said, credential masked
 #  13. `amux land --cancel` (TERM to the land's process group, twice) and an
 #      INT to the group both release the lease (mixpeek-cicd, 2026-11-06
 #      23:52:20Z: a cancelled land left it held for the TTL)
@@ -633,6 +638,38 @@ git -C "$H/a" push -q --no-verify origin ":refs/amux/land-wait/main/vm-3333" 2>/
   && ! grep -q 'vm:3333 (vm-race) stopped waiting' "$H/l13.out" && [ "$(main_has f)" = l13 ]; } \
   && ok "the yield reads the waiter's fetched commit, so a ref moved mid-read still counts" \
   || bad "33: rc=$rc f=$(main_has f): $(grep 'lease_' "$H/l13.out" | head -4)"
+
+# 34: the remote takes 2 s over each waiter-ref push and notes one that starts
+# while another is still inside it. On GitHub that second push loses the ref's
+# compare-and-swap, and git fails it.
+commit a f onewriter
+theirs="$(other_lease vm-host:4343 $(( $(date +%s) + 600 )))"
+printf '#!/bin/sh\nwhile read -r _o _n ref; do case "$ref" in refs/amux/land-wait/*) mkdir "%s/wp.in" 2>/dev/null || echo overlap >> "%s/wp.overlap"; echo "$ref" >> "%s/wp.count"; sleep 2; rmdir "%s/wp.in" 2>/dev/null ;; esac; done\nexit 0\n' \
+  "$H" "$H" "$H" "$H" > "$H/origin.git/hooks/pre-receive"
+chmod +x "$H/origin.git/hooks/pre-receive"; rm -f "$H/wp.overlap" "$H/wp.count"
+n0="$(wc -l < "$L")"
+land a onewriter AMUX_LAND_ANNOUNCE_PREP=0 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 AMUX_LAND_REMOTE_LEASE_WAIT_S=12; rc=$?
+rm -f "$H/origin.git/hooks/pre-receive"
+np="$(cat "$H/wp.count" 2>/dev/null | wc -l | tr -d ' ')"
+{ [ ! -e "$H/wp.overlap" ] && [ "$np" -ge 3 ] && ! tail -n +"$((n0 + 1))" "$L" | grep -q 'land_remote_lease_announce_failed' \
+  && [ "$(main_has f)" != onewriter ] && [ -z "$(waiters)" ] && [ "$(lease_now)" = "$theirs" ]; } \
+  && ok "a waiter's ref has one writer: $np pushes through a slow remote, none at once and none failed" \
+  || bad "34: rc=$rc pushes=$np at-once=$(cat "$H/wp.overlap" 2>/dev/null | wc -l | tr -d ' '): $(tail -n +"$((n0 + 1))" "$L" | grep -E 'announce|beat' | head -3)"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
+
+# 35: a waiter-ref push that git refuses, with a credential in the remote URL.
+mkdir -p "$H/annbin"
+printf '#!/bin/sh\ncase " $* " in *" push "*refs/amux/land-wait/*) echo "fatal: unable to access '"'"'https://x-access-token:SEKRIT@github.com/o/r.git/'"'"': The requested URL returned error: 403" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" > "$H/annbin/git"
+chmod +x "$H/annbin/git"
+commit a f annerr
+theirs="$(other_lease vm-host:4444 $(( $(date +%s) + 600 )))"
+n0="$(wc -l < "$L")"
+land a annerr PATH="$H/annbin:$PATH" AMUX_LAND_ANNOUNCE_PREP=0 AMUX_LAND_REMOTE_LEASE_SKEW_S=0 AMUX_LAND_REMOTE_LEASE_WAIT_S=2; rc=$?
+{ tail -n +"$((n0 + 1))" "$L" | grep -q "verdict=land_remote_lease_announce_failed: .*git said: fatal: unable to access 'https://\*\*\*@github.com/o/r.git/': The requested URL returned error: 403" \
+  && ! grep -q SEKRIT "$L" "$H/annerr.out"; } \
+  && ok "a refused announcement names git's error, the credential masked" \
+  || bad "35: rc=$rc: $(tail -n +"$((n0 + 1))" "$L" | grep -m1 'announce_failed')"
+git -C "$H/a" push -q --no-verify origin ":$REF" 2>/dev/null
 
 # 7
 commit a f off
