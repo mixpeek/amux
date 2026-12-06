@@ -447,6 +447,23 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     except subprocess.TimeoutExpired:
         return None, "nextest did not finish in %ds" % timeout, time.time() - t0
     text = r.stdout + r.stderr
+    # cargo-budget stops a run whose process group passes its RSS cap. The gate's
+    # 12 build jobs and 8 test threads took an amux-server run past the cap
+    # (26 GB against 24 GiB, AF-1620), so every Rust-touching land read
+    # rust_unmeasured. Retry once at half the parallelism before giving up.
+    if r.returncode != 0 and '"cargo_budget_stopped"' in text and '"reason": "memory"' in text:
+        jobs = max(1, int(env.get("CARGO_BUILD_JOBS") or 12) // 2)
+        threads = max(1, int(env.get("NEXTEST_TEST_THREADS") or 8) // 2)
+        log("verdict=rust_memory_stop_retry_halved build_jobs=%d test_threads=%d" % (jobs, threads))
+        sys.stderr.write("land gate: the Rust run passed the cargo memory cap; retrying once with %d build jobs "
+                         "and %d test threads (verdict=rust_memory_stop_retry_halved)\n" % (jobs, threads))
+        env.update(CARGO_BUILD_JOBS=str(jobs), NEXTEST_TEST_THREADS=str(threads))
+        left = max(60, timeout - (time.time() - t0))
+        try:
+            r = sh(cmd, cwd=tree, env=env, timeout=left)
+        except subprocess.TimeoutExpired:
+            return None, "nextest did not finish in %ds after the halved retry" % timeout, time.time() - t0
+        text = r.stdout + r.stderr
     fails = sorted({"%s %s" % m for m in NEXTEST_FAIL.findall(text)})
     summary = re.findall(r"^\s+Summary \[.*$", text, re.M)
     if r.returncode != 0 and not fails:

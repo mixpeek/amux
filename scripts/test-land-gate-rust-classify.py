@@ -58,5 +58,36 @@ check(v["verdict"] == "rust_pass" and v["flaky"] == [T], "a failure that passes 
 v = run([T], [])
 check(v["verdict"] == "rust_fail" and "base_unmeasured" not in v, "a failure only on the change blocks, with no gap")
 
+# AF-1620: a run stopped by the cargo memory cap is retried once at half the
+# parallelism, logged, and judged on the retry.
+import types  # noqa: E402
+stop = '{"event": "cargo_budget_stopped", "reason": "memory", "peak_rss_bytes": 26814283776}'
+ok = "        PASS [   1.0s] amux-server x\n     Summary [   1.0s] 1 test run: 1 passed\n"
+seen = []
+
+
+def fake_sh(cmd, cwd=None, env=None, timeout=600, check=False):
+    seen.append(dict(env))
+    out = stop if len(seen) == 1 else ok
+    return types.SimpleNamespace(returncode=101 if len(seen) == 1 else 0, stdout=out, stderr="")
+
+
+import importlib  # noqa: E402
+g2 = importlib.reload(g)
+g2.LOG = g.LOG
+g2.sh = fake_sh
+os.environ.update(CARGO_BUILD_JOBS="12", NEXTEST_TEST_THREADS="8")
+f, detail, _ = g2.nextest("tree", "expr")
+check(len(seen) == 2, "a memory stop is retried once (%d runs)" % len(seen))
+check(seen[-1].get("CARGO_BUILD_JOBS") == "6" and seen[-1].get("NEXTEST_TEST_THREADS") == "4",
+      "the retry halves build jobs and test threads")
+check(f == [] and "Summary" in detail, "the retry's result is the verdict")
+check("verdict=rust_memory_stop_retry_halved build_jobs=6 test_threads=4" in open(g.LOG).read(),
+      "the retry is logged with its verdict")
+seen.clear()
+g2.sh = lambda *a, **k: (seen.append(1), types.SimpleNamespace(returncode=101, stdout=stop, stderr=""))[1]
+f, detail, _ = g2.nextest("tree", "expr")
+check(len(seen) == 2 and f is None, "a second memory stop is unmeasured, not retried again")
+
 print("land gate rust classify: %d failed" % fails)
 sys.exit(1 if fails else 0)
