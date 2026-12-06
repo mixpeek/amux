@@ -24,7 +24,8 @@ def check(cond, label):
 T = "amux-server::dead_pane_status retained"
 g.rust_filter = lambda files, pkgs, tree: ("expr", [])
 g.crate_pkgs = lambda tree: {}
-g.LOG = os.path.join(tempfile.mkdtemp(), "land.log")
+LOGP = os.path.join(tempfile.mkdtemp(), "land.log")
+g.LOG = LOGP
 
 
 def run(candidate_rerun, base_run):
@@ -45,7 +46,7 @@ check("rerun_unmeasured" in v and "base_unmeasured" in v, "both unmeasured rerun
 text = g.render({"owner": {"verdict": "owner_not_needed"}, "revert": {"verdict": "revert_ok"},
                  "rust": v, "e2e": {"verdict": "e2e_pass"}, "review": {"verdict": "review_pass"}})
 check("could be judged flaky" in text and "could be judged inherited" in text, "the report names both gaps")
-check("verdict=rust_failures_unclassified failing=1 rerun_measured=False base_measured=False" in open(g.LOG).read(),
+check("verdict=rust_failures_unclassified failing=1 rerun_measured=False base_measured=False" in open(LOGP).read(),
       "the gap is logged with its verdict")
 
 v = run([T], [T])
@@ -74,7 +75,7 @@ def fake_sh(cmd, cwd=None, env=None, timeout=600, check=False):
 
 import importlib  # noqa: E402
 g2 = importlib.reload(g)
-g2.LOG = g.LOG
+g2.LOG = LOGP  # reload reset LOG to the real ~/.amux/logs/land-gate.log
 g2.sh = fake_sh
 os.environ.update(CARGO_BUILD_JOBS="12", NEXTEST_TEST_THREADS="8")
 f, detail, _ = g2.nextest("tree", "expr")
@@ -82,7 +83,7 @@ check(len(seen) == 2, "a memory stop is retried once (%d runs)" % len(seen))
 check(seen[-1].get("CARGO_BUILD_JOBS") == "6" and seen[-1].get("NEXTEST_TEST_THREADS") == "4",
       "the retry halves build jobs and test threads")
 check(f == [] and "Summary" in detail, "the retry's result is the verdict")
-check("verdict=rust_memory_stop_retry_halved build_jobs=6 test_threads=4" in open(g.LOG).read(),
+check("verdict=rust_memory_stop_retry_halved build_jobs=6 test_threads=4" in open(LOGP).read(),
       "the retry is logged with its verdict")
 seen.clear()
 g2.sh = lambda *a, **k: (seen.append(1), types.SimpleNamespace(returncode=101, stdout=stop, stderr=""))[1]
