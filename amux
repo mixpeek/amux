@@ -13155,12 +13155,28 @@ _land_mq_finish() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured <r
 # then stop with nothing pushed. A running check is never killed: the bound
 # only limits reruns. Verdicts land_fast_verdict (rc, secs) and
 # land_fast_verdict_unknown.
+#
+# AN UNKNOWN VERDICT DOES NOT HOLD MAIN (mixpeek-meta-worker for mixpeek-cicd,
+# 12-06: a land held the lease 978 s with nothing pushed while prejudge could
+# not read members.yaml). With _LAND_FAST_HOLD_BOUND set (the holder's first
+# judge), exit 2 past amux.landFastUnknownHoldS / AMUX_LAND_FAST_UNKNOWN_HOLD_S
+# (default 180 s) answers "unknown_hold <secs> mq/<id>" and keeps the mq ref:
+# the holder releases the remote lease, asks again off it for the rest of the
+# wait, and takes the lease back before a green push or a red bisect.
 _land_fast_check() { printf '%s' "${AMUX_LAND_FAST_VERDICT_CHECK:-$(_land_cfg --get amux.landFastVerdictCheck 2>/dev/null || true)}"; }
-_land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured - <ref> [why]"
-  local cmd wait t0 rc out tok
+_land_fast_wait_s() {
+  local w="${AMUX_LAND_FAST_VERDICT_WAIT_S:-$(_land_cfg --get amux.landFastVerdictWaitS 2>/dev/null || echo 960)}"
+  case "$w" in ''|*[!0-9]*) w=960 ;; esac; echo "$w"
+}
+_land_fast_hold_s() {
+  local h="${AMUX_LAND_FAST_UNKNOWN_HOLD_S:-$(_land_cfg --get amux.landFastUnknownHoldS 2>/dev/null || echo 180)}"
+  case "$h" in ''|*[!0-9]*) h=180 ;; esac; echo "$h"
+}
+_land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured - <ref> [why]" or "unknown_hold <secs> mq/<id>"
+  local cmd wait t0 rc out tok hold=""
   cmd="$(_land_fast_check)"
-  wait="${AMUX_LAND_FAST_VERDICT_WAIT_S:-$(_land_cfg --get amux.landFastVerdictWaitS 2>/dev/null || echo 960)}"
-  case "$wait" in ''|*[!0-9]*) wait=960 ;; esac
+  wait="$(_land_fast_wait_s)"
+  [ -z "${_LAND_FAST_HOLD_BOUND:-}" ] || hold="$(_land_fast_hold_s)"
   _land_mq_push_ref "$3" "$1" || { echo "unmeasured - - candidate_push_failed"; return 0; }
   _land_log "fast check: candidate $(git rev-parse --short "$3") on mq/$1 (base $(git rev-parse --short "$2")${4:+; $4}); asking: $cmd"
   t0=$(date +%s)
@@ -13190,6 +13206,9 @@ _land_fast_judge() { # <batch id> <base> <tip> [what] -> "green|red|unmeasured -
          _land_log "WARN fast check: exit $rc is neither a verdict (0 green, 1 red) nor 2 (ask again): the check did not run; nothing pushed (verdict=land_fast_verdict_check_broken rc=$rc)"
          echo "unmeasured - mq/$1 fast_check_broken"; return 0 ;;
     esac
+    if [ -n "$hold" ] && [ $(( $(date +%s) - t0 )) -ge "$hold" ] && [ $(( $(date +%s) - t0 )) -lt "$wait" ]; then
+      echo "unknown_hold $(( $(date +%s) - t0 )) mq/$1"; return 0
+    fi
     if [ $(( $(date +%s) - t0 )) -ge "$wait" ]; then
       _land_mq_drop_ref "$1" || true
       _land_mq_ledger phase=judge batch="$1" base="$2" candidate="$3" verdict=unmeasured run=fast what="${4:-}"
@@ -15995,7 +16014,26 @@ $f"
           _AHEAD_START="$stack_tip"; _AHEAD_CREF="mq/$_mq_id"; _AHEAD_FP=""
           _AHEAD_SKIP="$(printf '%s' "$stack_in" | awk 'NF {printf "%s ", $1}')"
           _land_ahead_tick
-          _mq_v="$(_LAND_MQ_YIELDABLE=1 _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
+          _mq_v="$(_LAND_MQ_YIELDABLE=1 _LAND_FAST_HOLD_BOUND=1 _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
+          if [ "${_mq_v%% *}" = unknown_hold ]; then
+            local _fu_spent _fu_traps _fu_off=0
+            _fu_spent="$(printf '%s' "$_mq_v" | cut -d' ' -f2)"
+            if [ "${AMUX_LAND_REMOTE_LEASE:-on}" != off ] && [ -n "${_LAND_RL_DIR:-}" ] && [ -s "$_LAND_RL_DIR/rl-sha" ]; then
+              _land_log "fast check: no verdict after ${_fu_spent}s; releasing the lease on $branch and asking again off it, so main is not held while the check cannot answer (verdict=land_fast_unknown_off_lease)"
+              _fu_traps="$(trap -p TERM INT HUP)"
+              _land_rl_release "$remote" "$branch"
+              trap - TERM INT HUP; eval "$_fu_traps"
+              _fu_off=1
+            fi
+            _mq_v="$(_LAND_MQ_YIELDABLE=1 AMUX_LAND_FAST_VERDICT_WAIT_S=$(( $(_land_fast_wait_s) - _fu_spent )) _land_mq_judge "$_mq_id" "$_mq_base" "$stack_tip" "${lanes:+with $lanes}")"
+            if [ "$_fu_off" = 1 ]; then
+              case "${_mq_v%% *}" in
+                green|red)
+                  _land_log "fast check: ${_mq_v%% *} off the lease; taking the lease on $branch again (verdict=land_fast_unknown_lease_retake)"
+                  _land_rl_take "$remote" "$branch" "$lock" || return 7 ;;
+              esac
+            fi
+          fi
         fi
         _mq_url="$(printf '%s' "$_mq_v" | cut -d' ' -f3)"
         case "${_mq_v%% *}" in

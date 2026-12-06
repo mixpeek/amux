@@ -936,6 +936,41 @@ done_case
 AMUX_LAND_FAST_VERDICT_WAIT_S=1 fast_case 'sleep 3; exit 0'
 { [ "$rc" = 0 ] && main_has fc; } && ok "fast check: a check still running at the bound finishes, and its exit is followed" || bad "slow check rc=$rc; $(tail -3 "$H/out")"
 done_case
+
+# An unknown verdict does not hold main (mixpeek-meta-worker for cicd, 12-06:
+# 978 s on the lease with nothing pushed). Past the hold bound the lease goes,
+# the check is asked again off it, and the lease is taken back for the push.
+# Each ask records whether the lease was held while it ran.
+# The check finds the test home from its own path ($H/check.sh), since fast_case
+# makes a new home after these bodies are written.
+LEASE_PROBE='D="$(dirname "$0")"; git --git-dir="$D/origin.git" rev-parse -q --verify refs/amux/land-lock/main >/dev/null && echo held >> "$D/lease-seen" || echo free >> "$D/lease-seen"'
+unknown_then() { # <final exit> -> the check answers 2 for its first 4 s, then the final exit
+  echo "$LEASE_PROBE"
+  echo '[ -e "$D/t0" ] || date +%s > "$D/t0"'
+  echo '[ $(( $(date +%s) - $(cat "$D/t0") )) -ge 4 ] || exit 2'
+  echo "exit $1"
+}
+AMUX_LAND_FAST_UNKNOWN_HOLD_S=2 AMUX_LAND_FAST_VERDICT_WAIT_S=60 fast_case "$(unknown_then 0)"
+L="$H/.amux/logs/land.log"
+{ [ "$rc" = 0 ] && main_has fc; } && ok "fast unknown hold: lands once the check answers green off the lease" || bad "unknown-hold green rc=$rc; $(grep -a 'fast check' "$L" | tail -4)"
+{ head -1 "$H/lease-seen" | grep -q held && grep -q free "$H/lease-seen"; } \
+  && ok "fast unknown hold: the lease is held for the first asks and free once the bound passes" || bad "lease seen: $(tr '\n' ' ' < "$H/lease-seen" 2>/dev/null)"
+grep -q 'verdict=land_fast_unknown_off_lease' "$L" && grep -q 'verdict=land_fast_unknown_lease_retake' "$L" \
+  && ok "fast unknown hold: the release and the retake are logged" || bad "no off_lease/retake lines: $(grep -a 'fast check' "$L" | tail -3)"
+! git --git-dir="$H/origin.git" rev-parse -q --verify refs/amux/land-lock/main >/dev/null \
+  && ok "fast unknown hold: no lease is left behind after the land" || bad "a lease ref is left on origin"
+done_case
+
+AMUX_LAND_FAST_UNKNOWN_HOLD_S=2 AMUX_LAND_FAST_VERDICT_WAIT_S=60 fast_case "$(unknown_then 1)"
+{ [ "$rc" != 0 ] && ! main_has fc && grep -q 'verdict=land_fast_unknown_off_lease' "$H/.amux/logs/land.log"; } \
+  && ok "fast unknown hold: a red answer off the lease pushes nothing" || bad "unknown-hold red rc=$rc main_has=$(main_has fc && echo y)"
+done_case
+
+# Unset, the bound is 180 s, so a 2 s unknown never leaves the lease.
+AMUX_LAND_FAST_VERDICT_WAIT_S=2 fast_case "$LEASE_PROBE; exit 2"
+{ ! grep -q free "$H/lease-seen" && ! grep -q 'verdict=land_fast_unknown_off_lease' "$H/.amux/logs/land.log"; } \
+  && ok "fast unknown hold: under the bound the lease stays with the holder" || bad "lease seen: $(tr '\n' ' ' < "$H/lease-seen" 2>/dev/null)"
+done_case
 fi
 
 exit $fail
