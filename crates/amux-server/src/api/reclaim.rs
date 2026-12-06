@@ -2972,7 +2972,15 @@ mod tests {
     #[test]
     fn a_walk_steps_over_folders_macos_guards_unless_named_as_a_root() {
         let home = tempfile::tempdir().expect("tempdir");
-        for d in ["Dev/repo", "Documents/notes", "Movies/TV", "Library/Containers/com.x/Data"] {
+        for d in [
+            "Dev/repo",
+            "Documents/notes",
+            "Movies/TV",
+            "Library/Containers/com.x/Data",
+            "Library/Caches/com.apple.Music/x",
+            "Library/Photos/Libraries",
+            "Library/Caches/Google/x",
+        ] {
             std::fs::create_dir_all(home.path().join(d)).expect("mkdir");
             std::fs::write(home.path().join(d).join("f.bin"), vec![0u8; 512]).expect("write");
         }
@@ -2983,11 +2991,21 @@ mod tests {
         let mut cfg = cfg_for(home.path());
         cfg.home = home.path().to_path_buf();
         let out = walk(&cfg, &cancel, &pos, &skip, &mut noop);
-        for g in ["Documents", "Movies", "Library/Containers"] {
+        for g in [
+            "Documents",
+            "Movies",
+            "Library/Containers",
+            "Library/Caches/com.apple.Music",
+            "Library/Photos",
+        ] {
             assert!(out.skipped.contains(&home.path().join(g)), "{g} was walked: {:?}", out.skipped);
         }
         assert!(!out.skipped.contains(&home.path().join("Dev")), "an ordinary folder was skipped");
-        assert_eq!(out.files, 1, "only Dev/repo/f.bin is counted: {} files", out.files);
+        assert_eq!(
+            out.files, 2,
+            "only Dev/repo/f.bin and Library/Caches/Google/x/f.bin are counted: {} files",
+            out.files
+        );
 
         // Named as a root, a guarded folder is read: the owner asked.
         let mut cfg = cfg_for(&home.path().join("Documents"));

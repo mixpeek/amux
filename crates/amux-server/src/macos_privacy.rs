@@ -49,19 +49,60 @@ pub(crate) const GUARDED_HOME_DIRS: &[&str] = &[
     "Library/Application Support/AddressBook",
     "Library/Application Support/CallHistoryDB",
     "Library/Application Support/com.apple.TCC",
+    // Apple's own app and system data under ~/Library. Measured 2026-12-06:
+    // the disk-reclaim walk read ~/Library/Caches/com.apple.Music ("would
+    // like to access Apple Music") and stalled 60 s on ~/Library/Photos, and
+    // macOS refused it these others. None is space amux may reclaim.
+    "Library/Photos",
+    "Library/Biome",
+    "Library/Cookies",
+    "Library/Suggestions",
+    "Library/PersonalizationPortrait",
+    "Library/Shortcuts",
+    "Library/StatusKit",
+    "Library/Weather",
+    "Library/DoNotDisturb",
+    "Library/CoreFollowUp",
+    "Library/ContainerManager",
+    "Library/Daemon Containers",
+    "Library/Metadata",
+    "Library/Accounts",
+    "Library/IdentityServices",
+    "Library/Sharing",
+    "Library/Assistant",
+    "Library/Trial",
+    "Library/Caches/CloudKit",
+    "Library/Caches/FamilyCircle",
+    "Library/Caches/familycircled",
+    "Library/Application Support/Knowledge",
+    "Library/Application Support/FileProvider",
+    "Library/Application Support/MobileSync",
+    ".Trash",
 ];
 
 /// The guarded folder `path` is in or under, if any. Compared per component
-/// and case-insensitively, because the default macOS volume is.
+/// and case-insensitively, because the default macOS volume is. Besides the
+/// named folders, any `com.apple.*` folder under ~/Library is Apple's own data
+/// (`Caches/com.apple.Music` is the Apple Music prompt), so it is guarded too.
 pub(crate) fn guarded_root(path: &Path, home: &Path) -> Option<PathBuf> {
     let rel = path.strip_prefix(home).ok()?;
     let rel: Vec<String> = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    GUARDED_HOME_DIRS.iter().find_map(|g| {
+    let named = GUARDED_HOME_DIRS.iter().find_map(|g| {
         let parts: Vec<String> = g.split('/').map(str::to_lowercase).collect();
         (rel.len() >= parts.len() && rel[..parts.len()] == parts[..]).then(|| home.join(g))
+    });
+    named.or_else(|| {
+        if rel.first().map(String::as_str) != Some("library") {
+            return None;
+        }
+        let i = rel.iter().position(|c| c.starts_with("com.apple."))?;
+        let mut root = home.to_path_buf();
+        // Keep the on-disk spelling of each component, not the lowercased one.
+        root.extend(path.strip_prefix(home).ok()?.components().take(i + 1));
+        Some(root)
     })
 }
 
@@ -125,6 +166,17 @@ mod tests {
                 "/Users/someone/Library/CloudStorage/GoogleDrive-x",
                 "/Users/someone/Library/CloudStorage",
             ),
+            ("/Users/someone/Library/Photos/Libraries", "/Users/someone/Library/Photos"),
+            ("/Users/someone/Library/Suggestions", "/Users/someone/Library/Suggestions"),
+            ("/Users/someone/.Trash/old", "/Users/someone/.Trash"),
+            (
+                "/Users/someone/Library/Caches/com.apple.Music/x",
+                "/Users/someone/Library/Caches/com.apple.Music",
+            ),
+            (
+                "/Users/someone/Library/Application Support/com.apple.sharedfilelist",
+                "/Users/someone/Library/Application Support/com.apple.sharedfilelist",
+            ),
         ] {
             assert_eq!(guarded_root(Path::new(p), home), Some(PathBuf::from(root)), "{p}");
         }
@@ -139,6 +191,10 @@ mod tests {
             "/Users/someone/DocumentsArchive",
             "/Users/someone/Library",
             "/Users/someone/Library/Caches",
+            "/Users/someone/Library/Caches/Google",
+            "/Users/someone/Library/Developer/Xcode/DerivedData",
+            "/Users/someone/Library/Application Support/Code",
+            "/Users/someone/Dev/com.apple.sample",
             "/private/tmp/Documents",
         ] {
             assert_eq!(guarded_root(Path::new(p), home), None, "{p}");
