@@ -9508,7 +9508,9 @@ _land_precheck() {
       AMUX_LAND_UNJUDGED="unmeasured: rc $rc after $(( $(date +%s) - t0 ))s"; export AMUX_LAND_UNJUDGED
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck unmeasured (rc $rc after $(( $(date +%s) - t0 ))s: timed out, killed or could not run, no verdict in its output); the ticket waits out of batches until a recheck judges it (verdict=land_precheck_unjudged). Output: $full" >> "$log"; return 0 ;;
   esac
-  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck refused (rc $rc, $(( $(date +%s) - t0 ))s); not queued. Output: $full" >> "$log"
+  local _after="not queued"
+  [ "$phase" = skip-recheck ] && _after="the skip stands and the ticket stays queued"
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck refused (rc $rc, $(( $(date +%s) - t0 ))s); $_after. Output: $full" >> "$log"
   printf '%s\n' "$out" | tail -30 >&2
   local _fx; _fx="$(_land_inflight_fixes "$remote" "$branch" "$out" "$me")"
   if [ -n "$_fx" ]; then
@@ -9517,6 +9519,8 @@ _land_precheck() {
   fi
   if [ "$phase" = enqueue ]; then
     echo "amux land: refused before queueing: the repository's land precheck failed on this range (full output $full). Fix the commits and run amux land again." >&2
+  elif [ "$phase" = skip-recheck ]; then
+    echo "amux land: $(git rev-parse --short "$_pc_tip") queued with gate(s) skipped by LAND_PRECHECK_SKIP, and the recheck that ran them refused it (full output $full). The skip stands, as asked: it keeps its place and lands alone." >&2
   elif [ "$phase" = recheck ]; then
     echo "amux land: $(git rev-parse --short "$_pc_tip") queued with part of its range unjudged, and the recheck's land precheck refused it (full output $full); it left the queue unlanded. Fix the commits and run amux land again." >&2
   else
@@ -10827,7 +10831,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-06.70"
+LAND_BEHAVIOR_VERSION="2026-12-06.71"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13730,8 +13734,12 @@ cmd_land() {
   # tests). Its ticket is never batched by another holder and it batches no
   # one, so a red it carries bisects nobody else's commits. The repository's
   # precheck reads LAND_PRECHECK_SKIP; amux only keeps the skip out of batches.
+  # Until a recheck runs the skipped gates and they pass: then the skip no
+  # longer applies and the land batches as any other (_land_recheck_unjudged).
+  # _land_skip_alone says the skip, not --no-batch, turned batching off.
+  local _land_skip_alone=0
   if [ -n "${LAND_PRECHECK_SKIP:-}" ] && [ "$batch" = 1 ]; then
-    batch=0
+    batch=0; _land_skip_alone=1
     mkdir -p "$HOME/.amux/logs"
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "verdict=land_skip_lands_alone: LAND_PRECHECK_SKIP=$LAND_PRECHECK_SKIP, so this land joins no batch and batches no one" >> "$HOME/.amux/logs/land.log"
     echo "amux land: LAND_PRECHECK_SKIP=$LAND_PRECHECK_SKIP: this land joins no batch and batches no one (verdict=land_skip_lands_alone)" >&2
@@ -14794,13 +14802,58 @@ p.communicate(msg.encode())
   # twice as long after each recheck that still leaves it unjudged, up to
   # AMUX_LAND_UNJUDGED_RECHECK_MAX_S (default 900), so a loaded box is not
   # loaded further. Each runs outside any hold with AMUX_LAND_RECHECK_TIMEOUT_S
-  # (default the precheck's own budget). A full pass clears line 7: the ticket
+  # (default 1800 s, or the precheck's own budget when that is longer: a
+  # recheck holds nothing, and the gate that ran out of time at enqueue gets
+  # twice the time). A full pass clears line 7: the ticket
   # leads and joins batches from its old place. A refusal takes it out of the
   # queue unlanded (rc 1). Past AMUX_LAND_UNJUDGED_MAX_S (default 3600) it
   # rides unjudged, logged, so a box too loaded to judge never parks a lane.
-  _uj_since=""; _uj_last=0; _uj_n=0; _uj_gap=0
+  #
+  # A land run with LAND_PRECHECK_SKIP rechecks without it, so the gates the
+  # skip named are judged too (mixpeek-cicd, 12-06: a Mac lane set
+  # LAND_PRECHECK_SKIP=frontend on every Studio land because the gate ran out
+  # of time there, so each ticket waited out of batches until it rode alone,
+  # and at 20:5xZ its tickets held places 1 to 4 and 8 of 11 plus the lease
+  # while every lane behind them waited 30 to 60 min). At most
+  # AMUX_LAND_SKIP_RECHECK_SLOTS (default 1) of these run at once per queue, so
+  # a row of such tickets doesn't run the skipped gate all together on the box
+  # it didn't fit; a waiter that finds them held tries again in
+  # AMUX_LAND_SKIP_RECHECK_POLL_S (60). A pass that judged everything lifts the
+  # skip: the waiter drops LAND_PRECHECK_SKIP for the rest of the land and,
+  # when the skip alone turned batching off (not --no-batch), batches and is
+  # batched again (result=pass skip=lifted). A refusal keeps the skip, as its
+  # lander asked: the ticket keeps its place, later rechecks of that commit
+  # run with the skip, and it lands alone as before (verdict=
+  # land_skip_rechecked result=refused). AMUX_LAND_RECHECK_SKIPPED=0 keeps the
+  # skip in every recheck.
+  _uj_since=""; _uj_last=0; _uj_n=0; _uj_gap=0; _uj_keep_skip=""; _uj_slot_said=0
+  # _land_skip_slot take|drop: one of AMUX_LAND_SKIP_RECHECK_SLOTS slots beside
+  # the queue, a symlink naming this waiter's pid, made in one step; a gone
+  # waiter's slot is taken back. take: rc 1 while live waiters hold every slot.
+  _land_skip_slot() {
+    local _i=1 _p _f _n="${AMUX_LAND_SKIP_RECHECK_SLOTS:-1}"
+    case "$_n" in ''|*[!0-9]*|0) _n=1 ;; esac
+    if [ "$1" = drop ]; then
+      for _f in "${q:?}"/.skip-recheck-*; do
+        [ -L "$_f" ] && [ "$(readlink "$_f" 2>/dev/null)" = "$$" ] && rm -f -- "$_f"
+      done
+      return 0
+    fi
+    while [ "$_i" -le "$_n" ]; do
+      _f="${q:?}/.skip-recheck-$_i"
+      ln -s "$$" "$_f" 2>/dev/null && return 0
+      _p="$(readlink "$_f" 2>/dev/null)"
+      [ "$_p" = "$$" ] && return 0
+      if [ -n "$_p" ] && ! kill -0 "$_p" 2>/dev/null; then
+        rm -f -- "$_f"; ln -s "$$" "$_f" 2>/dev/null && return 0
+      fi
+      _i=$((_i + 1))
+    done
+    return 1
+  }
   _land_recheck_unjudged() {
     local _s _t0 _was="${AMUX_LAND_UNJUDGED:-}" _gmax="${AMUX_LAND_UNJUDGED_RECHECK_MAX_S:-900}"
+    local _rb="${AMUX_LAND_RECHECK_TIMEOUT_S:-}" _skip="${LAND_PRECHECK_SKIP:-}" _rc=0 _lift
     [ -n "$_was" ] && [ -f "${q:?}/${tname:?}" ] || return 0
     _s="$(sed -n 2p "${q:?}/${tname:?}" 2>/dev/null)"; [ -n "$_s" ] || return 0
     if [ -z "$_uj_since" ]; then
@@ -14811,8 +14864,46 @@ p.communicate(msg.encode())
       AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED; _land_ticket; _uj_since=""; return 0
     fi
     [ $(( $(date +%s) - _uj_last )) -ge "$_uj_gap" ] || return 0
+    if [ -z "$_rb" ]; then
+      _rb=1800
+      [ "${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}" -gt "$_rb" ] 2>/dev/null && _rb="$AMUX_LAND_PRECHECK_TIMEOUT_S"
+    fi
+    if [ -n "$_skip" ] && [ "$_uj_keep_skip" != "$_s" ] && [ "${AMUX_LAND_RECHECK_SKIPPED:-1}" != 0 ]; then
+      if ! _land_skip_slot take; then
+        [ "$_uj_slot_said" = 1 ] || _land_log "the recheck of $(git rev-parse --short "$_s") that runs the gate(s) LAND_PRECHECK_SKIP=$_skip skipped waits: all ${AMUX_LAND_SKIP_RECHECK_SLOTS:-1} slot(s) for such rechecks are held, by waiter pid(s)$(for _x in "${q:?}"/.skip-recheck-*; do [ -L "$_x" ] && printf ' %s' "$(readlink "$_x")"; done) verdict=land_skip_recheck_slot_wait"
+        _uj_slot_said=1
+        _uj_last=$(( $(date +%s) - _uj_gap + ${AMUX_LAND_SKIP_RECHECK_POLL_S:-60} ))
+        return 0
+      fi
+      _uj_slot_said=0
+      _t0=$(date +%s); _uj_n=$((_uj_n + 1))
+      unset LAND_PRECHECK_SKIP
+      AMUX_LAND_PRECHECK_TIMEOUT_S="$_rb" _land_precheck "$remote" "$branch" "$_s" "$me" "$log" skip-recheck || _rc=$?
+      LAND_PRECHECK_SKIP="$_skip"; export LAND_PRECHECK_SKIP
+      _land_skip_slot drop
+      _uj_last=$(date +%s)
+      if [ "$_rc" != 0 ]; then
+        _uj_keep_skip="$_s"
+        AMUX_LAND_UNJUDGED="$_was"; export AMUX_LAND_UNJUDGED
+        _land_log "the recheck ran the gate(s) LAND_PRECHECK_SKIP=$_skip skipped on $(git rev-parse --short "$_s") and the precheck refused (recheck $_uj_n, $(( _uj_last - _t0 ))s of ${_rb}s); the skip stands, as its lander asked: the ticket keeps its place, rechecks of this commit keep the skip, and it lands alone verdict=land_skip_rechecked result=refused"
+      elif [ -z "${AMUX_LAND_UNJUDGED:-}" ]; then
+        unset LAND_PRECHECK_SKIP
+        _lift="it leads and joins batches from its place"
+        if [ "$_land_skip_alone" = 1 ]; then
+          batch=1; batchable=1; _land_skip_alone=0
+        else
+          _lift="it leads from its place and still lands alone (queued with --no-batch)"
+        fi
+        _land_log "the recheck ran the gate(s) LAND_PRECHECK_SKIP=$_skip skipped and judged $(git rev-parse --short "$_s") in $(( _uj_last - _t0 ))s (recheck $_uj_n, $(( _uj_last - _uj_since ))s after it queued with $_was); the skip no longer applies to this land: $_lift verdict=land_unjudged_rechecked result=pass skip=lifted"
+        _uj_since=""
+      else
+        _uj_gap=$(( _uj_gap * 2 )); [ "$_uj_gap" -le "$_gmax" ] || _uj_gap="$_gmax"
+        _land_log "the recheck ran the gate(s) LAND_PRECHECK_SKIP=$_skip skipped and still left $(git rev-parse --short "$_s") unjudged ($AMUX_LAND_UNJUDGED; recheck $_uj_n, budget ${_rb}s); out of batches, next recheck in ${_uj_gap}s verdict=land_unjudged_rechecked result=unjudged"
+      fi
+      _land_ticket; return 0
+    fi
     _t0=$(date +%s); _uj_n=$((_uj_n + 1))
-    if AMUX_LAND_PRECHECK_TIMEOUT_S="${AMUX_LAND_RECHECK_TIMEOUT_S:-${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}}" \
+    if AMUX_LAND_PRECHECK_TIMEOUT_S="$_rb" \
          _land_precheck "$remote" "$branch" "$_s" "$me" "$log" recheck; then
       _uj_last=$(date +%s)
       if [ -z "${AMUX_LAND_UNJUDGED:-}" ]; then
