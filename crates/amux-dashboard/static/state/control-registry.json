@@ -2310,44 +2310,14 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_fdOnRowClick": {
-      "kind": "command._fdOnRowClick",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_fdOpenFull": {
       "kind": "command._fdOpenFull",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_fdShow": {
-      "kind": "command._fdShow",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_fdStep": {
-      "kind": "command._fdStep",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_feBuildRow": {
-      "kind": "command._feBuildRow",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_feRecordOpen": {
       "kind": "command._feRecordOpen",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_feToggleExpand": {
-      "kind": "command._feToggleExpand",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3600,12 +3570,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_mdaiCreateCancel": {
-      "kind": "command._mdaiCreateCancel",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_mdaiCreatePage": {
       "kind": "command._mdaiCreatePage",
       "feedback_required": true,
@@ -3642,12 +3606,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_mdaiListSearch": {
-      "kind": "command._mdaiListSearch",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_mdaiMenu": {
       "kind": "command._mdaiMenu",
       "feedback_required": true,
@@ -3660,12 +3618,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_mdaiOpenDir": {
-      "kind": "command._mdaiOpenDir",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_mdaiOpenRaw": {
       "kind": "command._mdaiOpenRaw",
       "feedback_required": true,
@@ -3674,12 +3626,6 @@
     },
     "_mdaiPutDoc": {
       "kind": "command._mdaiPutDoc",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdaiRenderList": {
-      "kind": "command._mdaiRenderList",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -3728,18 +3674,6 @@
     },
     "_mdaiSetModel": {
       "kind": "command._mdaiSetModel",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdaiSetSort": {
-      "kind": "command._mdaiSetSort",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdaiTabLoad": {
-      "kind": "command._mdaiTabLoad",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -4202,18 +4136,6 @@
     },
     "_obWaLink": {
       "kind": "command._obWaLink",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_ocBrowseOpen": {
-      "kind": "command._ocBrowseOpen",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_ocBrowseToggle": {
-      "kind": "command._ocBrowseToggle",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7292,12 +7214,6 @@
     },
     "closeFilePreview": {
       "kind": "command.closeFilePreview",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "closeMdaiNode": {
-      "kind": "command.closeMdaiNode",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

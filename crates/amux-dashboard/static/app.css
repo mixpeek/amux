@@ -1405,6 +1405,16 @@
   .img-zoom-wrap { position:absolute;inset:0;overflow:hidden;touch-action:none;display:flex;align-items:center;justify-content:center; }
   .img-zoomable { max-width:100%;max-height:100%;height:auto;border-radius:var(--radius-sm);display:block;transform-origin:center center;will-change:transform;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;cursor:zoom-in; }
   .img-zoom-wrap.zoomed .img-zoomable { cursor:grab; }
+  .img-zoom-wrap.panning .img-zoomable { cursor:grabbing; }
+  .img-zoom-wrap.img-zoom-full .img-zoomable { cursor:default; }
+  .img-zoom-wrap.img-zoom-full.zoomed .img-zoomable { cursor:grab; }
+  .img-zoom-wrap.img-zoom-full.panning .img-zoomable { cursor:grabbing; }
+  /* The zoom level, for a second while it changes (app.js _attachImageZoom
+     opts.full). Not a control: no pointer events, never shown at rest. */
+  .img-zoom-level { position:absolute; left:50%; top:var(--space-3); transform:translateX(-50%); z-index:2; pointer-events:none;
+    padding:var(--space-0-5) var(--space-2); border-radius:var(--radius-pill); font-size:var(--fs-xs); font-variant-numeric:tabular-nums;
+    background:color-mix(in srgb, var(--shade) 70%, transparent); color:var(--on-solid); opacity:0; transition:opacity .25s ease; }
+  .img-zoom-level.show { opacity:1; transition:opacity .08s ease; }
   .file-overlay-body.file-video { display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--shade);padding:0;white-space:normal; }
   .file-video-player { max-width:100%;max-height:calc(100% - 36px);outline:none;display:block; }
   .file-video-meta { width:100%;box-sizing:border-box;padding:var(--space-1-5) var(--space-3-5);display:flex;align-items:center;gap:var(--space-3);font-family:var(--font-ui);font-size:var(--fs-xs);color:var(--dim);flex-shrink:0;background:color-mix(in srgb, var(--shade) 70%, transparent); }
@@ -1741,9 +1751,9 @@
   .fe-drawer-name { font-size: var(--fs-md); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fe-drawer-count { flex-shrink: 0; font-size: var(--fs-2xs); color: var(--dim); font-variant-numeric: tabular-nums; }
   .fe-drawer-btn { flex-shrink: 0; min-width: 32px; }
-  .fe-drawer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
-    padding: var(--space-2); background: var(--bg); overflow: hidden; }
-  .fe-drawer-img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+  .fe-drawer-body { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); overflow: hidden; }
+  .fe-drawer-img { object-fit: contain; }
   .fe-drawer-empty { color: var(--dim); font-size: var(--fs-sm); padding: var(--space-4); text-align: center; }
   .fe-drawer-meta { padding: var(--space-1) var(--space-2); font-size: var(--fs-2xs); color: var(--dim); border-top: 1px solid var(--border);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
