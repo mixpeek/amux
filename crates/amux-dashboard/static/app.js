@@ -10407,7 +10407,7 @@ async function _fhRead(path) {
 // Every file link: a markdown link carries the full path; a path in worker
 // output (Messages, Chat, a peek) is relative to the worker, so it is resolved
 // the way its context menu resolves it.
-const _FH_LINKS = '.md-file-link[data-file]:not([data-dir]), .file-link[data-path], .md-link[data-path]';
+const _FH_LINKS = '.md-file-link[data-file]:not([data-dir]), .file-link[data-path]:not([data-dir]), .md-link[data-path]';
 async function _fhPath(a) {
   if (a.classList.contains('md-file-link')) return a.dataset.file || '';
   const raw = (a.dataset.path || '').replace(/(?::\d+){1,2}$/, '');
@@ -22818,6 +22818,22 @@ function stripAnsi(text) {
 // paths, and repo-relative paths (a/b/c.md, crates/x/y.rs:12). Returns sorted,
 // non-overlapping {start,end,type,value} over the PLAIN text.
 const _LINK_TLDS = 'com|org|net|io|ai|app|dev|co|so|us|me|xyz|cloud|tech|site|page|info|biz|tv|gg|ly|build|tools|systems';
+// A FOLDER IN WORKER OUTPUT IS A LINK TOO (owner, 2026-12-05: a worker answered
+// with "/Users/…/2026-12-05-app-v2/screenshots/" and it was plain text; "I
+// should be able to open this and have it directly bring me into the file
+// explorer"). Every output linkifier needed an extension, so only files linked.
+// A folder is an absolute or ~/ path of two or more parts that ends in "/", or
+// one under a home-like root (/Users, /home, ~/…), where an extensionless path
+// is almost always a folder. Elsewhere (/api/fs/resolve, /dev/null) it needs
+// the slash. A click asks the server which it is (_openPathFromOutput).
+function _isOutputFolderPath(p) {
+  p = String(p || '');
+  if (!/^(?:\/|~\/)/.test(p)) return false;
+  if (p.replace(/^~/, '').split('/').filter(Boolean).length < 2) return false;
+  if (p.endsWith('/')) return true;
+  // Without the slash, a last part with a dot (v22.22.0, .zshrc) may be a file.
+  return /^(?:~|\/(?:Users|home|Volumes|private|tmp|opt|mnt|srv))\//.test(p) && !p.slice(p.lastIndexOf('/') + 1).includes('.');
+}
 function _detectTextLinks(plain) {
   const out = [];
   const add = (start, end, type, value) => {
@@ -22876,6 +22892,16 @@ function _detectTextLinks(plain) {
     }
     add(st, en, 'file', m[2]);
   }
+  const folder = /(^|[\s(\x60'"=:\[@])((?:\/|~\/)(?:[\w.@+-]+\/)+(?:[\w.@+-]*\w)?)(?![\w\/@+-])/g;
+  while ((m = folder.exec(plain))) {
+    const st = m.index + m[1].length, en = st + m[2].length;
+    if (!notCall(en) || !_isOutputFolderPath(m[2])) continue;
+    // A hard wrap is not the end of a path: a line that stops mid-path and a
+    // next line that carries on with path text means this is the head
+    // of a wrapped path (usually a file), not a folder.
+    if (plain[en] === '\n' && !m[2].endsWith('/') && /^[\w.@+-]+[\/.]/.test(plain.slice(en + 1))) continue;
+    add(st, en, 'dir', m[2]);
+  }
   // Bare domains: lowercase only; a one-label host (x.com) only on the common
   // TLDs, anything else needs two labels (flawless-footage.ts.app).
   const dom = new RegExp('(^|[^\\w@/.:-])((?:[a-z0-9-]+\\.)+(?:' + _LINK_TLDS + ')(?:/[^\\s<>"\'`)\\]]*)?)(?![\\w.-]*\\w)', 'g');
@@ -22899,6 +22925,7 @@ function _linkWrap(L, htmlText) {
     return '<a href="' + ea(L.value) + '" target="_blank" rel="noopener noreferrer"' + (fp ? ' class="own-file-link" title="' + ea(L.value) + '"' : '') + '>'
       + (fp ? ea(fp) : htmlText) + '</a>';
   }
+  if (L.type === 'dir') return _outputFileLink('file-link', L.value, ' data-dir="1" title="Open in Files: ' + ea(L.value) + '"', htmlText);
   const cls = /\.md(?::\d+)*$/i.test(L.value) ? 'md-link' : 'file-link';
   const title = typeof _resolveOutputPath === 'function' ? ' title="Open: ' + ea(_resolveOutputPath(L.value.replace(/(?::\d+){1,2}$/, ''))) + '"' : '';
   return _outputFileLink(cls, L.value, title, htmlText);
@@ -22923,8 +22950,9 @@ function _outputFileHref(p) {
   if (typeof _resolveOutputPath !== 'function' || typeof _encodeHashPath !== 'function') return '';
   const raw = String(p || '').replace(/(?::\d+){1,2}$/, '');
   const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
-  const full = _outputHrefCache.get(cwd + '\n' + raw) || _resolveOutputPath(raw);
+  let full = _outputHrefCache.get(cwd + '\n' + raw) || _resolveOutputPath(raw);
   if (!full.startsWith('/') && !full.startsWith('~/')) return '';
+  if (full.length > 1) full = full.replace(/\/+$/, '');
   return location.origin + location.pathname + (typeof _linkViewerQuery === 'function' ? _linkViewerQuery() : '') + '#path=' + _encodeHashPath(full);
 }
 // labelHtml is already-escaped HTML (the visible path, possibly coloured).
@@ -23238,7 +23266,7 @@ function _fileCtxMenu(e, link) {
   _fileCtx = ctx;
   const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
   let h = item('open', '&#x2197;', 'Open');
-  if (_fileCtxCanSplit()) h += item('split', '&#x25EB;', 'Open in split pane');
+  if (_fileCtxCanSplit() && !link.dataset.dir) h += item('split', '&#x25EB;', 'Open in split pane');
   h += item('window', '&#x29C9;', 'Open in new window');
   h += '<div class="card-menu-sep"></div>' + item('copy', '&#x2398;', 'Copy path');
   const m = document.createElement('div');
@@ -23326,7 +23354,26 @@ async function _openPathFromOutput(p) {
     } catch (e) {}
     return;
   }
-  openExplore(full, (typeof peekSession !== 'undefined' && peekSession) ? peekSession : null);
+  const dir = full.length > 1 ? full.replace(/\/+$/, '') : full;
+  let verdict = 'folder';
+  if (!/\/$/.test(full)) {
+    // No extension and no slash: a Makefile or a binary is a file, not a folder.
+    // /api/ls answers "not a directory" for a file and a missing path alike, so
+    // the parent's listing says which; a missing path goes to Files as before.
+    try {
+      const ls = async q => (await fetch(API + '/api/ls?path=' + encodeURIComponent(q), { headers: _authHeaders() })).json();
+      const d = await ls(dir);
+      if (d && d.error) {
+        const cut = dir.lastIndexOf('/');
+        const up = await ls(dir.slice(0, cut) || '/');
+        const name = dir.slice(cut + 1);
+        verdict = ((up && up.entries) || []).some(e => e.name === name && e.type === 'file') ? 'file' : 'missing';
+      }
+    } catch (e) { verdict = 'unchecked'; console.warn('[amux] output link: could not check the folder', e); }
+  }
+  try { amuxTrack('output_folder_link', { verdict, measured: verdict !== 'unchecked', n_considered: 1 }); } catch (e) {}
+  if (verdict === 'file') return openFilePreview(dir);
+  openExplore(dir, (typeof peekSession !== 'undefined' && peekSession) ? peekSession : null);
 }
 
 // Turn file paths in ALREADY-ESCAPED peek HTML into links to the file browser.
@@ -23361,7 +23408,7 @@ function _linkifyPaths(safeHtml) {
     // part of the path (Ethan, 2026-09-24: `@/Users/ethan/.amux/uploads/x.png`
     // opened /Users/ethan/Dev/amux/@/Users/…). Consumed as its own group and
     // re-emitted as plain text, so the link carries the real path.
-    const RE = /(^|[\s(\[>"'`,;=])(@?)((?:~\/|\.?\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8})(:\d+)?(?![^<]*>)/gm;
+    const RE = /(^|[\s(\[>"'`,;=])(@?)((?:~\/|\.?\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8}|(?:~\/|\/)(?:[\w.@-]+\/)+[\w.@-]*)(:\d+)?(?![^<]*>)/gm;
     return String(safeHtml).replace(RE, (m, pre, at, path, line, offset, whole) => {
       // Already a link: ansiToHtml now links paths on the plain text (so a path
       // split by syntax colours still links). Do not wrap it a second time.
@@ -23392,7 +23439,10 @@ function _linkifyPaths(safeHtml) {
       let p = path, tail = line || '';
       const dot = p.match(/\.$/);
       if (dot) { p = p.slice(0, -1); tail = '.' + tail; }
-      if (!/\.[A-Za-z0-9]{1,8}$/.test(p)) return m;
+      // A folder (see _isOutputFolderPath) opens the Files view at it.
+      const isDir = !/\.[A-Za-z0-9]{1,8}$/.test(p);
+      if (isDir && !_isOutputFolderPath(p)) return m;
+      if (isDir) return pre + at + _outputFileLink('file-link', p, ' data-dir="1" title="Open in Files: ' + esc(p) + '"', esc(p + (line || ''))) + (dot ? '.' : '');
       // A RELATIVE path is only meaningful against the session's cwd. With no
       // cwd we cannot resolve it, and linking it anyway would render text that
       // looks clickable and does nothing — the precise failure this file already
