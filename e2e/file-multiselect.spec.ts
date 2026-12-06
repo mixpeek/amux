@@ -34,6 +34,14 @@ test('click, Cmd-click, Shift-click and Cmd+A select; Delete removes exactly the
     await expect(bar.locator('.fsel-count')).toHaveText('2 selected');
     await row('e.txt').click({ modifiers: ['Shift'] });
     expect(await sel()).toEqual(['c.txt', 'd.txt', 'e.txt']);
+    // The click on a.txt showed it in the preview drawer (any file shows there
+    // since files-preview-text): Esc closes the preview first and keeps the
+    // selection, as over the full viewer (files-preview-drawer.spec.ts); the
+    // next Esc clears the selection.
+    await expect(page.locator('#fe-drawer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#fe-drawer')).toBeHidden();
+    expect(await sel()).toEqual(['c.txt', 'd.txt', 'e.txt']);
     await page.keyboard.press('Escape');
     expect(await sel()).toEqual([]);
     await row('a.txt').click();
