@@ -10397,6 +10397,23 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
   .board-activity-copy { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .board-activity-item .btn { min-height: 36px; padding: var(--space-1) var(--space-2); font-size: var(--fs-xs); white-space: nowrap; }
 }
+
+/* Scheduler on a phone: one row of pills and one row of filters, then the list
+   (Ethan, 2026-12-06: "eliminate redundant headers ... progressive disclosure").
+   The tab names the view, so the title and its stats line go (the pills carry
+   the counts) and the + rides at the right end of the pills row. Search and the
+   three filters share one row that scrolls sideways. List top 373 -> 267px on
+   an iPhone 13. */
+@media (max-width: 600px) {
+  #scheduler-view { position: relative; }
+  #scheduler-view .sx-head { position: absolute; top: 0; right: 0; padding: var(--space-1) var(--space-3) 0 6px; z-index: 2; background: var(--bg); }
+  #scheduler-view .sx-head-title { display: none; }
+  #scheduler-view .sx-pills { padding-right: 68px; }
+  #scheduler-view .sx-toolbar { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #scheduler-view .sx-toolbar::-webkit-scrollbar { display: none; }
+  #scheduler-view .sx-toolbar .sx-search { flex: 0 0 60%; }
+  #scheduler-view .sx-filter { flex: 0 0 auto; width: auto !important; max-width: none; }
+}
 /* The scheduled-delivery tag also clears the delay: a full touch target on a phone. */
 @media(max-width:600px) { .steer-delay-tag { min-height:44px; padding:0 var(--space-3) !important; font-size:var(--fs-base) !important; } }
 /* MDAI list renders through the Files tab's file view (fe-* classes); the

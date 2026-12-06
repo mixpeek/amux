@@ -78,3 +78,26 @@ test('phone Board: no second title, the + in reach, an open column on the first 
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect(page.locator('#board-view .board-page-heading h1'), 'desktop keeps its title').toBeVisible();
 });
+
+// Same request: the phone Scheduler keeps one row of pills (with the + at its
+// end) and one sideways row of search and filters above the list.
+test('phone Scheduler: the + rides the pills row and the filters share one row', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any).switchView === 'function');
+  await page.evaluate(() => (window as any).switchView('scheduler'));
+  await expect(page.locator('#scheduler-view .sx-head-title h2')).toBeHidden();
+  const plus = (await page.locator('#scheduler-view .sx-new').boundingBox())!;
+  const pills = (await page.locator('#sched-pills').boundingBox())!;
+  expect(plus.width, 'touch target').toBeGreaterThanOrEqual(44);
+  expect(plus.x + plus.width, 'the + is on screen').toBeLessThanOrEqual(390);
+  expect(plus.y, 'the + shares the pills row').toBeLessThan(pills.y + pills.height);
+  const tops = await page.evaluate(() => ['#sched-search', '#sched-f-worker', '#sched-f-type', '#sched-f-status']
+    .map(s => Math.round(document.querySelector(s)!.getBoundingClientRect().top)));
+  expect(Math.max(...tops) - Math.min(...tops), 'search and filters on one row').toBeLessThanOrEqual(4);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'no sideways page scroll').toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect(page.locator('#scheduler-view .sx-head-title h2'), 'desktop keeps its title').toBeVisible();
+});
