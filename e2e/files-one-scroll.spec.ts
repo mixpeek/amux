@@ -34,6 +34,12 @@ const boxes = (page: Page) => page.evaluate(() => {
   };
 });
 // Where a file's row sits against the list's visible part, below the sticky header.
+// Every file in the list, in the order shown. The default sort is newest first,
+// and 80 files written in one loop can share a timestamp, so the order is read
+// from the list rather than assumed from the names (a CI run stepped to the
+// "last" file by name while f18 was last on screen).
+const shownFiles = (page: Page) => page.evaluate(() =>
+  Array.from(document.querySelectorAll('#files-body .fe-row[data-type="file"]')).map(r => (r as HTMLElement).dataset.path!.split('/').pop()!));
 const rowPlace = (page: Page, n: string) => page.evaluate((n) => {
   const row = Array.from(document.querySelectorAll('#files-body .fe-row[data-type="file"]')).find(r => (r as HTMLElement).dataset.path!.endsWith('/' + n))!;
   const b = row.getBoundingClientRect(), hd = document.getElementById('fe-col-headers')!.getBoundingClientRect(), sc = document.getElementById('fe-scroll')!.getBoundingClientRect();
@@ -51,8 +57,10 @@ test('desktop: the list scrolls inside the Files view, the page does not, and th
     expect(b.page.sh).toBeLessThanOrEqual(b.page.ch);
     expect(b.list.sh).toBeGreaterThan(b.list.ch + 500);
 
-    await page.locator('#files-body .fe-row').filter({ hasText: fname(3) }).click();
-    await expect(page.locator('#fe-drawer-name')).toHaveText(fname(3));
+    const shown = await shownFiles(page);
+    expect(shown).toHaveLength(N);
+    await page.locator('#files-body .fe-row').filter({ hasText: shown[3] }).click();
+    await expect(page.locator('#fe-drawer-name')).toHaveText(shown[3]);
     await page.waitForTimeout(300);   // the drawer's slide-in
     b = await boxes(page);
     expect(b.page.sh).toBeLessThanOrEqual(b.page.ch);
@@ -72,11 +80,11 @@ test('desktop: the list scrolls inside the Files view, the page does not, and th
     // the first brings it out from under the sticky header.
     await page.evaluate(() => document.getElementById('fe-scroll')!.scrollTop = 0);
     for (let i = 4; i < N; i++) await page.keyboard.press('ArrowDown');
-    await expect(page.locator('#fe-drawer-name')).toHaveText(fname(N - 1));
-    expect(await rowPlace(page, fname(N - 1))).toEqual({ clearOfHeader: true, aboveBottom: true });
+    await expect(page.locator('#fe-drawer-name')).toHaveText(shown[N - 1]);
+    expect(await rowPlace(page, shown[N - 1])).toEqual({ clearOfHeader: true, aboveBottom: true });
     for (let i = N - 1; i > 0; i--) await page.keyboard.press('ArrowUp');
-    await expect(page.locator('#fe-drawer-name')).toHaveText(fname(0));
-    expect(await rowPlace(page, fname(0))).toEqual({ clearOfHeader: true, aboveBottom: true });
+    await expect(page.locator('#fe-drawer-name')).toHaveText(shown[0]);
+    expect(await rowPlace(page, shown[0])).toEqual({ clearOfHeader: true, aboveBottom: true });
     expect(await page.evaluate(() => scrollY)).toBe(0);
 
     // A shorter window, then a narrower one (where the chrome above the view
