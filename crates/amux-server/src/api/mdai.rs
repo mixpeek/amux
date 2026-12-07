@@ -2645,13 +2645,45 @@ fn run_dag_inner(
 const SCAN_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Returns the files found plus whether the scan was CUT (budget or caps).
+///
+/// The scan steps over folders macOS guards with a privacy prompt (Music,
+/// Pictures, Documents, Google Drive...) and other mounts, unless the root
+/// itself is one of them. Measured 2026-12-07: with no `mdai_root` set the
+/// root is $HOME, and opening a markdown file in the viewer walked ~/Music,
+/// which macOS showed as "amux-server-rs would like to access Apple Music"
+/// (a test server at 03:31, and an earlier one held on screen for 5 hours).
 fn find_mdai_files(root: &Path) -> (Vec<PathBuf>, bool) {
+    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+    let mounts = crate::macos_privacy::mount_points();
+    let (found, cut, skipped) = find_mdai_files_in(root, &home, &mounts);
+    if !skipped.is_empty() {
+        tracing::info!(target: "amux::mdai", root = %root.display(), skipped = ?skipped,
+            measured = true, n_considered = skipped.len(), verdict = "mdai_scan_guarded_skipped",
+            "mdai scan stepped over folders macOS guards with a privacy prompt, and other mounts");
+    }
+    (found, cut)
+}
+
+/// [`find_mdai_files`] with its home and mount table passed in, so a test can
+/// name both. Also returns the folders it stepped over.
+fn find_mdai_files_in(
+    root: &Path,
+    home: &Path,
+    mounts: &std::collections::HashSet<PathBuf>,
+) -> (Vec<PathBuf>, bool, Vec<PathBuf>) {
+    struct Guard<'a> {
+        home: &'a Path,
+        mounts: &'a std::collections::HashSet<PathBuf>,
+        explicit: bool,
+        skipped: Vec<PathBuf>,
+    }
     fn walk(
         dir: &Path,
         out: &mut Vec<PathBuf>,
         depth: usize,
         deadline: std::time::Instant,
         cut: &mut bool,
+        guard: &mut Guard,
     ) {
         if depth > 12 || out.len() > 5000 || std::time::Instant::now() > deadline {
             *cut = true;
@@ -2666,6 +2698,14 @@ fn find_mdai_files(root: &Path) -> (Vec<PathBuf>, bool) {
             if name.starts_with('.') {
                 continue;
             }
+            // Checked before any stat: a stat of a network mount point is
+            // already a read of that volume.
+            if (!guard.explicit && crate::macos_privacy::guarded_root(&p, guard.home).is_some())
+                || guard.mounts.contains(&p)
+            {
+                guard.skipped.push(p);
+                continue;
+            }
             if p.is_dir() {
                 if matches!(
                     name.as_str(),
@@ -2673,7 +2713,7 @@ fn find_mdai_files(root: &Path) -> (Vec<PathBuf>, bool) {
                 ) {
                     continue;
                 }
-                walk(&p, out, depth + 1, deadline, cut);
+                walk(&p, out, depth + 1, deadline, cut, guard);
             } else if is_mdai(&p) {
                 out.push(p);
             }
@@ -2681,12 +2721,19 @@ fn find_mdai_files(root: &Path) -> (Vec<PathBuf>, bool) {
     }
     let mut out = Vec::new();
     let mut cut = false;
+    let mut guard = Guard {
+        home,
+        mounts,
+        explicit: crate::macos_privacy::guarded_root(root, home).is_some(),
+        skipped: Vec::new(),
+    };
     walk(
         root,
         &mut out,
         0,
         std::time::Instant::now() + SCAN_BUDGET,
         &mut cut,
+        &mut guard,
     );
     out.sort();
     if cut {
@@ -2696,7 +2743,7 @@ fn find_mdai_files(root: &Path) -> (Vec<PathBuf>, bool) {
              (pref or AMUX_FILES_ROOT) to a real notes tree"
         );
     }
-    (out, cut)
+    (out, cut, guard.skipped)
 }
 
 // ---------------------------------------------------------------------------
@@ -3277,6 +3324,36 @@ pub fn connect_edge(source: &str, target: &str, prompt: &str) -> Result<Value, M
 
 #[cfg(test)]
 mod tests {
+    /// With the home folder as the root (no `mdai_root` set), the scan reads
+    /// ordinary folders and steps over the ones macOS guards and other
+    /// mounts. Aimed at a guarded folder, it reads it: that prompt is expected.
+    #[test]
+    fn the_scan_steps_over_folders_macos_guards_unless_aimed_at_one() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        for (dir, file) in [
+            ("notes", "a.mdai"),
+            ("Music/Music", "b.mdai"),
+            ("Documents", "c.mdai"),
+            ("nfs", "d.mdai"),
+        ] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(file), "---\nmdai: 1\n---\nhi\n").unwrap();
+        }
+        let mounts: std::collections::HashSet<PathBuf> = [home.join("nfs")].into();
+        let (found, cut, skipped) = find_mdai_files_in(home, home, &mounts);
+        assert!(!cut);
+        let names: Vec<_> = found.iter().map(|p| p.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["a.mdai"], "only the ordinary folder is read: {found:?}");
+        let mut skipped = skipped;
+        skipped.sort();
+        assert_eq!(skipped, [home.join("Documents"), home.join("Music"), home.join("nfs")]);
+
+        let (found, _, skipped) = find_mdai_files_in(&home.join("Music"), home, &mounts);
+        assert_eq!(found, [home.join("Music/Music/b.mdai")]);
+        assert!(skipped.is_empty());
+    }
+
     /// AMUX-3765: a model TIMEOUT is a 504, a model FAULT is a 502, and the two
     /// send a reader to different places.
     ///
