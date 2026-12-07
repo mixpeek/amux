@@ -505,6 +505,9 @@ WORKTREE_ROOTS=${AMUX_CLEANUP_WORKTREE_ROOTS:-$HOME/Dev/amux-worktrees@1:$HOME/.
 WORKTREE_IDLE_H=${AMUX_CLEANUP_WORKTREE_IDLE_H:-2}
 WORKTREE_SCAN_S=${AMUX_CLEANUP_WORKTREE_SCAN_S:-60}
 WORKTREE_WALK_S=${AMUX_CLEANUP_WORKTREE_WALK_S:-30}
+# Repositories whose git worktree registry (.git/worktrees/*/gitdir) names
+# candidates before the find walk runs (glob, colon-separated).
+WORKTREE_REPOS=${AMUX_CLEANUP_WORKTREE_REPOS:-$HOME/Dev/*}
 WORKTREE_BUDGET_S=${AMUX_CLEANUP_WORKTREE_BUDGET_S:-120}
 WORKTREE_DEPTH=${AMUX_CLEANUP_WORKTREE_DEPTH:-2}
 # `git cherry` bound for the landed-by-patch check below; past it the worktree
@@ -2132,7 +2135,7 @@ system_health() { # <dry:0|1>
 # active target costs almost nothing and only a truly idle one is walked in full.
 dir_idle() { # <dir> <hours> <walk_budget_s>
   local d=$1 mins=$(( $2 * 60 )) budget=$3 out rc=0
-  out=$(perl -e 'alarm shift; exec @ARGV' "$budget" find "$d" -type f -mmin "-$mins" -print -quit 2>/dev/null) || rc=$?
+  out=$(perl -e 'alarm shift; exec @ARGV' "$budget" find "$d" ${WORKTREE_WALK_DEPTH:+-maxdepth "$WORKTREE_WALK_DEPTH"} -type f -mmin "-$mins" -print -quit 2>/dev/null) || rc=$?
   if [ "$rc" = 142 ]; then return 2; fi
   [ -z "$out" ]
 }
@@ -2389,9 +2392,39 @@ find_detached_worktrees() { # <colon-roots> <maxdepth> <budget_s>
   local roots=$1 depth=$2 budget=$3 deadline left rc tag d r rdepth
   local -a rootarr
   WORKTREE_SCAN_COMPLETE=yes
+  WORKTREES_FROM_REGISTRY=0
   WORKTREE_ROOTS_SCANNED=0
   deadline=$(( $(date +%s) + budget ))
   IFS=':' read -r -a rootarr <<< "$roots"
+  # GIT'S OWN REGISTRY FIRST (desktop disk RCA 20261207-143710). Every `git
+  # worktree add` records the checkout in <repo>/.git/worktrees/<name>/gitdir,
+  # so reading those costs nothing, where the find walk below took 17 s of the
+  # arm's 59 s share at load 70 and left time to judge one checkout a tick
+  # while lanes made ten an hour. A registered checkout under one of the roots
+  # is a candidate; the walk still runs for what no registry names.
+  local rg rp rr g pat
+  local -a repoarr
+  IFS=':' read -r -a repoarr <<< "${WORKTREE_REPOS:-}"
+  for pat in ${repoarr[@]+"${repoarr[@]}"}; do
+    for g in $pat/.git/worktrees/*/gitdir; do
+      [ -f "$g" ] || continue
+      rp=$(head -1 "$g" 2>/dev/null); rp=${rp%/.git}
+      [ -n "$rp" ] && [ -f "$rp/.git" ] || continue
+      rp=$(cd "$rp" 2>/dev/null && pwd -P) || continue
+      for rr in ${rootarr[@]+"${rootarr[@]}"}; do
+        rr=${rr%@*}; rr=${rr%/}
+        [ -n "$rr" ] || continue
+        # Both sides resolved: macOS spells one directory /var and /private/var.
+        rr=$(cd "$rr" 2>/dev/null && pwd -P) || continue
+        case "/$rr/" in */claude-[0-9]*/*) continue ;; esac
+        case "/$rp/" in */claude-[0-9]*/*) continue ;; esac
+        case "$rp" in "$rr"/*) printf '%s\n' "$rp"; WORKTREES_FROM_REGISTRY=$((WORKTREES_FROM_REGISTRY+1)); break ;; esac
+      done
+    done
+  done
+  # With the registry answering, the walk gets a quarter of the scan budget,
+  # so the share goes to judging.
+  [ "$WORKTREES_FROM_REGISTRY" -gt 0 ] && deadline=$(( $(date +%s) + budget / 4 ))
   for r in ${rootarr[@]+"${rootarr[@]}"}; do
     rdepth=$depth
     case "$r" in *@[0-9]*) rdepth=${r##*@}; r=${r%@*} ;; esac
@@ -2531,10 +2564,20 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       if [ -z "$cherry" ] || printf '%s\n' "$cherry" | grep -q '^+'; then n_unmerged=$((n_unmerged+1)); continue; fi
       how="landed under new shas"
     fi
-    rc=0; dir_idle "$d" "$idle_h" "$WORKTREE_WALK_S" || rc=$?
+    # Idle from the checkout's git admin files (HEAD and its reflog: every
+    # commit, checkout, reset or rebase writes one; not the index, which any
+    # status refresh rewrites, this arm's own included) and a walk three
+    # levels deep, where build output lands. The full walk took 15 s on an
+    # 80,906-file mixpeek checkout at load 70; edits deeper down show up as
+    # dirty in the status check below, so the deep walk bought nothing.
+    rc=0
+    if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( idle_h * 60 ))" -print 2>/dev/null | head -1)" ]; then rc=1
+    else WORKTREE_WALK_DEPTH=3 dir_idle "$d" "$idle_h" "$WORKTREE_WALK_S" || rc=$?; fi
     if [ "$rc" = 1 ]; then n_active=$((n_active+1)); continue; fi
     if [ "$rc" = 2 ]; then n_unk=$((n_unk+1)); continue; fi
-    if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ]; then n_dirty=$((n_dirty+1)); continue; fi
+    # normal, not all: an untracked directory is listed once either way, and
+    # all walks into each one to name every file (10 s here at load 70).
+    if [ -n "$(git -C "$d" status --porcelain --untracked-files=normal 2>/dev/null)" ]; then n_dirty=$((n_dirty+1)); continue; fi
     if has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
     printf '%s\t%s\t%s\n' "$toplevel" "$d" "$how" >> "$eligible"
     [ "$how" = merged ] || n_landed=$((n_landed+1))
@@ -2555,7 +2598,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (git worktree remove refused -- left in place)"
     fi
   done < "$eligible"
-  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
+  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
   # The ledger keeps this pass's judgements and the earlier ones of candidates
   # still present; a removed or vanished checkout drops out. getline in BEGIN,
   # never NR==FNR: an empty first file would make that hold for every line.

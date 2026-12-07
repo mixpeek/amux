@@ -34,7 +34,7 @@ yn() { if "$@"; then echo yes; else echo no; fi; }
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK"
 export AMUX_CLEANUP_STATE_DIR="$FIX/assess-state" AMUX_CLEANUP_RECLAIM_TRIGGER_CMD="${RECLAIM_TRIGGER_STUB:-echo 204}" AMUX_CLEANUP_DEMOTE_PS_CMD=true AMUX_CLEANUP_ESCALATE_CMD="true" AMUX_CLEANUP_HISTORY_CMD="true" AMUX_CLEANUP_CARD_CMD="true"
 
-WORKTREE_DEPTH=2; WORKTREE_SCAN_S=30; WORKTREE_WALK_S=30; WORKTREE_BUDGET_S=60
+WORKTREE_DEPTH=2; WORKTREE_SCAN_S=30; WORKTREE_WALK_S=30; WORKTREE_BUDGET_S=60; WORKTREE_REPOS=""
 printf 'launchd 1 root cwd DIR 1,18 64 2 /\n' > "$FIX/lsof.base"
 LSOF_CMD="cat $FIX/lsof.base"
 
@@ -49,7 +49,13 @@ echo one > "$FIX/toplevel/f"; git -C "$FIX/toplevel" add f; git -C "$FIX/topleve
 git -C "$FIX/toplevel" push -q origin main
 
 # backdate every file under a worktree so dir_idle reads it as idle >= 2h.
-backdate() { find "$1" -exec touch -t 202001010000 {} + 2>/dev/null; }
+# A worktree's git admin dir is backdated with it: the arm reads idleness from
+# its index, HEAD and reflog first.
+backdate() {
+  find "$1" -exec touch -t 202001010000 {} + 2>/dev/null
+  local g; g=$(sed -n 's/^gitdir: //p' "$1/.git" 2>/dev/null)
+  [ -z "$g" ] || [ ! -d "$g" ] || find "$g" -exec touch -t 202001010000 {} + 2>/dev/null
+}
 
 echo "1. discovery: a worktree's .git FILE qualifies; a real clone's .git DIRECTORY does not"
 mkdir -p "$FIX/root1"
@@ -200,6 +206,19 @@ touch -t 201901010000 "$FIX/root11/laneA/old/.git"; touch -t 201906010000 "$FIX/
 check "two checkouts are found twice under GNU stat" "2" "$(cat "$FIX/found11.txt")"
 check "and the older is still judged first"          "old" "$(grep -m1 -o 'would reap worktree [^ ]*' "$FIX/out11.txt" | sed 's#.*/##')"
 check "the GNU-only path reads a number"             "yes" "$(yn bash -c '[[ "$1" =~ ^[0-9]+$ ]] && [ "$1" != 9999999999 ]' _ "$( stat() { gnu_stat "$@"; }; wt_mtime "$FIX/root11/laneA/old/.git")")"
+
+echo "12. git's worktree registry names a checkout the find walk is too shallow to reach (desktop disk RCA 20261207-143710)"
+mkdir -p "$FIX/root12/lane/deep"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root12/lane/deep/co" main
+backdate "$FIX/root12/lane/deep/co"
+WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12.txt"
+check "the registry finds it at depth 3 under a depth-1 root" "yes" "$(yn grep -q 'would reap worktree .*root12/lane/deep/co' "$FIX/out12.txt")"
+check "and the summary says where it came from" "yes" "$(yn grep -q "(1 from git's worktree registry)" "$FIX/out12.txt")"
+WORKTREE_REPOS="" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12b.txt"
+check "without the registry the walk alone misses it" "0" "$WORKTREES_FOUND"
+touch "$FIX/toplevel/.git/worktrees/co/logs/HEAD"
+WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12c.txt"
+check "a fresh reflog (a lane's commit or checkout) reads active, with no tree walk" "0" "$WORKTREES_ELIGIBLE"
 
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
