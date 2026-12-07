@@ -23,6 +23,9 @@ export HOME="$T/home"; mkdir -p "$HOME"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export AMUX_LAND_NOTIFY=0 AMUX_LAND_REMOTE_LEASE=off
 export AMUX_LAND_UNJUDGED_RECHECK_S=1 AMUX_LAND_UNJUDGED_RECHECK_MAX_S=1 AMUX_LAND_SKIP_RECHECK_POLL_S=1
+# Waiters poll every 30 s plus 10 s per place by default; a test of their
+# rechecks has to fit the pre-push hook's 300 s cap per script test.
+export AMUX_LAND_WAIT_POLL_S=1 AMUX_LAND_WAIT_POLL_PER_PLACE_S=0 AMUX_LAND_NET_BACKOFF_S=0
 unset LAND_PRECHECK_SKIP AMUX_LAND_RECHECK_TIMEOUT_S AMUX_LAND_PRECHECK_TIMEOUT_S AMUX_LAND_SKIP_RECHECK_SLOTS AMUX_LAND_RECHECK_SKIPPED
 cd "$T" || exit 1
 fail=0
@@ -71,6 +74,11 @@ line() { local f; for f in "$q"/*; do [ "$(sed -n 1p "$f" 2>/dev/null)" = "$1" ]
 runs() { grep -c "^$1 skip=$2 mode=enqueue " "$T/runs" 2>/dev/null; }
 logs() { grep -a -c "$1" "$log" 2>/dev/null; }
 
+# Two halves, each under the pre-push hook's 300 s cap per script test:
+# core (sk, rf, nb) here, and slots (s1, s2, ks, kc) through
+# scripts/test-land-skip-recheck-slots.sh, which sets LSR_PART=slots.
+PART="${LSR_PART:-core}"
+if [ "$PART" = core ]; then
 # sk: the recheck runs the skipped gate, passes, and lifts the skip.
 touch "$T/gate"
 (cd a && AMUX_WORKER=first bash "$AM" land --no-batch > "$T/first.out" 2>&1) &
@@ -128,12 +136,17 @@ waitfor 'grep -q "nb landed .* on main" "$log"' || bad "nb never landed: $(grep 
 grep -q "nb .*result=pass skip=lifted" "$log" && grep -q "nb .*still lands alone (queued with --no-batch)" "$log" \
   && ok "with --no-batch the lift says it still lands alone" || bad "nb's lift: $(grep -a ' nb .*rechecked' "$log")"
 
+fi
+
+if [ "$PART" = slots ]; then
 # s1, s2: one recheck of a skipped gate at a time; a dead waiter's slot is taken back.
-sh -c 'exit 0' & dp=$!; wait "$dp"
-ln -s "$dp" "$q/.skip-recheck-1"
 touch "$T/gate" "$T/hold-s1"; rm -f "$T/pushing"
 (cd a && echo again > again && git add again && git commit -qm again && AMUX_WORKER=first bash "$AM" land --no-batch > "$T/first2.out" 2>&1) &
 waitfor '[ -e "$T/pushing" ]' || bad "first's second land never reached its push"
+q="$(ls -d "$HOME"/.amux/locks/land-*.q 2>/dev/null | head -1)"
+[ -n "$q" ] || { echo "FAIL setup: first queued no ticket"; cleanup; exit 1; }
+sh -c 'exit 0' & dp=$!; wait "$dp"
+ln -s "$dp" "$q/.skip-recheck-1"
 (cd s1 && AMUX_WORKER=s1 LAND_PRECHECK_SKIP=frontend bash "$AM" land > "$T/s1.out" 2>&1) &
 waitfor '[ "$(runs s1 "")" -ge 1 ]' || bad "s1's recheck never ran without the skip"
 [ "$(readlink "$q/.skip-recheck-1" 2>/dev/null)" != "$dp" ] && ok "a slot whose waiter is gone is taken back" || bad "the dead waiter's slot was kept"
@@ -170,6 +183,8 @@ grep -q "verdict=land_skip_recheck_slot_reclaimed" "$log" && ok "the takeback is
 kill "$stranger" 2>/dev/null
 rm -f "$T/gate" "$T/hold-kc"
 waitfor 'onmain kc' && ok "kc lands once judged" || bad "kc not on main: $(grep -a ' kc ' "$log" | tail -3)"
+
+fi
 
 cleanup
 exit $fail
