@@ -3017,7 +3017,15 @@ PYEOF
     else
       rc=1
     fi
-    [[ $_transport -ge 2 ]] && break
+    # A TRANSPORT FAILURE IS RETRIED ON A TIME BUDGET, not a count (AF-1663).
+    # Under host load a send outlasts the 5 s attempt; the server keeps it
+    # running detached and settles its message ID (AMUX-4589), so another try
+    # with the same ID reads "pending" and then the real outcome. Two tries,
+    # ~12 s, gave up first: on 12-07 a lane read four confirmed deliveries as
+    # send_delivery_unknown and resent the instruction three times.
+    # At least the old two retries, then more only while the budget lasts.
+    [[ $_transport -ge 2 && $_waited -ge "${AMUX_SEND_SETTLE_S:-90}" ]] && break
+    [[ $_transport -ge 2 ]] && { sleep 3; _waited=$((_waited + 3)); }
   done
   # A missing response is not proof that the request failed. The server may
   # already have queued it. Retrying with the same msg_id is safe; typing an
@@ -3025,11 +3033,13 @@ PYEOF
   # into an existing draft (TubeScience's stacked collapsed-paste incident).
   # Keep the terminal untouched and leave a local diagnostic when the server
   # cannot acknowledge any attempt. Historical fallback ledgers still flush.
-  TARGET="$name" BODY="$body" SEND_HOME="$CC_HOME" python3 - <<'PYEOF'
+  TARGET="$name" BODY="$body" SEND_HOME="$CC_HOME" SEND_ATTEMPTS="$((_retry + 1))" SEND_WAITED="$_waited" python3 - <<'PYEOF'
 import json, os, time
 from pathlib import Path
 row = {"ts": time.time(), "verdict": "send_delivery_unknown", "target": os.environ["TARGET"],
-       "msg_id": json.loads(os.environ["BODY"])["msg_id"], "attempts": 3, "raw_fallback": False}
+       "msg_id": json.loads(os.environ["BODY"])["msg_id"], "raw_fallback": False,
+       # The real count and wait: the retry loop runs on a time budget (AF-1663).
+       "attempts": int(os.environ["SEND_ATTEMPTS"]), "waited_s": int(os.environ["SEND_WAITED"])}
 try:
     path = Path(os.environ["SEND_HOME"]) / "logs" / "send-failures.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)

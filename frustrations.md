@@ -6913,3 +6913,14 @@ CARD: AF-1639
 SYMPTOM: from 265b2515a on, checks shard 2 failed scripts/test-land-remote-lease.sh case 31 ("rcw=1 rca=0", a waiter whose worktree is deleted must end rc 7). It passes on 18e1fb118^ and fails after. The waiter's EXIT trap runs after cmd_land has returned, when its locals me, log and key are gone; _land_waiter_exit_note logged through _land_log, which reads $me, so set -u stopped the trap with "me: unbound variable" and the process ended rc 1. The comment beside that trap warned of exactly this. My test called the note directly, with those names set, so it could not see it; 18e1fb118's own checks run never executed shard 2 ("ran nowhere").
 COST: main's checks red on 6 pushes alongside two other reds; a waiter with a deleted checkout reported rc 1 instead of 7.
 FIX: the trap passes log, me and key expanded when it is set, and the note writes its line itself. test-land-waiter-replayed.sh adds "the note runs with no cmd_land locals set" and "an exit through the note keeps its status" (rc 7); reading $me again fails both. test-land-remote-lease.sh passes in full locally. LAND_BEHAVIOR_VERSION 2026-12-07.73.
+
+## amux send reports send_delivery_unknown for sends the server delivered, so senders resend the same instruction
+AREA: messaging
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-07
+SESSION: mxp-brand-a-day
+CARD: AF-1663
+SYMPTOM: 12-07 13:40-14:00 ET, `amux send gtm-engine` returned send_delivery_unknown three times while /api/health answered 200, and the sender saw nothing in gtm-engine's pane. gtm-engine's message history holds all four copies (18:39, 18:40, 18:43, 18:43Z), each submit_verdict=confirmed, and the server logged client_left_mid_send for them: the sends outlasted the CLI and the server finished them detached (AMUX-4589). The CLI gave a send one try plus two 5 s retries, about 12 s, then printed UNCONFIRMED. 62 send_delivery_unknown rows in ~/.amux/logs/send-failures.jsonl in 24 h, 55 of them 15:00-18:00Z under host load.
+COST: duplicate instructions to a working lane and hand resends; the sender had no way to confirm delivery short of reading the recipient's pane, which is the wrong instrument.
+FIX: transport failures retry the same message ID on a time budget (AMUX_SEND_SETTLE_S, default 90 s) instead of after two tries; the server answers "pending" for a send still in flight and then its settled outcome, so the CLI prints the real result. To confirm a send by hand: the recipient's GET /api/history entry for that message shows submit_verdict. scripts/test-send-settle-budget.sh: 3 checks; restoring the two-try break fails the recovery case.

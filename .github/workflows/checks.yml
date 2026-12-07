@@ -771,7 +771,7 @@ jobs:
       - name: a retried send is annotated as a retry, not a fresh message
         run: |
           set -uo pipefail
-          bash scripts/test-send-retry-annotation.sh
+          bash scripts/test-send-retry-annotation.sh && bash scripts/test-send-settle-budget.sh
       - name: verbs the docs and access ladder name exist in the shipped CLI
         run: |
           set -uo pipefail
