@@ -6891,3 +6891,14 @@ CARD: AF-1617
 SYMPTOM: flagship run 29 (06:40Z, after b5c0a925b): verdict=order_submit submitted=true place=js.stripe.com, amux order rc 0 "order submitted", yet no subscription appeared, and the checkout session (cs_live_bgW2...) still showed the open form when reopened read-only. Stripe's card frame also holds the billing address (addressLine1, locality, postalCode), which this checkout requires. FRAME_KEYS sent only card fields and zip into payment frames, and the address and city matchers wanted an exact autocomplete="address-line1" where Stripe writes "billing address-line1" and names the city input locality. The submit step returned after 2 s without reading the form, so a refused click read as submitted.
 COST: a fifth flagship run with no payment, a false "order submitted", and mixpeek-finances asked to check Stripe for a charge.
 FIX: FRAME_KEYS adds address, city, state and country; the address fields match autocomplete by token (~=), and city also by locality. After the click, FRAME_SUBMIT_JS reads the frame's alerts and field errors for up to 6 s and returns them; the server logs form_errors on verdict=order_submit, and amux order prints "submit was clicked, but the payment form shows: ... (verdict=order_submit_rejected)" with rc 1. Tests: billing-address fixture, post-click error fixture, CLI case; mutating each rule fails its test by name.
+
+## amux order's submit answered "no submit button found in the payment frame" for every frame, and could not say why
+AREA: payments
+SEVERITY: blocks-work
+STATUS: open
+DATE: 2026-12-07
+SESSION: mixpeek-funnel
+CARD: AF-1617
+SYMPTOM: flagship run 30 (07:30Z, after f274263e6) filled all nine fields in Stripe's frame, then logged verdict=order_submit submitted=false reason="no submit button found in the payment frame" n_considered=12, 0.6 s after the fill. Run 29 found and clicked the same button. A payment frame whose submit script failed to run counted as tried and logged nothing, so the line could not tell a frame without the button from one that never answered. A check on an open session through the logged CDP proxy ruled out one cause: setting the billing country does not re-mount Stripe's card frame (same target id, button present).
+COST: a sixth flagship run with no payment; the mechanism is still unknown.
+FIX: partial, for evidence and resilience. The submit opens a fresh CDP connection per attempt (CdpClient::reopen), so every frame is reported as it is at that moment, and tries 3 times 2 s apart. A frame whose script fails logs verdict=order_submit_frame_unreachable, and the order_submit line carries frames=[<frame>: <answer>] for every frame tried. The next run names which frame said what.

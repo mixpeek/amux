@@ -3060,6 +3060,9 @@ pub struct CdpClient {
     /// second attach_frames on the same connection saw nothing and amux
     /// order's submit step found no payment frame after the fill (AF-1617).
     frames: Vec<(String, String)>,
+    /// The URL this client connected to, so a caller can open a fresh
+    /// connection to the same page (`reopen`).
+    ws_url: String,
 }
 
 /// Fold this attach's events into the frames already attached on the
@@ -3129,6 +3132,14 @@ impl CdpClient {
     /// endpoints — the Chrome this process spawned advertises exactly those —
     /// and refuses anything else, so no code path can quietly grow a remote
     /// browser dependency.
+    /// A new connection to the same page. Its first Target.setAutoAttach
+    /// reports every iframe as it is NOW, including one the page rebuilt after
+    /// this client attached (Stripe re-mounts its card frame when the billing
+    /// country is set; amux order's submit then saw no Subscribe, AF-1617).
+    pub async fn reopen(&self) -> anyhow::Result<Self> {
+        Self::connect(&self.ws_url).await
+    }
+
     pub async fn connect(ws_url: &str) -> anyhow::Result<Self> {
         let host_ok = ws_url
             .strip_prefix("ws://")
@@ -3147,7 +3158,7 @@ impl CdpClient {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
             .map_err(|e| anyhow::anyhow!("CDP websocket connect {ws_url}: {e}"))?;
-        Ok(Self { ws, next_id: 0, frames: Vec::new() })
+        Ok(Self { ws, next_id: 0, frames: Vec::new(), ws_url: ws_url.to_string() })
     }
 
     /// Recover a CDP frame's `id` from text that does NOT parse as JSON (AMUX-4824).
