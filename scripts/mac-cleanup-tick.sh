@@ -488,7 +488,12 @@ LSOF_BIN=${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbi
 # entries and its depth-2 find took 45-60s, so the scan deadline ran out inside
 # it and 15 of 23 ticks never reached the three real worktree roots after it
 # ("found 0 under 1 root(s), scan complete=no").
-WORKTREE_ROOTS=${AMUX_CLEANUP_WORKTREE_ROOTS:-$HOME/Dev/amux-worktrees@1:$HOME/.amux/worktrees@1:$HOME/.ao/data/worktrees@1:${USER_TMP%/}@2}
+# ~/.amux/tmp at depth 3 (<lane>/<checkout>/.git), before the user temp dir
+# (disk RCA 20261206-224133): each lane lands from a detached checkout in its
+# own scratch, ~3.3 GB of mixpeek apiece, and none removes it. 110 GB of them
+# were written in 8.5 h (12.2 GB/h burn), while the lane-tmp arm waits 12-24 h
+# of idleness and reached under 1% of that tree per tick.
+WORKTREE_ROOTS=${AMUX_CLEANUP_WORKTREE_ROOTS:-$HOME/Dev/amux-worktrees@1:$HOME/.amux/worktrees@1:$HOME/.ao/data/worktrees@1:$HOME/.amux/tmp@3:${USER_TMP%/}@2}
 # Short idle floor on purpose: the tick runs every 30 minutes and this class
 # accumulates on a 10-90 minute cadence, so a 24h floor (right for a cargo
 # target, rebuilt in minutes) would let dozens pile up before the first one
@@ -502,6 +507,9 @@ WORKTREE_SCAN_S=${AMUX_CLEANUP_WORKTREE_SCAN_S:-60}
 WORKTREE_WALK_S=${AMUX_CLEANUP_WORKTREE_WALK_S:-30}
 WORKTREE_BUDGET_S=${AMUX_CLEANUP_WORKTREE_BUDGET_S:-120}
 WORKTREE_DEPTH=${AMUX_CLEANUP_WORKTREE_DEPTH:-2}
+# `git cherry` bound for the landed-by-patch check below; past it the worktree
+# is kept and counted unmeasured.
+WORKTREE_CHERRY_S=${AMUX_CLEANUP_WORKTREE_CHERRY_S:-20}
 # Assessment (DESKT-57). A disk is constrained under DISK_FLOOR_GB, or when the
 # burn since the previous tick would fill it within HOURS_TO_FULL. Memory is
 # constrained when the kernel still reports pressure after the purge arm ran,
@@ -573,7 +581,7 @@ TICK_SKIPPED=""
 # (Mac self RCA 20261108-050521), once taking worktrees with it. Its weight is
 # what it took on those ticks (3-23s). When fseventsd is quiet the census does
 # not run and its share goes back to whatever runs after.
-TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"cargo_targets:75 superseded_artifacts:75 claude_tmp:100 lane_tmp:30 worktrees:20 fseventsd_churn_census:20"}
+TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"cargo_targets:75 superseded_artifacts:75 claude_tmp:100 lane_tmp:30 worktrees:50 fseventsd_churn_census:20"}
 TICK_ARM_SHARE=0     # the running arm's cap, for an arm that sizes its own phases
 
 # Claude Code session temp dirs (DESKT-77). Claude Code gives every session
@@ -2426,20 +2434,34 @@ find_detached_worktrees() { # <colon-roots> <maxdepth> <budget_s>
 #     default branch. No unique commit is ever at risk: removing a worktree
 #     never deletes the branch or the commit, only the checked-out copy, but
 #     this still refuses to guess about a commit that exists NOWHERE else.
+#     A commit that LANDED under another sha counts too: `amux land` replays a
+#     checkout's commits onto origin/main, so the checkout's own HEAD is on no
+#     remote while every patch in it is (52 of 60 "unmerged" lane checkouts in
+#     disk RCA 20261206-224133). It is merged when `git cherry <remote HEAD>`
+#     lists its commits and marks every one `-` (an equivalent patch upstream);
+#     any `+`, no remote default branch, or a cherry past WORKTREE_CHERRY_S
+#     keeps it.
 #  4. idle >= WORKTREE_IDLE_H (dir_idle, the same helper and the same
 #     "unknown means keep" contract the cargo-target arm already relies on).
 #  5. no open file handle (same lsof snapshot convention).
+# Checked cheapest first (registration, merged, idle, then the full status
+# walk), and the oldest checkouts first (their .git file's mtime is when `git
+# worktree add` made them), so a capped share reaches the likeliest ones.
 # Removal is `git worktree remove`, never `rm -rf`: git itself re-checks
 # cleanliness at removal time and refuses on anything this scan raced past.
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands eligible lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
-  local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self
+  local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
   cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); eligible=$(mktemp "${TMPDIR:-/tmp}/wt-elig.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
   find_detached_worktrees "$roots" "$WORKTREE_DEPTH" "$WORKTREE_SCAN_S" > "$cands"
   sort -u "$cands" -o "$cands"
+  # Oldest first. stat -f is BSD, -c GNU; a candidate stat cannot read sorts last.
+  while IFS= read -r d; do
+    printf '%s\t%s\n' "$(stat -f %m "$d/.git" 2>/dev/null || stat -c %Y "$d/.git" 2>/dev/null || echo 9999999999)" "$d"
+  done < "$cands" | sort -n | cut -f2- > "$cands.o" && mv -f "$cands.o" "$cands"
   WORKTREES_FOUND=$(grep -c . "$cands" || true)
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
@@ -2472,34 +2494,44 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       if [ "$real_wt" = "$real_d" ]; then found_self=yes; break; fi
     done < <(git -C "$toplevel" worktree list --porcelain 2>/dev/null)
     [ "$found_self" = yes ] || { n_notreal=$((n_notreal+1)); continue; }
-    if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ]; then n_dirty=$((n_dirty+1)); continue; fi
     head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
     [ -n "$head" ] || { n_dirty=$((n_dirty+1)); continue; }
+    how=merged
     remote_hit=$(git -C "$toplevel" for-each-ref refs/remotes --contains "$head" 2>/dev/null)
-    [ -n "$remote_hit" ] || { n_unmerged=$((n_unmerged+1)); continue; }
+    if [ -z "$remote_hit" ]; then
+      up=$(git -C "$toplevel" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || up=""
+      [ -n "$up" ] || { git -C "$toplevel" show-ref -q --verify refs/remotes/origin/main 2>/dev/null && up=refs/remotes/origin/main; }
+      [ -n "$up" ] || { n_unmerged=$((n_unmerged+1)); continue; }
+      crc=0; cherry=$(perl -e 'alarm shift; exec @ARGV' "$WORKTREE_CHERRY_S" git -C "$d" cherry "$up" "$head" 2>/dev/null) || crc=$?
+      if [ "$crc" != 0 ]; then n_unk=$((n_unk+1)); continue; fi
+      if [ -z "$cherry" ] || printf '%s\n' "$cherry" | grep -q '^+'; then n_unmerged=$((n_unmerged+1)); continue; fi
+      how="landed under new shas"
+    fi
     rc=0; dir_idle "$d" "$idle_h" "$WORKTREE_WALK_S" || rc=$?
     if [ "$rc" = 1 ]; then n_active=$((n_active+1)); continue; fi
     if [ "$rc" = 2 ]; then n_unk=$((n_unk+1)); continue; fi
+    if [ -n "$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)" ]; then n_dirty=$((n_dirty+1)); continue; fi
     if has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
-    printf '%s\t%s\n' "$toplevel" "$d" >> "$eligible"
+    printf '%s\t%s\t%s\n' "$toplevel" "$d" "$how" >> "$eligible"
+    [ "$how" = merged ] || n_landed=$((n_landed+1))
     WORKTREES_ELIGIBLE=$((WORKTREES_ELIGIBLE+1))
   done < "$cands"
-  while IFS=$'\t' read -r toplevel d; do
+  while IFS=$'\t' read -r toplevel d how; do
     if [ $(( $(date +%s) - t0 )) -ge "$WORKTREE_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
     if [ "$dry" = 1 ]; then
-      echo "mac-cleanup:   would reap worktree $d (idle >= ${idle_h}h, merged, clean, dry run)"
+      echo "mac-cleanup:   would reap worktree $d (idle >= ${idle_h}h, ${how}, clean, dry run)"
       continue
     fi
     $LSOF_CMD > "$lsofsnap" 2>/dev/null || true
     if [ ! -s "$lsofsnap" ] || has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
     if git -C "$toplevel" worktree remove "$d" >/dev/null 2>&1; then
       WORKTREES_REAPED=$((WORKTREES_REAPED+1))
-      echo "mac-cleanup:   reaped worktree $d (idle >= ${idle_h}h, merged, clean)"
+      echo "mac-cleanup:   reaped worktree $d (idle >= ${idle_h}h, ${how}, clean)$([ "$how" = merged ] || echo ' (verdict=worktree_landed_reaped)')"
     else
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (git worktree remove refused -- left in place)"
     fi
   done < "$eligible"
-  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}"
+  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}"
   rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"
 }
 

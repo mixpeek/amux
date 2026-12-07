@@ -101,7 +101,7 @@ IFS='|' read -r share scan wtb <<<"$got"
 check "the worktree scan and budget together fit its share" yes "$([ $(( scan + wtb )) -le $(( share + 2 )) ] && echo yes || echo no)"
 check "the tick gives the scan to tick_arm"           yes "$(grep -qE '^tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S' "$TICK" && echo yes || echo no)"
 roots=$(TICK_PATH="$TICK" bash -c 'AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH" >/dev/null; echo "$WORKTREE_ROOTS"')
-check "the user temp dir is scanned after the real worktree roots" yes "$(has "$roots" 'worktrees@1:[^:]*@2$')"
+check "the user temp dir is scanned after the real worktree roots" yes "$(has "$roots" 'worktrees@1:[^:]*/\.amux/tmp@3:[^:]*@2$')"
 out=$(TICK_PATH="$TICK" bash -c '
   AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH" >/dev/null
   SECONDS=200; tick_arm "lane tmp" LANE_TMP_BUDGET_S >/dev/null; cap=$TICK_ARM_SHARE

@@ -128,6 +128,46 @@ echo "gitdir: /nonexistent-$$" > "$FIX/root7/fake/.git"
 LSOF_CMD="cat $FIX/lsof.base" reap_idle_worktrees "$FIX/root7" 2 0 > "$FIX/out7.txt"
 check "a fake .git file is not treated as reapable" "yes" "$(yn [ -d "$FIX/root7/fake" ])"
 
+echo "8. a commit that LANDED under another sha (amux land replays) is merged; a unique one is not (disk RCA 20261206-224133)"
+mkdir -p "$FIX/root8"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root8/landed" main
+echo two > "$FIX/root8/landed/g"; git -C "$FIX/root8/landed" add g
+git -C "$FIX/root8/landed" -c user.email=t@test -c user.name=t commit -qm two
+# The same patch reaches origin/main as a different commit, the way a land replays it.
+git -C "$FIX/toplevel" -c user.email=o@test -c user.name=other cherry-pick "$(git -C "$FIX/root8/landed" rev-parse HEAD)" >/dev/null
+git -C "$FIX/toplevel" push -q origin main; git -C "$FIX/toplevel" fetch -q origin
+mk_scenario "$FIX/root8" unique clean unmerged idle
+backdate "$FIX/root8/landed"
+reap_idle_worktrees "$FIX/root8" 2 0 > "$FIX/out8.txt"
+check "the landed one is reaped"            "no"  "$(yn [ -d "$FIX/root8/landed" ])"
+check "its reap line names the landing"     "yes" "$(yn grep -q 'reaped worktree .*landed (idle >= 2h, landed under new shas, clean) (verdict=worktree_landed_reaped)' "$FIX/out8.txt")"
+check "the summary counts it"               "yes" "$(yn grep -q 'landed under new shas 1$' "$FIX/out8.txt")"
+check "the unique commit's worktree is kept" "yes" "$(yn [ -d "$FIX/root8/unique" ])"
+# A cherry that cannot finish keeps the worktree as unmeasured.
+mkdir -p "$FIX/root8b"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root8b/slow" main
+echo three > "$FIX/root8b/slow/h"; git -C "$FIX/root8b/slow" add h
+git -C "$FIX/root8b/slow" -c user.email=t@test -c user.name=t commit -qm three
+git -C "$FIX/toplevel" -c user.email=o@test -c user.name=other cherry-pick "$(git -C "$FIX/root8b/slow" rev-parse HEAD)" >/dev/null
+git -C "$FIX/toplevel" push -q origin main; git -C "$FIX/toplevel" fetch -q origin
+backdate "$FIX/root8b/slow"
+mkdir -p "$FIX/slowgit"; REALGIT=$(command -v git)
+printf '#!/bin/bash\n[ "$3" = cherry ] && sleep 5\nexec %s "$@"\n' "$REALGIT" > "$FIX/slowgit/git"; chmod +x "$FIX/slowgit/git"
+PATH="$FIX/slowgit:$PATH" WORKTREE_CHERRY_S=1 reap_idle_worktrees "$FIX/root8b" 2 0 > "$FIX/out8b.txt"
+check "a cherry past its bound keeps it"    "yes" "$(yn [ -d "$FIX/root8b/slow" ])"
+check "and counts it unmeasured"            "yes" "$(yn grep -q 'unmeasured 1,' "$FIX/out8b.txt")"
+
+echo "9. lane scratch (~/.amux/tmp/<lane>/<checkout>) is a default root, and the oldest checkout goes first"
+check "the default roots include ~/.amux/tmp at depth 3" "yes" "$(yn bash -c 'case ":$1:" in *":$2/.amux/tmp@3:"*) exit 0;; esac; exit 1' _ "$(AMUX_CLEANUP_WORKTREE_ROOTS= HOME=/h AMUX_CLEANUP_LIB_ONLY=1 bash -c ". \"$TICK\"; printf %s \"\$WORKTREE_ROOTS\"")" /h)"
+mkdir -p "$FIX/root9/laneA" "$FIX/root9/laneB"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root9/laneB/young" main
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root9/laneA/old" main
+backdate "$FIX/root9/laneB/young"; backdate "$FIX/root9/laneA/old"
+touch -t 201901010000 "$FIX/root9/laneA/old/.git"; touch -t 201906010000 "$FIX/root9/laneB/young/.git"
+reap_idle_worktrees "$FIX/root9@3" 2 1 > "$FIX/out9.txt"
+check "both depth-3 checkouts are found"    "2" "$WORKTREES_FOUND"
+check "the older one is judged first"       "old" "$(grep -m1 -o 'would reap worktree [^ ]*' "$FIX/out9.txt" | sed 's#.*/##')"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else
