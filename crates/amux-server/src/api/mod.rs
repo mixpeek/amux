@@ -1678,6 +1678,9 @@ async fn global_memory_post(
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    if let Some(r) = session_verbs::context_write_refused(&headers, "global", "", "memory (global scope)") {
+        return r;
+    }
     let content = body.get("content").and_then(|v| v.as_str()).unwrap_or("");
     let path = global_memory_path();
     if let Some(parent) = path.parent() {

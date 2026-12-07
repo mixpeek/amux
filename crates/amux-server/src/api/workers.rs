@@ -2167,6 +2167,7 @@ pub async fn instructions_worker(
     State(state): State<AppState>,
     Path(key): Path<String>,
     method: axum::http::Method,
+    headers: HeaderMap,
     body_bytes: axum::body::Bytes,
 ) -> Response {
     let name = match resolve_key(&state, key).await {
@@ -2180,6 +2181,9 @@ pub async fn instructions_worker(
         Ok(v) => v,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e })),
     };
+    if let Some(r) = crate::api::session_verbs::context_write_refused(&headers, "worker", &name, "instructions") {
+        return r;
+    }
     crate::api::session_verbs::instructions_post_verb(&state, &name, &body).await
 }
 
@@ -2191,6 +2195,7 @@ pub async fn memory_worker(
     State(state): State<AppState>,
     Path(key): Path<String>,
     method: axum::http::Method,
+    headers: HeaderMap,
     body_bytes: axum::body::Bytes,
 ) -> Response {
     let name = match resolve_key(&state, key).await {
@@ -2204,6 +2209,9 @@ pub async fn memory_worker(
         Ok(v) => v,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e })),
     };
+    if let Some(r) = crate::api::session_verbs::context_write_refused(&headers, "worker", &name, "memory (worker scope)") {
+        return r;
+    }
     crate::api::session_verbs::memory_post_verb(&name, &body)
 }
 

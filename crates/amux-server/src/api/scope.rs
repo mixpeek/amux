@@ -774,7 +774,7 @@ fn load_session_gates(
 /// writing its OWN worker layer grants itself nothing it did not have.
 /// "Human" = no X-Amux-Worker/X-Amux-Session header = the dashboard (the
 /// same convention `_caller_scope` uses for tag isolation).
-fn scope_write_allowed(level: &str, name: &str, actor: &str) -> (bool, String) {
+pub(crate) fn scope_write_allowed(level: &str, name: &str, actor: &str) -> (bool, String) {
     let open = std::env::var("AMUX_SCOPE_WRITE_AGENTS")
         .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);

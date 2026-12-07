@@ -22924,6 +22924,36 @@ pub(crate) fn owner_ui_proof(state: &AppState, headers: &HeaderMap) -> bool {
         .is_some_and(|v| v == ui_token(state))
 }
 
+/// Memory and instructions are composed into a worker's context, and a
+/// change to them is announced to the running worker as its owner's. So who
+/// may write them follows the scope layers' rule (`scope::scope_write_allowed`):
+/// the owner (proven as `is_owner_request` proves it, admin-group workers
+/// included), or a worker writing its own. A worker rewriting a peer's, the
+/// global layer every worker reads, or a write that names nobody and proves
+/// nothing, is refused and logged. Returns the refusal, or None when the write
+/// may go ahead.
+pub(crate) fn context_write_refused(headers: &HeaderMap, level: &str, name: &str, what: &str) -> Option<Response> {
+    if super::standing_approvals::is_owner_request(headers) {
+        return None;
+    }
+    let origin = hdr_worker(headers);
+    let (ok, why) = if origin.is_empty() {
+        (false, format!("changing {what} needs the owner's proof; this request carried neither a worker name nor that proof"))
+    } else {
+        super::scope::scope_write_allowed(level, name, &origin)
+    };
+    if ok {
+        return None;
+    }
+    tracing::warn!(origin = %origin, level, target = %name, what, measured = true, n_considered = 1,
+        verdict = "context_write_refused",
+        "a worker tried to rewrite memory or instructions that are not its own");
+    Some(jresp(
+        StatusCode::FORBIDDEN,
+        json!({"error": why, "code": "context_write_owner_only", "what": what}),
+    ))
+}
+
 /// Origin header, py:15208 _hdr_worker precedence (X-Amux-Worker first,
 /// legacy X-Amux-Session).
 pub(crate) fn hdr_worker(headers: &HeaderMap) -> String {
@@ -29877,7 +29907,12 @@ async fn post_dispatch(
             None => j200(json!({"ok": false, "message": "nothing to backup"})),
         },
         "send" => send_post_detached(state, name, headers, body).await,
-        "instructions" => instructions_post_verb(state, name, body).await,
+        "instructions" => {
+            if let Some(r) = context_write_refused(headers, "worker", name, "instructions") {
+                return r;
+            }
+            instructions_post_verb(state, name, body).await
+        }
         "keys" => keys_verb(name, body).await,
         "resize" => resize_verb(name, body).await,
         // "agent-nav" DELETED (ARE-7): it drove Claude Code's subagents panel
@@ -29886,6 +29921,9 @@ async fn post_dispatch(
         // end-to-end and reached nobody. The durable replacement is
         // GET .../subagents (AMUX-2635). Resurrection: git log -S agent_nav.
         "memory" => {
+            if let Some(r) = context_write_refused(headers, "worker", name, "memory (worker scope)") {
+                return r;
+            }
             let resp = memory_post_verb(name, body);
             // The OWNER changing a worker's memory reaches the running worker
             // now; a worker writing its own memory needs no notice of it.
@@ -51767,6 +51805,44 @@ mod steer_boundary_tests {
     /// RR-0052: the shipped report handler is the lease heartbeat. Driven through
     /// `report_post` (not the store helper) because the bug this closes was a
     /// reaper whose liveness signal nothing on the real path ever produced.
+    #[tokio::test]
+    async fn only_the_owner_or_the_worker_itself_rewrites_its_memory_and_instructions() {
+        let (state, _d) = tstate();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::write(home.path().join("sessions/ctxw-target.env"), "CC_DIR=\"\"\n").unwrap();
+        let stamped = |who: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-amux-session", who.parse().unwrap());
+            h
+        };
+        let refused = |r: &Response| r.status() == StatusCode::FORBIDDEN;
+        let mem = json!({"append": "note"});
+        let instr = json!({"instructions": "do the thing"});
+        // A peer may not rewrite another worker's memory or instructions.
+        assert!(refused(&post_dispatch(&state, "ctxw-target", "memory", &stamped("ctxw-peer"), &mem).await));
+        assert!(refused(&post_dispatch(&state, "ctxw-target", "instructions", &stamped("ctxw-peer"), &instr).await));
+        // Nor the global layer every worker is composed from.
+        assert!(context_write_refused(&stamped("ctxw-peer"), "global", "", "memory (global scope)").is_some());
+        // The worker itself and the owner (no worker header) still may.
+        assert!(!refused(&post_dispatch(&state, "ctxw-target", "memory", &stamped("ctxw-target"), &mem).await));
+        assert!(!refused(&post_dispatch(&state, "ctxw-target", "memory", &HeaderMap::new(), &mem).await));
+        assert!(context_write_refused(&HeaderMap::new(), "global", "", "memory (global scope)").is_none());
+        // The refused writes left nothing behind: only the two allowed appends.
+        let saved = std::fs::read_to_string(home.path().join("memory/ctxw-target.md")).unwrap();
+        assert_eq!(saved.matches("note").count(), 2, "{saved}");
+        // Where the owner has a credential, leaving the worker name off does not
+        // make a write the owner's: it needs the owner's proof.
+        use crate::api::human_proof::{test_override, Mode, OWNER_PROOF_HEADER};
+        let _o = test_override::set(Mode::Report, true);
+        assert!(context_write_refused(&HeaderMap::new(), "global", "", "memory (global scope)").is_some());
+        let mut owner = HeaderMap::new();
+        owner.insert(OWNER_PROOF_HEADER, axum::http::HeaderValue::from_static("1"));
+        assert!(context_write_refused(&owner, "global", "", "memory (global scope)").is_none());
+        test_override::clear();
+    }
+
     #[tokio::test]
     async fn a_renamed_worker_may_report_under_its_old_name_and_no_one_else_may() {
         let (state, _d) = tstate();
