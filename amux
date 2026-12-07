@@ -9710,7 +9710,8 @@ while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(unde
     for (`ps -axo pgid=,rss= 2>/dev/null`) { my ($g, $k) = split; $kb += $k if defined $k && $g == $pid }
     if ($kb > $cap * 1024) { alarm 0; my $mb = int($kb / 1024);
       print STDERR "amux land: the precheck group used ${mb} MB, over AMUX_LAND_PRECHECK_MAX_RSS_MB=$cap; stopped it, and the ticket is left unjudged for a recheck (verdict=land_precheck_rss_stopped rss_mb=$mb cap_mb=$cap)\n";
-      kill "TERM", -$pid; for (1 .. 10) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
+      my $g = $ENV{AMUX_LAND_PC_KILL_GRACE_S}; $g = 30 unless defined $g && $g =~ /^\d+$/;
+      kill "TERM", -$pid; for (1 .. $g) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
       kill "KILL", -$pid if kill 0, -$pid; waitpid($pid, 0); exit 144 } }
   sleep $every }
 alarm 0;
