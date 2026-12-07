@@ -6935,3 +6935,14 @@ CARD: AF-1660
 SYMPTOM: SCHED-3156, a once shell step due 15:55Z, read enabled 1, run_count 0, last_run null, last_refusal_reason null at 16:00Z, and nothing said why. The host was critical: the 15:50Z tick logged due=104 fired=0 dispatched=1 deferred=103, and the starvation floor fires one held schedule per tick, oldest first, after 30 minutes, so this one waited behind about a hundred older ones. A deferral was counted in the tick line with no schedule id and written nowhere on the row, and its creator was not told that critical=1 makes a timed shell schedule fire on time.
 COST: a timed production proof step started six minutes late by hand, found only because the next step looked for its output file.
 FIX: on its first deferral at a given due time a schedule's row gets last_delivery=deferred and a last_refusal_reason naming the host level, the floor, and critical=1 as the way to run on time, logged verdict=schedule_host_deferred with the id; a later fire's record_run overwrites the stamp. scheduler test a_critical_host_defers_a_fire_without_recording_or_advancing_it asserts the stamp and its replacement; removing the stamp fails it.
+
+## The backlog drain hands out the oldest card first, so a lane closes S3s while S1s wait
+AREA: board
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-07
+SESSION: amux-frustrations
+CARD: AF-1653
+SYMPTOM: auditing mixpeek-frustrations for the owner (AF-1650): in the week to 12-07 it closed 13 S1, 112 S2 and 144 S3 cards while 63 S1/S2 cards older than 24 h sat in its backlog. drainable_backlog_rows returned eligible cards ORDER BY pinned, created ASC, and the drain promoted the first; pickup_score (pins, tag severity, dependents) ran only for cards already in todo. The frustration lanes also write severity as S1/S2, which tag_severity did not read.
+COST: the worst defects on the busiest frustration lane waited behind older minor ones.
+FIX: the drain sorts its eligible cards by pickup_score, so a severity tag, a pin or a card others depend on comes first, logged verdict=backlog_drain_severity_first; tag_severity also reads s1/s2 and sev:s1/sev:s2. board_drive test: a newer S1-tagged card is offered before an older untagged one.
