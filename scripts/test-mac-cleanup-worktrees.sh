@@ -168,6 +168,20 @@ reap_idle_worktrees "$FIX/root9@3" 2 1 > "$FIX/out9.txt"
 check "both depth-3 checkouts are found"    "2" "$WORKTREES_FOUND"
 check "the older one is judged first"       "old" "$(grep -m1 -o 'would reap worktree [^ ]*' "$FIX/out9.txt" | sed 's#.*/##')"
 
+echo "10. a never-judged checkout goes before a recently judged older one, and an over-budget pass says so"
+mkdir -p "$FIX/root10/laneA" "$FIX/root10/laneB"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root10/laneA/old" main
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root10/laneB/young" main
+backdate "$FIX/root10/laneA/old"; backdate "$FIX/root10/laneB/young"
+touch -t 201901010000 "$FIX/root10/laneA/old/.git"; touch -t 201906010000 "$FIX/root10/laneB/young/.git"
+mkdir -p "$AMUX_CLEANUP_STATE_DIR"; STATE_DIR=$AMUX_CLEANUP_STATE_DIR
+printf '%s\t%s\n' "$(date +%s)" "$FIX/root10/laneA/old" > "$STATE_DIR/worktree-judged.tsv"
+reap_idle_worktrees "$FIX/root10@3" 2 1 > "$FIX/out10.txt"
+check "the never-judged one is judged first"  "young" "$(grep -m1 -o 'would reap worktree [^ ]*' "$FIX/out10.txt" | sed 's#.*/##')"
+check "the ledger records both judgements"    "2" "$(grep -c "$FIX/root10/" "$STATE_DIR/worktree-judged.tsv" | tr -d ' ')"
+WORKTREE_BUDGET_S=0 reap_idle_worktrees "$FIX/root10@3" 2 1 > "$FIX/out10b.txt"
+check "an over-budget pass names the rotation" "yes" "$(yn grep -q 'the 2 not judged go first next tick (verdict=worktree_judged_rotated)' "$FIX/out10b.txt")"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else

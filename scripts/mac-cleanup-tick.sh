@@ -2445,32 +2445,41 @@ find_detached_worktrees() { # <colon-roots> <maxdepth> <budget_s>
 #     "unknown means keep" contract the cargo-target arm already relies on).
 #  5. no open file handle (same lsof snapshot convention).
 # Checked cheapest first (registration, merged, idle, then the full status
-# walk), and the oldest checkouts first (their .git file's mtime is when `git
-# worktree add` made them), so a capped share reaches the likeliest ones.
+# walk). Order: never-judged checkouts first, then the least recently judged
+# (STATE_DIR/worktree-judged.tsv), oldest first within each (their .git file's
+# mtime is when `git worktree add` made them). Oldest-first alone re-judged the
+# same kept checkouts every tick: the first live tick after 4ba7a2dc3 judged 12
+# of 35, kept all 12 (a unique commit, dirty, active, open) and never reached
+# the other 23 (over budget 23), and the next tick would have done the same.
 # Removal is `git worktree remove`, never `rm -rf`: git itself re-checks
 # cleanliness at removal time and refuses on anything this scan raced past.
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands eligible lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
   local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how
+  local judged_db="${STATE_DIR:-${TMPDIR:-/tmp}}/worktree-judged.tsv" judged_now
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
   cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); eligible=$(mktemp "${TMPDIR:-/tmp}/wt-elig.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
   find_detached_worktrees "$roots" "$WORKTREE_DEPTH" "$WORKTREE_SCAN_S" > "$cands"
   sort -u "$cands" -o "$cands"
-  # Oldest first. stat -f is BSD, -c GNU; a candidate stat cannot read sorts last.
+  judged_now=$(mktemp "${TMPDIR:-/tmp}/wt-judged.XXXXXX")
+  # Least recently judged first (never judged reads 0), then oldest. stat -f is
+  # BSD, -c GNU; a candidate stat cannot read sorts last within its group.
   while IFS= read -r d; do
-    printf '%s\t%s\n' "$(stat -f %m "$d/.git" 2>/dev/null || stat -c %Y "$d/.git" 2>/dev/null || echo 9999999999)" "$d"
-  done < "$cands" | sort -n | cut -f2- > "$cands.o" && mv -f "$cands.o" "$cands"
+    printf '%s\t%s\t%s\n' "$(awk -F'\t' -v p="$d" '$2==p { print $1; f=1; exit } END { if (!f) print 0 }' "$judged_db" 2>/dev/null || echo 0)" \
+      "$(stat -f %m "$d/.git" 2>/dev/null || stat -c %Y "$d/.git" 2>/dev/null || echo 9999999999)" "$d"
+  done < "$cands" | sort -t$'\t' -k1,1n -k2,2n | cut -f3- > "$cands.o" && mv -f "$cands.o" "$cands"
   WORKTREES_FOUND=$(grep -c . "$cands" || true)
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
     echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, open handles UNMEASURED (lsof produced nothing): reaped 0, nothing is deleted without it"
-    rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"; return 0
+    rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}" "${judged_now:-}"; return 0
   fi
   while IFS= read -r d; do
     [ -d "$d" ] || continue
     if [ $(( $(date +%s) - t0 )) -ge "$WORKTREE_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+    printf '%s\t%s\n' "$(date +%s)" "$d" >> "$judged_now"
     gitdir=$(sed -n 's/^gitdir: //p' "$d/.git" 2>/dev/null)
     [ -n "$gitdir" ] && [ -d "$gitdir" ] || { n_notreal=$((n_notreal+1)); continue; }
     # The worktree's own admin dir names the real repo toplevel two levels up
@@ -2531,8 +2540,19 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (git worktree remove refused -- left in place)"
     fi
   done < "$eligible"
-  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}"
-  rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}"
+  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
+  # The ledger keeps this pass's judgements and the earlier ones of candidates
+  # still present; a removed or vanished checkout drops out. getline in BEGIN,
+  # never NR==FNR: an empty first file would make that hold for every line.
+  if mkdir -p "$(dirname "$judged_db")" 2>/dev/null; then
+    { cat "$judged_now"
+      [ ! -f "$judged_db" ] || awk -F'\t' -v nf="$judged_now" -v cf="$cands" '
+        BEGIN { while ((getline l < nf) > 0) { split(l, a, "\t"); now[a[2]]=1 }
+                while ((getline l < cf) > 0) cur[l]=1 }
+        !($2 in now) && ($2 in cur)' "$judged_db"
+    } > "$judged_db.tmp.$$" && mv -f "$judged_db.tmp.$$" "$judged_db"
+  fi
+  rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}" "${judged_now:?}"
 }
 
 # ── Claude Code session temp dirs (DESKT-77) ────────────────────────────────
