@@ -12112,6 +12112,9 @@ function _applyPeekTabVisibility() {
       // would be a second "Chat" beside it (owner screenshot, 2026-11-20).
       const typeHides = (t.id === 'git' && _peekType.worktree === 'unsupported')
         || (t.id === 'chat' && _primaryRenderer === 'chat')
+        // The mirror image: only a chat worker has a separate Terminal tab;
+        // a coding worker's first tab already is its terminal.
+        || (t.id === 'cli' && _primaryRenderer !== 'chat')
         || (t.id === 'intent' && !(peekSession && _peekIntentList().length));
       // Schedules are shown for isolated workers too: a schedule is owner
       // configuration and delivers into them (Ethan, 2026-09-26).
@@ -17701,6 +17704,8 @@ function setPeekTab(tab) {
     console.info('[peek] verdict=chat_tab_folded_into_primary worker=' + peekSession);
     tab = 'terminal';
   }
+  if (tab === 'cli' && !(peekSession && _workerRenderer(peekSession) === 'chat')) tab = 'terminal';
+  const _cliWas = _peekTab === 'cli';
   _peekTab = tab;
   // CSS reads this to drop chrome a tab does not use (phone real estate).
   const _po = document.getElementById('peek-overlay'); if (_po) _po.dataset.peekTab = tab;
@@ -17718,6 +17723,7 @@ function setPeekTab(tab) {
   // Stop transcript auto-refresh when leaving the tab
   if (tab !== 'transcript' && _transcriptTimer) { clearInterval(_transcriptTimer); _transcriptTimer = null; }
   document.getElementById('peek-tab-terminal').classList.toggle('active', tab === 'terminal');
+  document.getElementById('peek-tab-cli')?.classList.toggle('active', tab === 'cli');
   document.getElementById('peek-tab-transcript').classList.toggle('active', tab === 'transcript');
   document.getElementById('peek-tab-steering').classList.toggle('active', tab === 'steering');
   document.getElementById('peek-tab-messages').classList.toggle('active', tab === 'messages');
@@ -17768,12 +17774,20 @@ function setPeekTab(tab) {
     _chatUnmount();
     if (tab === 'terminal') refreshPeek(false);
   }
+  // A chat worker's Terminal tab: the body leaves the chat for the pane.
+  if (tab === 'cli') {
+    if (typeof _chat !== 'undefined' && _chat.name) _chatUnmount();
+    _peekCliEnter();
+  } else if (_cliWas && tab === 'terminal') {
+    _peekCliLeave();
+    refreshPeek(false);
+  }
   _peekComposerSwap();
   // The chips and Send/Queue follow the composer's target (worker or chat).
   { const c = document.getElementById('peek-chips'); if (c) renderChips(c, '', true); }
   _syncComposerPending();
   _peekAgentsPaint();
-  const bodyShown = tab === 'terminal' || !!chatTarget;
+  const bodyShown = tab === 'terminal' || tab === 'cli' || !!chatTarget;
   document.getElementById('peek-terminal-panel').style.display = bodyShown ? '' : 'none';
   document.getElementById('peek-split-wrap').style.display = bodyShown ? '' : 'none';
   const transcript = document.getElementById('peek-transcript-panel');
@@ -20163,6 +20177,69 @@ function _workerRenderer(name) {
   return (s && s.renderer) || _workerTypeInfo(s && s.worker_type).renderer || 'terminal';
 }
 
+// ── A chat worker's Terminal tab (Ethan, 2026-12-07: "I noticed intent based
+// workers have no terminal tab, fix that.") ──
+// The mirror image of a coding worker's Chat tab. Opening it asks the server
+// to start the worker's CLI in a tmux pane on its OWN conversation
+// (POST /chat/terminal, idempotent), then the ordinary terminal pipeline
+// draws it: the same frames, keys, resize and composer, through
+// /peek?view=terminal. No second renderer. While it is open the server routes
+// every message to the pane (chat_worker.rs, TERMINAL TAB).
+const _peekCli = { name: null, state: '', msg: '', tryAt: 0 };
+// Does this worker's peek show a terminal right now (keys, key mode, Enter)?
+function _peekShowsTerminal(name) {
+  const r = _workerRenderer(name);
+  return r === 'terminal' || (r === 'chat' && name === peekSession && _peekTab === 'cli');
+}
+function _peekCliEnter() {
+  if (_peekCli.name !== peekSession) Object.assign(_peekCli, { name: peekSession, state: '', msg: '', tryAt: 0 });
+  // The body held the chat: draw the first frame from nothing.
+  lastPeekHTML = ''; _lastLiveHTML = ''; _lastPeekRaw = ''; _peekHistoryRaw = ''; _peekHistoryHTML = '';
+  _peekEtag = null; _peekLiveEtag = null; _peekModePainted = null;
+  const body = document.getElementById('peek-body');
+  if (body && !_peekCli.state) body.innerHTML = '<div class="peek-loading"><div class="peek-spin-lg"></div><span>Opening the terminal…</span></div>';
+  _peekCliOpen(false);
+}
+function _peekCliLeave() {
+  // Back to the chat: the body is the chat's again (it mounts on the next poll).
+  const body = document.getElementById('peek-body');
+  if (body) body.innerHTML = '';
+  lastPeekHTML = ''; _lastLiveHTML = ''; _lastPeekRaw = '';
+}
+async function _peekCliOpen(force) {
+  const name = peekSession;
+  if (!name || _peekTab !== 'cli') return;
+  if (!force && _peekCli.name === name && (_peekCli.state === 'open' || _peekCli.state === 'opening' || Date.now() < _peekCli.tryAt)) return;
+  Object.assign(_peekCli, { name, state: 'opening', msg: '' });
+  let d = {}, ok = false;
+  try {
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/chat/terminal',
+      { method: 'POST', headers: _authHeaders(), _skipOutbox: true });
+    d = await r.json().catch(() => ({}));
+    ok = r.ok && !!d.ok;
+  } catch (e) { d = { error: e.message || String(e) }; }
+  if (_peekCli.name !== name) return;
+  _peekCli.state = ok ? 'open' : 'refused';
+  _peekCli.msg = ok ? '' : (d.error || 'Could not open the terminal.');
+  // A refusal (a chat turn is running) is retried while the tab stays open.
+  _peekCli.tryAt = ok ? 0 : Date.now() + 3000;
+  console.info('[peek] verdict=chat_terminal_' + (ok ? 'opened' : 'refused') + ' worker=' + name
+    + (ok ? ' conversation=' + (d.conversation_id || '') : ' reason=' + (d.reason || d.error || '')));
+  if (peekSession === name && _peekTab === 'cli') refreshPeek(false);
+}
+// The server says the pane is not open: say why, and offer to open it.
+function _peekCliClosed(body, name, data) {
+  if (_peekCli.name !== name) Object.assign(_peekCli, { name, state: '', msg: '', tryAt: 0 });
+  if (_peekCli.state === 'refused' && Date.now() >= _peekCli.tryAt) _peekCliOpen(true);
+  const text = _peekCli.state === 'refused' ? _peekCli.msg
+    : _peekCli.state === 'open' ? 'The terminal exited. The chat has this conversation again.'
+    : _peekCli.state === 'opening' ? 'Opening the terminal…' : (data.message || 'The terminal is closed.');
+  lastPeekHTML = ''; _lastLiveHTML = ''; _lastPeekRaw = '';
+  if (!body) return;
+  body.innerHTML = '<div class="peek-cli-closed" role="status"><p>' + esc(text) + '</p>'
+    + (_peekCli.state === 'opening' ? '' : '<button class="btn primary" onclick="_peekCliOpen(true)">Open terminal</button>') + '</div>';
+}
+
 // Chat view state. One mounted view at a time, the one in the peek overlay.
 //
 // STREAMING (AMUX-5263). The server sends typed, seq-stamped events (see
@@ -20272,7 +20349,7 @@ async function _chatLoad(name) {
   _chat.offlineNote = '';
   _chat.messages = d.messages || [];
   _chatCacheSave(name, _chat.messages);
-  _chat.busy = !!d.busy; _chat.queued = d.queued || 0;
+  _chat.busy = !!d.busy; _chat.queued = d.queued || 0; _chat.terminalOpen = !!d.terminal_open;
   _chat.streaming = d.streaming && d.streaming.turn_id ? _chatNewTurn(d.streaming) : null;
   _chat.loadedAt = Date.now();
   // The snapshot matches this cursor exactly; the stream resumes from it.
@@ -20435,6 +20512,7 @@ function _chatOnEvent(name, m) {
     return;
   }
   if (m.type === 'queued') { _chat.queued = m.waiting || 0; _chatRender(); return; }
+  if (m.type === 'terminal') { _chat.terminalOpen = !!m.open; _chatRender(); return; }
   if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chatRender(); return; }
   if (m.type === 'retry') { if (_chat.streaming) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id }); _chatRender(); return; }
   if (!_chat.streaming || (m.turn_id && _chat.streaming.turn_id !== m.turn_id)) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id });
@@ -20775,6 +20853,10 @@ function _chatRender(errorText) {
       + (offline ? 'Offline. The chat reconnects when the connection is back.' : 'Connection lost. Reconnecting…')
       + ' <button type="button" class="chat-retry-now" onclick="_chatReconnect()">Retry now</button></div>';
   } else if (_chat.offlineNote) html += '<div class="chat-offline-note" role="status">' + esc(_chat.offlineNote) + '</div>';
+  // NO TWO WRITERS (chat_worker.rs TERMINAL TAB): while the Terminal tab is
+  // open it is the worker, and what you send goes to its pane.
+  if (_chat.terminalOpen) html += '<div class="chat-offline-note" role="status">The Terminal tab has this conversation open. '
+    + 'Messages go to the terminal until it exits; then the chat picks it up again.</div>';
   if (errorText && !_chat.downSince) html += '<div class="chat-empty">' + esc(errorText)
     + ' <button class="btn" style="margin-top:var(--space-2);font-size:var(--fs-base);" onclick="_chatReconnect()">Retry now</button></div>';
   // A pending send the server has already recorded is the SAME message: drop
@@ -24967,7 +25049,9 @@ async function _refreshPeekFrame(liveOnly, request) {
   const _chatTarget = _peekChatTarget();
   if (_chatTarget) return _chatRefresh(_chatTarget);
   // The primary panel is the worker type's renderer; only 'terminal' reads frames.
-  if (name && _workerRenderer(name) === 'chat') return _chatRefresh(name);
+  // ...except on its Terminal tab, which reads its pane like any terminal.
+  const _cliView = !!name && _peekTab === 'cli' && _workerRenderer(name) === 'chat';
+  if (name && _workerRenderer(name) === 'chat' && !_cliView) return _chatRefresh(name);
   const identity = _peekIdentity(name);
   if (!name) return;
   if (peekSelecting) return;
@@ -24989,7 +25073,7 @@ async function _refreshPeekFrame(liveOnly, request) {
     const provider = sessionProvider(sessions.find(s => s.name === name) || {});
     const lines = liveOnly && (provider === 'codex' || provider === 'ollama') ? 0 : 300;
     const _et = liveOnly ? _peekLiveEtag : _peekEtag;
-    const response = fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/peek?lines=' + lines + (liveOnly ? '&live=1&notrim=1' : '&cols=' + _peekVisibleCols()),
+    const response = fetch(API + '/api/sessions/' + encodeURIComponent(name) + '/peek?lines=' + lines + (liveOnly ? '&live=1&notrim=1' : '&cols=' + _peekVisibleCols()) + (_cliView ? '&view=terminal' : ''),
       { ...(_et ? { headers: { 'If-None-Match': _et } } : {}), signal: _peekAc.signal });
     _peekAgentsLoad();
     if (performance.now() - _peekPlanLast > 8000) { _peekPlanLast = performance.now(); _peekLoadPlan(); }
@@ -25028,6 +25112,7 @@ async function _refreshPeekFrame(liveOnly, request) {
       _peekIdentityDiscard('live-peek', identity, data.name || '');
       return;
     }
+    if (_cliView && data.terminal_open === false) { hidePeekLoading(); _peekCliClosed(body, name, data); return; }
     // Selection can begin while the body downloads. Do not acknowledge its
     // ETag or raw frame until it can be painted/buffered: the next request must
     // retrieve it again instead of accepting 304 for content we never showed.
@@ -27473,7 +27558,7 @@ async function peekQuickKeys(keys) {
 async function _submitSuggestion(name, isPeek, fallbackKeys) {
   // A suggestion and an Enter key live in a terminal composer. A worker whose
   // renderer is not a terminal has neither, so an empty send is a no-op.
-  if (_workerRenderer(name) !== 'terminal') return;
+  if (!_peekShowsTerminal(name)) return;
   fallbackKeys = fallbackKeys || 'Enter';
   showSendingIndicator();
   try {
@@ -28861,7 +28946,7 @@ function renderChips(container, sessionName, isPeek) {
   // Keystroke chips drive a terminal; a worker whose renderer is not a
   // terminal (chat) has nothing for them to press. Indexes stay the originals.
   const who = sessionName || (isPeek ? peekSession : '');
-  const noKeys = !!who && _workerRenderer(who) !== 'terminal';
+  const noKeys = !!who && !_peekShowsTerminal(who);
   const chatTab = isPeek && !sessionName && typeof _peekChatTarget === 'function' && !!_peekChatTarget();
   let html = '';
   chips.forEach((chip, i) => {
@@ -46404,7 +46489,7 @@ function _kmArm() {
   if (_kmIdleOff()) _km.timer = setTimeout(() => _kmExit('idle'), _KM_IDLE_MS);
 }
 function _kmEnter(session) {
-  if (_workerRenderer(session) !== 'terminal') { showToast('Key mode needs a terminal worker'); return; }
+  if (!_peekShowsTerminal(session)) { showToast('Key mode needs a terminal worker'); return; }
   _km = { session, timer: 0, sent: 0, chain: Promise.resolve() };
   _kmArm();
   _kmRender();

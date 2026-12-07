@@ -3510,6 +3510,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Tab bar -->
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
     <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
+    <button class="peek-tab" id="peek-tab-cli" onclick="setPeekTab('cli')" title="This chat worker's own conversation in its terminal CLI. While it is open, messages go to it." style="display:none;"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
     <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
