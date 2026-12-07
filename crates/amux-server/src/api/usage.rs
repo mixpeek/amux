@@ -1611,21 +1611,27 @@ struct AttributionQuery {
 /// `cmd_history(session, ts)` index alone 0.09 s, both 0.05 s. Identical rows
 /// in all four. The index is what does the work; this form lets it seek the
 /// range rather than walk it.
+// ONE LOOKUP PER SOURCE, NOT THREE (profile 2026-12-07, desktop). The same
+// newest cmd_history row and the same newest steering row used to be found by
+// three identical correlated subqueries each, one per column. This finds each
+// row's id once and joins it; a missing row still yields NULL in every column.
+// Same groups, sums and counts on the live ledger; 0.35 s -> 0.15 s per day.
 const PROMPT_SOURCE_SRC: &str = "\
- src AS (SELECT lg.*, \
-   (SELECT h.ts/1000 FROM cmd_history h \
-      WHERE h.session = lg.session AND h.ts <= lg.ts * 1000 + 999 AND COALESCE(h.delivery,'') NOT IN ('refused','uncertain','voided','lost') AND (COALESCE(h.delivery,'') <> 'queued' OR h.delivered_at IS NOT NULL) ORDER BY h.ts DESC LIMIT 1) AS c_ts, \
-   (SELECT COALESCE(h.type,'') FROM cmd_history h \
-      WHERE h.session = lg.session AND h.ts <= lg.ts * 1000 + 999 AND COALESCE(h.delivery,'') NOT IN ('refused','uncertain','voided','lost') AND (COALESCE(h.delivery,'') <> 'queued' OR h.delivered_at IS NOT NULL) ORDER BY h.ts DESC LIMIT 1) AS c_type, \
-   (SELECT COALESCE(h.origin,'') FROM cmd_history h \
-      WHERE h.session = lg.session AND h.ts <= lg.ts * 1000 + 999 AND COALESCE(h.delivery,'') NOT IN ('refused','uncertain','voided','lost') AND (COALESCE(h.delivery,'') <> 'queued' OR h.delivered_at IS NOT NULL) ORDER BY h.ts DESC LIMIT 1) AS c_origin, \
-   (SELECT s.delivered_at FROM steering_history s \
-      WHERE s.session = lg.session AND s.delivered_at <= lg.ts AND (s.outcome LIKE 'sent%' OR s.outcome = 'delivered') ORDER BY s.delivered_at DESC LIMIT 1) AS s_ts, \
-   (SELECT COALESCE(NULLIF(s.guard,''),'steering') FROM steering_history s \
-      WHERE s.session = lg.session AND s.delivered_at <= lg.ts AND (s.outcome LIKE 'sent%' OR s.outcome = 'delivered') ORDER BY s.delivered_at DESC LIMIT 1) AS s_guard, \
-   (SELECT COALESCE(s.sender,'') FROM steering_history s \
-      WHERE s.session = lg.session AND s.delivered_at <= lg.ts AND (s.outcome LIKE 'sent%' OR s.outcome = 'delivered') ORDER BY s.delivered_at DESC LIMIT 1) AS s_sender \
-   FROM lg)";
+ src AS (SELECT p.*, \
+   ch.ts/1000 AS c_ts, \
+   CASE WHEN ch.id IS NULL THEN NULL ELSE COALESCE(ch.type,'') END AS c_type, \
+   CASE WHEN ch.id IS NULL THEN NULL ELSE COALESCE(ch.origin,'') END AS c_origin, \
+   sh.delivered_at AS s_ts, \
+   CASE WHEN sh.rowid IS NULL THEN NULL ELSE COALESCE(NULLIF(sh.guard,''),'steering') END AS s_guard, \
+   CASE WHEN sh.rowid IS NULL THEN NULL ELSE COALESCE(sh.sender,'') END AS s_sender \
+   FROM (SELECT lg.*, \
+     (SELECT h.id FROM cmd_history h \
+        WHERE h.session = lg.session AND h.ts <= lg.ts * 1000 + 999 AND COALESCE(h.delivery,'') NOT IN ('refused','uncertain','voided','lost') AND (COALESCE(h.delivery,'') <> 'queued' OR h.delivered_at IS NOT NULL) ORDER BY h.ts DESC LIMIT 1) AS c_id, \
+     (SELECT s.rowid FROM steering_history s \
+        WHERE s.session = lg.session AND s.delivered_at <= lg.ts AND (s.outcome LIKE 'sent%' OR s.outcome = 'delivered') ORDER BY s.delivered_at DESC LIMIT 1) AS s_id \
+     FROM lg) p \
+   LEFT JOIN cmd_history ch ON ch.id = p.c_id \
+   LEFT JOIN steering_history sh ON sh.rowid = p.s_id)";
 
 /// The source key. A steering guard becomes `steer:<family>`, the part before
 /// its first colon, so `sched:SCHED-456` and `task-callback:TUBES-2790` group
