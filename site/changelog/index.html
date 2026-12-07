@@ -212,7 +212,14 @@
       allEntries = data;
       renderEntries();
       // The ItemList links each entry as /changelog/#<short>; entries render after load, so scroll here.
-      var target = location.hash && document.getElementById(location.hash.slice(1));
+      // A short hash's length depends on who abbreviated it (git in CI writes 9, a hand-written
+      // entry may carry 8), so an entry whose id and the fragment share a prefix is the one.
+      var frag = location.hash.slice(1), target = frag && document.getElementById(frag);
+      if (!target && /^[0-9a-f]{7,40}$/.test(frag)) {
+        target = [].slice.call(document.querySelectorAll('[data-type][id]')).filter(function(el) {
+          return el.id.indexOf(frag) === 0 || frag.indexOf(el.id) === 0;
+        })[0];
+      }
       if (target) target.scrollIntoView();
     })
     .catch(function(err) {
