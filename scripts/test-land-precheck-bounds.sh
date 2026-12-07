@@ -107,6 +107,16 @@ echo lane > "$lock.q/100000000009-$h7"
 : > "$log"; t0=$(date +%s)
 AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue
 ok "with someone queued it waits for a slot like any other" '[ $(( $(date +%s) - t0 )) -ge 2 ] && grep -q "verdict=land_precheck_slot_wait" "$log"'
+rm -f "$lock.q"/*
+git init -q "$TMP/r5d"; git -C "$TMP/r5d" remote add origin "https://example.invalid/r5d.git"
+lock="$HOME/.amux/locks/land-$(printf '%s %s' "https://example.invalid/r5d.git" main | shasum | cut -c1-16)"; mkdir -p "$lock.q"
+echo lane > "$lock.q/100000000010-$h7"; ln -s "$h7@$(_land_pstart $h7)" "$D/slot-1" 2>/dev/null
+( cd "$TMP/r5d" && remote=origin branch=main; unset lock; : > "$log"; t0=$(date +%s)
+  AMUX_LAND_GUARD_LEVEL_CMD="echo ok" AMUX_LAND_PRECHECK_POLL_S=1 timeout 20 bash -c 'source "$1"; set +e; remote=origin branch=main; _land_precheck_admit me "$2" enqueue' _ "$ROOT/amux" "$log"; true )
+ok "before lock is set, a busy queue is found from the remote and the enqueue waits" 'grep -q "verdict=land_precheck_slot_wait" "$log"'
+rm -f "$lock.q"/*; : > "$log"
+( cd "$TMP/r5d" && AMUX_LAND_GUARD_LEVEL_CMD="echo ok" timeout 20 bash -c 'source "$1"; set +e; remote=origin branch=main; _land_precheck_admit me "$2" enqueue' _ "$ROOT/amux" "$log"; true )
+ok "and an idle one found that way runs at once" 'grep -q "verdict=land_precheck_head_runs" "$log"'
 _land_precheck_release; kill "$h7" 2>/dev/null; rm -f "$D/slot-1"; unset lock
 
 echo "5c. a waiter in a slot wait leaves it when new land code is installed"

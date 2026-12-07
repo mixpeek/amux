@@ -9552,8 +9552,13 @@ _land_pc_is_head() {
   # An enqueue (not yet queued, so no q) whose repository has no holder and
   # nobody queued would lead at once: on 12-07 an amux land waited 35+ min at
   # enqueue on slots that mixpeek's rechecks held, with amux's queue empty.
-  if [ -z "${q:-}" ] && [ -n "${lock:-}" ]; then
-    [ ! -d "$lock" ] && [ -z "$(ls "$lock.q" 2>/dev/null)" ]; return
+  # The gate path prechecks before cmd_land has set lock; derive it the same way.
+  local _lk="${lock:-}"
+  if [ -z "${q:-}" ] && [ -z "$_lk" ] && [ -n "${remote:-}" ] && [ -n "${branch:-}" ]; then
+    _lk="$(git remote get-url "$remote" 2>/dev/null)" && _lk="$HOME/.amux/locks/land-$(printf '%s %s' "$_lk" "$branch" | shasum | cut -c1-16)"
+  fi
+  if [ -z "${q:-}" ] && [ -n "$_lk" ]; then
+    [ ! -d "$_lk" ] && [ -z "$(ls "$_lk.q" 2>/dev/null)" ]; return
   fi
   [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
   [ "$(_land_queue_head "$q")" = "$tname" ]
