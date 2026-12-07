@@ -9485,6 +9485,99 @@ _land_regen_streak() { # <lock> fail|ok -> prints the streak after the update
 # seconds, and each cost a batch a full gate (mixpeek-override, MO-4104). A
 # check that times out (AMUX_LAND_PRECHECK_TIMEOUT_S, default 180) or cannot
 # run is logged as unmeasured and the ticket queues: the gate still runs.
+# A slot names its holder as <pid>@<process start time>. It is held only
+# while that pid is alive with that start time, so a holder killed without its
+# EXIT trap (SIGKILL) never holds a slot through a reused pid (land review F2,
+# 12-06); a bare <pid> (older amux) is held while the pid lives.
+_land_pstart() { ps -o lstart= -p "$1" 2>/dev/null | tr -dc '0-9A-Za-z'; }
+_land_slot_live() { # <slot target>: 0 while the process it names runs
+  local _pid="${1%%@*}" _st=""
+  case "$1" in *@*) _st="${1#*@}" ;; esac
+  case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$_pid" 2>/dev/null || return 1
+  [ -z "$_st" ] || [ "$(_land_pstart "$_pid")" = "$_st" ]
+}
+
+# PRECHECK BOUNDS (mixpeek-meta-worker, 12-07). Every lane's enqueue precheck
+# ran at once: a dozen mixpeek prechecks (pytest, tsc, node) at a time pushed
+# the Mac to load 80 on 28 cores with memory 99% used and swap 6.8 of 8 GB.
+# Three bounds, each logged:
+#  1. AMUX_LAND_PRECHECK_SLOTS (default 3) prechecks run at once on this
+#     machine, across repositories; the rest wait (verdict=land_precheck_slot_wait).
+#  2. While the boundary guard's own classify reads the machine critical, a
+#     precheck waits up to AMUX_LAND_PRECHECK_MEM_WAIT_S (default 600), then
+#     runs anyway (land_precheck_mem_wait, land_precheck_mem_bound_passed).
+#  3. AMUX_LAND_PRECHECK_MAX_RSS_MB (default 16384, 0 off): a precheck whose
+#     process group passes it is stopped and the ticket is left unjudged
+#     (land_precheck_rss_stopped), so a recheck judges it later.
+# The holder's batch precheck runs while it holds main, so it takes no slot
+# and waits on no memory (that would stall the whole queue); bound 3 applies.
+_land_guard_level() { # ok | strained | critical | unknown, from the installed guard
+  if [ -n "${AMUX_LAND_GUARD_LEVEL_CMD:-}" ]; then
+    bash -c "$AMUX_LAND_GUARD_LEVEL_CMD" 2>/dev/null | head -1; return 0
+  fi
+  # $HOME, like the land locks: a test that isolates HOME must not read the
+  # machine's guard through an exported AMUX_HOME (it waited 600 s on a real
+  # critical reading and timed the slot test out).
+  local g="$HOME/.amux/hooks/boundary-guard.py"
+  [ -f "$g" ] || { echo unknown; return 0; }
+  AMUX_GUARD_PATH="$g" python3 - <<'PY' 2>/dev/null || echo unknown
+import importlib.util, os
+spec = importlib.util.spec_from_file_location('amux_boundary_guard', os.environ['AMUX_GUARD_PATH'])
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+bs, _ = g.load_registry()
+b = next((x for x in bs if x.get('kind') == 'resources'), None)
+print(g.classify(g.host_sample(), (b or {}).get('resources') or {})[0] if b else 'ok')
+PY
+}
+
+_land_pc_slot_dir() { printf '%s\n' "$HOME/.amux/locks/precheck-slots"; }
+
+# _land_precheck_admit <me> <log> <phase>: wait out a critical machine (to a
+# bound), then take one of the machine's precheck slots. Sets _LAND_PC_SLOT.
+_land_precheck_admit() {
+  local me="$1" log="$2" phase="$3" n="${AMUX_LAND_PRECHECK_SLOTS:-3}" mw="${AMUX_LAND_PRECHECK_MEM_WAIT_S:-600}"
+  local poll="${AMUX_LAND_PRECHECK_POLL_S:-5}" d i f t0 lvl said="" mine
+  case "$n" in ''|*[!0-9]*) n=3 ;; esac
+  case "$mw" in ''|*[!0-9]*) mw=600 ;; esac
+  case "$poll" in ''|*[!0-9]*|0) poll=5 ;; esac
+  _LAND_PC_SLOT=""
+  t0=$(date +%s)
+  while [ "$mw" -gt 0 ]; do
+    lvl="$(_land_guard_level)"
+    [ "$lvl" = critical ] || break
+    if [ $(( $(date +%s) - t0 )) -ge "$mw" ]; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waited ${mw}s for the machine to leave critical and runs anyway (verdict=land_precheck_mem_bound_passed)" >> "$log"
+      break
+    fi
+    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: the boundary guard reads this machine critical; it runs when that clears or after ${mw}s (verdict=land_precheck_mem_wait)" >> "$log"
+    said=1; sleep "$poll"
+  done
+  [ "$n" -gt 0 ] || return 0
+  d="$(_land_pc_slot_dir)"; mkdir -p "$d" 2>/dev/null || return 0
+  mine="$$@$(_land_pstart $$)"; said=""
+  while :; do
+    for i in $(seq 1 "$n"); do
+      f="$d/slot-$i"
+      if [ -L "$f" ] && ! _land_slot_live "$(readlink "$f" 2>/dev/null)"; then
+        mv -f -- "$f" "$f.gone.$$" 2>/dev/null && rm -f -- "$f.gone.$$"
+      fi
+      if ln -s "$mine" "$f" 2>/dev/null; then
+        _LAND_PC_SLOT="$f"
+        [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s" >> "$log"
+        return 0
+      fi
+    done
+    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: all $n precheck slot(s) on this machine are held, by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
+    said=1; sleep "$poll"
+  done
+}
+_land_precheck_release() {
+  [ -n "${_LAND_PC_SLOT:-}" ] || return 0
+  case "$(readlink "$_LAND_PC_SLOT" 2>/dev/null)" in $$|$$@*) rm -f -- "$_LAND_PC_SLOT" ;; esac
+  _LAND_PC_SLOT=""
+}
+
 _land_precheck() {
   local remote="$1" branch="$2" tip="$3" me="$4" log="$5" phase="${6:-enqueue}" chk top out rc t0 full budget="${AMUX_LAND_PRECHECK_TIMEOUT_S:-900}"
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -9509,9 +9602,14 @@ _land_precheck() {
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "WARN $phase precheck unmeasured: the range $(git rev-parse --short "$_pc_base")..$(git rev-parse --short "$_pc_tip") is $_pc_n commits (over ${AMUX_LAND_PRECHECK_MAX_RANGE:-300}); the base is suspect, so nothing is refused on it and the gate still runs" >> "$log"
     return 0
   fi
+  _land_precheck_admit "$me" "$log" "$phase"
   t0=$(date +%s); rc=0
   out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
+  _land_precheck_release
   [ -n "$_pc_tmp" ] && rm -rf -- "${_pc_tmp:?}"
+  if printf '%s\n' "$out" | _grep_all -q 'verdict=land_precheck_rss_stopped'; then
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$(printf '%s\n' "$out" | _grep_all -m1 'verdict=land_precheck_rss_stopped' | sed 's/^amux land: //')" >> "$log"
+  fi
   full="$HOME/.amux/logs/land/$(date -u +%Y%m%dT%H%M%SZ)-$me-$$-precheck.log"
   mkdir -p "${full%/*}"; printf '%s\n' "$out" > "$full"
   case "$(_land_precheck_verdict "$rc" "$out")" in
@@ -9605,7 +9703,16 @@ $SIG{ALRM} = sub {
   waitpid($pid, 0); exit 142 };
 alarm $t;
 my $p = $ENV{AMUX_LAND_PROGRESS_FILE};
-while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(undef, undef, $p) if $p; sleep 5 }
+my $cap = $ENV{AMUX_LAND_PRECHECK_MAX_RSS_MB}; $cap = 16384 unless defined $cap && $cap =~ /^\d+$/;
+my $every = $ENV{AMUX_LAND_PRECHECK_RSS_POLL_S}; $every = 5 unless defined $every && $every =~ /^\d+$/ && $every > 0;
+while (1) { my $r = waitpid($pid, 1); last if $r == $pid || $r == -1; utime(undef, undef, $p) if $p;
+  if ($cap > 0) { my $kb = 0;
+    for (`ps -axo pgid=,rss= 2>/dev/null`) { my ($g, $k) = split; $kb += $k if defined $k && $g == $pid }
+    if ($kb > $cap * 1024) { alarm 0; my $mb = int($kb / 1024);
+      print STDERR "amux land: the precheck group used ${mb} MB, over AMUX_LAND_PRECHECK_MAX_RSS_MB=$cap; stopped it, and the ticket is left unjudged for a recheck (verdict=land_precheck_rss_stopped rss_mb=$mb cap_mb=$cap)\n";
+      kill "TERM", -$pid; for (1 .. 10) { waitpid($pid, 1); last unless kill 0, -$pid; sleep 1 }
+      kill "KILL", -$pid if kill 0, -$pid; waitpid($pid, 0); exit 144 } }
+  sleep $every }
 alarm 0;
 exit(($? & 127) ? 128 + ($? & 127) : ($? >> 8));'
 
@@ -9708,6 +9815,8 @@ _land_precheck_verdict() {
     0) if printf '%s\n' "$out" | _grep_all -qiE '^land-precheck: .*nothing checked'; then echo unmeasured; else echo pass; fi; return ;;
   esac
   if [ "$killed" = 1 ]; then
+      # Stopped for its memory: never judged, whatever a leg printed before.
+      if printf '%s\n' "$out" | _grep_all -q 'verdict=land_precheck_rss_stopped'; then echo unmeasured; return; fi
       # UNMEASURED before "passed": the check's own kill line reads "UNMEASURED:
       # stopped by SIGTERM after 419s ... (the legs before it passed)", and the
       # pass test matched it, so killed checks were logged as passes and their
@@ -10864,7 +10973,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.73"
+LAND_BEHAVIOR_VERSION="2026-12-07.74"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -14892,18 +15001,7 @@ p.communicate(msg.encode())
   # _land_skip_slot take|drop: one of AMUX_LAND_SKIP_RECHECK_SLOTS slots beside
   # the queue, a symlink naming this waiter's pid, made in one step; a gone
   # waiter's slot is taken back. take: rc 1 while live waiters hold every slot.
-  # A slot names its waiter as <pid>@<process start time>. It is held only
-  # while that pid is alive with that start time, so a waiter killed without
-  # its EXIT trap (SIGKILL) never holds a slot through a reused pid (land
-  # review F2, 12-06); a bare <pid> (older amux) is held while the pid lives.
-  _land_pstart() { ps -o lstart= -p "$1" 2>/dev/null | tr -dc '0-9A-Za-z'; }
-  _land_slot_live() { # <slot target>: 0 while the waiter it names runs
-    local _pid="${1%%@*}" _st=""
-    case "$1" in *@*) _st="${1#*@}" ;; esac
-    case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
-    kill -0 "$_pid" 2>/dev/null || return 1
-    [ -z "$_st" ] || [ "$(_land_pstart "$_pid")" = "$_st" ]
-  }
+  # Slots name their holder as <pid>@<start>: _land_slot_live (top level).
   _land_skip_slot() {
     local _i=1 _p _f _n="${AMUX_LAND_SKIP_RECHECK_SLOTS:-1}" _me
     case "$_n" in ''|*[!0-9]*|0) _n=1 ;; esac
