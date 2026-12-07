@@ -7383,7 +7383,16 @@ if d.get("alternatives"):
 import shlex
 target = os.environ["TARGET"]
 url = target if "://" in target else "https://" + target
-print("  start it: amux browser route start " + shlex.quote(json.dumps({"url":url,"profile":d["profile"]})), file=sys.stderr)
+if d.get("session_bound"):
+    # mxp-brand-a-day, 12-07: route start on this profile always stopped at
+    # Google's password page, because a device-bound session never syncs. The
+    # owner's Chrome holds the live session, so that is where to act.
+    print("  start it: amux cdp open " + shlex.quote(url) + "   (the owner's Chrome holds the live session; "
+          "route start on " + d["profile"] + " stops at the sign-in page) verdict=browser_for_session_bound", file=sys.stderr)
+    print("  an OAuth consent whose state is bound to a cookie: set that cookie in the same tab first, "
+          "amux cdp evalraw <tab> Network.setCookie '<cookie json>', then amux cdp nav <tab> <consent url>", file=sys.stderr)
+else:
+    print("  start it: amux browser route start " + shlex.quote(json.dumps({"url":url,"profile":d["profile"]})), file=sys.stderr)
 sys.exit(0 if d.get("signed_in") else 3)
 PYEOF
       return $?

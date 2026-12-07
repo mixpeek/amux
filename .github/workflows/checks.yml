@@ -775,7 +775,7 @@ jobs:
       - name: verbs the docs and access ladder name exist in the shipped CLI
         run: |
           set -uo pipefail
-          bash scripts/test-cli-verbs-present.sh
+          bash scripts/test-cli-verbs-present.sh && bash scripts/test-browser-for-session-bound.sh
       - name: amux order fills and submits a fixture checkout, payment frames included (AF-1617)
         run: |
           set -uo pipefail
