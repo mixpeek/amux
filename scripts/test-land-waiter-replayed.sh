@@ -26,11 +26,16 @@ ok "a replayed ticket is on the remote" '_land_ticket_on_remote "$tk_sha" landed
 ok "a ticket not carried is not" '! _land_ticket_on_remote "$tk_sha" notlanded'
 ok "an empty sha is not" '! _land_ticket_on_remote "" landed'
 
-log="$TMP/log"; me=probe; key=k
-_land_log() { printf '%s\n' "$*" >> "$log"; }
-_land_waiter_exit_note 1 "git rev-parse --short bad" "$tk_sha" landed
+log="$TMP/log"
+# From an EXIT trap cmd_land's locals are gone: the note must not read them.
+( unset me key; _land_waiter_exit_note 1 "git rev-parse --short bad" "$tk_sha" landed "$log" probe k 2>/dev/null ); note_rc=$?
+ok "the note runs with no cmd_land locals set" '[ "$note_rc" = 0 ]'
+# The trap keeps the waiter's own exit status (case 31 of the lease test saw 7 become 1).
+( set -euo pipefail; trap "_land_waiter_exit_note \$? x '' landed '$log' probe k || true" EXIT; exit 7 ) 2>/dev/null; trap_rc=$?
+ok "an exit through the note keeps its status" '[ "$trap_rc" = 7 ]'
+
 ok "a waiter's error exit is logged with rc, command and verdict" 'grep -q "WARN the waiter ended with rc 1; last command: git rev-parse --short bad; ticket ${tk_sha:0:11}: its change IS on landed .*verdict=land_waiter_exit" "$log"'
-: > "$log"; _land_waiter_exit_note 0 "x" "$tk_sha" landed
+: > "$log"; _land_waiter_exit_note 0 "x" "$tk_sha" landed "$log" probe k
 ok "a clean exit logs nothing" '[ ! -s "$log" ]'
 
 # The waiter's EXIT trap calls the note, and its already-landed check uses the

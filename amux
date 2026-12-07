@@ -10855,7 +10855,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.72"
+LAND_BEHAVIOR_VERSION="2026-12-07.73"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -12805,11 +12805,17 @@ _land_ticket_on_remote() {
 # detached waiters at the head of the queue ended rc 1 after "still waiting"
 # with no further line, under set -e). From the waiter's EXIT trap: the rc,
 # the last command, and whether its change is on the remote branch anyway.
-_land_waiter_exit_note() { # <rc> <last command> <ticket sha> <remote/branch>
+# It runs from the EXIT trap, after cmd_land returned, so cmd_land's locals
+# (me, log, key) are gone: they come in as arguments, expanded when the trap
+# was set. Reading them through _land_log failed `set -u` and turned a
+# waiter's rc 7 into rc 1 (test-land-remote-lease.sh case 31, 12-07).
+_land_waiter_exit_note() { # <rc> <last command> <ticket sha> <remote/branch> <log> <me> <key>
   [ "$1" = 0 ] && return 0
-  local _on="not on $4"
+  local _on="not on $4" _line
   if _land_ticket_on_remote "$3" "$4"; then _on="its change IS on $4 (landed in a batch under another sha)"; fi
-  _land_log "WARN the waiter ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200); ticket ${3:0:11}: $_on verdict=land_waiter_exit"
+  _line="WARN the waiter ended with rc $1; last command: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200); ticket ${3:0:11}: $_on verdict=land_waiter_exit"
+  [ -n "${5:-}" ] && printf '%s %s %s [%s]\n' "$(date -u +%FT%TZ)" "${6:-?}" "$_line" "${7:-}" >> "$5"
+  echo "amux land: $_line" >&2
 }
 # A HOLDER THAT ENDS WITHOUT LANDING PUTS ITS TICKET BACK (mixpeek-meta-worker,
 # 12-04: mvs-infra's priority 8fd49d00498, queued 14:19Z, and ef1b449b5e9
@@ -15012,7 +15018,7 @@ p.communicate(msg.encode())
   # shellcheck disable=SC2064  # expanded now on purpose, see the comment above
   # A waiter killed during a skip-recheck gives its slot back here: left
   # behind, a reused pid would keep it held for good (land review F2, 12-06).
-  trap "_LAND_EXIT_RC=\$?; _land_waiter_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\" \"\$(sed -n 2p '${q:?}/${tname:?}' 2>/dev/null)\" '$remote/$branch' || true; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'; for _sf in '${q:?}'/.skip-recheck-*; do [ -L \"\$_sf\" ] || continue; case \"\$(readlink \"\$_sf\")\" in $$|$$@*) rm -f -- \"\$_sf\" ;; esac; done; true" EXIT
+  trap "_LAND_EXIT_RC=\$?; _land_waiter_exit_note \$_LAND_EXIT_RC \"\$BASH_COMMAND\" \"\$(sed -n 2p '${q:?}/${tname:?}' 2>/dev/null)\" '$remote/$branch' '${log:-}' '${me:-}' '${key:-}' || true; rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'; for _sf in '${q:?}'/.skip-recheck-*; do [ -L \"\$_sf\" ] || continue; case \"\$(readlink \"\$_sf\")\" in $$|$$@*) rm -f -- \"\$_sf\" ;; esac; done; true" EXIT
   # INT/TERM must END the process, then EXIT cleans up. A trap that only ran
   # the cleanup let a cancelled waiter live on, and its HEAD refresh rewrote
   # the ticket: gs12-mvs's 13730 survived `--cancel` and took main at 14:46:01Z
