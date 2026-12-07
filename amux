@@ -9549,6 +9549,12 @@ _land_pc_slot_dir() { printf '%s\n' "$HOME/.amux/locks/precheck-slots"; }
 # a slot wait while three rechecks of waiters behind it held the slots for
 # 17-85 min, and the queue read "holder none" with 43 waiting for 25+ min.
 _land_pc_is_head() {
+  # An enqueue (not yet queued, so no q) whose repository has no holder and
+  # nobody queued would lead at once: on 12-07 an amux land waited 35+ min at
+  # enqueue on slots that mixpeek's rechecks held, with amux's queue empty.
+  if [ -z "${q:-}" ] && [ -n "${lock:-}" ]; then
+    [ ! -d "$lock" ] && [ -z "$(ls "$lock.q" 2>/dev/null)" ]; return
+  fi
   [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
   [ "$(_land_queue_head "$q")" = "$tname" ]
 }
