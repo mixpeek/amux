@@ -182,6 +182,25 @@ check "the ledger records both judgements"    "2" "$(grep -c "$FIX/root10/" "$ST
 WORKTREE_BUDGET_S=0 reap_idle_worktrees "$FIX/root10@3" 2 1 > "$FIX/out10b.txt"
 check "an over-budget pass names the rotation" "yes" "$(yn grep -q 'the 2 not judged go first next tick (verdict=worktree_judged_rotated)' "$FIX/out10b.txt")"
 
+echo "11. GNU stat (CI's Linux runner) does not split a candidate: its -f means --file-system and prints several lines"
+# The tick sets its own PATH, so a PATH shim cannot reach it; a function can.
+gnu_stat() {
+  case "$1" in
+    -f) printf '  File: "%s"\n    ID: 0 Namelen: 255 Type: ext2/ext3\n' "${3:-}"; return 1 ;;
+    -c) command stat -c "$2" "$3" 2>/dev/null || command stat -f %m "$3" ;;
+    *) command stat "$@" ;;
+  esac
+}
+mkdir -p "$FIX/root11/laneA" "$FIX/root11/laneB"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root11/laneB/young" main
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root11/laneA/old" main
+backdate "$FIX/root11/laneB/young"; backdate "$FIX/root11/laneA/old"
+touch -t 201901010000 "$FIX/root11/laneA/old/.git"; touch -t 201906010000 "$FIX/root11/laneB/young/.git"
+( stat() { gnu_stat "$@"; }; STATE_DIR="$FIX/state11"; reap_idle_worktrees "$FIX/root11@3" 2 1 > "$FIX/out11.txt"; echo "$WORKTREES_FOUND" > "$FIX/found11.txt" )
+check "two checkouts are found twice under GNU stat" "2" "$(cat "$FIX/found11.txt")"
+check "and the older is still judged first"          "old" "$(grep -m1 -o 'would reap worktree [^ ]*' "$FIX/out11.txt" | sed 's#.*/##')"
+check "the GNU-only path reads a number"             "yes" "$(yn bash -c '[[ "$1" =~ ^[0-9]+$ ]] && [ "$1" != 9999999999 ]' _ "$( stat() { gnu_stat "$@"; }; wt_mtime "$FIX/root11/laneA/old/.git")")"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else

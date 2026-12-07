@@ -2453,6 +2453,19 @@ find_detached_worktrees() { # <colon-roots> <maxdepth> <budget_s>
 # the other 23 (over budget 23), and the next tick would have done the same.
 # Removal is `git worktree remove`, never `rm -rf`: git itself re-checks
 # cleanliness at removal time and refuses on anything this scan raced past.
+# One mtime in epoch seconds, or 9999999999 when unreadable. GNU first, and a
+# value is used only when it is a number: GNU `stat -f` is --file-system and
+# prints several lines before it fails, which split each worktree candidate
+# into six lines on CI's Linux runner (found 24 of 4, runs 47771104166 and
+# 47765509968).
+wt_mtime() { # <path>
+  local t
+  t=$(stat -c %Y "$1" 2>/dev/null) || t=""
+  case "$t" in ''|*[!0-9]*) t=$(stat -f %m "$1" 2>/dev/null) || t="" ;; esac
+  case "$t" in ''|*[!0-9]*) t=9999999999 ;; esac
+  printf '%s' "$t"
+}
+
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands eligible lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
@@ -2464,11 +2477,13 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   find_detached_worktrees "$roots" "$WORKTREE_DEPTH" "$WORKTREE_SCAN_S" > "$cands"
   sort -u "$cands" -o "$cands"
   judged_now=$(mktemp "${TMPDIR:-/tmp}/wt-judged.XXXXXX")
-  # Least recently judged first (never judged reads 0), then oldest. stat -f is
-  # BSD, -c GNU; a candidate stat cannot read sorts last within its group.
+  # Least recently judged first (never judged reads 0), then oldest. GNU stat
+  # first: GNU `stat -f` means --file-system and prints several lines before it
+  # fails, which split each candidate into six on CI's Linux runner (found 24
+  # of 4). A candidate stat cannot read sorts last within its group.
   while IFS= read -r d; do
     printf '%s\t%s\t%s\n' "$(awk -F'\t' -v p="$d" '$2==p { print $1; f=1; exit } END { if (!f) print 0 }' "$judged_db" 2>/dev/null || echo 0)" \
-      "$(stat -f %m "$d/.git" 2>/dev/null || stat -c %Y "$d/.git" 2>/dev/null || echo 9999999999)" "$d"
+      "$(wt_mtime "$d/.git")" "$d"
   done < "$cands" | sort -t$'\t' -k1,1n -k2,2n | cut -f3- > "$cands.o" && mv -f "$cands.o" "$cands"
   WORKTREES_FOUND=$(grep -c . "$cands" || true)
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
