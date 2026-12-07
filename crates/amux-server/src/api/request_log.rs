@@ -2445,6 +2445,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST"],
     },
     RouteEntry {
+        path: "/api/cal-events/upcoming",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/cal-events/{id}",
         methods: &["PATCH", "DELETE"],
     },

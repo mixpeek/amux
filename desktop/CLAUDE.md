@@ -37,10 +37,11 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   `test-copy-quiet-e2e.py` proves it. Tests that add a virtual display (`workspace-e2e`,
   `grid-workspace-e2e`, `perf-bench`, `tab-growth`, `memory-guard-e2e`) or record audio still
   reach the owner's screen or devices: ask first.
-- The menu bar item is the app icon with the needs-you count (`amux-statusmenu.swift`): who
-  needs you, Open amux, New Window/Tab, recording, Computer Use (watch a running sandbox),
+- The menu bar item is the app icon with the needs-you count and the next calendar event
+  (`amux-statusmenu.swift`, from `GET /api/cal-events/upcoming`, amux and Google merged): who
+  needs you, today's and tomorrow's events (a click joins or opens one), Open amux, New Window/Tab, recording, Computer Use (watch a running sandbox),
   Pins, Workspaces, the server, CPU and memory, Settings, Updates, Quit. A quiet test copy
-  keeps it off the menu bar; `amux://test/status-menu?needs=N|title=` drives it and
+  keeps it off the menu bar; `amux://test/status-menu?needs=N|calendar=N|title=` drives it and
   `status-menu-e2e.py` proves it.
 - Computer use on this Mac (`amux-computer.swift`): the app bundles trycua's cua-driver
   (pinned and checksummed in `build-desktop.sh`) and runs it embedded, with Amux's own

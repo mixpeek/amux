@@ -1954,6 +1954,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         pollComputers()
     }
 
+    /// The next calendar events for the menu bar (amux-statusmenu.swift).
+    /// Every 5 minutes: the server reads Google live for each account. The
+    /// label beside the icon is recomputed on every needs poll in between.
+    var lastCalendarPoll = Date.distantPast
+    /// amux://test/status-menu set fake needs or events: the polls leave the
+    /// menu alone until then.
+    var testMenuPinnedUntil = Date.distantPast
+    var testMenuPinned: Bool { Date() < testMenuPinnedUntil }
+    func pollCalendar(force: Bool = false) {
+        guard let mb = menuBar else { return }
+        mb.applyTitle()
+        guard !testMenuPinned else { return }
+        guard force || Date().timeIntervalSince(lastCalendarPoll) >= 300 else { return }
+        lastCalendarPoll = Date()
+        api("/api/cal-events/upcoming?hours=36&limit=12") { [weak self] obj in
+            let d = obj as? [String: Any]
+            self?.menuBar?.setCalendar(d)
+            dlog("verdict=status_menu_calendar_polled events=\(((d?["events"] as? [Any]) ?? []).count) ok=\(d == nil ? 0 : 1)")
+        }
+    }
+
     func pollComputers() {
         guard menuBar != nil else { return }
         api("/api/computer/status") { [weak self] obj in self?.menuBar?.setComputers(obj as? [String: Any]) }
@@ -1982,6 +2003,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         api("/api/needs-input") { [weak self] obj in
             guard let self = self else { return }
             self.pollComputers()
+            self.pollCalendar()
             guard let d = obj as? [String: Any] else {
                 NSApp.dockTile.badgeLabel = nil
                 // Forget them too: a menu bar item made later must not show workers from before the outage.
@@ -1994,7 +2016,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             self.applyBadge()
             let items = (d["items"] as? [[String: Any]]) ?? []
             self.lastNeedsItems = items
-            self.menuBar?.setNeeds(count: self.lastNeedsCount, items: items)
+            if !self.testMenuPinned { self.menuBar?.setNeeds(count: self.lastNeedsCount, items: items) }
             let keys = Set(items.compactMap { $0["key"] as? String })
             // The first poll only learns what is already waiting.
             if let before = self.needsKeys, self.config.notifications ?? true {

@@ -1288,7 +1288,22 @@ extension AppDelegate {
             if let n = Int(q.first { $0.name == "needs" }?.value ?? "") {
                 let items = (0..<n).map { ["worker": "test-w\($0 + 1)", "key": "k\($0)", "question": "Approve step \($0 + 1)?"] }
                 lastNeedsCount = n; lastNeedsItems = items
+                // Hold the fake list against the real 30 s poll for a minute
+                // (the poll replaced it mid-test with the live 243).
+                testMenuPinnedUntil = Date().addingTimeInterval(60)
                 menuBar?.setNeeds(count: n, items: items)
+            }
+            // calendar=N: N amux events (no link), the first in 30 minutes, then
+            // every 3 hours; calendar=0 empties it.
+            if let n = Int(q.first { $0.name == "calendar" }?.value ?? "") {
+                let now = Int(Date().timeIntervalSince1970)
+                let evs: [[String: Any]] = (0..<n).map { i in
+                    let st = now + 1800 + i * 3 * 3600
+                    return ["title": "Test meeting \(i + 1)", "start_ts": st, "end_ts": st + 1800, "all_day": false,
+                            "now": false, "link": "", "source": "amux", "calendar": "amux", "location": ""]
+                }
+                testMenuPinnedUntil = Date().addingTimeInterval(60)
+                menuBar?.setCalendar(["events": evs])
             }
             if let t = q.first(where: { $0.name == "title" })?.value {
                 dlog("verdict=test_status_menu_chosen title=\(t) found=\(menuBar?.choose(t) == true ? 1 : 0)")

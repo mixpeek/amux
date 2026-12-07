@@ -7,6 +7,9 @@ import Cocoa
 // The icon carries the needs-you count beside it, the same number as the Dock
 // badge. The menu is rebuilt each time it opens, top to bottom:
 //   - what needs you: each waiting worker, a click opens it
+//   - the calendar: today's and tomorrow's events, the next one beside the
+//     icon (owner, 2026-12-07: "put the next calendar I have and when I click
+//     it shows the calendar events"); a click joins the meeting or opens it
 //   - Open amux, New Window, New Tab
 //   - Start or stop a recording (and pause it while one runs)
 //   - Pins and Workspaces, the same submenus as the Dock menu
@@ -38,6 +41,13 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
     private(set) var computers: [[String: Any]] = []
     private(set) var computerNote = "Checking…"
     static let maxNeeds = 8
+    /// The last /api/cal-events/upcoming answer: the events still to come today
+    /// and tomorrow, and why there are none when the server did not answer.
+    private(set) var calEvents: [[String: Any]] = []
+    private(set) var calNote = "Checking…"
+    static let maxEvents = 8
+    /// How far ahead the next event shows beside the icon.
+    static let nextWithin: TimeInterval = 12 * 3600
 
     init(app: AppDelegate) {
         self.app = app
@@ -75,13 +85,52 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         applyTitle()
     }
 
-    /// The count beside the icon, and a dot while a worker uses this Mac
-    /// (never red: it must not read as recording).
-    private func applyTitle() {
+    /// The calendar poll (AppDelegate.pollCalendar) passes each answer here.
+    func setCalendar(_ d: [String: Any]?) {
+        guard let d = d, d["events"] != nil else { calEvents = []; calNote = "Calendar did not answer"; applyTitle(); return }
+        calEvents = ((d["events"] as? [[String: Any]]) ?? [])
+        calNote = calEvents.isEmpty ? "Nothing on the calendar" : ""
+        applyTitle()
+    }
+
+    /// The next timed event not yet over, from the cached list (the clock moves
+    /// between polls, so this is worked out each time).
+    func nextEvent(now: Date = Date()) -> [String: Any]? {
+        calEvents.first { e in
+            !(e["all_day"] as? Bool ?? false) && Double((e["end_ts"] as? Int) ?? 0) > now.timeIntervalSince1970
+        }
+    }
+
+    static func clock(_ ts: Int) -> String {
+        let f = DateFormatter()
+        f.locale = Locale.current
+        f.setLocalizedDateFormatFromTemplate("jmm")
+        return f.string(from: Date(timeIntervalSince1970: Double(ts)))
+    }
+
+    static func short(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
+
+    /// What sits beside the icon: "Now: <title>" while it runs, "in 12m <title>"
+    /// inside the hour, else "3:00 PM <title>". Nothing beyond 12 hours.
+    func nextLabel(now: Date = Date()) -> String {
+        guard let e = nextEvent(now: now) else { return "" }
+        let start = (e["start_ts"] as? Int) ?? 0, title = Self.short((e["title"] as? String) ?? "", 24)
+        let wait = Double(start) - now.timeIntervalSince1970
+        if wait <= 0 { return "Now: " + title }
+        if wait > Self.nextWithin { return "" }
+        if wait < 3600 { return "in \(max(1, Int(wait / 60)))m " + title }
+        return Self.clock(start) + " " + title
+    }
+
+    /// The count beside the icon, a dot while a worker uses this Mac (never
+    /// red: it must not read as recording), and the next calendar event.
+    func applyTitle() {
         guard let b = item.button else { return }
-        b.title = (needsCount > 0 ? " \(needsCount)" : "") + (agent != nil ? " ●" : "")
+        let cal = nextLabel()
+        b.title = (needsCount > 0 ? " \(needsCount)" : "") + (agent != nil ? " ●" : "") + (cal.isEmpty ? "" : "  " + cal)
         let needs = needsCount > 0 ? "\(needsCount) need\(needsCount == 1 ? "s" : "") you" : ""
-        b.toolTip = "amux" + ([needs, agent ?? ""].filter { !$0.isEmpty }.map { ": " + $0 }.joined())
+        let next = nextEvent().map { "Next: " + ((($0["title"] as? String) ?? "")) } ?? ""
+        b.toolTip = "amux" + ([needs, agent ?? "", next].filter { !$0.isEmpty }.map { ": " + $0 }.joined())
     }
 
     /// The computer-use sandboxes (amux computer), polled with needs-you.
@@ -140,6 +189,28 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         } else {
             add("Nothing needs you", nil, enabled: false)
         }
+        menu.addItem(.separator())
+
+        // The calendar: today's and tomorrow's events still to come.
+        let cal = Calendar.current
+        var lastDay = ""
+        for (i, e) in calEvents.prefix(Self.maxEvents).enumerated() {
+            let start = Date(timeIntervalSince1970: Double((e["start_ts"] as? Int) ?? 0))
+            let day = cal.isDateInToday(start) || (e["now"] as? Bool ?? false) ? "Today" : cal.isDateInTomorrow(start) ? "Tomorrow"
+                : DateFormatter.localizedString(from: start, dateStyle: .medium, timeStyle: .none)
+            if day != lastDay { header(day); lastDay = day }
+            let title = (e["title"] as? String) ?? ""
+            let when = (e["all_day"] as? Bool ?? false) ? "All day" : (e["now"] as? Bool ?? false) ? "Now" : Self.clock((e["start_ts"] as? Int) ?? 0)
+            let it = add(title, #selector(openEvent(_:)))
+            it.tag = i
+            it.representedObject = title
+            let s = NSMutableAttributedString(string: when + "  ", attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.secondaryLabelColor])
+            s.append(NSAttributedString(string: Self.short(title, 48), attributes: [.font: NSFont.menuFont(ofSize: 0)]))
+            it.attributedTitle = s
+            it.toolTip = [(e["calendar"] as? String) ?? "", (e["location"] as? String) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        if calEvents.isEmpty { header("Calendar"); add(calNote, nil, enabled: false) }
+        add("Open Calendar", #selector(openCalendar(_:)))
         menu.addItem(.separator())
 
         if let a = agent { header(a) }
@@ -236,6 +307,23 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         app.openWindow(url: u, frame: nil)
     }
 
+    /// An event: its meeting or Google link, else the amux Calendar tab.
+    @objc func openEvent(_ sender: NSMenuItem) {
+        guard calEvents.indices.contains(sender.tag) else { return }
+        let e = calEvents[sender.tag]
+        if let l = e["link"] as? String, !l.isEmpty, let u = URL(string: l), ["https", "http"].contains(u.scheme ?? "") {
+            dlog("verdict=status_menu_event_opened via=link source=\((e["source"] as? String) ?? "-")")
+            NSWorkspace.shared.open(u)
+        } else {
+            dlog("verdict=status_menu_event_opened via=calendar_tab source=\((e["source"] as? String) ?? "-")")
+            app?.openNotificationTab("#view=calendar", why: "status_menu")
+        }
+    }
+
+    @objc func openCalendar(_ sender: Any?) {
+        app?.openNotificationTab("#view=calendar", why: "status_menu")
+    }
+
     @objc func openBoard(_ sender: Any?) {
         app?.openNotificationTab("#view=board", why: "status_menu")
     }
@@ -253,6 +341,7 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
     func snapshot() -> [String: Any] {
         rebuild()
         return ["visible": item.isVisible, "title": item.button?.title ?? "", "agent": agent ?? "", "has_icon": item.button?.image != nil,
+                "calendar": calEvents.count, "next": nextLabel(),
                 "items": menu.items.map { $0.isSeparatorItem ? "-" : label($0) },
                 "computer": computerNote, "computers": computers.count,
                 "enabled": menu.items.filter { !$0.isSeparatorItem }.map { $0.isEnabled }]

@@ -71,6 +71,7 @@ pub fn routes() -> Router<AppState> {
 pub fn routes_with(ctx: Arc<CalendarCtx>) -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
+        .route("/upcoming", get(super::calendar_upcoming::upcoming))
         .route(
             "/{id}",
             axum::routing::patch(patch_event).delete(delete_event),

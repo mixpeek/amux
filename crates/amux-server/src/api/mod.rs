@@ -57,6 +57,7 @@ pub mod browser_routing;
 pub mod cdp_proxy;
 pub mod browser_scope;
 pub mod calendar;
+pub mod calendar_upcoming;
 pub mod chat_stream;
 pub mod chat_delegate;
 pub mod chat_context;

@@ -10,10 +10,11 @@ menu is read through amux://test/state and its items are chosen through
 amux://test/status-menu?title=, which performs the item's action as a click
 does. Checks: the icon is the app icon, the menu has the expected items in
 order, the needs-you section lists each waiting worker and its count shows
-beside the icon, choosing a worker opens it, New Window opens a window, and the
+beside the icon, choosing a worker opens it, New Window opens a window, the
+next calendar event shows beside the icon with the day's events in the menu, and the
 Show in menu bar switch (Settings > This Mac) removes and restores the item.
 """
-import json, os, signal, subprocess, sys, tempfile, time
+import json, os, re, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "Amux.app")
@@ -93,7 +94,8 @@ try:
     send(p.pid, "amux://test/status-menu?needs=2")
     m = state(p.pid)["status_menu"]
     print("    with needs:", m.get("items")[:4], "title:", repr(m.get("title")))
-    check("the count shows beside the icon", m.get("title", "").strip() == "2", m.get("title"))
+    # The next calendar event may follow the count ("2  3:00 PM ..."): read the count alone.
+    check("the count shows beside the icon", (m.get("title", "").split() or [""])[0] == "2", m.get("title"))
     check("the menu opens with who needs you", m["items"][:3] == ["2 need you", "test-w1", "test-w2"], m["items"][:4])
     check("and no 'Nothing needs you' line", "Nothing needs you" not in m["items"], m["items"])
 
@@ -113,7 +115,27 @@ try:
 
     send(p.pid, "amux://test/status-menu?needs=0")
     m = state(p.pid)["status_menu"]
-    check("with nobody waiting the count goes away", m.get("title", "") == "" and m["items"][0] == "Nothing needs you", m)
+    check("with nobody waiting the count goes away", not re.match(r"^ \d+( |$)", m.get("title", "")) and "Nothing needs you" in m["items"], m)
+
+    # The calendar (owner, 2026-12-07): the next event beside the icon, the
+    # day's events in the menu, a click opens it.
+    send(p.pid, "amux://test/status-menu?calendar=2")
+    m = state(p.pid)["status_menu"]
+    print("    with calendar:", m.get("items")[:6], "title:", repr(m.get("title")), "next:", repr(m.get("next")))
+    check("the next event shows beside the icon", m.get("title", "").strip().startswith("in ") and "Test meeting 1" in m.get("title", ""), m.get("title"))
+    check("the menu lists the events with Open Calendar after them",
+          "Test meeting 1" in m["items"] and "Test meeting 2" in m["items"] and "Open Calendar" in m["items"]
+          and m["items"].index("Test meeting 2") < m["items"].index("Open Calendar") < m["items"].index("Open amux"), m["items"])
+    check("under a day heading", any(h in m["items"] for h in ("Today", "Tomorrow")), m["items"])
+    n2 = len(state(p.pid)["windows"])
+    send(p.pid, "amux://test/status-menu?title=Test meeting 1")
+    got = wait(lambda: "verdict=status_menu_event_opened via=calendar_tab source=amux" in log()
+               and "why=status_menu hash=#view=calendar" in log())
+    check("an amux event with no link opens the Calendar tab", got, n2)
+    send(p.pid, "amux://test/status-menu?calendar=0")
+    m = state(p.pid)["status_menu"]
+    check("with nothing on the calendar the label goes and the menu says so",
+          "Test meeting" not in m.get("title", "") and "Nothing on the calendar" in m["items"], (m.get("title"), m["items"][:6]))
 
     # The Show in Menu Bar switch in Settings > This Mac.
     send(p.pid, "amux://test/settings-action?action=toggle&name=menuBar&value=0")

@@ -263,7 +263,7 @@ pub(crate) async fn events_between(state: &AppState, tmin: &str, tmax: &str) -> 
 }
 
 /// The windowed read: every eligible account concurrently.
-async fn list_window(
+pub(crate) async fn list_window(
     state: &AppState,
     headers: &HeaderMap,
     targets: &[(String, bool)],
