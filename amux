@@ -9553,14 +9553,33 @@ _land_pc_is_head() {
   [ "$(_land_queue_head "$q")" = "$tname" ]
 }
 
+# _land_pc_upgraded: 0 when this is a queued waiter and the installed CLI
+# (AMUX_LAND_SELF_FILE, default $0) carries another LAND_BEHAVIOR_VERSION. A
+# waiter re-execs onto new code only from its main poll, so one inside a slot
+# wait never did: on 12-07 from 19:40Z mxp-brand-a-day's .75 waiter (54512)
+# sat in a slot wait for an hour as the queue's head, after .76 (which lets
+# the head through) was installed, and nothing landed until it was cancelled.
+_land_pc_upgraded() {
+  [ "${AMUX_LAND_SELF_UPGRADE:-1}" = 1 ] && [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
+  local v; v="$(grep -m1 '^LAND_BEHAVIOR_VERSION=' "${AMUX_LAND_SELF_FILE:-$0}" 2>/dev/null | cut -d'"' -f2)"
+  [ -n "$v" ] && [ "$v" != "$LAND_BEHAVIOR_VERSION" ]
+}
+
 # _land_precheck_admit <me> <log> <phase>: wait out a critical machine (to a
 # bound), then take one of the machine's precheck slots. Sets _LAND_PC_SLOT.
+# rc 3: new land code was installed while it waited; the caller leaves the
+# precheck unmeasured so the waiter's poll re-execs (verdict=
+# land_precheck_wait_upgraded). The waits poll every AMUX_LAND_PRECHECK_POLL_S
+# (default 30): each poll forks a dozen times and the guard read starts a
+# python, and at 5 s some 40 waiting prechecks were a share of the 255 forks a
+# second and 69% system CPU on 12-07 (desktop cpu RCA 20261207-143710). The
+# head never waits, so the longer poll delays nobody who could land.
 _land_precheck_admit() {
   local me="$1" log="$2" phase="$3" n="${AMUX_LAND_PRECHECK_SLOTS:-3}" mw="${AMUX_LAND_PRECHECK_MEM_WAIT_S:-600}"
-  local poll="${AMUX_LAND_PRECHECK_POLL_S:-5}" d i f t0 lvl said="" mine
+  local poll="${AMUX_LAND_PRECHECK_POLL_S:-30}" d i f t0 lvl said="" mine
   case "$n" in ''|*[!0-9]*) n=3 ;; esac
   case "$mw" in ''|*[!0-9]*) mw=600 ;; esac
-  case "$poll" in ''|*[!0-9]*|0) poll=5 ;; esac
+  case "$poll" in ''|*[!0-9]*|0) poll=30 ;; esac
   _LAND_PC_SLOT=""
   t0=$(date +%s)
   if _land_pc_is_head; then
@@ -9571,6 +9590,10 @@ _land_precheck_admit() {
     if _land_pc_is_head; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
       return 0
+    fi
+    if _land_pc_upgraded; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)" >> "$log"
+      return 3
     fi
     lvl="$(_land_guard_level)"
     [ "$lvl" = critical ] || break
@@ -9599,6 +9622,10 @@ _land_precheck_admit() {
     if _land_pc_is_head; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting for a slot: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
       return 0
+    fi
+    if _land_pc_upgraded; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)" >> "$log"
+      return 3
     fi
     [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: all $n precheck slot(s) on this machine are held, by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
     said=1; sleep "$poll"
@@ -9634,7 +9661,12 @@ _land_precheck() {
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "WARN $phase precheck unmeasured: the range $(git rev-parse --short "$_pc_base")..$(git rev-parse --short "$_pc_tip") is $_pc_n commits (over ${AMUX_LAND_PRECHECK_MAX_RANGE:-300}); the base is suspect, so nothing is refused on it and the gate still runs" >> "$log"
     return 0
   fi
-  _land_precheck_admit "$me" "$log" "$phase"
+  local _adm=0
+  _land_precheck_admit "$me" "$log" "$phase" || _adm=$?
+  if [ "$_adm" = 3 ]; then
+    AMUX_LAND_UNJUDGED="unmeasured: new land code installed while it waited"; export AMUX_LAND_UNJUDGED
+    return 0
+  fi
   t0=$(date +%s); rc=0
   out="$(cd "$top" && AMUX_LAND_PRECHECK_TIMEOUT_S="$budget" AMUX_LAND_PRECHECK_MODE="enqueue" nice -n "$(_land_work_nice)" perl -e "$_LAND_PC_TIMEOUT_PL" "$budget" $chk "$_pc_base" "$_pc_tip" 2>&1)" || rc=$?
   _land_precheck_release
@@ -11010,7 +11042,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.76"
+LAND_BEHAVIOR_VERSION="2026-12-07.77"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -15049,6 +15081,15 @@ p.communicate(msg.encode())
   # queue unlanded (rc 1). Past AMUX_LAND_UNJUDGED_MAX_S (default 3600) it
   # rides unjudged, logged, so a box too loaded to judge never parks a lane.
   #
+  # A QUEUE NOBODY CAN LEAD (mixpeek-meta-worker, 12-07): at load 80 every
+  # precheck ran past its budget (rc 142 after ~940 s), so every ticket was
+  # unjudged, _land_queue_head printed nothing, and the queue read "holder
+  # none" from 19:43Z with each waiter rechecking for up to an hour. When no
+  # ticket has been able to lead for AMUX_LAND_UNJUDGED_IDLE_S (default 300),
+  # the OLDEST ticket leads at its next poll, so the holder's gate, which runs
+  # every leg, judges it (verdict=land_unjudged_leads_idle_queue). A recheck
+  # already running finishes first. Any other ticket keeps waiting.
+  #
   # A land run with LAND_PRECHECK_SKIP rechecks without it, so the gates the
   # skip named are judged too (mixpeek-cicd, 12-06: a Mac lane set
   # LAND_PRECHECK_SKIP=frontend on every Studio land because the gate ran out
@@ -15066,7 +15107,7 @@ p.communicate(msg.encode())
   # run with the skip, and it lands alone as before (verdict=
   # land_skip_rechecked result=refused). AMUX_LAND_RECHECK_SKIPPED=0 keeps the
   # skip in every recheck.
-  _uj_since=""; _uj_last=0; _uj_n=0; _uj_gap=0; _uj_keep_skip=""; _uj_slot_said=0
+  _uj_since=""; _uj_last=0; _uj_n=0; _uj_gap=0; _uj_keep_skip=""; _uj_slot_said=0; _uj_idle_since=""
   # _land_skip_slot take|drop: one of AMUX_LAND_SKIP_RECHECK_SLOTS slots beside
   # the queue, a symlink naming this waiter's pid, made in one step; a gone
   # waiter's slot is taken back. take: rc 1 while live waiters hold every slot.
@@ -15108,6 +15149,18 @@ p.communicate(msg.encode())
     if [ $(( $(date +%s) - _uj_since )) -ge "${AMUX_LAND_UNJUDGED_MAX_S:-3600}" ]; then
       _land_log "WARN no land precheck judged $(git rev-parse --short "$_s") in $_uj_n recheck(s) over $(( $(date +%s) - _uj_since ))s ($_was); it leads and joins batches unjudged, as before this check verdict=land_unjudged_rides"
       AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED; _land_ticket; _uj_since=""; return 0
+    fi
+    if [ -z "$(_land_queue_head "$q")" ] && [ "$(ls "$q" 2>/dev/null | sort | head -1)" = "$tname" ]; then
+      if [ -z "$_uj_idle_since" ]; then
+        _uj_idle_since=$(date +%s)
+        _land_log "no ticket in the queue is judged, so none can lead; this one is the oldest and leads in ${AMUX_LAND_UNJUDGED_IDLE_S:-300}s unless a recheck judges it or a judged ticket appears verdict=land_unjudged_idle_queue"
+      fi
+    else
+      _uj_idle_since=""
+    fi
+    if [ -n "$_uj_idle_since" ] && [ $(( $(date +%s) - _uj_idle_since )) -ge "${AMUX_LAND_UNJUDGED_IDLE_S:-300}" ]; then
+      _land_log "WARN no ticket could lead for $(( $(date +%s) - _uj_idle_since ))s; $(git rev-parse --short "$_s") is the oldest and leads unjudged ($_was, $_uj_n recheck(s)), so the holder's gate judges it with every leg verdict=land_unjudged_leads_idle_queue"
+      AMUX_LAND_UNJUDGED=""; export AMUX_LAND_UNJUDGED; _land_ticket; _uj_since=""; _uj_idle_since=""; return 0
     fi
     [ $(( $(date +%s) - _uj_last )) -ge "$_uj_gap" ] || return 0
     if [ -z "$_rb" ]; then

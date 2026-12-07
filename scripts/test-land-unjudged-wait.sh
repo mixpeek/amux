@@ -46,7 +46,7 @@ printf 'd\nsha\nc\n1\nv\n' > uq/099-4
 git init -q --bare --initial-branch=main origin.git
 git clone -q "$T/origin.git" a 2>/dev/null
 echo base > a/base; git -C a add base; git -C a commit -qm base; git -C a push -q origin HEAD:main 2>/dev/null
-for c in u o m r k; do git clone -q "$T/origin.git" "$c" 2>/dev/null; done
+for c in u o m r k i; do git clone -q "$T/origin.git" "$c" 2>/dev/null; done
 cat > a/.git/hooks/pre-push <<EOF
 #!/bin/sh
 touch "$T/pushing"
@@ -67,7 +67,7 @@ exit 0
 EOF
 chmod +x "$T/chk.sh"
 export AMUX_LAND_PRECHECK="$T/chk.sh"
-for c in a u o m r k; do echo "$c" > "$c/file-$c"; git -C "$c" add "file-$c"; git -C "$c" commit -qm "change $c"; done
+for c in a u o m r k i; do echo "$c" > "$c/file-$c"; git -C "$c" add "file-$c"; git -C "$c" commit -qm "change $c"; done
 log="$HOME/.amux/logs/land.log"
 onmain() { git --git-dir="$T/origin.git" cat-file -e "main:file-$1" 2>/dev/null; }
 line7() { local f; for f in "$q"/*; do [ "$(sed -n 1p "$f" 2>/dev/null)" = "$1" ] && sed -n 7p "$f"; done; }
@@ -127,6 +127,14 @@ touch "$T/unjudged-rides"
 waitfor 'grep -q "rides landed .* on main" "$log"' || bad "rides never landed: $(grep -a ' rides ' "$log" | tail -4)"
 onmain r && ok "the ticket that rode is on main" || bad "rides' change is not on main"
 grep -q "rides .*verdict=land_unjudged_rides" "$log" && ok "a ticket no recheck judges rides after AMUX_LAND_UNJUDGED_MAX_S, logged" || bad "no land_unjudged_rides for rides"
+
+touch "$T/die-idle"
+(cd i && AMUX_WORKER=idle AMUX_LAND_UNJUDGED_IDLE_S=3 bash "$AM" land > "$T/idle.out" 2>&1) &
+waitfor 'grep -q "idle landed .* on main" "$log"' || bad "a queue nobody could lead stayed stalled: $(grep -a ' idle ' "$log" | tail -4)"
+grep -q "idle .*verdict=land_unjudged_idle_queue" "$log" && ok "the oldest ticket of a queue nobody can lead says when it will lead" || bad "no land_unjudged_idle_queue for idle"
+grep -q "idle .*verdict=land_unjudged_leads_idle_queue" "$log" && ok "and leads after AMUX_LAND_UNJUDGED_IDLE_S, well before the ride bound" || bad "no land_unjudged_leads_idle_queue for idle"
+onmain i && ok "its change lands through the holder's gate" || bad "idle's change is not on main"
+rm -f "$T/die-idle"
 
 touch "$T/unjudged-ks"
 (cd k && AMUX_WORKER=ks AMUX_LAND_UNJUDGED_WAIT=0 bash "$AM" land > "$T/ks.out" 2>&1) &

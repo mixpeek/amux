@@ -95,6 +95,19 @@ AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck
 ok "a waiter that becomes the head mid-wait stops waiting" '[ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "stops waiting for a slot: this ticket now heads" "$log"'
 kill "$h5" "$other" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
 
+echo "5c. a waiter in a slot wait leaves it when new land code is installed"
+export AMUX_LAND_PRECHECK_SLOTS=1
+q="$TMP/land-y.q"; mkdir -p "$q"; echo lane > "$q/000000000001-1"; sleep 30 & hd=$!; mv "$q/000000000001-1" "$q/000000000001-$hd"
+tname="100000000002-$$"; echo lane > "$q/$tname"
+sleep 60 & h6=$!; rm -f "$D/slot-1"; ln -s "$h6@$(_land_pstart $h6)" "$D/slot-1"
+printf 'LAND_BEHAVIOR_VERSION="%s"\n' "$LAND_BEHAVIOR_VERSION" > "$TMP/self"
+( sleep 3; printf 'LAND_BEHAVIOR_VERSION="9999-new"\n' > "$TMP/self" ) &
+: > "$log"; t0=$(date +%s); arc=0
+AMUX_LAND_SELF_FILE="$TMP/self" AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck || arc=$?
+ok "it stops waiting with rc 3 soon after the install" '[ "$arc" = 3 ] && [ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "verdict=land_precheck_wait_upgraded" "$log"'
+ok "with no slot taken" '[ -z "$_LAND_PC_SLOT" ]'
+kill "$h6" "$hd" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
+
 echo "6. the holder's batch precheck takes no slot and waits on no memory"
 ok "_land_precheck_exec does not admit" '! declare -f _land_precheck_exec | grep -q _land_precheck_admit'
 ok "_land_precheck does" 'declare -f _land_precheck | grep -q _land_precheck_admit'
