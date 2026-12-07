@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pages, problems, fix, expectedHeader, CANONICAL } from '../scripts/site-header.mjs';
+import { pages, problems, fix, expectedHeader, CANONICAL, BOOK_A_CALL } from '../scripts/site-header.mjs';
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
 
@@ -49,4 +49,28 @@ test('the baked star count is one number: the header generator and site.js agree
   assert.equal(fallback, STARS, 'scripts/site-header.mjs STARS and site.js STARS_FALLBACK');
   const home = fs.readFileSync(path.join(SITE, 'index.html'), 'utf8');
   for (const n of home.match(/class="(?:count )?gh-stars">(\d+)</g) || []) assert.ok(n.includes(`>${STARS}<`), n);
+});
+
+// Doron, 2026-12-06: a property manager clicking the nav landed on the install
+// steps, and both page buttons went to /concierge/ (five of six to its top, not
+// the booking). Each industry page now books the call itself and offers email.
+test('industry pages book a call from the nav and both page buttons, and offer email', () => {
+  const industries = [...BOOK_A_CALL].filter(rel => rel.startsWith('solutions/'));
+  assert.equal(industries.length, 6);
+  for (const rel of [...BOOK_A_CALL]) {
+    const html = fs.readFileSync(path.join(SITE, rel), 'utf8');
+    const head = html.match(/<header class="site-header">[\s\S]*?<\/header>/)[0];
+    assert.ok(!head.includes('href="/#get"'), `${rel}: nav still sends a buyer to the install steps`);
+    assert.ok(head.includes('>Book a call</a>'), `${rel}: nav has no Book a call`);
+  }
+  for (const rel of industries) {
+    const html = fs.readFileSync(path.join(SITE, rel), 'utf8');
+    const slug = rel.split('/')[1];
+    const btns = [...html.matchAll(/<a class="sol-btn" href="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(btns.length, 2, `${rel}: expected the top and end buttons`);
+    for (const b of btns) assert.ok(b.startsWith('https://calendly.com/mixpeek/brief-chat?') && b.includes(`utm_campaign=${slug}`), `${rel}: ${b}`);
+    assert.equal((html.match(/class="sol-alt">Or email <a href="mailto:hello@amux\.io/g) || []).length, 2, `${rel}: email option missing`);
+  }
+  const concierge = fs.readFileSync(path.join(SITE, 'concierge/index.html'), 'utf8');
+  assert.ok(/Prefer email\? <a href="mailto:hello@amux\.io/.test(concierge), 'concierge: "Prefer email?" must be an email link');
 });
