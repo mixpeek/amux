@@ -6836,3 +6836,14 @@ CARD: AF-1617
 SYMPTOM: supersedes the 2026-12-05 entry's FIX. After 5250479a6 the flagship PAY=card run (02:50Z) still answered "no payment field on this page took a value", and vault_fill_frames logged revealed=[]. On pay.mixpeek.com every payment field, the email included, is in the js.stripe.com elements-inner-habanero frame; the top page holds only the promo code input. Its Card method is <div role="button" data-value="card" aria-expanded="false"> whose text is "Card Visa Mastercard American Express Discover". The opener looked for a radio, tab or role=radio with value card, or an exact "Card" text, so it matched nothing. The fixture had a radio and a plain button, never the real shape.
 COST: the owner's flagship card test failed a second time after the fix was reported live; one more round trip for mixpeek-funnel.
 FIX: the opener also accepts [role="button"][data-value="card"]. Checked on the live session through the logged CDP proxy: the selector finds Stripe's p-AccordionButton and clicking it mounts cc-number, cc-exp, cc-csc and cc-name (nothing typed, nothing submitted). e2e/vault-fill-script.test.mjs gains that exact control as a fixture; removing the selector fails it.
+
+## A detached land waiter exits rc 1 with no line when a holder's batch replays its commit under a new sha
+AREA: land
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-07
+SESSION: mixpeek-frustrations
+CARD: AF-1639
+SYMPTOM: holder backend landed batch bf4612912c4 on mixpeek main at 04:55Z, its own line naming all four waiting tickets. The waiters at positions 3 and 4 logged "landed in a batch"; the waiters at 1 and 2 (mixpeek-frustrations abef081a7f5, mxp-namespace-templates becfecab5f2) ended rc 1 after "still waiting ... verdict=land_waiting" with no further line. Both commits are on main, replayed by the batch: abef081a7f5 as 2bd55a800a0, becfecab5f2 as 672ed70f237. The waiter's already-landed check was an ancestry test, which cannot see a replay, and its EXIT trap only cleaned up, so whatever failed under set -e left no trace. Same shape twice on 12-06 for 88959fb47d0.
+COST: each silent exit read as a commit dropped from the queue; the lane ran a daily check to find them a day later, and requeued one that had landed.
+FIX: _land_ticket_on_remote counts a ticket as landed when it is an ancestor or every commit it has beyond the branch is there as the same patch; the waiter's already-landed check uses it (verdict=land_already_on_remote). The waiter's EXIT trap now logs "WARN the waiter ended with rc N; last command: ...; ticket X: its change IS (or is not) on <branch> verdict=land_waiter_exit". LAND_BEHAVIOR_VERSION 2026-12-07.72 so queued waiters re-exec onto it. scripts/test-land-waiter-replayed.sh: 8 checks; dropping the patch test fails 2, reverting the call site fails 1. Which command failed in the 12-07 waiters is not recoverable from their logs; the next one will name it.
