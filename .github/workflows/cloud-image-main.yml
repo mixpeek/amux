@@ -19,6 +19,14 @@ on:
       - 'Cargo.lock'
       - 'cloud/docker/**'
       - 'amux'
+      # Build inputs the Dockerfile COPYs that amux-server include_str!s: a
+      # change here can break the image just as a crate change can (AF-1673,
+      # 12-07: a skill missing from .dockerignore's allowlist failed the
+      # build, and no rebuild ran after the fix because it touched only
+      # .dockerignore).
+      - '.dockerignore'
+      - 'skills/**'
+      - 'scripts/**'
   workflow_dispatch:
 
 # Only the newest commit matters: a push supersedes the build of the one before it.
