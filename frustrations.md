@@ -6924,3 +6924,14 @@ CARD: AF-1663
 SYMPTOM: 12-07 13:40-14:00 ET, `amux send gtm-engine` returned send_delivery_unknown three times while /api/health answered 200, and the sender saw nothing in gtm-engine's pane. gtm-engine's message history holds all four copies (18:39, 18:40, 18:43, 18:43Z), each submit_verdict=confirmed, and the server logged client_left_mid_send for them: the sends outlasted the CLI and the server finished them detached (AMUX-4589). The CLI gave a send one try plus two 5 s retries, about 12 s, then printed UNCONFIRMED. 62 send_delivery_unknown rows in ~/.amux/logs/send-failures.jsonl in 24 h, 55 of them 15:00-18:00Z under host load.
 COST: duplicate instructions to a working lane and hand resends; the sender had no way to confirm delivery short of reading the recipient's pane, which is the wrong instrument.
 FIX: transport failures retry the same message ID on a time budget (AMUX_SEND_SETTLE_S, default 90 s) instead of after two tries; the server answers "pending" for a send still in flight and then its settled outcome, so the CLI prints the real result. To confirm a send by hand: the recipient's GET /api/history entry for that message shows submit_verdict. scripts/test-send-settle-budget.sh: 3 checks; restoring the two-try break fails the recovery case.
+
+## A schedule deferred by host pressure shows no reason: it reads enabled, never run, never refused
+AREA: scheduler
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-07
+SESSION: mxp-presales
+CARD: AF-1660
+SYMPTOM: SCHED-3156, a once shell step due 15:55Z, read enabled 1, run_count 0, last_run null, last_refusal_reason null at 16:00Z, and nothing said why. The host was critical: the 15:50Z tick logged due=104 fired=0 dispatched=1 deferred=103, and the starvation floor fires one held schedule per tick, oldest first, after 30 minutes, so this one waited behind about a hundred older ones. A deferral was counted in the tick line with no schedule id and written nowhere on the row, and its creator was not told that critical=1 makes a timed shell schedule fire on time.
+COST: a timed production proof step started six minutes late by hand, found only because the next step looked for its output file.
+FIX: on its first deferral at a given due time a schedule's row gets last_delivery=deferred and a last_refusal_reason naming the host level, the floor, and critical=1 as the way to run on time, logged verdict=schedule_host_deferred with the id; a later fire's record_run overwrites the stamp. scheduler test a_critical_host_defers_a_fire_without_recording_or_advancing_it asserts the stamp and its replacement; removing the stamp fails it.

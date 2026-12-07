@@ -3231,6 +3231,36 @@ async fn scheduler_tick_inner(
             }
         } else if !crate::runtime_jobs::host_guard::admit_automation("schedules") {
             report.deferred += 1;
+            // A DEFERRAL IS STAMPED ON THE SCHEDULE (mxp-presales, 12-07:
+            // SCHED-3156, a once shell step due 15:55Z, read enabled with no
+            // run and no refusal at 16:00Z; the tick logged "deferred=103" with
+            // no ids). Once per due time, the row says why it waits and how it
+            // gets out, so the API shows it; a later fire's record_run
+            // overwrites the stamp.
+            let key = format!("defer:{id}");
+            if shadow_seen.get(&key) != Some(&due_at) {
+                shadow_seen.insert(key, due_at.clone());
+                let why = format!(
+                    "deferred: the host is critical ({}); a held schedule fires after {floor} min, one per tick, oldest first; set critical=1 on a shell schedule that must run on time",
+                    crate::runtime_jobs::host_guard::critical_now().unwrap_or_else(|| "automation paused".into())
+                );
+                let (wid, wwhy) = (id.clone(), why.clone());
+                if let Err(e) = store
+                    .write_async(move |c| {
+                        c.execute(
+                            "UPDATE schedules SET last_delivery='deferred', last_refusal_reason=?1 WHERE id=?2",
+                            rusqlite::params![wwhy, wid],
+                        )?;
+                        Ok(WriteOutcome { applied: true, events: vec![] })
+                    })
+                    .await
+                {
+                    tracing::warn!(schedule = %id, error = %e, verdict = "schedule_host_deferred_unrecorded",
+                        "a deferral reason could not be written to the schedule row");
+                }
+                tracing::info!(schedule = %id, due = %due_at, why = %why, measured = true, n_considered = 1,
+                    verdict = "schedule_host_deferred", "a due schedule waits for host load; its row says why");
+            }
             continue;
         }
 
@@ -6497,11 +6527,21 @@ mod tests {
             let next: String = conn.query_row("SELECT next_run FROM schedules WHERE id='SCHED-1'", [], |r| r.get(0)).unwrap();
             assert_eq!(runs, 0, "a deferral must not be recorded as a run");
             assert_eq!(next, due, "a deferral must leave the schedule due");
+            // AF-1660: the row says why it waits and how to get out.
+            let (ld, why): (Option<String>, Option<String>) = conn
+                .query_row("SELECT last_delivery, last_refusal_reason FROM schedules WHERE id='SCHED-1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!(ld.as_deref(), Some("deferred"));
+            let why = why.unwrap_or_default();
+            assert!(why.starts_with("deferred: the host is critical") && why.contains("critical=1"), "{why}");
         }
         // Strained is not critical: it fires.
         crate::runtime_jobs::host_guard::set_level_for_test(Some(crate::runtime_jobs::host_guard::Level::Strained));
         let r = scheduler_tick(&store, true, MissedRunPolicy::Skip, &mut seen, &StubDeliverer::confirmed()).await.unwrap();
         assert_eq!((r.fired, r.deferred), (1, 0));
+        let ld: Option<String> = store.read().unwrap()
+            .query_row("SELECT last_delivery FROM schedules WHERE id='SCHED-1'", [], |r| r.get(0)).unwrap();
+        assert_ne!(ld.as_deref(), Some("deferred"), "the fire replaces the deferral stamp");
         crate::runtime_jobs::host_guard::set_level_for_test(None);
     }
 
