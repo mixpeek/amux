@@ -88,3 +88,22 @@ test('industry pages share the page on screen, by its canonical address', () => 
     assert.ok(html.includes(`<link rel="canonical" href="https://amux.io/${rel.replace('index.html', '')}">`), `${rel}: canonical is not this page`);
   }
 });
+
+// Ethan, 2026-12-07: "fix all preview images across every page". Every
+// indexable page has its own card (scripts/og-cards.py --check), and business
+// pages are tagged with their software, not the coding agents or the old
+// shared concierge card ("Dental, Skilled nursing, HIPAA-compliant").
+test('every page has its own preview card, and business cards name their software', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ROOT = path.resolve(SITE, '..');
+  const out = execFileSync('python3', ['scripts/og-cards.py', '--check'], { cwd: ROOT, encoding: 'utf8' });
+  assert.match(out, /^0 page\(s\) without their own card$/m, out);
+  const tags = rel => JSON.parse(execFileSync('python3', ['-c',
+    `import json,runpy,sys; m=runpy.run_path('scripts/og-cards.py', run_name='t'); print(json.dumps(m['tags_for'](sys.argv[1], open('site'+sys.argv[1]+'index.html').read())))`, rel],
+    { cwd: ROOT, encoding: 'utf8' }));
+  assert.deepEqual(tags('/solutions/property-management/'), ['Yardi', 'AppFolio', 'Rent Manager']);
+  assert.deepEqual(tags('/concierge/'), ['Done for you', 'Your own logins', 'You approve']);
+  assert.deepEqual(tags('/guides/'), ['Claude Code', 'Codex', 'Gemini CLI']);
+  const shared = pages().filter(rel => fs.readFileSync(path.join(SITE, rel), 'utf8').includes('/concierge/og-concierge.png'));
+  assert.deepEqual(shared, [], 'pages still sharing the old concierge card');
+});
