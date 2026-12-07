@@ -17068,6 +17068,12 @@ pub(crate) async fn start_session(
     if !f.exists() {
         return (false, format!("session '{name}' not found"));
     }
+    if parse_env(name).get("CC_ARCHIVED").is_some_and(|v| v == "1") {
+        tracing::info!(session = name, caller, measured = true, n_considered = 1,
+            verdict = "archived_start_refused",
+            "start refused: session is archived; wake it first");
+        return (false, "session is archived; wake it first".into());
+    }
     // ACW-6: the worker type's adapter starts it, or hands back to the
     // terminal pipeline below (coding).
     let adapter = crate::api::worker_exec::adapter_for_session(name);
@@ -20057,6 +20063,9 @@ mod intent_helper_archive_tests {
     }
 }
 
+/// CC_ARCHIVED is set BEFORE the stop so the tmux watchdog (which checks the
+/// flag before restarting a dead worker) cannot race and re-create the session
+/// during the window between stop and kill.
 async fn archive_session(state: &AppState, name: &str) -> (bool, String) {
     let f = env_path(name);
     if !f.exists() {
@@ -20085,7 +20094,23 @@ async fn archive_session(state: &AppState, name: &str) -> (bool, String) {
             return (false, format!("session '{name}' not found"));
         }
     }
+    // Set CC_ARCHIVED=1 FIRST, before stopping or killing anything. The tmux
+    // watchdog (scripts/tmux-watchdog.sh) runs on a 30s interval and restarts
+    // any non-archived worker whose Claude process has exited. Without this
+    // early write, stop_session kills the Claude process, the watchdog fires
+    // before kill_tmux_session runs, sees no CC_ARCHIVED flag, and restarts
+    // the worker into a fresh tmux session that the subsequent kill misses.
+    // Confirmed live on page-mtp: watchdog restart at 19:11:49, archive env
+    // write at 19:12:00, 11s gap.
     let cfg = parse_env(name);
+    {
+        let mut early = parse_env(name);
+        early.set("CC_ARCHIVED", "1");
+        if early.write(&f).is_err() {
+            return (false, "could not write session env".into());
+        }
+        crate::api::sessions_legacy::invalidate_sessions_cache();
+    }
     if is_running(name).await {
         let raw = if backend_of_cfg(&cfg) == "herdr" {
             herdr_capture(name, 50000).await
@@ -20111,11 +20136,6 @@ async fn archive_session(state: &AppState, name: &str) -> (bool, String) {
         let _ = stop_session(state, name).await;
     }
     kill_tmux_session(name).await;
-    let mut cfg = parse_env(name);
-    cfg.set("CC_ARCHIVED", "1");
-    if cfg.write(&f).is_err() {
-        return (false, "could not write session env".into());
-    }
     sync_worker_row_archived(state, name, true).await;
     archive_session_issues(state, name, 1).await;
     let paused = pause_retired_worker_schedules(state, name, "archived").await;

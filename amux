@@ -1242,6 +1242,15 @@ cmd_start() {
   load_defaults
   load_session "$name"
 
+  # Refuse to start an archived worker. The tmux watchdog already skips
+  # CC_ARCHIVED workers, but it calls `amux start` which previously did not
+  # check, so a direct invocation or a race with the archive flow could
+  # resurrect a session that was just retired.
+  if ! $dry_run && [[ "${CC_ARCHIVED:-}" == "1" ]]; then
+    echo "${YELLOW}refused:${RESET} $name is archived -- wake it first (amux wake $name)" >&2
+    return 1
+  fi
+
   local tname
   tname=$(tmux_name "$name")
 
