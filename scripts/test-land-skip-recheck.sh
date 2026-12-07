@@ -13,6 +13,7 @@
 #   nb  skips with --no-batch: the recheck lifts the skip, it still lands alone.
 #   s1, s2  skip together: s2's recheck waits while s1's runs.
 #   ks  AMUX_LAND_RECHECK_SKIPPED=0: every recheck keeps the skip.
+#   kc  a slot naming a reused pid (SIGKILLed waiter) is taken back.
 set -uo pipefail
 AM="${1:-$(cd "$(dirname "$0")/.." && pwd)/amux}"
 AM="$(cd "$(dirname "$AM")" && pwd)/$(basename "$AM")"
@@ -33,7 +34,7 @@ waitfor() { local _n; for _n in $(seq 1 240); do eval "$1" && return 0; sleep 0.
 git init -q --bare --initial-branch=main origin.git
 git clone -q "$T/origin.git" a 2>/dev/null
 echo base > a/base; git -C a add base; git -C a commit -qm base; git -C a push -q origin HEAD:main 2>/dev/null
-for c in sk ok rf nb s1 s2 ks; do git clone -q "$T/origin.git" "$c" 2>/dev/null; done
+for c in sk ok rf nb s1 s2 ks kc; do git clone -q "$T/origin.git" "$c" 2>/dev/null; done
 cat > a/.git/hooks/pre-push <<EOF
 #!/bin/sh
 touch "$T/pushing"
@@ -63,7 +64,7 @@ exit 0
 EOF
 chmod +x "$T/chk.sh"
 export AMUX_LAND_PRECHECK="$T/chk.sh"
-for c in a sk ok rf nb s1 s2 ks; do echo "$c" > "$c/file-$c"; git -C "$c" add "file-$c"; git -C "$c" commit -qm "change $c"; done
+for c in a sk ok rf nb s1 s2 ks kc; do echo "$c" > "$c/file-$c"; git -C "$c" add "file-$c"; git -C "$c" commit -qm "change $c"; done
 log="$HOME/.amux/logs/land.log"
 onmain() { git --git-dir="$T/origin.git" cat-file -e "main:file-$1" 2>/dev/null; }
 line() { local f; for f in "$q"/*; do [ "$(sed -n 1p "$f" 2>/dev/null)" = "$1" ] && sed -n "$2p" "$f"; done; }
@@ -153,6 +154,22 @@ waitfor '[ "$(runs ks frontend)" -ge 3 ]' || bad "ks never rechecked: $(grep '^k
 touch "$T/judged-ks"
 waitfor 'grep -q "ks landed .* on main" "$log"' || bad "ks never landed: $(grep -a ' ks ' "$log" | tail -3)"
 [ "$(runs ks "")" = 0 ] && ok "AMUX_LAND_RECHECK_SKIPPED=0 rechecks with the skip only" || bad "ks runs: $(grep '^ks ' "$T/runs")"
+
+# kc: a slot left by a waiter that died without its EXIT trap (SIGKILL), whose
+# pid the OS then gave to another process. The slot names <pid>@<start time>,
+# so the live stranger does not hold it (land review F2, 12-06).
+sleep 600 & stranger=$!
+ln -s "$stranger@Mon1Jan000000001970" "$q/.skip-recheck-1"
+touch "$T/gate" "$T/hold-kc"; rm -f "$T/pushing"
+(cd a && echo third > third && git add third && git commit -qm third && AMUX_WORKER=first bash "$AM" land --no-batch > "$T/first3.out" 2>&1) &
+waitfor '[ -e "$T/pushing" ]' || bad "first's third land never reached its push"
+(cd kc && AMUX_WORKER=kc LAND_PRECHECK_SKIP=frontend bash "$AM" land > "$T/kc.out" 2>&1) &
+waitfor '[ "$(runs kc "")" -ge 1 ]' && ok "a slot naming a reused pid (live, other start time) is taken back" || bad "kc's recheck never ran: slot -> $(readlink "$q/.skip-recheck-1")"
+case "$(readlink "$q/.skip-recheck-1" 2>/dev/null)" in "$stranger"*) bad "the stranger still holds the slot" ;; *@*) ok "the slot now names kc's waiter with its start time" ;; *) bad "slot reads '$(readlink "$q/.skip-recheck-1")'" ;; esac
+grep -q "verdict=land_skip_recheck_slot_reclaimed" "$log" && ok "the takeback is logged" || bad "no land_skip_recheck_slot_reclaimed line"
+kill "$stranger" 2>/dev/null
+rm -f "$T/gate" "$T/hold-kc"
+waitfor 'onmain kc' && ok "kc lands once judged" || bad "kc not on main: $(grep -a ' kc ' "$log" | tail -3)"
 
 cleanup
 exit $fail

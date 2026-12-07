@@ -14830,22 +14830,39 @@ p.communicate(msg.encode())
   # _land_skip_slot take|drop: one of AMUX_LAND_SKIP_RECHECK_SLOTS slots beside
   # the queue, a symlink naming this waiter's pid, made in one step; a gone
   # waiter's slot is taken back. take: rc 1 while live waiters hold every slot.
+  # A slot names its waiter as <pid>@<process start time>. It is held only
+  # while that pid is alive with that start time, so a waiter killed without
+  # its EXIT trap (SIGKILL) never holds a slot through a reused pid (land
+  # review F2, 12-06); a bare <pid> (older amux) is held while the pid lives.
+  _land_pstart() { ps -o lstart= -p "$1" 2>/dev/null | tr -dc '0-9A-Za-z'; }
+  _land_slot_live() { # <slot target>: 0 while the waiter it names runs
+    local _pid="${1%%@*}" _st=""
+    case "$1" in *@*) _st="${1#*@}" ;; esac
+    case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$_pid" 2>/dev/null || return 1
+    [ -z "$_st" ] || [ "$(_land_pstart "$_pid")" = "$_st" ]
+  }
   _land_skip_slot() {
-    local _i=1 _p _f _n="${AMUX_LAND_SKIP_RECHECK_SLOTS:-1}"
+    local _i=1 _p _f _n="${AMUX_LAND_SKIP_RECHECK_SLOTS:-1}" _me
     case "$_n" in ''|*[!0-9]*|0) _n=1 ;; esac
+    _me="$$@$(_land_pstart $$)"
     if [ "$1" = drop ]; then
       for _f in "${q:?}"/.skip-recheck-*; do
-        [ -L "$_f" ] && [ "$(readlink "$_f" 2>/dev/null)" = "$$" ] && rm -f -- "$_f"
+        [ -L "$_f" ] && [ "$(readlink "$_f" 2>/dev/null)" = "$_me" ] && rm -f -- "$_f"
       done
       return 0
     fi
     while [ "$_i" -le "$_n" ]; do
       _f="${q:?}/.skip-recheck-$_i"
-      ln -s "$$" "$_f" 2>/dev/null && return 0
+      ln -s "$_me" "$_f" 2>/dev/null && return 0
       _p="$(readlink "$_f" 2>/dev/null)"
-      [ "$_p" = "$$" ] && return 0
-      if [ -n "$_p" ] && ! kill -0 "$_p" 2>/dev/null; then
-        rm -f -- "$_f"; ln -s "$$" "$_f" 2>/dev/null && return 0
+      [ "$_p" = "$_me" ] && return 0
+      # Taken back by rename, so of two waiters that both find the holder
+      # gone only one moves the slot aside and takes it (land review F1).
+      if [ -n "$_p" ] && ! _land_slot_live "$_p" && mv "$_f" "$_f.gone.$$" 2>/dev/null; then
+        rm -f -- "$_f.gone.$$"
+        _land_log "took back recheck slot ${_f##*/} from waiter ${_p%%@*}, which is gone (verdict=land_skip_recheck_slot_reclaimed)"
+        ln -s "$_me" "$_f" 2>/dev/null && return 0
       fi
       _i=$((_i + 1))
     done
@@ -14870,7 +14887,7 @@ p.communicate(msg.encode())
     fi
     if [ -n "$_skip" ] && [ "$_uj_keep_skip" != "$_s" ] && [ "${AMUX_LAND_RECHECK_SKIPPED:-1}" != 0 ]; then
       if ! _land_skip_slot take; then
-        [ "$_uj_slot_said" = 1 ] || _land_log "the recheck of $(git rev-parse --short "$_s") that runs the gate(s) LAND_PRECHECK_SKIP=$_skip skipped waits: all ${AMUX_LAND_SKIP_RECHECK_SLOTS:-1} slot(s) for such rechecks are held, by waiter pid(s)$(for _x in "${q:?}"/.skip-recheck-*; do [ -L "$_x" ] && printf ' %s' "$(readlink "$_x")"; done) verdict=land_skip_recheck_slot_wait"
+        [ "$_uj_slot_said" = 1 ] || _land_log "the recheck of $(git rev-parse --short "$_s") that runs the gate(s) LAND_PRECHECK_SKIP=$_skip skipped waits: all ${AMUX_LAND_SKIP_RECHECK_SLOTS:-1} slot(s) for such rechecks are held, by waiter pid(s)$(for _x in "${q:?}"/.skip-recheck-*; do [ -L "$_x" ] && _x="$(readlink "$_x")" && printf ' %s' "${_x%%@*}"; done) verdict=land_skip_recheck_slot_wait"
         _uj_slot_said=1
         _uj_last=$(( $(date +%s) - _uj_gap + ${AMUX_LAND_SKIP_RECHECK_POLL_S:-60} ))
         return 0
@@ -14946,7 +14963,9 @@ p.communicate(msg.encode())
   # Expanded NOW: these are locals, gone by the time an EXIT trap runs, and a
   # `${x:?}` guard on an unset name fails the exit status (rc 1 on success).
   # shellcheck disable=SC2064  # expanded now on purpose, see the comment above
-  trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'" EXIT
+  # A waiter killed during a skip-recheck gives its slot back here: left
+  # behind, a reused pid would keep it held for good (land review F2, 12-06).
+  trap "rm -f -- '${q:?}/${tname:?}' '${rdir:?}/${tname:?}'; for _sf in '${q:?}'/.skip-recheck-*; do [ -L \"\$_sf\" ] || continue; case \"\$(readlink \"\$_sf\")\" in $$|$$@*) rm -f -- \"\$_sf\" ;; esac; done; true" EXIT
   # INT/TERM must END the process, then EXIT cleans up. A trap that only ran
   # the cleanup let a cancelled waiter live on, and its HEAD refresh rewrote
   # the ticket: gs12-mvs's 13730 survived `--cancel` and took main at 14:46:01Z
