@@ -9532,6 +9532,16 @@ PY
 }
 
 _land_pc_slot_dir() { printf '%s\n' "$HOME/.amux/locks/precheck-slots"; }
+# _land_pc_is_head: 0 when this process is a queued waiter whose ticket heads
+# its queue (cmd_land's q and tname, read through bash's dynamic scope). The
+# head takes the lock next, so it never waits for a slot or memory: on 12-07
+# from 17:37Z mvs-infra's --priority ticket headed mixpeek's queue from inside
+# a slot wait while three rechecks of waiters behind it held the slots for
+# 17-85 min, and the queue read "holder none" with 43 waiting for 25+ min.
+_land_pc_is_head() {
+  [ -n "${q:-}" ] && [ -n "${tname:-}" ] && [ -f "$q/$tname" ] || return 1
+  [ "$(_land_queue_head "$q")" = "$tname" ]
+}
 
 # _land_precheck_admit <me> <log> <phase>: wait out a critical machine (to a
 # bound), then take one of the machine's precheck slots. Sets _LAND_PC_SLOT.
@@ -9543,7 +9553,15 @@ _land_precheck_admit() {
   case "$poll" in ''|*[!0-9]*|0) poll=5 ;; esac
   _LAND_PC_SLOT=""
   t0=$(date +%s)
+  if _land_pc_is_head; then
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck runs at once: this ticket heads the queue, so it takes no slot and waits on no memory (verdict=land_precheck_head_runs)" >> "$log"
+    return 0
+  fi
   while [ "$mw" -gt 0 ]; do
+    if _land_pc_is_head; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
+      return 0
+    fi
     lvl="$(_land_guard_level)"
     [ "$lvl" = critical ] || break
     if [ $(( $(date +%s) - t0 )) -ge "$mw" ]; then
@@ -9568,6 +9586,10 @@ _land_precheck_admit() {
         return 0
       fi
     done
+    if _land_pc_is_head; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting for a slot: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
+      return 0
+    fi
     [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: all $n precheck slot(s) on this machine are held, by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
     said=1; sleep "$poll"
   done
@@ -10978,7 +11000,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.75"
+LAND_BEHAVIOR_VERSION="2026-12-07.76"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:

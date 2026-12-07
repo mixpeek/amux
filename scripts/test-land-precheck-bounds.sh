@@ -81,6 +81,20 @@ out="$(AMUX_LAND_PRECHECK_MAX_RSS_MB=0 AMUX_LAND_PRECHECK_RSS_POLL_S=1 perl -e "
   python3 -c 'import time; a=bytearray(100*1024*1024); time.sleep(2); print("land-precheck: passed")' 2>&1)"; rc=$?
 ok "cap 0 turns the watch off" '[ "$rc" = 0 ] && ! printf "%s" "$out" | grep -q rss_stopped'
 
+echo "5b. the queue's head never waits: it takes the lock next (12-07: a waiting head stalled mixpeek's queue 25 min)"
+export AMUX_LAND_PRECHECK_SLOTS=1
+q="$TMP/land-x.q"; mkdir -p "$q"; tname="100000000001-$$"; echo lane > "$q/$tname"
+sleep 60 & h5=$!; rm -f "$D/slot-1"; ln -s "$h5@$(_land_pstart $h5)" "$D/slot-1"
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=60 _land_precheck_admit me "$log" recheck
+ok "a head ticket runs at once though every slot is held and the machine is critical" '[ $(( $(date +%s) - t0 )) -le 2 ] && [ -z "$_LAND_PC_SLOT" ] && grep -q "verdict=land_precheck_head_runs" "$log"'
+echo lane > "$q/000000000001-1"; sleep 30 & other=$!; mv "$q/000000000001-1" "$q/000000000001-$other"
+( sleep 3; rm -f "$q/000000000001-$other" ) &
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck
+ok "a waiter that becomes the head mid-wait stops waiting" '[ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "stops waiting for a slot: this ticket now heads" "$log"'
+kill "$h5" "$other" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
+
 echo "6. the holder's batch precheck takes no slot and waits on no memory"
 ok "_land_precheck_exec does not admit" '! declare -f _land_precheck_exec | grep -q _land_precheck_admit'
 ok "_land_precheck does" 'declare -f _land_precheck | grep -q _land_precheck_admit'
