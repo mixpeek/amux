@@ -27,5 +27,9 @@ reply='{"ok":true,"filled":["number"]}'
 cmd_order --amount 25 --merchant M --purpose p --url https://x.test >"$TMP/o" 2>"$TMP/e"; rc=$?
 ok "a fill without --auto-submit returns 0" '[ "$rc" = 0 ] && ! grep -q "NOT submitted" "$TMP/e"'
 
+reply='{"ok":true,"filled":["number"],"submit":{"submitted":true,"where":"js.stripe.com","errors":["Your address is incomplete."]}}'
+cmd_order --amount 25 --merchant M --purpose p --url https://x.test --auto-submit >"$TMP/o" 2>"$TMP/e"; rc=$?
+ok "a click the form refused returns 1 and quotes the form" '[ "$rc" = 1 ] && grep -q "payment form shows: Your address is incomplete. (verdict=order_submit_rejected)" "$TMP/e" && ! grep -q "^order submitted$" "$TMP/o"'
+
 echo "VERDICT: $([[ $fail -eq 0 ]] && echo PASS || echo FAIL) ($pass passed, $fail failed)"
 [[ $fail -eq 0 ]]

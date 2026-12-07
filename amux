@@ -8483,7 +8483,13 @@ print(json.dumps(d))' 2>/dev/null) || die "amux order: bad --amount (must be a n
     echo "order form filled by the harness (fields: $filled)"
     local submitted
     submitted=$(echo "$result" | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d.get("submit",{}); print("yes" if s.get("submitted") else "no")' 2>/dev/null || echo "?")
-    if [[ "$submitted" == "yes" ]]; then
+    local form_errors
+    form_errors=$(echo "$result" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("; ".join((d.get("submit") or {}).get("errors") or []))' 2>/dev/null || true)
+    if [[ "$submitted" == "yes" && -n "$form_errors" ]]; then
+      # AF-1617: run 29 printed "order submitted" while Stripe refused the form.
+      echo "amux order: submit was clicked, but the payment form shows: $form_errors (verdict=order_submit_rejected)" >&2
+      return 1
+    elif [[ "$submitted" == "yes" ]]; then
       echo "order submitted"
     elif [[ -n "$auto_submit" ]]; then
       # AF-1617: this used to end on `[[ ... ]] && echo`, so a fill whose submit

@@ -164,3 +164,35 @@ test('the payment-frame submit presses Subscribe, never Pay with', async () => {
     await browser.close();
   }
 });
+
+// AF-1617 run 29: Stripe's card frame also holds the billing address, named by
+// autocomplete tokens like "billing address-line1" and an id "payment-localityInput".
+test("Stripe's billing address fields fill by their autocomplete tokens", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<form>
+      <input id="payment-addressLine1Input" name="addressLine1" autocomplete="billing address-line1">
+      <input id="payment-localityInput" name="locality" autocomplete="billing address-level2">
+      <input id="payment-postalCodeInput" name="postalCode" autocomplete="billing postal-code">
+    </form>`);
+    const r = await page.evaluate(script({ address: VALUES.address, city: VALUES.city, zip: VALUES.zip }));
+    assert.deepEqual(r.filled.sort(), ['address', 'city', 'zip'], JSON.stringify(r));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the payment-frame submit reports what the form shows after the click', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<form onsubmit="event.preventDefault(); setTimeout(() => document.getElementById('e').innerHTML = '<p class=p-FieldError>Your address is incomplete.</p>', 300)">
+      <div id="e"></div><button type="submit" data-testid="payment-form-submit-button">Subscribe</button></form>`);
+    const r = await page.evaluate(FRAME_SUBMIT_JS);
+    assert.equal(r.submitted, true);
+    assert.deepEqual(r.errors, ['Your address is incomplete.'], JSON.stringify(r));
+  } finally {
+    await browser.close();
+  }
+});

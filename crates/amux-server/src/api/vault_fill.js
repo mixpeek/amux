@@ -36,11 +36,13 @@
     exp_year: ['[autocomplete="cc-exp-year"]'].concat(by(ANY, ['exp_year', 'exp-year', 'expiration-year', 'expiration_year', 'expyear', 'cc-year', 'card-year']), by(SEL, ['year'])),
     cvc: ['[autocomplete="cc-csc"]'].concat(by(INP, ['cvc', 'cvv', 'csc', 'security-code', 'securitycode', 'security_code'])),
     name: ['[autocomplete="cc-name"]'].concat(by(INP, ['cardholder', 'nameoncard', 'name-on-card', 'name_on_card', 'card_name', 'card-name', 'name-card', 'name_card', 'cc-name'])),
-    address: ['[autocomplete="address-line1"]', '[autocomplete="street-address"]'].concat(by(INP, ['address1', 'address-1', 'address_1', 'address-one', 'address_one', 'line1', 'street'])),
-    city: ['[autocomplete="address-level2"]'].concat(by(INP, ['city'])),
-    state: ['[autocomplete="address-level1"]'].concat(by(SEL, ['state', 'region', 'province']), by(INP, ['state', 'region', 'province'])),
-    zip: ['[autocomplete="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode'])),
-    country: ['[autocomplete="country"]', '[autocomplete="country-name"]'].concat(by(SEL, ['country'])),
+    // `~=` matches one token of the attribute, so Stripe's "billing
+    // address-line1" counts as well as a plain "address-line1" (AF-1617).
+    address: ['[autocomplete~="address-line1"]', '[autocomplete~="street-address"]'].concat(by(INP, ['address1', 'address-1', 'address_1', 'address-one', 'address_one', 'line1', 'street'])),
+    city: ['[autocomplete~="address-level2"]'].concat(by(INP, ['city', 'locality'])),
+    state: ['[autocomplete~="address-level1"]'].concat(by(SEL, ['state', 'region', 'province', 'administrativearea']), by(INP, ['state', 'region', 'province', 'administrativearea'])),
+    zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode'])),
+    country: ['[autocomplete~="country"]', '[autocomplete~="country-name"]'].concat(by(SEL, ['country'])),
     email: ['[autocomplete="email"]', 'input[type="email"]'],
   };
   const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
