@@ -19927,6 +19927,96 @@ async fn kill_tmux_session(name: &str) {
     let _ = tmux(&["kill-session", "-t", &stq]).await;
 }
 
+// ---------------------------------------------------------------------------
+// A CHAT WORKER'S TERMINAL TAB (Ethan, 2026-12-07: "I noticed intent based
+// workers have no terminal tab, fix that."). The policy (when it may open,
+// who writes to the conversation while it is open) is in chat_worker.rs;
+// these are the tmux mechanics, on the SAME session name (`amux-<name>`) and
+// socket a coding worker uses, so peek capture, keys, resize and the send
+// pipeline reach the pane unchanged.
+// ---------------------------------------------------------------------------
+
+/// Is `name`'s tmux session there? `None` = tmux did not answer.
+pub(crate) async fn chat_terminal_alive(name: &str) -> Option<bool> {
+    tmux_sessions_measured().await.map(|s| s.contains(&tmux_name(name)))
+}
+
+/// Open the pane: a login shell in `work_dir`, the worker's environment
+/// (`rc`, as for its headless turns), its secrets handed over the way a coding
+/// launch does (set-environment, then imported by name: never argv, never a
+/// typed value), then the provider CLI. The line ends in `exit`, so the tmux
+/// session closes when the CLI does, and "session exists" means "the CLI is
+/// open".
+pub(crate) async fn chat_terminal_spawn(
+    name: &str,
+    work_dir: &str,
+    rc: &str,
+    secrets: &[(String, String)],
+    launch: &str,
+) -> Result<(), String> {
+    crate::backend::tmux_health::spawn_allowed_here()?;
+    let create_server = crate::backend::tmux_health::may_create_server().await?;
+    let (sess, cols, rows, shell) = (tmux_name(name), tmux_cols(), tmux_rows(), user_shell());
+    let mut args: Vec<&str> = vec![
+        "new-session", "-d", "-s", &sess, "-n", name, "-c", work_dir, "-x", &cols, "-y", &rows,
+    ];
+    if !create_server {
+        args.insert(0, "-N");
+    }
+    args.push(&shell);
+    match run_cmd("tmux", &args, Duration::from_secs(10)).await {
+        Some(o) if o.status.success() => {}
+        Some(o) => return Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        None => return Err("tmux not found or timed out".into()),
+    }
+    let stq = st(name);
+    let _ = tmux(&["set-option", "-t", &stq, "allow-rename", "off"]).await;
+    let _ = tmux(&["set-window-option", "-t", &stq, "automatic-rename", "off"]).await;
+    let mut import = String::new();
+    for (key, value) in secrets {
+        if tmux(&["set-environment", "-t", &stq, key, value]).await.is_some_and(|o| o.status.success()) {
+            import.push_str(&format!("eval \"$(tmux show-environment -s -t {} {key})\"; ", sh_quote(&stq)));
+        }
+    }
+    let line = format!("HISTFILE=/dev/null; {rc}{import}{launch}; exit");
+    let deadline = tokio::time::Instant::now() + SHELL_STARTUP_TIMEOUT;
+    if let Err(e) = startup_shell_command(name, &line, true, deadline).await {
+        kill_tmux_session(name).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Close the pane (the worker was stopped).
+pub(crate) async fn chat_terminal_kill(name: &str) {
+    kill_tmux_session(name).await;
+}
+
+/// The conversation the CLI in the pane is on right now (Claude only), from
+/// Claude Code's `sessions/<pid>.json`. Two levels down, not one: tmux runs
+/// the pane's command through `$SHELL -c`, and a shell that does not exec its
+/// last command (dash) puts the login shell, and so the CLI, one level lower.
+pub(crate) async fn chat_terminal_conversation(name: &str) -> Option<String> {
+    if let Some(id) = live_claude_conversation(name).await {
+        return Some(id);
+    }
+    let stq = st(name);
+    let out = tmux(&["list-panes", "-t", &stq, "-F", "#{pane_pid}"]).await?;
+    let pane = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    let kids = run_cmd("pgrep", &["-P", &pane], OP_TIMEOUT).await?;
+    let homes = super::claude_config::search_order(name);
+    for kid in String::from_utf8_lossy(&kids.stdout).split_whitespace() {
+        let Some(grand) = run_cmd("pgrep", &["-P", kid], OP_TIMEOUT).await else { continue };
+        let found = String::from_utf8_lossy(&grand.stdout).split_whitespace().find_map(|pid| {
+            homes.iter().find_map(|h| claude_session_file_id(&h.join("sessions").join(format!("{pid}.json"))))
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// Completion-only stop. Caller holds session_op_lock across validation and
 /// disposal, so sends/starts cannot reuse the provider being retired.
 pub(crate) async fn stop_verified_worker(state: &AppState, name: &str) -> Result<(), String> {
@@ -33911,8 +34001,21 @@ pub(crate) fn lane_env_exists(name: &str) -> bool {
 /// the key and lands here; this is the same landing spot for peek.
 pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, String)]) -> Response {
     let lines: i64 = qs_first(qs, "lines", "80").parse().unwrap_or(80);
+    // `view=terminal`: a chat worker's Terminal tab reads its pane through the
+    // terminal pipeline below, not its adapter's chat transcript.
+    let terminal_view = qs_first(qs, "view", "") == "terminal";
+    if terminal_view {
+        if let Some(closed) = super::chat_worker::terminal_peek_closed(name) {
+            return j200(closed);
+        }
+    }
     let adapter = crate::api::worker_exec::adapter_for_session(name);
-    if let crate::api::worker_exec::Dispatch::Handled(v) = adapter.peek(state, name, lines).await {
+    let adapted = if terminal_view {
+        crate::api::worker_exec::Dispatch::Terminal
+    } else {
+        adapter.peek(state, name, lines).await
+    };
+    if let crate::api::worker_exec::Dispatch::Handled(v) = adapted {
         crate::api::worker_exec::note_dispatch(name, "peek", adapter.worker_type());
         // A worker type with its own adapter renders its own peek; none of
         // PEEK_SERVER_STEPS ran, and the path says whose output this is.

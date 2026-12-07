@@ -719,6 +719,8 @@
   }
   .chat-empty, /* Chat offline parity: the saved-conversation note and offline sends. */
 .chat-offline-note { margin:var(--space-2) auto; padding:var(--space-1-5) var(--space-2-5); max-width:560px; border-radius:var(--radius-control); background:color-mix(in srgb, var(--yellow) 12%, transparent); color:var(--yellow); font-size:var(--fs-md); text-align:center; }
+.peek-cli-closed { margin:var(--space-6) auto; padding:var(--space-4); max-width:520px; text-align:center; color:var(--dim); font-size:var(--fs-lg); font-family:var(--font-ui); white-space:normal; }
+.peek-cli-closed .btn { min-height:44px; }
 .chat-msg.chat-pending .chat-bubble { opacity:0.7; border-style:dashed; }
 .chat-msg.chat-pending .chat-meta { color:var(--yellow); }
 .chat-queued { text-align: center; color: var(--dim); font-size: var(--fs-lg); padding: var(--space-4) var(--space-2); }
