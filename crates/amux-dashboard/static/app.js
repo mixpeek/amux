@@ -33774,7 +33774,9 @@ function clearPeekSearch() {
 }
 
 // ── File preview ──
-function _csvEsc(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// Cells land in title="..." as well as in text, so " is escaped too: a cell such
+// as x" onmouseover="..." must stay text, not become a handler (mixpeek/amux#523 review).
+function _csvEsc(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 let _csvRows = [], _csvHeader = [], _csvSort = { col: -1, asc: true }, _csvColWidths = [], _csvFrozen = false;
 
 function renderCsvTable(csv) {
