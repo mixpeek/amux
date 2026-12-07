@@ -113,6 +113,8 @@ test('a payment-method list with no card field shown: Card is chosen, then its f
   for (const opener of [
     '<label><input type="radio" name="pm" value="card" data-card> Card</label>',
     '<button type="button" aria-expanded="false" data-card>Card</button>',
+    // Stripe hosted checkout, 2026-12-07 (AF-1617): the brands are in its text.
+    '<div role="button" tabindex="0" aria-expanded="false" data-value="card" data-card>Card Visa Mastercard American Express Discover</div>',
   ]) {
     const { r, fields } = await run(accordion(opener), CARD_ONLY);
     assert.equal(r.revealed, 'card', opener + ' ' + JSON.stringify(r));

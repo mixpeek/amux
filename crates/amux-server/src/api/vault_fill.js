@@ -118,12 +118,15 @@
   // card field until one is chosen, so every field read not_found. When a card
   // is wanted and none is on show, choose the card method the way a person
   // does, then wait for its fields. Only a payment-method control is clicked:
-  // a radio or tab whose value is "card", or a radio, tab, label or expandable
-  // button whose whole text is "Card" ("Credit card", "Debit card").
+  // a radio, tab or button-role element whose value is "card", or a radio, tab,
+  // label or expandable button whose whole text is "Card" ("Credit card",
+  // "Debit card"). Stripe's hosted checkout (2026-12-07) renders the method as
+  // <div role="button" data-value="card" aria-expanded="false"> whose text also
+  // lists the card brands, so it matches only by its value.
   let revealed = null;
   if (v.number != null && v.number !== '' && !pick(F.number)) {
     const CARD_TEXT = /^\s*((credit|debit)( or (credit|debit))? )?card\s*$/i;
-    const opener = [...document.querySelectorAll('input[type="radio"][value="card" i], [role="tab"][data-value="card" i], [role="radio"][data-value="card" i]')].find(el => !el.disabled)
+    const opener = [...document.querySelectorAll('input[type="radio"][value="card" i], [role="tab"][data-value="card" i], [role="radio"][data-value="card" i], [role="button"][data-value="card" i]')].find(el => !el.disabled)
       || [...document.querySelectorAll('[role="tab"], [role="radio"], label, button[aria-expanded="false"], button[aria-controls]')]
         .find(el => visible(el) && CARD_TEXT.test(el.innerText || el.textContent || ''));
     if (opener) {
