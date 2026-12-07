@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # test-land-prio-loan.sh [amux]: a holder bisecting a red batch off the remote
-# lease lends this machine's land lock to a --priority ticket, keeps an
-# ordinary waiter out while the lock is lent, and takes the lock back after
-# the priority land (mixpeek-meta-worker 2026-12-04: mvs-infra's S2 fix waited
-# about 1 h behind a 13-landing bisect that held the local lock).
+# lease lends this machine's land lock to a --priority ticket and to an
+# ordinary ticket queued outside its batch, keeps its own batch's waiters out
+# while the lock is lent, and takes the lock back after each borrower
+# (mixpeek-meta-worker 2026-12-04: mvs-infra's S2 fix waited about 1 h behind
+# a 13-landing bisect that held the local lock; 12-07: ordinary tickets outside
+# the batch waited out the same bisects).
 set -uo pipefail
 # A pre-push hook runs this with the pushing repo's GIT_DIR and the land's
 # AMUX_LAND_* in its env: without this, the test's own commits would go into
@@ -25,13 +27,15 @@ git -C base config user.email t@t; git -C base config user.name t
 echo a > base/f; git -C base add f; git -C base commit -qm base; git -C base push -q origin HEAD:main 2>/dev/null
 git -C base worktree add -q --detach "$H/l1" origin/main 2>/dev/null
 echo l1 > l1/l1; git -C l1 add l1; git -C l1 commit -qm "l1 change"
+git -C base worktree add -q --detach "$H/l2" origin/main 2>/dev/null
+echo l2 > l2/l2; git -C l2 add l2; git -C l2 commit -qm "l2 change"
 key="$(printf '%s %s' "$(git -C l1 remote get-url origin)" main | shasum | cut -c1-16)"
 lock="$H/.amux/locks/land-$key"; mkdir -p "$lock.q"
 fail=0
 # A runner that times this test out kills only the test: its fake holder and
 # waiters would loop on (a holder left by a timed-out push ran 5 h, 12-04).
-holder=""; w=""; pw=""
-trap 'touch "$H/die" 2>/dev/null; kill $holder $w $pw 2>/dev/null; pkill -f "$H/" 2>/dev/null' EXIT
+holder=""; w=""; pw=""; w2=""
+trap 'touch "$H/die" 2>/dev/null; kill $holder $w $pw $w2 2>/dev/null; pkill -f "$H/" 2>/dev/null' EXIT
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 waitfor() { local i; for i in $(seq 1 "$1"); do eval "$2" && return 0; sleep 0.5; done; return 1; }
@@ -56,9 +60,12 @@ EOF
 AMUX_LAND_PRIO_LOAN_POLL_S=3 bash "$H/holder.sh" > "$H/holder.out" 2>&1 & holder=$!
 waitfor 20 '[ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ]' || bad "the holder never took the lock"
 
-# An ordinary waiter queues behind it.
+# An ordinary waiter queues behind it, and the holder puts it in the batch it
+# bisects (its .inbatch marker names the holder), so it must not borrow.
 (cd l1 && HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_LAND_WAIT_POLL_S=1 AMUX_WORKER=lpl-l1 exec bash "$AM" land --tries 1 > "$H/l1.out" 2>&1) & w=$!
 waitfor 60 '[ -n "$(ls "$lock.q" 2>/dev/null)" ]' || bad "the ordinary waiter never queued: $(tail -3 "$H/l1.out")"
+l1t="$(ls "$lock.q" | head -1)"
+printf '%s\n%s\n%s\n%s\n' holder "$holder" "$(date +%s)" "$(git -C l1 rev-parse HEAD)" > "$lock.q/.inbatch-$l1t"
 
 # A --priority ticket arrives: the holder lends it the lock.
 # Its waiter must be alive: a waiter sweeps tickets whose pid is gone.
@@ -84,9 +91,21 @@ else
   bad "the lock went to $(cat "$lock/who" 2>/dev/null || echo nobody), not back to the holder"
 fi
 waitfor 10 'grep -q verdict=land_prio_loan_back "$H/holder.log"' && ok "the return is logged (land_prio_loan_back)" || bad "no land_prio_loan_back line"
-git -C base fetch -q origin; git -C base cat-file -e "origin/main:l1" 2>/dev/null && bad "the ordinary waiter landed during the loan" || ok "the ordinary waiter never took the lent lock"
+git -C base fetch -q origin; git -C base cat-file -e "origin/main:l1" 2>/dev/null && bad "the batch's waiter landed during the loan" || ok "the batch's own waiter never took the lent lock"
+
+# An ordinary ticket OUTSIDE the batch arrives: it borrows the lock and lands,
+# and its land does not carry the lender's batch member l1.
+(cd l2 && HOME="$H" AMUX_LAND_NOTIFY=0 AMUX_LAND_WAIT_POLL_S=1 AMUX_WORKER=lpl-l2 exec bash "$AM" land --tries 1 > "$H/l2.out" 2>&1) & w2=$!
+waitfor 30 'grep -q verdict=land_bisect_loan_out "$H/holder.log"' && ok "the lock is lent to an ordinary ticket outside the batch (land_bisect_loan_out)" || bad "no land_bisect_loan_out line: $(tail -3 "$H/holder.log")"
+for _ in $(seq 1 120); do kill -0 "$w2" 2>/dev/null || break; sleep 1; done
+git -C base fetch -q origin
+git -C base cat-file -e "origin/main:l2" 2>/dev/null && ok "it lands during the bisect" || bad "l2 never landed during the loan: $(tail -5 "$H/l2.out")"
+git -C base cat-file -e "origin/main:l1" 2>/dev/null && bad "the borrower's land carried the lender's batch member l1" || ok "the borrower does not batch the lender's batch member"
+[ -f "$lock.q/.inbatch-$l1t" ] && ok "the borrower kept the lender's batch marker" || bad "the borrower cleared the lender's .inbatch marker"
+waitfor 20 '[ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ]' && ok "the holder takes its lock back after the ordinary borrower" || bad "the lock went to $(cat "$lock/who" 2>/dev/null || echo nobody) after l2"
 
 # The bisect ends: the marker goes, and the ordinary waiter lands after the holder.
+rm -f -- "$lock.q/.inbatch-$l1t"
 touch "$H/end"
 waitfor 20 '[ -e "$H/ended" ] && [ ! -e "$lock.loan" ]' && ok "the loan ends with the bisect and its marker is removed" || bad "the loan marker stayed"
 touch "$H/die"; for _ in $(seq 1 20); do kill -0 "$holder" 2>/dev/null || break; sleep 0.5; done
@@ -105,9 +124,15 @@ git -C base cat-file -e "origin/main:l1" 2>/dev/null && ok "the ordinary waiter 
   [ ! -e "$H/x.loan" ] && [ ! -d "$H/x.lent-$dead" ] || { echo "FAIL the orphaned loan was not cleared"; exit 1; }
   grep -q 'verdict=land_prio_loan_orphaned' "$H/unit.log" || { echo "FAIL no land_prio_loan_orphaned line"; exit 1; }
   sleep 30 > /dev/null 2>&1 & live=$!
-  echo "$live" > "$H/y.loan"; echo some-batch > "$H/y.mq-kept"
+  echo "$live" > "$H/y.loan"; echo some-batch > "$H/y.mq-kept"; mkdir -p "$H/y.q"
   _land_loan_blocks "$H/y" 000000000001-5 && { echo "FAIL a live loan blocked a --priority ticket"; exit 1; }
-  _land_loan_blocks "$H/y" 100000000001-5 || { echo "FAIL a live loan let an ordinary ticket in"; exit 1; }
+  _land_loan_blocks "$H/y" 100000000001-5 && { echo "FAIL a live loan kept out an ordinary ticket outside its batch"; exit 1; }
+  printf 'h\n%s\n0\nabc\n' "$live" > "$H/y.q/.inbatch-100000000002-6"
+  _land_loan_blocks "$H/y" 100000000002-6 || { echo "FAIL a live loan let its own batch member in"; exit 1; }
+  AMUX_LAND_LOAN_SCOPE=priority _land_loan_blocks "$H/y" 100000000001-5 || { echo "FAIL AMUX_LAND_LOAN_SCOPE=priority let an ordinary ticket in"; exit 1; }
+  echo "$live" > "$H/y.loan-back"
+  _land_loan_blocks "$H/y" 000000000001-5 || { echo "FAIL a loan being taken back let a --priority ticket in"; exit 1; }
+  rm -f "$H/y.loan-back"
   _land_mq_release_kept origin "$H/y" "the hold ended" 2>/dev/null
   [ -s "$H/y.mq-kept" ] || { echo "FAIL a land on a lent lock dropped the lender's kept refs"; exit 1; }
   kill "$live" 2>/dev/null
@@ -120,7 +145,7 @@ git -C base cat-file -e "origin/main:l1" 2>/dev/null && ok "the ordinary waiter 
   mkdir -p "$H/v.lent-$$" "$H/v"; sleep 30 > /dev/null 2>&1 & alive=$!; echo "$alive" > "$H/v/pid"
   _land_prio_loan_back "$H/v" && { echo "FAIL the lock was taken from a live borrower"; exit 1; }
   kill "$alive" 2>/dev/null
-  echo "ok   a dead holder's loan is cleared; a live one admits only --priority and keeps its kept refs; a dead borrower's lock comes back"
+  echo "ok   a dead holder's loan is cleared; a live one admits all but its batch (only --priority under scope=priority, nobody while taken back) and keeps its kept refs; a dead borrower's lock comes back"
 ) || fail=1
 
 kill "$holder" "$w" "$pw" 2>/dev/null; wait 2>/dev/null

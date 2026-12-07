@@ -9757,9 +9757,13 @@ _land_precheck_unjudged() {
 # (_land_recheck_unjudged). With every ticket unjudged it prints nothing.
 # Builtins only past ls and sort: every waiter calls it on every poll.
 _land_queue_head() {
-  local t l7 _x
+  local t l7 _x _lender=""
+  # During a bisect's loan the lender's own batch is not in line for the lent
+  # lock: the head is the first ticket outside it (see PRIORITY LOAN below).
+  _lender="$(_land_loan_live "${1%.q}" 2>/dev/null)" || _lender=""
   for t in $(ls "$1" 2>/dev/null | sort); do
     [ -f "$1/$t" ] || continue
+    [ -z "$_lender" ] || ! _land_inbatch_of "$1" "$t" "$_lender" || continue
     l7=""
     { read -r _x; read -r _x; read -r _x; read -r _x; read -r _x; read -r _x; read -r l7; } 2>/dev/null < "$1/$t" || true
     [ -z "$l7" ] || continue
@@ -10974,7 +10978,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.74"
+LAND_BEHAVIOR_VERSION="2026-12-07.75"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13085,17 +13089,44 @@ _land_ahead_exit() {
 # ordinary waiters to stay out. It takes the lock back once no priority ticket
 # heads the queue, and before the bisect's result needs the lease.
 # AMUX_LAND_PRIO_LOAN=0 turns it off.
-_land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock and this ticket is not --priority
+# ANY TICKET OUTSIDE THE BATCH (mixpeek-meta-worker, 12-07): a bisect holds
+# the local lock for up to an hour, and an ordinary ticket that is not in the
+# red batch has nothing to wait for. The loan now goes to the first queued
+# ticket outside the lender's batch (its .inbatch markers), --priority ones
+# first as the queue already sorts them. The lender's batch members never
+# borrow, and a borrower never batches them. AMUX_LAND_LOAN_SCOPE=priority
+# keeps the old rule (only --priority tickets borrow).
+_land_inbatch_other() { # <queue dir> <ticket>: 0 when a live holder other than this one has it in a batch
+  local f="$1/.inbatch-$2" hp=""
+  [ -f "$f" ] || return 1
+  hp="$(sed -n 2p "$f" 2>/dev/null)"
+  case "$hp" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$hp" != "$$" ] && kill -0 "$hp" 2>/dev/null
+}
+_land_loan_live() { # <lock>: 0 while a live holder lends this lock; prints its pid
+  local p
+  p="$(cat "$1.loan" 2>/dev/null)" || return 1
+  case "$p" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$p" 2>/dev/null && echo "$p"
+}
+_land_inbatch_of() { # <queue dir> <ticket> <holder pid>: 0 when that holder has the ticket in its batch
+  [ "$(sed -n 2p "$1/.inbatch-$2" 2>/dev/null)" = "$3" ]
+}
+_land_loan_blocks() { # <lock> <ticket>: 0 when a bisecting holder lent its lock and this ticket may not borrow it
   local p
   p="$(cat "$1.loan" 2>/dev/null)" || return 1
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   if ! kill -0 "$p" 2>/dev/null; then
-    rm -f -- "$1.loan"; rm -rf -- "${1:?}.lent-$p"
+    rm -f -- "$1.loan" "$1.loan-back"; rm -rf -- "${1:?}.lent-$p"
     _land_log "WARN merge queue: a lock loan's holder (pid $p) is gone; cleared its loan marker (verdict=land_prio_loan_orphaned)"
     return 1
   fi
+  # The bisect is done and wants its lock back: nobody new borrows it, or
+  # waiters polling every second would starve the lender's take.
+  [ "$(cat "$1.loan-back" 2>/dev/null)" = "$p" ] && return 0
   case "$2" in 000*) return 1 ;; esac
-  return 0
+  [ "${AMUX_LAND_LOAN_SCOPE:-queue}" = priority ] && return 0
+  _land_inbatch_of "$1.q" "$2" "$p"
 }
 _land_prio_loan_back() { # <lock>: 0 once the lock is this holder's again
   local lk="$1" lent="$1.lent-$$" bp
@@ -13118,12 +13149,16 @@ _land_prio_loan_step() { # <lock>: lend when a priority ticket heads the queue; 
   local lk="$1" head
   head="$(_land_queue_head "$lk.q")"
   if [ ! -d "$lk.lent-$$" ]; then
-    case "$head" in 000*) ;; *) return 0 ;; esac
+    [ -n "$head" ] || return 0
+    case "$head" in 000*) ;; *) [ "${AMUX_LAND_LOAN_SCOPE:-queue}" != priority ] || return 0 ;; esac
     [ "$(cat "$lk/pid" 2>/dev/null)" = "$$" ] || return 0
     mv "$lk" "$lk.lent-$$" 2>/dev/null || return 0
-    _land_log "merge queue: bisecting off the lease, so this machine's lock is lent to the --priority ticket of $(head -1 "$lk.q/$head" 2>/dev/null || echo ?) while the bisect runs (verdict=land_prio_loan_out)"
+    case "$head" in
+      000*) _land_log "merge queue: bisecting off the lease, so this machine's lock is lent to the --priority ticket of $(head -1 "$lk.q/$head" 2>/dev/null || echo ?) while the bisect runs (verdict=land_prio_loan_out)" ;;
+      *) _land_log "merge queue: bisecting off the lease, so this machine's lock is lent to $(head -1 "$lk.q/$head" 2>/dev/null || echo ?), queued outside the batch, while the bisect runs (verdict=land_bisect_loan_out)" ;;
+    esac
   else
-    case "$head" in 000*) return 0 ;; esac
+    [ -z "$head" ] || return 0
     _land_prio_loan_back "$lk" || true
   fi
 }
@@ -13146,8 +13181,9 @@ _land_prio_loan_end() { # <lock>: stop lending; wait for a lent lock to come bac
   # `wait` on the killed helper returns 143; under errexit that ended the
   # holder itself right after every off-lease bisect (found 12-04 18:1xZ).
   kill "$_LAND_LOAN_PID" 2>/dev/null || true; wait "$_LAND_LOAN_PID" 2>/dev/null || true; _LAND_LOAN_PID=""
+  echo "$$" > "$lk.loan-back" 2>/dev/null || true
   until _land_prio_loan_back "$lk"; do sleep "${AMUX_LAND_PRIO_LOAN_POLL_S:-5}"; done
-  rm -f -- "$lk.loan"
+  rm -f -- "$lk.loan" "$lk.loan-back"
 }
 _land_mq_keep() { # <batch id>
   echo "$1" >> "$lock.mq-kept"
@@ -15578,6 +15614,7 @@ p.communicate(msg.encode())
       # 2026-10-02 14:35Z).
       case "$tk" in 000*) [ -n "$(sed -n 6p "$q/$tk" 2>/dev/null || true)" ] && continue ;; esac
       case "$batch_skip" in *" $tk "*) continue ;; esac
+      _land_inbatch_other "$q" "$tk" && { _sk "$tk" "it is in the batch a lending holder is bisecting verdict=land_batch_skip_lender_batch"; continue; }
       kill -0 "${tk##*-}" 2>/dev/null || { _sk "$tk" "its waiter is gone"; continue; }
       who=""; wsha=""; wcommon=""; wbatch=""
       { read -r who; read -r wsha; read -r wcommon; read -r wbatch; } < "$q/$tk" 2>/dev/null || true
@@ -15649,7 +15686,13 @@ p.communicate(msg.encode())
     # 3109689's five commits landed in 9accd0304a ten minutes after it).
     # Rewritten on every build; a stale one names a holder that is gone.
     [ "${_LAND_STACK_DRY:-0}" = 1 ] && return 0
-    rm -f -- "$q"/.inbatch-* 2>/dev/null || true
+    # Only this holder's own markers and dead holders' go: a land on a lent
+    # lock keeps the lender's, which say what its bisect carries.
+    local _mf
+    for _mf in "$q"/.inbatch-*; do
+      [ -f "$_mf" ] || continue
+      _land_inbatch_other "$q" "${_mf##*/.inbatch-}" || rm -f -- "$_mf"
+    done
     if [ -n "$stack_in" ]; then
       _land_log "stack built in $(( $(date +%s) - _st0 ))s ($(printf '%s' "$stack_in" | grep -c .) waiter(s))"
       local _ib _ibw
