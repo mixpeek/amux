@@ -44,10 +44,16 @@ pub struct Item {
     pub calendar: String,
 }
 
+/// One line of text: a title with a line break in it split the menu bar row
+/// ("Bright Lights\nA New York Hanukkah Celebration").
+pub fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Item {
     fn to_json(&self, now: DateTime<Local>) -> Value {
         json!({
-            "title": self.title, "start": self.start.to_rfc3339(), "end": self.end.to_rfc3339(),
+            "title": one_line(&self.title), "start": self.start.to_rfc3339(), "end": self.end.to_rfc3339(),
             "start_ts": self.start.timestamp(), "end_ts": self.end.timestamp(),
             "all_day": self.all_day, "location": self.location, "link": self.link,
             "source": self.source, "calendar": self.calendar,
@@ -275,5 +281,7 @@ mod tests {
         let next = next_of(&items, now).unwrap();
         assert_eq!((next.title.as_str(), next.source, next.link.as_str()), ("Doug Tarr", "google", "https://meet.google.com/x"),
             "the Google copy carries the meeting link; the morning run is over; all-day is not next");
+        assert_eq!(next.to_json(now)["title"], "Doug Tarr");
+        assert_eq!(one_line("Bright Lights \nA New York  Hanukkah"), "Bright Lights A New York Hanukkah");
     }
 }
