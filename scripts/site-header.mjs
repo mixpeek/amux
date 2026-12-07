@@ -48,7 +48,7 @@ const GET_STARTED = /\n\s*<a href="\/#get" class="nav-cta nav-cta-primary">Get s
 export const BOOK_A_CALL = new Set([
   'concierge/index.html',
   ...['accounting-firms', 'skilled-nursing-facilities', 'healthcare-recruiting', 'dental-practices',
-    'merchant-cash-advance', 'property-management'].map(s => `solutions/${s}/index.html`),
+    'merchant-cash-advance', 'property-management', 'home-services'].map(s => `solutions/${s}/index.html`),
 ]);
 const bookACall = rel => {
   const campaign = rel === 'concierge/index.html' ? 'concierge' : rel.split('/')[1];

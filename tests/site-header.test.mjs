@@ -56,7 +56,7 @@ test('the baked star count is one number: the header generator and site.js agree
 // the booking). Each industry page now books the call itself and offers email.
 test('industry pages book a call from the nav and both page buttons, and offer email', () => {
   const industries = [...BOOK_A_CALL].filter(rel => rel.startsWith('solutions/'));
-  assert.equal(industries.length, 6);
+  assert.equal(industries.length, 7);
   for (const rel of [...BOOK_A_CALL]) {
     const html = fs.readFileSync(path.join(SITE, rel), 'utf8');
     const head = html.match(/<header class="site-header">[\s\S]*?<\/header>/)[0];
