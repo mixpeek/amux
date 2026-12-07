@@ -29,6 +29,7 @@
     .sol-btn:hover { opacity: .88; }
     .sol-alt { font-size: .9rem; color: var(--fg-dim); margin: .75rem 0 0; }
     .sol-alt a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    .sol-share { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
     .sol-note { font-size: .85rem; color: var(--fg-mute); margin-top: .75rem; }
     .sol h2 { font-size: 1.45rem; letter-spacing: -.02em; margin: 3.5rem 0 1.25rem; border: 0; padding: 0; }
     .sol-outcomes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
@@ -122,7 +123,7 @@
     <h1>Stop revenue leakage before it eats your margin.</h1>
     <p class="sol-lede">Supplier prices go up while the price book stays put. Parts go on the truck and never onto the invoice. Finished jobs wait to be billed, and invoices wait to be paid. amux gives each leak a worker that checks your systems every day, drafts the fix and brings it to you to approve.</p>
     <div data-cta-loc="sol-top"><a class="sol-btn" href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=solutions&amp;utm_campaign=home-services" target="_blank" rel="noopener">Book a 15-minute call &rarr;</a>
-      <p class="sol-alt">Or email <a href="mailto:hello@amux.io?subject=amux%20for%20home%20services">hello@amux.io</a> &middot; <a href="/concierge/?source=solutions-home-services">How it works and what it costs</a></p></div>
+      <p class="sol-alt">Or email <a href="mailto:hello@amux.io?subject=amux%20for%20home%20services">hello@amux.io</a> &middot; <a href="/concierge/?source=solutions-home-services">How it works and what it costs</a> &middot; <button type="button" class="sol-share" data-share>Share this page</button></p></div>
     <p class="sol-note">For HVAC, plumbing, electrical and other service contractors. We build it, run it and maintain it. You approve what matters from your phone.</p>
 
     <h2 id="what">What is revenue leakage in a home services business?</h2>
@@ -240,5 +241,6 @@
 </footer>
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script src="/solutions/share.js?v=1"></script>
 </body>
 </html>

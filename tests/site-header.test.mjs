@@ -74,3 +74,17 @@ test('industry pages book a call from the nav and both page buttons, and offer e
   const concierge = fs.readFileSync(path.join(SITE, 'concierge/index.html'), 'utf8');
   assert.ok(/Prefer email\? <a href="mailto:hello@amux\.io/.test(concierge), 'concierge: "Prefer email?" must be an email link');
 });
+
+// Doron, 2026-12-07: a visitor clicked from property management to skilled
+// nursing inside a chat app's browser and its share kept the first link. Each
+// industry page has its own Share this page button (site/solutions/share.js).
+test('industry pages share the page on screen, by its canonical address', () => {
+  const js = fs.readFileSync(path.join(SITE, 'solutions/share.js'), 'utf8');
+  assert.ok(/rel="canonical"/.test(js) && /navigator\.share\(\{[^}]*url: url/.test(js), 'share.js must share the canonical url');
+  for (const rel of [...BOOK_A_CALL].filter(r => r.startsWith('solutions/'))) {
+    const html = fs.readFileSync(path.join(SITE, rel), 'utf8');
+    assert.ok(html.includes('data-share>Share this page</button>'), `${rel}: no Share this page button`);
+    assert.ok(html.includes('<script src="/solutions/share.js'), `${rel}: share.js not loaded`);
+    assert.ok(html.includes(`<link rel="canonical" href="https://amux.io/${rel.replace('index.html', '')}">`), `${rel}: canonical is not this page`);
+  }
+});

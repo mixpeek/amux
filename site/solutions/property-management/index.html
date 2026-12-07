@@ -29,6 +29,7 @@
     .sol-btn:hover { opacity: .88; }
     .sol-alt { font-size: .9rem; color: var(--fg-dim); margin: .75rem 0 0; }
     .sol-alt a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    .sol-share { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
     .sol-note { font-size: .85rem; color: var(--fg-mute); margin-top: .75rem; }
     .sol h2 { font-size: 1.45rem; letter-spacing: -.02em; margin: 3.5rem 0 1.25rem; border: 0; padding: 0; }
     .sol-outcomes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
@@ -125,7 +126,7 @@
     <h1>One front door for your portfolio, and a worker for each part of the job.</h1>
     <p class="sol-lede">Collections, work orders, renewals, invoices and investor reports each get a worker with its own rules. They pull the data, draft and keep track. You approve anything that goes to a tenant, a vendor or the bank.</p>
     <div data-cta-loc="sol-top"><a class="sol-btn" href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=solutions&amp;utm_campaign=property-management" target="_blank" rel="noopener">Book a 15-minute call &rarr;</a>
-      <p class="sol-alt">Or email <a href="mailto:hello@amux.io?subject=amux%20for%20property%20management">hello@amux.io</a> &middot; <a href="/concierge/?source=solutions-property-management">How it works and what it costs</a></p></div>
+      <p class="sol-alt">Or email <a href="mailto:hello@amux.io?subject=amux%20for%20property%20management">hello@amux.io</a> &middot; <a href="/concierge/?source=solutions-property-management">How it works and what it costs</a> &middot; <button type="button" class="sol-share" data-share>Share this page</button></p></div>
     <p class="sol-note">We build it, run it and maintain it. You approve what matters from your phone.</p>
 
     <figure class="sv" aria-label="Weekly delinquency pass: a sample run in amux">
@@ -248,5 +249,6 @@
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
 <script src="/solutions/stage.js?v=2"></script>
+<script src="/solutions/share.js?v=1"></script>
 </body>
 </html>
