@@ -3055,6 +3055,60 @@ pub struct CdpClient {
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
     next_id: u64,
+    /// Iframe sessions attached so far, (sessionId, url). Chrome reports a
+    /// frame's attachedToTarget once, on the first Target.setAutoAttach, so a
+    /// second attach_frames on the same connection saw nothing and amux
+    /// order's submit step found no payment frame after the fill (AF-1617).
+    frames: Vec<(String, String)>,
+}
+
+/// Fold this attach's events into the frames already attached on the
+/// connection and return all of them: new iframes are added, detached ones
+/// dropped, so a later caller sees every live frame (AF-1617).
+fn merge_attached_frames(known: &mut Vec<(String, String)>, events: &[Value]) -> Vec<(String, String)> {
+    for e in events {
+        match e["method"].as_str() {
+            Some("Target.attachedToTarget")
+                if e.pointer("/params/targetInfo/type").and_then(Value::as_str) == Some("iframe") =>
+            {
+                if let Some(sid) = e.pointer("/params/sessionId").and_then(Value::as_str) {
+                    let url = e.pointer("/params/targetInfo/url").and_then(Value::as_str).unwrap_or("").to_string();
+                    known.retain(|(k, _)| k != sid);
+                    known.push((sid.to_string(), url));
+                }
+            }
+            Some("Target.detachedFromTarget") => {
+                if let Some(sid) = e.pointer("/params/sessionId").and_then(Value::as_str) {
+                    known.retain(|(k, _)| k != sid);
+                }
+            }
+            _ => {}
+        }
+    }
+    known.clone()
+}
+
+#[cfg(test)]
+mod attached_frames_tests {
+    use super::*;
+
+    /// AF-1617: the second attach on one connection gets no attachedToTarget
+    /// for frames attached by the first, and must still return them.
+    #[test]
+    fn a_second_attach_still_returns_the_frames_the_first_attached() {
+        let mut known = Vec::new();
+        let first = vec![
+            json!({"method": "Target.attachedToTarget", "params": {"sessionId": "S1",
+                "targetInfo": {"type": "iframe", "url": "https://js.stripe.com/v3/elements-inner"}}}),
+            json!({"method": "Target.attachedToTarget", "params": {"sessionId": "P1",
+                "targetInfo": {"type": "page", "url": "https://x"}}}),
+        ];
+        assert_eq!(merge_attached_frames(&mut known, &first).len(), 1);
+        let again = merge_attached_frames(&mut known, &[]);
+        assert_eq!(again, vec![("S1".to_string(), "https://js.stripe.com/v3/elements-inner".to_string())]);
+        let gone = vec![json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "S1"}})];
+        assert!(merge_attached_frames(&mut known, &gone).is_empty(), "a detached frame is dropped");
+    }
 }
 
 /// What to do with a CDP frame that will not parse (AMUX-4824).
@@ -3093,7 +3147,7 @@ impl CdpClient {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
             .map_err(|e| anyhow::anyhow!("CDP websocket connect {ws_url}: {e}"))?;
-        Ok(Self { ws, next_id: 0 })
+        Ok(Self { ws, next_id: 0, frames: Vec::new() })
     }
 
     /// Recover a CDP frame's `id` from text that does NOT parse as JSON (AMUX-4824).
@@ -3315,17 +3369,7 @@ impl CdpClient {
                 Err(_) => break,
             }
         }
-        Ok(events
-            .iter()
-            .filter(|e| e["method"] == "Target.attachedToTarget")
-            .filter(|e| e.pointer("/params/targetInfo/type").and_then(Value::as_str) == Some("iframe"))
-            .filter_map(|e| {
-                Some((
-                    e.pointer("/params/sessionId")?.as_str()?.to_string(),
-                    e.pointer("/params/targetInfo/url").and_then(Value::as_str).unwrap_or("").to_string(),
-                ))
-            })
-            .collect())
+        Ok(merge_attached_frames(&mut self.frames, &events))
     }
 
     /// Runtime.evaluate with by-value results. A page exception is an ERROR

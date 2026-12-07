@@ -6858,3 +6858,14 @@ CARD: AF-1617
 SYMPTOM: flagship run 26 (04:23Z): the fill worked (revealed=[js.stripe.com:card], number, exp, cvc, name, zip filled, verdict=order_completed), but amux order exited 1 after printing only "order form filled by the harness". The submit step searched the top page alone, for a button reading "place order", "complete", "pay now", "submit order" or "confirm". Stripe's hosted checkout keeps <button type="submit" data-testid="payment-form-submit-button">Subscribe</button> inside the js.stripe.com frame, so nothing was clicked, and cmd_order ended on `[[ "$submitted" == "yes" ]] && echo`, whose false test became the function's silent rc 1. e2e/vault-fill-script.test.mjs, the only test of the fill script, was not in any CI workflow.
 COST: a third flagship run with no payment, and a round trip for mixpeek-funnel to ask why.
 FIX: when the page has no submit button, the server runs FRAME_SUBMIT_JS in each payment frame: Stripe's test id first, else a submit button whose text starts with a pay verb ("Pay with", a plain button, is never pressed); it logs verdict=order_submit with where it clicked. cmd_order prints "filled but NOT submitted: <reason> (verdict=order_submit_missing)" and returns 1. Tests: scripts/test-order-submit-missing.sh (4 checks), a frame-submit case in e2e/vault-fill-script.test.mjs that mutating either rule fails by name, and both now run in the checks catalogue.
+
+## amux order's submit found no payment frame because Chrome reports each frame's attach only once
+AREA: payments
+SEVERITY: blocks-work
+STATUS: fixed
+DATE: 2026-12-07
+SESSION: mixpeek-funnel
+CARD: AF-1617
+SYMPTOM: flagship run 28 (05:53Z, after 265b2515a) filled the card in the js.stripe.com frame, then answered "filled but NOT submitted: no submit button found"; the server logged verdict=order_submit place=- n_considered=1, so the frame step tried no frame. CdpClient::attach_frames read the frames from Target.attachedToTarget events after Target.setAutoAttach. Chrome sends those once per frame, on the first setAutoAttach of a connection: the fill's call took them, and the submit's second call on the same connection got an empty list. The 265b2515a tests stubbed frames, so they could not see it.
+COST: a fourth flagship run with no payment.
+FIX: CdpClient keeps the iframe sessions it has attached (added on attachedToTarget, dropped on detachedFromTarget) and attach_frames returns all of them. attached_frames_tests: a second attach with no new events still returns the first attach's frame, and a detached one is dropped; returning nothing from the merge fails it.
