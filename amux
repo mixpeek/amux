@@ -9673,7 +9673,7 @@ _land_pc_wait_drop() {
 _land_precheck_release() {
   _land_pc_wait_drop
   [ -n "${_LAND_PC_SLOT:-}" ] || return 0
-  case "$(readlink "$_LAND_PC_SLOT" 2>/dev/null)" in $$|$$@*) rm -f -- "$_LAND_PC_SLOT" ;; esac
+  case "$(readlink "$_LAND_PC_SLOT" 2>/dev/null)" in "$$"|"$$"@*) rm -f -- "$_LAND_PC_SLOT" ;; esac
   _LAND_PC_SLOT=""
 }
 

@@ -263,12 +263,16 @@ mod tests {
     fn declined_unselected_and_duplicate_events_are_dropped_and_next_skips_all_day() {
         let now = at("2026-12-07T14:00:00");
         let (from, to) = (at("2026-12-07T00:00"), at("2026-12-09T00:00"));
+        // The Google events carry an offset and the local ones do not, so the
+        // Google times are built from the same local instants: with a fixed
+        // -05:00 the duplicate only matched on a UTC-5 host (CI runs in UTC).
+        let t = |s: &str| at(s).to_rfc3339();
         let g = json!({
             "calendars": [{"account_id": "a", "id": "work", "selected": true}, {"account_id": "a", "id": "holidays", "selected": false}],
             "events": [
-                {"account_id": "a", "calendar_id": "work", "title": "Doug Tarr", "start_time": "2026-12-07T15:00:00-05:00", "end_time": "2026-12-07T15:30:00-05:00", "meeting_url": "https://meet.google.com/x"},
-                {"account_id": "a", "calendar_id": "work", "title": "Declined", "start_time": "2026-12-07T14:30:00-05:00", "self_response": "declined"},
-                {"account_id": "a", "calendar_id": "holidays", "title": "Hidden", "start_time": "2026-12-07T14:10:00-05:00"},
+                {"account_id": "a", "calendar_id": "work", "title": "Doug Tarr", "start_time": t("2026-12-07T15:00:00"), "end_time": t("2026-12-07T15:30:00"), "meeting_url": "https://meet.google.com/x"},
+                {"account_id": "a", "calendar_id": "work", "title": "Declined", "start_time": t("2026-12-07T14:30:00"), "self_response": "declined"},
+                {"account_id": "a", "calendar_id": "holidays", "title": "Hidden", "start_time": t("2026-12-07T14:10:00")},
                 {"account_id": "a", "calendar_id": "work", "title": "Off site", "start_time": "2026-12-07", "end_time": "2026-12-08", "all_day": true},
             ]});
         let local = vec![json!({"title": "Doug Tarr", "start": "2026-12-07T15:00:00", "end": "2026-12-07T15:30:00"}),
