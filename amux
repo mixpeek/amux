@@ -8474,7 +8474,16 @@ print(json.dumps(d))' 2>/dev/null) || die "amux order: bad --amount (must be a n
     echo "order form filled by the harness (fields: $filled)"
     local submitted
     submitted=$(echo "$result" | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d.get("submit",{}); print("yes" if s.get("submitted") else "no")' 2>/dev/null || echo "?")
-    [[ "$submitted" == "yes" ]] && echo "order submitted"
+    if [[ "$submitted" == "yes" ]]; then
+      echo "order submitted"
+    elif [[ -n "$auto_submit" ]]; then
+      # AF-1617: this used to end on `[[ ... ]] && echo`, so a fill whose submit
+      # did not happen returned 1 with no word about why.
+      local why
+      why=$(echo "$result" | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("submit") or {}).get("reason") or "the server ran no submit step")' 2>/dev/null || echo "unknown")
+      echo "amux order: filled but NOT submitted: $why (verdict=order_submit_missing)" >&2
+      return 1
+    fi
   else
     local emsg
     emsg=$(echo "$result" | python3 -c '

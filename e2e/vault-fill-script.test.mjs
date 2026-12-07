@@ -133,3 +133,34 @@ test('nothing is clicked when no card is wanted, a card field already shows, or 
   assert.equal(r.revealed, null, JSON.stringify(r));
   assert.deepEqual(r.filled, []);
 });
+
+// AF-1617: Stripe's hosted checkout keeps Subscribe inside its payment frame.
+// The server runs FRAME_SUBMIT_JS (copied here from vault.rs, the shipped bytes)
+// in that frame: it must press Subscribe and never the "Pay with" Link button.
+const rs = fs.readFileSync('crates/amux-server/src/api/vault.rs', 'utf8');
+const FRAME_SUBMIT_JS = rs.match(/pub\(crate\) const FRAME_SUBMIT_JS: &str = r#"([\s\S]*?)"#;/)[1];
+const STRIPE_FRAME = `<form onsubmit="event.preventDefault(); document.body.dataset.sub='form'">
+  <button type="button" class="LinkButton" onclick="document.body.dataset.sub='link'">Pay with</button>
+  <button type="submit" data-testid="payment-form-submit-button" class="p-Button">Subscribe</button>
+</form>`;
+
+test('the payment-frame submit presses Subscribe, never Pay with', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(STRIPE_FRAME);
+    const r = await page.evaluate(FRAME_SUBMIT_JS);
+    assert.equal(r.submitted, true, JSON.stringify(r));
+    assert.equal(await page.evaluate(() => document.body.dataset.sub), 'form');
+    // Only the test id names a localized button; only the verb names a plain one.
+    await page.setContent('<form onsubmit="event.preventDefault(); document.body.dataset.sub=\'form\'"><button type="submit" data-testid="payment-form-submit-button">Abonnieren</button></form>');
+    assert.equal((await page.evaluate(FRAME_SUBMIT_JS)).submitted, true, 'test id, localized label');
+    await page.setContent('<form onsubmit="event.preventDefault(); document.body.dataset.sub=\'form\'"><button type="submit">Pay $25.00</button></form>');
+    assert.equal((await page.evaluate(FRAME_SUBMIT_JS)).submitted, true, 'pay verb, no test id');
+    await page.setContent('<button type="button">Pay with</button>');
+    const none = await page.evaluate(FRAME_SUBMIT_JS);
+    assert.equal(none.submitted, false, JSON.stringify(none));
+  } finally {
+    await browser.close();
+  }
+});

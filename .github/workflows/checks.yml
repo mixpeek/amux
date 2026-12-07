@@ -776,6 +776,10 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/test-cli-verbs-present.sh
+      - name: amux order fills and submits a fixture checkout, payment frames included (AF-1617)
+        run: |
+          set -uo pipefail
+          bash scripts/test-order-submit-missing.sh && npx playwright install --only-shell chromium && node --test e2e/vault-fill-script.test.mjs
       - name: a regenerable replay re-renders derived files before the push
         run: |
           set -uo pipefail
