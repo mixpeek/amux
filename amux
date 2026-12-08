@@ -9667,7 +9667,7 @@ _land_precheck_admit() {
 }
 _land_pc_wait_drop() {
   [ -n "${_LAND_PC_WAIT:-}" ] || return 0
-  case "$(readlink "$_LAND_PC_WAIT" 2>/dev/null)" in $$|$$@*) rm -f -- "$_LAND_PC_WAIT" ;; esac
+  case "$(readlink "$_LAND_PC_WAIT" 2>/dev/null)" in "$$"|"$$"@*) rm -f -- "$_LAND_PC_WAIT" ;; esac
   _LAND_PC_WAIT=""
 }
 _land_precheck_release() {
