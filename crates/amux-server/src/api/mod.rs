@@ -177,6 +177,7 @@ pub mod palette_history;
 pub mod pinned;
 pub mod planning;
 pub mod policy;
+pub mod boxes;
 pub mod prefs;
 pub mod py_proxy;
 pub mod reclaim;
@@ -358,6 +359,7 @@ pub fn router_with_connector_transport(
                 .merge(reconciliation::routes()),
         )
         .nest("/api/policy", policy::routes())
+        .nest("/api/boxes", boxes::routes())
         .nest("/api/prefs", prefs::routes())
         .nest("/api/clipboard", clipboard::routes())
         .nest("/api/brex", brex::routes())

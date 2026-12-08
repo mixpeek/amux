@@ -8058,6 +8058,7 @@ ${BOLD}Worker management:${RESET}
 ${BOLD}Interaction:${RESET}
   amux attach <name>             Attach to a running worker (detach: Ctrl-b d)
   amux grid [-c N] <name>...     Tile those workers' terminals in a grid (macOS/iTerm2)
+  amux box up --goal "..."       A cloud machine for one goal that expires (TTL, goal check, idle); box --help
   amux peek <name> [lines]       View last N lines without attaching (default: 30)
   amux post <conv> [text]        Post to Messages: g:<group>, #group, w:<worker>, or p:<person> (from a
                                  worker: your 1:1 direct message with that person). Prints where and as whom
@@ -9191,6 +9192,35 @@ cmd_grid() {
   local sh="$dir/scripts/amux-grid.sh"
   [ -x "$sh" ] || { echo "amux grid: missing $sh" >&2; return 1; }
   "$sh" "$@"
+}
+
+# ── box ──────────────────────────────────────────────────────────────────────
+# A cloud machine for one goal that expires (TTL enforced by the cloud, goal
+# check, idle). The implementation is scripts/amux-box.py beside this CLI, found
+# the same way as grid's helper; `amux box --help` lists the verbs.
+cmd_box() {
+  local src="${BASH_SOURCE[0]}" dir
+  while [ -L "$src" ]; do
+    local target; target="$(readlink "$src")"
+    case "$target" in
+      /*) src="$target" ;;
+      *)  src="$(dirname -- "$src")/$target" ;;
+    esac
+  done
+  dir="$(cd -- "$(dirname -- "$src")" && pwd)"
+  # The helper's own amux API calls come back through here, so they carry the
+  # same identity every CLI request does (_curl: worker token, owner bearer or
+  # door secret). Body on stdin; prints the reply, a newline and the status.
+  if [[ "${1:-}" == _api ]]; then
+    local method="${2:?}" path="${3:?}" body
+    body="$(cat)"
+    _curl -sk -m 30 -X "$method" -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+      ${body:+--data-binary "$body"} -w '\n%{http_code}' "$(cmd_url)$path"
+    return
+  fi
+  local py="$dir/scripts/amux-box.py"
+  [ -f "$py" ] || { echo "amux box: missing $py (make install-cli ships it)" >&2; return 1; }
+  AMUX_BOX_CLI="$src" python3 "$py" "$@"
 }
 
 # ── Main dispatch ────────────────────────────────────────────────────────────
@@ -17327,6 +17357,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     exec|run)         shift; cmd_exec "$@" ;;
     attach|a)         shift; cmd_attach "$@" ;;
     grid)             shift; cmd_grid "$@" ;;
+    box)              shift; cmd_box "$@" ;;
     peek|p)           shift; cmd_peek "$@" ;;
     send)             shift; cmd_send "$@" ;;
     post)             shift; cmd_post "$@" ;;

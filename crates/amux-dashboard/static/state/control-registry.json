@@ -432,6 +432,36 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boxAct": {
+      "kind": "command._boxAct",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxDown": {
+      "kind": "command._boxDown",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxExec": {
+      "kind": "command._boxExec",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxNew": {
+      "kind": "command._boxNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxVerify": {
+      "kind": "command._boxVerify",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bqEnsureFullText": {
       "kind": "command._bqEnsureFullText",
       "feedback_required": true,

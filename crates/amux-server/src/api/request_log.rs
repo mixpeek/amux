@@ -1949,6 +1949,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST"],
     },
     RouteEntry {
+        path: "/api/boxes",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/verify",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/exec",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/down",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/policy",
         methods: &["GET", "PUT"],
     },

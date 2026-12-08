@@ -12339,3 +12339,24 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .ask-md > :first-child { margin-top: 0; }
 .ask-msg-link { font: inherit; font-size: .92em; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 @media (max-width: 600px) { #ask-answer { font-size: var(--fs-lg); } }
+
+/* Boxes tab (api/boxes.rs): reuses the Policies section layout (.pol-bar, .pol-sec). */
+.box-filter { width:auto; max-width:12rem; flex-shrink:0; }
+.box-sum { display:flex; gap:var(--space-4); flex-wrap:wrap; font-size:var(--fs-md); }
+.box-card { padding:var(--space-2) 0; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:var(--space-1); }
+.pol-sec h3 + .box-card { border-top:none; }
+.box-card.ended { opacity:.6; }
+.box-head { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; }
+.box-id { font-family:var(--font-mono); font-size:var(--fs-md); overflow-wrap:anywhere; }
+.box-owner { color:var(--accent); cursor:pointer; font-size:var(--fs-sm); }
+.box-goal { font-size:var(--fs-md); }
+.box-connect { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
+.box-connect code { overflow-x:auto; white-space:nowrap; min-width:0; font-size:var(--fs-sm); }
+.box-btns { display:flex; gap:var(--space-1); flex-wrap:wrap; }
+.box-out { margin:0; padding:var(--space-2); background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-md); font-size:var(--fs-sm); white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow-y:auto; }
+.box-dim { color:var(--dim); }
+@media (max-width: 600px) {
+  .box-filter { max-width:5.5rem; padding-left:var(--space-1); padding-right:var(--space-1); }
+  .box-btns .btn, .box-connect .btn, .box-owner { min-height:44px; min-width:44px; }
+  .box-owner { display:inline-flex; align-items:center; }
+}
