@@ -1357,10 +1357,16 @@ pub fn detect_5xx(conn: &Connection, now: f64) -> (Vec<Finding>, Vec<Suppressed>
     let cutoff = now - window_h() * 3600.0;
     let mut groups: BTreeMap<(i64, String, String, String), Group> = BTreeMap::new();
     let mut suppressed = Vec::new();
+    // INDEXED BY (status, ts), migration 0010 (profile 2026-12-07, desktop).
+    // For `ORDER BY ts` the planner picked idx_reqlog_ts and walked every
+    // request in the window (~400k rows in 6 h) to find the few hundred 5xx:
+    // 1.4 s warm, 7.5 s cold, every autofix pass. The status index reads only
+    // the 5xx rows: 8 ms warm, 52 ms cold, the same rows.
     let q = conn.prepare(
         "SELECT ts, method, path, family, status, latency_ms, client_ip, amux_session, \
                 worker, error_body, boot_at \
-         FROM _amux_request_log WHERE status >= 500 AND ts >= ?1 ORDER BY ts ASC LIMIT 200000",
+         FROM _amux_request_log INDEXED BY idx_reqlog_status_ts \
+         WHERE status >= 500 AND ts >= ?1 ORDER BY ts ASC LIMIT 200000",
     );
     let mut stmt = match q {
         Ok(s) => s,

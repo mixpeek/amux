@@ -3729,9 +3729,28 @@ pub(crate) fn subagent_cache_step(now: f64, cached_at: f64, scanning: bool) -> S
 /// Conversations known to have a `subagents/` dir, from the last full walk.
 struct SubagentDirs {
     walked_at: f64,
-    /// (conversation transcript, its subagents dir)
-    dirs: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    dirs: Vec<SubagentDir>,
 }
+/// One conversation's subagents dir and what the last read of it saw.
+struct SubagentDir {
+    /// The conversation transcript.
+    conv: std::path::PathBuf,
+    /// Its `subagents/` dir.
+    subs: std::path::PathBuf,
+    /// The dir's own mtime at the last read: it moves when a subagent file is
+    /// added, so a new subagent in a cold conversation is still read at once.
+    dir_mtime: f64,
+    /// Newest subagent transcript mtime at the last read (0 when none).
+    newest: f64,
+}
+/// Between full walks a known dir is re-read only when its newest transcript
+/// is this recent or the dir itself changed. Profile 2026-12-07 (desktop):
+/// re-reading all 570 dirs and stat-ing 7,299 transcripts every 30 s was the
+/// server's top active CPU frame (`subagent_mtimes`, 13% of active samples)
+/// while 4 of those dirs had changed in 24 h. The cost: a subagent transcript
+/// idle for over an hour that is APPENDED to again (not a new file) shows on
+/// the next full walk, at most SUBAGENT_FULL_WALK_S later.
+pub(crate) const SUBAGENT_HOT_S: f64 = 3600.0;
 static SUBAGENT_DIRS: std::sync::Mutex<Option<SubagentDirs>> = std::sync::Mutex::new(None);
 /// A full walk of ~/.claude/projects runs at most this often; between, only the
 /// subagent dirs it found are read. Hog RCA 20261030-044026: the walk covered
@@ -3768,8 +3787,9 @@ fn scan_subagent_activity_walk(now: f64) -> (BTreeMap<String, f64>, usize) {
 
 /// Conversation -> newest subagent transcript mtime, for conversations whose
 /// subagents wrote in the last hour. A full walk when `known` is missing or
-/// older than `full_every`, otherwise only the dirs it recorded. Returns the
-/// conversations looked at and whether this was a full walk.
+/// older than `full_every`, otherwise only the recorded dirs that are hot or
+/// changed (SUBAGENT_HOT_S). Returns the conversations (full walk) or dirs
+/// (between walks) it read, and whether this was a full walk.
 fn subagent_newest(
     projects: &std::path::Path,
     now: f64,
@@ -3793,44 +3813,72 @@ fn subagent_newest(
                     n_conv += 1;
                     let subs = conv.with_extension("").join("subagents");
                     if subs.is_dir() {
-                        dirs.push((conv, subs));
+                        dirs.push(SubagentDir { conv, subs, dir_mtime: 0.0, newest: 0.0 });
                     }
                 }
             }
         }
+        for d in dirs.iter_mut() {
+            d.dir_mtime = mtime_secs(&d.subs);
+            d.newest = subagent_dir_newest(&d.subs);
+        }
+        let out = recent_subagents(&dirs, now);
         *known = Some(SubagentDirs { walked_at: now, dirs });
-        let out = subagent_mtimes(known.as_ref().map(|k| &k.dirs[..]).unwrap_or(&[]), now);
         return (out, n_conv, true);
     }
-    let k = known.as_ref().expect("checked above");
-    (subagent_mtimes(&k.dirs, now), k.dirs.len(), false)
-}
-
-fn subagent_mtimes(dirs: &[(std::path::PathBuf, std::path::PathBuf)], now: f64) -> Vec<(std::path::PathBuf, f64)> {
-    let mut out = Vec::new();
-    for (conv, subs) in dirs {
-        let Ok(files) = std::fs::read_dir(subs) else {
-            continue;
-        };
-        let mut newest = 0.0f64;
-        for f in files.flatten() {
-            if !f.file_name().to_string_lossy().ends_with(".jsonl") {
-                continue;
-            }
-            if let Some(m) = f
-                .metadata()
-                .ok()
-                .and_then(|md| md.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            {
-                newest = newest.max(m.as_secs_f64());
-            }
-        }
-        if newest > 0.0 && now - newest <= 3600.0 {
-            out.push((conv.clone(), newest));
+    let k = known.as_mut().expect("checked above");
+    let (mut read, mut skipped) = (0usize, 0usize);
+    for d in k.dirs.iter_mut() {
+        let dm = mtime_secs(&d.subs);
+        if now - d.newest <= SUBAGENT_HOT_S || dm != d.dir_mtime {
+            d.dir_mtime = dm;
+            d.newest = subagent_dir_newest(&d.subs);
+            read += 1;
+        } else {
+            skipped += 1;
         }
     }
-    out
+    tracing::trace!(read, skipped, verdict = "subagent_scan_cold_skipped", measured = true, n_considered = read + skipped,
+        "subagent scan re-read only the hot or changed dirs");
+    (recent_subagents(&k.dirs, now), read, false)
+}
+
+fn mtime_secs(p: &std::path::Path) -> f64 {
+    std::fs::metadata(p)
+        .ok()
+        .and_then(|md| md.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Newest `*.jsonl` mtime in one subagents dir (0 when none can be read).
+fn subagent_dir_newest(subs: &std::path::Path) -> f64 {
+    let Ok(files) = std::fs::read_dir(subs) else {
+        return 0.0;
+    };
+    let mut newest = 0.0f64;
+    for f in files.flatten() {
+        if !f.file_name().to_string_lossy().ends_with(".jsonl") {
+            continue;
+        }
+        if let Some(m) = f
+            .metadata()
+            .ok()
+            .and_then(|md| md.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        {
+            newest = newest.max(m.as_secs_f64());
+        }
+    }
+    newest
+}
+
+/// Conversations whose newest subagent transcript is under an hour old.
+fn recent_subagents(dirs: &[SubagentDir], now: f64) -> Vec<(std::path::PathBuf, f64)> {
+    dirs.iter()
+        .filter(|d| d.newest > 0.0 && now - d.newest <= 3600.0)
+        .map(|d| (d.conv.clone(), d.newest))
+        .collect()
 }
 
 #[cfg(test)]
@@ -4051,6 +4099,38 @@ mod subagent_walk_tests {
         assert!(full);
         assert_eq!(n, 3);
         assert_eq!(found.len(), 2);
+    }
+
+    fn set_mtime(p: &std::path::Path, secs: f64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+    }
+
+    #[test]
+    fn between_full_walks_a_cold_dir_is_skipped_until_it_gains_a_file() {
+        let t = tempfile::tempdir().unwrap();
+        let projects = t.path().join("projects");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        let cold = projects.join("p1/c1/subagents/old.jsonl");
+        touch(&projects.join("p1/c1.jsonl"));
+        touch(&cold);
+        set_mtime(&cold, now - 2.0 * SUBAGENT_HOT_S);
+        touch(&projects.join("p1/c2.jsonl"));
+        touch(&projects.join("p1/c2/subagents/hot.jsonl"));
+        let mut known = None;
+        let (found, _, full) = subagent_newest(&projects, now, &mut known, 600.0);
+        assert!(full);
+        assert_eq!(found.len(), 1, "only the hot conversation is recent: {found:?}");
+        let (found, n, full) = subagent_newest(&projects, now + 30.0, &mut known, 600.0);
+        assert!(!full);
+        assert_eq!(n, 1, "the cold dir was re-read between full walks");
+        assert_eq!(found.len(), 1);
+        // A new subagent in the cold conversation moves the dir's mtime, so it is read at once.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        touch(&projects.join("p1/c1/subagents/new.jsonl"));
+        let (found, n, _) = subagent_newest(&projects, now + 60.0, &mut known, 600.0);
+        assert_eq!(n, 2, "a cold dir that gained a file was not re-read");
+        assert_eq!(found.len(), 2, "the new subagent did not show: {found:?}");
     }
 }
 

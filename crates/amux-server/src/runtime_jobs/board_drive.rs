@@ -1782,7 +1782,7 @@ fn dispatchable_where() -> String {
          AND NOT EXISTS (SELECT 1 FROM issue_tags t WHERE t.issue_id=i.id \
                          AND lower(t.tag) LIKE 'needs:you%') \
          AND i.updated >= ?2 \
-         AND NOT EXISTS ({delivered}) \
+         AND i.id NOT IN ({delivered}) \
          AND i.id NOT IN ({claimed})",
         delivered = DELIVERED_MESSAGE_CARD_SQL,
         claimed = claimed_since_sql(3)
@@ -1798,12 +1798,24 @@ fn dispatchable_where() -> String {
 ///
 /// No force-adherence lookup is needed: under force-adherence the message is
 /// recorded `delivery='board'` and withheld, so this never matches and the
-/// card stays the delivery. Correlated on `i`, the dispatchable alias.
-const DELIVERED_MESSAGE_CARD_SQL: &str = "SELECT 1 FROM cmd_history h \
-     WHERE h.session=i.session AND h.card_id IS NOT NULL \
+/// card stays the delivery.
+///
+/// ONE SET PER QUERY, NOT ONE SCAN PER CARD (profile 2026-12-07, desktop). The
+/// correlated `NOT EXISTS` form re-read every cmd_history row of the lane
+/// (2,517 for mvs-infra, 49 of them carrying a card) and parsed their JSON
+/// once per todo card: 0.6 s warm and up to 3.5 s cold per count, and
+/// `eligible_todo_count` was the server's third-busiest active frame. This
+/// selects the lane's delivered card ids once (`?1` is the lane, as in
+/// `dispatchable_where`); same answers on the live board, 0.17-0.39 s. NULLs
+/// are excluded because one NULL in a `NOT IN` set hides every card.
+const DELIVERED_MESSAGE_CARD_SQL: &str = "SELECT h.card_id FROM cmd_history h \
+     WHERE h.session=?1 AND h.card_id IS NOT NULL \
        AND h.delivery IN ('direct','queued') AND h.delivered_at IS NOT NULL \
-       AND (h.card_id=i.id OR EXISTS (SELECT 1 FROM json_each(\
-            COALESCE(json_extract(h.intake_result,'$.task_ids'),'[]')) j WHERE j.value=i.id))";
+     UNION ALL SELECT j.value FROM cmd_history h, \
+       json_each(COALESCE(json_extract(h.intake_result,'$.task_ids'),'[]')) j \
+     WHERE h.session=?1 AND h.card_id IS NOT NULL \
+       AND h.delivery IN ('direct','queued') AND h.delivered_at IS NOT NULL \
+       AND j.value IS NOT NULL";
 
 /// py:14403 — the count over EXACTLY the rows pickup selects from, via
 /// [`DISPATCHABLE_WHERE`]. Per-card refusals (junk shells, structured deps) still

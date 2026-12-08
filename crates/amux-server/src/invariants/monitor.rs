@@ -850,7 +850,7 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
     out.extend(repeat_offer_check(state));
     out.extend(archived_terminal_check(state));
     out.extend(card_type_vocabulary_check(state));
-    out.extend(board_list_read_check(state));
+    out.extend(board_list_read_check_paced(state));
     out.extend(task_graph_check(state));
 
     tm.mark(&out, "6d. are auto-filed cards DISPATCHABLE?");
@@ -3216,6 +3216,30 @@ fn task_graph_check(state: &AppState) -> Vec<InvariantResult> {
             json!({"measured":false,"n_considered":0,"why_unmeasured":error.to_string()}),
         )],
     }
+}
+
+/// The monitor's entry to [`board_list_read_check`]: a PASS is reused for
+/// [`BOARD_LIST_READ_PASS_TTL`], a fail or unknown re-runs every tick so a
+/// recovery shows at once. Profile 2026-12-07 (desktop): the full read of all
+/// 33,102 cards (55 columns, a tags join, a sort) every 30 s was the
+/// invariant monitor's largest cost and 14% of the server's active samples.
+/// A board that becomes unreadable is still caught within the TTL, and every
+/// GET /api/board fails loudly on its own in the meantime.
+const BOARD_LIST_READ_PASS_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+static BOARD_LIST_READ_LAST_PASS: std::sync::Mutex<Option<(std::time::Instant, Vec<InvariantResult>)>> =
+    std::sync::Mutex::new(None);
+
+fn board_list_read_check_paced(state: &AppState) -> Vec<InvariantResult> {
+    if let Some((at, rs)) = BOARD_LIST_READ_LAST_PASS.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        if at.elapsed() < BOARD_LIST_READ_PASS_TTL {
+            return rs.clone();
+        }
+    }
+    let rs = board_list_read_check(state);
+    let passed = rs.iter().all(|r| r.status == crate::invariants::Status::Pass);
+    *BOARD_LIST_READ_LAST_PASS.lock().unwrap_or_else(|p| p.into_inner()) =
+        passed.then(|| (std::time::Instant::now(), rs.clone()));
+    rs
 }
 
 fn board_list_read_check(state: &AppState) -> Vec<InvariantResult> {
