@@ -86068,7 +86068,9 @@ function _obRoute(it) {
   const c = _obConnectors[it.connector];
   if (!c) return { ok: null, text: 'Sent with the ' + (it.connector_label || it.connector) + ' connector', kind: 'api' };
   const ok = c.status === 'connected' || c.usable === true;
-  return { ok, text: (ok ? 'Sent with the ' : 'Needs the ') + (c.label || it.connector_label || it.connector) + ' connector'
+  // Which inbox, when the feed names one (a pooled CRM email's mailbox).
+  const from = it.channel === 'email' && it.account ? ', from ' + it.account : '';
+  return { ok, text: (ok ? 'Sent with the ' : 'Needs the ') + (c.label || it.connector_label || it.connector) + ' connector' + from
     + (ok ? '' : ' (' + String(c.status || 'not connected').replace(/_/g, ' ') + ')'), kind: 'api', connector: it.connector };
 }
 

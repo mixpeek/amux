@@ -412,7 +412,7 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
         "SELECT t.id, t.assignee, t.channel, t.action, t.body, t.status, t.created, t.approved_at, t.done_at, t.result,
                 t.result_url, t.target_url, t.sequence, t.step, COALESCE(t.voice_check,''), COALESCE(c.name,''),
                 COALESCE(c.email,''), COALESCE(c.linkedin,''), c.unsubscribed_at IS NOT NULL, c.bounced_at IS NOT NULL,
-                COALESCE(c.status,''), COALESCE(a.name,'')
+                COALESCE(c.status,''), COALESCE(a.name,''), COALESCE(t.mailbox,'')
          FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id
          WHERE t.deleted IS NULL AND t.status <> 'planned'
          ORDER BY (t.status='drafted') DESC, t.updated DESC LIMIT ?1",
@@ -424,12 +424,12 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
             (r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, i64>(6)?, r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?),
             (r.get::<_, String>(12)?, r.get::<_, i64>(13)?, r.get::<_, String>(14)?, r.get::<_, String>(15)?, r.get::<_, String>(16)?, r.get::<_, String>(17)?),
-            (r.get::<_, bool>(18)?, r.get::<_, bool>(19)?, r.get::<_, String>(20)?, r.get::<_, String>(21)?),
+            (r.get::<_, bool>(18)?, r.get::<_, bool>(19)?, r.get::<_, String>(20)?, r.get::<_, String>(21)?, r.get::<_, String>(22)?),
         ))
     });
     let Ok(rows) = rows else { return };
     let mut decided = 0usize;
-    for ((id, worker, channel, action, body, status), (created, approved, done, result, url, target), (seq, step, voice, name, email, linkedin), (unsub, bounced, cstatus, account)) in rows.flatten() {
+    for ((id, worker, channel, action, body, status), (created, approved, done, result, url, target), (seq, step, voice, name, email, linkedin), (unsub, bounced, cstatus, account, mailbox)) in rows.flatten() {
         if !crate::api::crm_outbound::outward(&action) {
             continue;
         }
@@ -451,6 +451,29 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
         m.insert("to_name".into(), json!(who));
         m.insert("target".into(), json!(if target.is_empty() && channel == "linkedin" { linkedin.clone() } else { target.clone() }));
         m.insert("subject".into(), json!(subject));
+        // WHICH INBOX IT GOES FROM (Ethan, 2026-12-08: "these need to say the
+        // email that is sending it"). A pooled cold email's inbox is assigned
+        // when the touch is drafted or approved (crm_mailboxes::pick) and was
+        // never read here, so 52 of 55 waiting emails had one and the
+        // approval list showed none. Not assigned yet: the pool it picks from.
+        if channel == "email" {
+            let from = if !mailbox.is_empty() {
+                mailbox.clone()
+            } else {
+                let pool = if seq.is_empty() { Vec::new() } else { crate::api::crm_mailboxes::sequence_pool(conn, &seq) };
+                match pool.len() {
+                    0 => String::new(),
+                    1 => pool[0].clone(),
+                    _ => format!("one of {} (picked when it sends)", pool.join(", ")),
+                }
+            };
+            if !from.is_empty() {
+                if !mailbox.is_empty() {
+                    m.insert("connector_label".into(), json!(format!("Gmail, from {mailbox}")));
+                }
+                m.insert("account".into(), json!(from));
+            }
+        }
         m.insert("reason".into(), json!(if seq.is_empty() { "a one-off CRM touch".to_string() } else { format!("step {step} of sequence {seq}") }));
         if let Some(a) = approved {
             m.insert("decided_at".into(), json!(a));
@@ -778,6 +801,34 @@ mod tests {
             (Some("sent"), Some("hi Abbey"), Some("Hello there"), Some("abbey@acme.io")));
         assert_eq!(v["counts"]["needs"], 2, "the connect and the blocked dm: {}", v["counts"]);
         assert_eq!(v["channels"]["linkedin"]["needs"], 2);
+    }
+
+    // Ethan, 2026-12-08, on the approval list: "these need to say the email
+    // that is sending it". A pooled email's inbox is on the touch; one not
+    // assigned yet names the pool it is picked from; a LinkedIn step has none.
+    #[test]
+    fn a_waiting_crm_email_names_the_inbox_it_goes_from() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p1', 'Tiffani I', 'ti@elf.com', 'linkedin.com/in/ti', 1, 1);
+             INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-50', 'brand', 1, 1, '[\"a@mxp.co\",\"b@mxp.co\"]');
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, mailbox, created, updated)
+               VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'ethan@usemixpeek.com', 100, 100);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-121', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 101, 101);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-122', 'p1', 'linkedin', 'connect', 'Hi', 'brand', 'drafted', 'SEQ-50', 2, 102, 102);",
+        )
+        .unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let items = v["items"].as_array().unwrap();
+        let by = |id: &str| items.iter().find(|i| i["kind"] == "crm" && i["id"] == id).cloned().unwrap();
+        let assigned = by("TCH-120");
+        assert_eq!(assigned["account"], "ethan@usemixpeek.com", "{assigned}");
+        assert_eq!(assigned["connector_label"], "Gmail, from ethan@usemixpeek.com");
+        assert_eq!(by("TCH-121")["account"], "one of a@mxp.co, b@mxp.co (picked when it sends)");
+        assert_eq!(by("TCH-122")["account"], "", "a LinkedIn step sends from no inbox");
     }
 
     #[test]
