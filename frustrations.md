@@ -6946,3 +6946,14 @@ CARD: AF-1653
 SYMPTOM: auditing mixpeek-frustrations for the owner (AF-1650): in the week to 12-07 it closed 13 S1, 112 S2 and 144 S3 cards while 63 S1/S2 cards older than 24 h sat in its backlog. drainable_backlog_rows returned eligible cards ORDER BY pinned, created ASC, and the drain promoted the first; pickup_score (pins, tag severity, dependents) ran only for cards already in todo. The frustration lanes also write severity as S1/S2, which tag_severity did not read.
 COST: the worst defects on the busiest frustration lane waited behind older minor ones.
 FIX: the drain sorts its eligible cards by pickup_score, so a severity tag, a pin or a card others depend on comes first, logged verdict=backlog_drain_severity_first; tag_severity also reads s1/s2 and sev:s1/sev:s2. board_drive test: a newer S1-tagged card is offered before an older untagged one.
+
+## The CRM files our own mail and vendor robots' mail as a contact's reply
+AREA: crm
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-08
+SESSION: amux-frustrations
+CARD: AF-1693
+SYMPTOM: reported by gtm-engine, forwarded by mixpeek-frustrations: a GTM cockpit email from info@mixpeek.com to ethan@mixpeek.com fired crm.contact.replied on PPL-12889 (email info@mixpeek.com, name "info"), with the digest body as the reply snippet; a Calendly "New Event" notice from notifications@calendly.com did the same on PPL-7873. capture_events attached any email.received to the contact whose email matched the sender, whoever sent it.
+COST: phantom replied events in the engagement stream; any touch or nudge logic keyed on a reply could queue a touch to our own inbox or stop a sequence on a robot's mail. Benign on 12-08 (open and stopped touches 0 on both).
+FIX: mail from the receiving inbox's own domain or from one of the CRM's sending inboxes (crm_mailboxes) is internal and attaches to no one (verdict=crm_capture_internal_skipped); mail from an automated sender (local part no-reply, notifications, mailer-daemon and the like) likewise (verdict=crm_capture_automated_skipped). crm_agent test: both cases produce no interaction and no event; disabling either rule fails it at its own line. The two existing contacts are left for the owner to remove.

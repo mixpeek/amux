@@ -1120,6 +1120,24 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
                 continue;
             }
             let addr = d.get("from_address").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            // Our own mail is no reply (AF-1693, gtm-engine 12-08): a GTM digest
+            // from info@ to ethan@ fired crm.contact.replied on the info@
+            // contact. Mail from the receiving inbox's own domain, or from one
+            // of the CRM's sending inboxes, is internal and attaches to no one.
+            let inbox = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            if internal_mail(conn, &addr, &inbox) {
+                tracing::info!(target: "amux::crm", from = %addr, inbox = %inbox, measured = true, n_considered = 1,
+                    verdict = "crm_capture_internal_skipped", "our own mail is not a contact's reply");
+                continue;
+            }
+            // A robot's mail is no reply either (mixpeek-frustrations, 12-08): a
+            // Calendly "New Event" notice from notifications@calendly.com fired
+            // crm.contact.replied on that address's contact.
+            if automated_sender(&addr) {
+                tracing::info!(target: "amux::crm", from = %addr, inbox = %inbox, measured = true, n_considered = 1,
+                    verdict = "crm_capture_automated_skipped", "an automated sender's mail is not a contact's reply");
+                continue;
+            }
             let Some((cid, name)) = conn.query_row("SELECT id,name FROM crm_contacts WHERE lower(email)=?1 AND deleted IS NULL", [&addr], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok() else { continue };
             // Gmail's snippet is HTML-escaped (`we&#39;re`, `&lt;ethan@...&gt;`).
             (cid, name, "email", unescape_html(d.get("subject").and_then(Value::as_str).unwrap_or("")),
@@ -1161,6 +1179,32 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
     }
     state_set(conn, "events_id", &last.to_string())?;
     Ok((n, replied))
+}
+
+/// Mail sent by us: from the inbox that received it, from another address on
+/// that inbox's domain, or from one of the CRM's own sending inboxes (they sit
+/// on other domains, so the domain test alone misses them).
+fn internal_mail(conn: &rusqlite::Connection, from: &str, inbox: &str) -> bool {
+    let domain = |a: &str| a.rsplit_once('@').map(|(_, d)| d.to_string()).filter(|d| !d.is_empty());
+    if from.is_empty() {
+        return false;
+    }
+    if !inbox.is_empty() && (from == inbox || (domain(from).is_some() && domain(from) == domain(inbox))) {
+        return true;
+    }
+    conn.query_row("SELECT 1 FROM crm_mailboxes WHERE address=?1", [from], |_| Ok(())).is_ok()
+}
+
+/// An address a program sends from: its local part (before any +tag) is one
+/// of the names services use for machine mail. A person's address is never
+/// matched by a partial word, so `ada@` or `info-team@` stays a contact.
+fn automated_sender(addr: &str) -> bool {
+    let Some((local, _)) = addr.rsplit_once('@') else { return false };
+    let local = local.split('+').next().unwrap_or(local).replace(['.', '_'], "-");
+    matches!(local.as_str(),
+        "noreply" | "no-reply" | "donotreply" | "do-not-reply" | "notifications" | "notification"
+        | "notify" | "mailer-daemon" | "postmaster" | "bounce" | "bounces" | "calendar-notification"
+        | "invitations" | "alerts" | "automated" | "auto-reply" | "autoreply")
 }
 
 /// The five entities Gmail puts in a snippet, decoded (`&amp;` last, so an
@@ -1419,6 +1463,31 @@ mod tests {
         }
         let (n, replied) = capture_events(&conn).unwrap();
         assert_eq!(n, 2, "one mail and one message; the newsletter and the repeat are not");
+
+        // AF-1693: our own mail is no reply. A digest from info@ (a contact by
+        // accident) to ethan@ on the same domain, and mail from a CRM sending
+        // inbox on another domain, attach to no one and emit nothing.
+        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-9','info','info@mixpeek.com',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-10','ethan','ethan@runmixpeek.com',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,created,updated) VALUES ('ethan@runmixpeek.com','runmixpeek.com',?1,?1)", [now]).unwrap();
+        for data in [
+            json!({"account": "ethan@mixpeek.com", "from_address": "info@mixpeek.com", "subject": "GTM cockpit", "snippet": "digest", "message_id": "<i1>"}),
+            json!({"account": "ethan@mixpeek.com", "from_address": "ethan@runmixpeek.com", "subject": "warmup", "snippet": "hi", "message_id": "<i2>"}),
+        ] {
+            conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'x')", rusqlite::params![now as f64, data.to_string()]).unwrap();
+        }
+        let (n_int, replied_int) = capture_events(&conn).unwrap();
+        assert_eq!((n_int, replied_int.len()), (0, 0), "internal mail is no contact's reply");
+        let ours: i64 = conn.query_row("SELECT COUNT(*) FROM crm_interactions WHERE contact_id IN ('PPL-9','PPL-10')", [], |r| r.get(0)).unwrap();
+        assert_eq!(ours, 0);
+        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@mixpeek.com"), "an outside sender is not internal");
+        conn.execute("INSERT INTO crm_contacts (id,name,company,email,created,updated) VALUES ('PPL-11','notifications','Calendly','notifications@calendly.com',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'x')", rusqlite::params![now as f64,
+            json!({"account": "ethan@mixpeek.com", "from_address": "notifications@calendly.com", "subject": "New Event: Demo", "snippet": "booked", "message_id": "<c1>"}).to_string()]).unwrap();
+        assert_eq!(capture_events(&conn).unwrap().0, 0, "a Calendly notice is no reply");
+        for (a, want) in [("no.reply+x@vendor.io", true), ("mailer-daemon@googlemail.com", true), ("ada@acme.io", false), ("info-team@acme.io", false), ("notify-me@acme.io", false)] {
+            assert_eq!(automated_sender(a), want, "{a}");
+        }
         assert_eq!(replied[0]["channel"], "email");
         let d = tempfile::tempdir().unwrap();
         let log = d.path().join("email-sent.jsonl");
