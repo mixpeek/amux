@@ -663,6 +663,12 @@ async fn summary(State(state): State<AppState>) -> Response {
              AND ((json_extract(t.voice_check,'$.ok')=0 AND COALESCE(json_extract(t.voice_check,'$.override'),'')='') OR c.unsubscribed_at IS NOT NULL OR c.bounced_at IS NOT NULL OR c.status='do_not_contact' \
              OR (t.channel='email' AND json_valid(c.email_check) AND json_extract(c.email_check,'$.ok')=0))").unwrap_or(0);
         let decided = n("SELECT COUNT(*) FROM crm_touches WHERE deleted IS NULL AND status IN ('approved','done','skipped','failed')").unwrap_or(0);
+        // The drafted touches that reach a person outside (likes and notes run
+        // without an approve): the Outbound tab's "Needs approval" for CRM
+        // touches (outbound_feed.rs crm_items), so the CRM tab's Outbound badge
+        // and that tab agree.
+        let outbound_needs = n(&format!("SELECT COUNT(*) FROM crm_touches WHERE deleted IS NULL AND status='drafted' AND action NOT IN ({})",
+            crate::api::crm_outbound::auto_sql())).unwrap_or(0);
         let watched = n("SELECT COUNT(*) FROM crm_channels WHERE deleted IS NULL AND watch=1").unwrap_or(0);
         Ok(json!({
             "people": people,
@@ -670,6 +676,7 @@ async fn summary(State(state): State<AppState>) -> Response {
             "deals": n("SELECT COUNT(*) FROM crm_deals WHERE deleted IS NULL")?,
             "followups_due": due,
             "to_approve": to_approve,
+            "outbound_needs": outbound_needs,
             "blocked": blocked,
             "decided": decided,
             "watched": watched,

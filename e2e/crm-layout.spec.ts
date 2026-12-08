@@ -28,7 +28,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
     if (document.documentElement.scrollWidth > vw + 1) out.push('the page scrolls sideways by ' + (document.documentElement.scrollWidth - vw) + 'px');
     const shown = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
     const name = (el: Element) => (el.className + ' "' + ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').slice(0, 40) + '"');
-    const boxes = '#crm-view .crm-row, #crm-view .crm-act, #crm-view .crm-funnel, #crm-view .crm-step, #crm-view .crm-bulk, #crm-view .crm-stat, #crm-view .crm-nav-item, #crm-drawer .crm-card, #crm-drawer .crm-row, #crm-drawer .crm-ix, #crm-drawer .crm-ch, #crm-view .cx-filter, #crm-drawer .btn, #crm-view .btn';
+    const boxes = '#crm-view .crm-row, #crm-view .crm-act, #crm-view .crm-funnel, #crm-view .crm-step, #crm-view .crm-stat, #crm-view .crm-nav-item, #crm-drawer .crm-card, #crm-drawer .crm-row, #crm-drawer .crm-ix, #crm-drawer .crm-ch, #crm-view .cx-filter, #crm-drawer .btn, #crm-view .btn';
     for (const el of Array.from(document.querySelectorAll(boxes))) {
       if (!shown(el)) continue;
       if (el.scrollHeight > el.clientHeight + 2) out.push('content spills out of ' + name(el) + ' (' + el.scrollHeight + ' > ' + el.clientHeight + ')');
@@ -102,8 +102,14 @@ test('every CRM section fits and reads cleanly at every width, in both themes, w
   const today = await page.evaluate(() => (window as any)._crmToday());
   await owner('POST', '/contacts/' + people[3] + '/interactions', { type: 'call', notes: 'Intro call, wants a demo', follow_up_date: today, follow_up_note: 'Pick up our meetup conversation' });
 
+  // A touch's record (the full review Outbound opens): the long drafted email,
+  // shown over the People list. The CRM's Outbound entry is the Outbound tab
+  // (outbound-tab.spec.ts lays that out), so it is not a CRM section here.
+  const longDraft = drafts.find((t: any) => t.status === 'drafted' && t.channel === 'email' && /longer question/.test(t.body || '')
+    && t.id !== drafts[1].id && t.contact_id !== drafts[2].contact_id);
+  expect(longDraft, 'a long drafted email to review').toBeTruthy();
   await page.evaluate(() => { (window as any).switchView('crm'); });
-  const sections = ['outbound', 'campaigns', 'people', 'companies', 'deals', 'followups', 'sequences', 'funnel', 'activity'];
+  const sections = ['touch', 'campaigns', 'people', 'companies', 'deals', 'followups', 'sequences', 'funnel', 'activity'];
   const phone = info.project.name !== 'desktop';
   // Desktop covers the laptop, tablet and wide screens; the phone projects their own device.
   const sizes = phone ? [page.viewportSize()!] : [{ width: 1280, height: 800 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }];
@@ -117,16 +123,17 @@ test('every CRM section fits and reads cleanly at every width, in both themes, w
       for (const v of sections) {
         const q = v === 'sequences' || v === 'deals' || v === 'funnel' ? '' : R;
         // _crm is a top-level const: reachable from page script, not from window.
-        await page.evaluate(`_crmClose(); _crm.q = ${JSON.stringify(q)}; _crmSet('view', ${JSON.stringify(v)})`);
+        await page.evaluate(`_crmClose(); _crm.q = ${JSON.stringify(q)}; _crmSet('view', ${JSON.stringify(v === 'touch' ? 'people' : v)})`);
         const input = page.locator('#crm-q');
         await input.evaluate((el: HTMLInputElement, val) => { el.value = val; }, q);
         await expect(page.locator('#crm-list .crm-row, #crm-list .crm-act, #crm-list .crm-funnel').first()).toBeVisible({ timeout: 15_000 });
         await page.waitForTimeout(300);
         // Open a record where the section has one: the long draft, a person, a company, a deal.
-        const opener = v === 'outbound' ? '#crm-list .crm-row' : ['campaigns', 'people', 'companies', 'deals'].includes(v) ? '#crm-list .crm-row[data-kind]' : '';
+        const opener = v === 'touch' ? 'touch' : ['campaigns', 'people', 'companies', 'deals'].includes(v) ? '#crm-list .crm-row[data-kind]' : '';
         let opened = false;
         if (opener && (theme === 'dark' || size.width === sizes[0].width)) {
-          await page.locator(opener).first().click();
+          if (opener === 'touch') await page.evaluate(`_crmOpen('touch', ${JSON.stringify(longDraft.id)})`);
+          else await page.locator(opener).first().click();
           await expect(page.locator('#crm-drawer .cx-dbody')).toBeVisible({ timeout: 15_000 });
           await page.waitForTimeout(700);
           opened = true;

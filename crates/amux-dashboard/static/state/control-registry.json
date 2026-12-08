@@ -1320,6 +1320,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_crmSet": {
+      "kind": "command._crmSet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_crmToOutbound": {
+      "kind": "command._crmToOutbound",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_crmTouchBack": {
+      "kind": "command._crmTouchBack",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cvAttach": {
       "kind": "command._cvAttach",
       "feedback_required": true,
@@ -4286,6 +4304,24 @@
     },
     "_obCancel": {
       "kind": "command._obCancel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obCrmPerson": {
+      "kind": "command._obCrmPerson",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obCrmRedraft": {
+      "kind": "command._obCrmRedraft",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_obCrmReview": {
+      "kind": "command._obCrmReview",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

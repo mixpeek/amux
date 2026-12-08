@@ -1589,6 +1589,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="ob-bar" role="toolbar" aria-label="Outbound views and filters">
     <div id="ob-views" class="ob-views" role="tablist" aria-label="Outbound by state"></div>
     <input class="input ob-search" type="search" placeholder="Search outbound" aria-label="Search outbound" oninput="_obSearch(this.value)">
+    <span id="ob-kind" class="ob-kind"></span>
     <div id="ob-channels" class="ob-channels"></div>
     <select id="ob-worker" class="input ob-worker" aria-label="Worker" onchange="_obSetWorker(this.value)"></select>
     <button class="btn ob-refresh" onclick="_obLoad()" aria-label="Refresh outbound">&#x21BB;</button>

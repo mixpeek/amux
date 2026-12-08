@@ -11738,12 +11738,8 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 .crm-step[data-step="won"] .crm-step-bar { background: var(--green); }
 .crm-step-n { font-weight: 700; text-align: right; }
 .crm-step-c { color: var(--dim); font-size: var(--fs-sm); text-align: right; }
-/* Bulk decisions on Pending (desktop). */
-.crm-bulk { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1-5); flex-shrink: 0; }
-.crm-bulk-all { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--fs-md); color: var(--dim); margin-right: auto; cursor: pointer; }
 .crm-mbox { cursor: default; align-items: flex-start; }
 .crm-mbox-status { flex: 0 0 auto; width: auto; }
-.crm-pick { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; cursor: pointer; }
 .crm-brief { margin: var(--space-2) 0 var(--space-1); }
 @media (min-width: 1000px) {
   .crm-panes > .crm-list { flex: 0 1 46%; max-width: 560px; border-right: 1px solid var(--border); }
@@ -11855,8 +11851,6 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
   .crm-decide .btn { flex: 1 1 0; min-width: 0; padding-left: var(--space-1-5); padding-right: var(--space-1-5); white-space: nowrap; }
   .crm-decide .crm-approve { flex-grow: 1.6; }
   .crm-long { display: none; }
-  /* A phone decides one draft at a time: no bulk row, no checkboxes. */
-  .crm-bulk, .crm-pick { display: none; }
   .crm-step { grid-template-columns: 72px minmax(0, 1fr) 40px 40px; gap: var(--space-2); }
 }
 .calls-view { display: none; flex-direction: column; flex: 1; min-height: 0; height: calc(100dvh - var(--calls-top, 110px) - env(safe-area-inset-bottom, 0px)); max-width: 980px; width: 100%; margin: 0 auto; box-sizing: border-box; }
@@ -12093,6 +12087,8 @@ body.intent-simple .tab-bar-outer { padding-top: env(safe-area-inset-top); }
 .ob-channels { display: flex; gap: var(--space-1-5); flex: 1 1 auto; flex-wrap: wrap; min-width: 0; }
 .ob-chip { display: inline-flex; align-items: center; gap: var(--space-1-5); white-space: nowrap; flex: 0 0 auto; }
 .ob-chip-ico { font-weight: 700; }
+.ob-kind { display: contents; }
+.ob-kind-chip { flex: 0 0 auto; }
 .ob-chip-n { font-size: var(--fs-xs); font-weight: 700; color: var(--yellow); }
 .ob-dot { width: 7px; height: 7px; border-radius: var(--radius-pill); display: inline-block; }
 .ob-dot-ok { background: var(--green); }
@@ -12186,6 +12182,8 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .ob-bar::-webkit-scrollbar { display: none; }
   .ob-views { flex: 0 0 auto; border-bottom: none; }
   .ob-channels { flex: 0 0 auto; flex-wrap: nowrap; }
+  /* The From CRM chip leads the one row, so the filter in force is the first thing seen. */
+  .ob-kind-chip { order: -1; }
   .ob-search { flex: 0 0 150px; min-width: 150px; }
   .ob-view, .ob-chip, .ob-refresh, .ob-worker, .ob-search { min-height: 44px; }
   .ob-panes { display: flex; flex-direction: column; padding: 0 var(--space-3) var(--space-3); }

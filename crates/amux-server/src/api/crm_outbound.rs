@@ -101,7 +101,7 @@ pub(crate) fn outward(action: &str) -> bool {
 
 /// `('like','follow',...)`: the auto actions as an SQL list, for the checks
 /// that only count outward touches.
-fn auto_sql() -> String {
+pub(crate) fn auto_sql() -> String {
     auto_actions().iter().map(|a| format!("'{}'", a.replace('\'', ""))).collect::<Vec<_>>().join(",")
 }
 

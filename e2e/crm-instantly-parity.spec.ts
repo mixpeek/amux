@@ -17,6 +17,7 @@ const api = (page: Page, method: string, path: string, body?: any, worker?: stri
 }, [method, path, body, worker || ''] as const);
 
 async function crmView(page: Page, label: string) {
+  if (!(await page.locator('#crm-view').isVisible())) await page.locator('#tab-crm').click();
   const item = page.locator('#crm-nav .crm-nav-item:visible, #crm-chips .crm-vchip:visible').filter({ hasText: label }).first();
   await item.click();
   await expect(item).toHaveClass(/\bon\b/);
@@ -45,13 +46,18 @@ test('people loaded with their own copy are approved once for every step, and a 
   expect(en.body.people_made).toBe(1);
   const max = en.body.enrolled[0].contact_id;
 
-  // The owner reads all three emails on the review before approving.
+  // The owner reads all three emails on the review before approving. The
+  // CRM's Outbound entry is the Outbound tab filtered to CRM touches; the
+  // draft's Full review is the CRM record with its later steps.
   await page.locator('#tab-crm').click();
-  await crmView(page, 'Outbound');
-  await page.locator('#crm-q').fill(R);
-  const row = page.locator('#crm-list .crm-row', { hasText: 'Max Ray ' + R });
+  await page.locator('#crm-nav .crm-nav-item:visible, #crm-chips .crm-vchip:visible').filter({ hasText: 'Outbound' }).first().click();
+  await expect(page.locator('#ob-kind .ob-kind-chip')).toBeVisible();
+  await page.evaluate('_obLoad(true)');
+  await page.locator('.ob-search').fill(R);
+  const row = page.locator('#ob-list .ob-row[data-ref="crm:' + en.body.enrolled[0].touch_id + '"]');
   await expect(row).toHaveCount(1);
   await row.click();
+  await page.locator('#ob-detail .ob-crm-review').click();
   const review = page.locator('#crm-drawer .crm-touch-detail');
   await expect(review.locator('.crm-msg').first()).toContainText(email1);
   const later = review.locator('.crm-later');

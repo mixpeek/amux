@@ -1529,6 +1529,7 @@ mod tests {
         state.store.write_async(move |c| { c.execute("UPDATE crm_contacts SET unsubscribed_at=1 WHERE id=?1", [&bo])?; Ok(WriteOutcome { applied: true, events: vec![] }) }).await.unwrap();
         let (_, s) = call(&app, "GET", "/summary", &owner, None).await;
         assert_eq!((s["to_approve"].as_i64(), s["blocked"].as_i64(), s["decided"].as_i64()), (Some(2), Some(1), Some(0)), "an opted-out person's draft is blocked");
+        assert_eq!(s["outbound_needs"].as_i64(), Some(2), "both drafted DMs reach a person: the Outbound tab's CRM count");
         let (_, rows) = call(&app, "GET", "/touches?status=drafted&limit=1", &owner, None).await;
         assert_eq!(rows.as_array().map(Vec::len), Some(1), "limit caps the list when asked");
         let (_, rows) = call(&app, "GET", "/touches?status=drafted", &owner, None).await;

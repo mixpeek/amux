@@ -49822,7 +49822,10 @@ async function _callsDrawerRender() {
 const _CRM_PAGE = 200;
 // Sections, in the rail's order: [id, label, glyph, what it is for].
 const _CRM_VIEWS = [
-  ['outbound', 'Outbound', '↗', 'Drafts from workers waiting for you, and what you already decided.'],
+  // Outbound opens the Outbound tab filtered to CRM touches: one list for
+  // every draft, so a touch has the same state, counts and actions wherever it
+  // is seen (owner, MSG-131209: "make sure crm and outbound are in sync").
+  ['outbound', 'Outbound', '↗', 'Opens the Outbound tab, filtered to CRM touches.'],
   ['campaigns', 'Campaigns', '◎', 'Each push: its goal, ICP, sequences, app and mailboxes, and how it is going.'],
   ['people', 'People', '☺', 'Reachable channels, watched sources and a brief on each person.'],
   ['companies', 'Companies', '▦', 'Account fit, domains and lookalike companies.'],
@@ -49832,9 +49835,10 @@ const _CRM_VIEWS = [
   ['funnel', 'Funnel', '▽', 'How each sequence is doing, from enrolled to won: per sequence or per cohort.'],
   ['activity', 'Activity', '⌁', 'The CRM events workers subscribe to, newest first.'],
 ];
-const _crmSavedView = (() => { try { const v = localStorage.getItem('amux_crm_view'); return _CRM_VIEWS.some(x => x[0] === v) ? v : 'outbound'; } catch (_) { return 'outbound'; } })();
+// Outbound is a link to another tab, never a section the CRM shows itself.
+const _crmSavedView = (() => { try { const v = localStorage.getItem('amux_crm_view'); return v !== 'outbound' && _CRM_VIEWS.some(x => x[0] === v) ? v : 'people'; } catch (_) { return 'people'; } })();
 const _crm = { view: _crmSavedView, q: '', grade: '', status: '', stage: '', data: {}, summary: null, open: null, err: '', timer: 0, limit: _CRM_PAGE,
-  ob: { tab: 'pending', channel: '' }, act: '', editing: '', busy: false, settleUntil: 0, seqs: null };
+  act: '', editing: '', busy: false, settleUntil: 0, seqs: null, touch: null };
 const _CRM_STATUSES = ['lead', 'active', 'customer', 'partner', 'personal', 'do_not_contact'];
 const _CRM_STAGES = ['lead', 'qualification', 'demo', 'trial', 'proposal', 'won', 'lost'];
 const _CRM_TYPES = ['email', 'call', 'meeting', 'booking', 'dm', 'note', 'event', 'other'];
@@ -49871,8 +49875,6 @@ async function _crmLoad() {
     companies: () => _crmApi('/accounts' + qs({ q: _crm.q, grade: _crm.grade, limit: _crm.limit })),
     deals: () => _crmApi('/deals' + qs({ stage: _crm.stage })),
     followups: () => Promise.all([_crmApi('/followups'), _crmApi('/touches?status=approved&limit=500')]).then(([fu, touches]) => ({ fu, touches })),
-    // Every touch, drafts first: the views below are filters over one list.
-    outbound: () => Promise.all([_crmApi('/touches?limit=1000'), _crmApi('/sequences')]).then(([t, s]) => { _crm.seqs = s; return t; }),
     sequences: () => _crmApi('/sequences'),
     campaigns: () => _crmApi('/campaigns'),
     activity: () => _crmApi('/activity?limit=300'),
@@ -49889,11 +49891,6 @@ async function _crmLoad() {
   }
   if (view !== _crm.view) return;
   _crmRender();
-  // The review queue opens its first draft beside the list, as the Outbound tab does.
-  if (view === 'outbound' && !_crm.open && _crmWide()) {
-    const first = _crmObList()[0];
-    if (first) _crmOpen('touch', first.id);
-  }
   // A refresh from elsewhere (another device, a worker) never rebuilds the
   // record under the owner's cursor: what they are typing saves on blur, and
   // the next refresh catches up.
@@ -49909,15 +49906,15 @@ function _crmEditing() {
 function _crmSearch(v) {
   _crm.q = v.trim(); _crm.limit = _CRM_PAGE;
   clearTimeout(_crm.timer);
-  // Outbound and Activity filter what is already loaded; the rest ask the server.
-  if (_crm.view === 'outbound' || _crm.view === 'activity') { _crmRender(); return; }
+  // Activity filters what is already loaded; the rest ask the server.
+  if (_crm.view === 'activity') { _crmRender(); return; }
   _crm.timer = setTimeout(_crmLoad, 250);
 }
 
 function _crmSet(kind, v) {
   _crm.limit = _CRM_PAGE;
   if (kind === 'view') {
-    if (v === 'approvals') v = 'outbound';
+    if (v === 'approvals' || v === 'outbound') { _crmToOutbound(); return; }
     if (_crm.view !== v && _crm.open) _crmClose();
     _crm.view = v; _crm.stage = '';
     try { localStorage.setItem('amux_crm_view', v); } catch (e) { console.warn('[crm] could not remember the section', e); }
@@ -49925,16 +49922,20 @@ function _crmSet(kind, v) {
   else if (kind === 'grade') _crm.grade = _crm.grade === v ? '' : v;
   else if (kind === 'status') _crm.status = _crm.status === v ? '' : v;
   else if (kind === 'stage') _crm.stage = _crm.stage === v ? '' : v;
-  else if (kind === 'ob') { _crm.ob.tab = v; if (_crm.open && _crm.open.kind === 'touch') _crmClose(); _crmRender(); _crmAutoOpen(); return; }
   else if (kind === 'act') { _crm.act = _crm.act === v ? '' : v; _crmRender(); return; }
   else if (kind === 'funnel') _crm.funnelBy = v;
   _crmLoad();
 }
 
-function _crmAutoOpen() {
-  if (_crm.view !== 'outbound' || _crm.open || !_crmWide()) return;
-  const first = _crmObList()[0];
-  if (first) _crmOpen('touch', first.id);
+// The CRM's Outbound entry: the Outbound tab's one list, filtered to CRM
+// touches and opened on what waits. The beacon carries the CRM badge's count
+// so a sweep can compare it with the count the Outbound tab then shows.
+function _crmToOutbound() {
+  const badge = (_crm.summary || {}).outbound_needs;
+  _obKind = 'crm'; _obState = 'needs'; _obSelected.clear(); _obOpen = ''; _obEditing = '';
+  console.info('[crm] crm_outbound_routed', { kind: 'crm', crm_badge: badge });
+  try { amuxTrack('crm_outbound_routed', { verdict: 'crm_outbound_routed', kind: 'crm', crm_badge: badge == null ? null : badge, measured: badge != null, n_considered: badge || 0 }); } catch (e) { console.warn('[crm] outbound route beacon failed', e); }
+  switchView('outbound');
 }
 
 function _crmGrade(g) { return '<span class="crm-grade" data-g="' + esc(g || '') + '" title="' + (g ? 'ICP grade ' + esc(g) : 'Not graded') + '">' + esc(g || '–') + '</span>'; }
@@ -49970,14 +49971,6 @@ function _crmBlockedWhy(t) {
   if (v && v.ok === false && !v.override) return 'Voice: ' + ((v.problems || []).join('; ') || 'does not fit');
   return '';
 }
-const _CRM_OB_TABS = [['pending', 'Pending'], ['blocked', 'Blocked'], ['history', 'History'], ['all', 'All touches']];
-const _CRM_DECIDED = ['approved', 'done', 'skipped', 'failed'];
-function _crmObIn(t, tab) {
-  if (tab === 'pending') return t.status === 'drafted' && !_crmBlockedWhy(t);
-  if (tab === 'blocked') return !!_crmBlockedWhy(t);
-  if (tab === 'history') return _CRM_DECIDED.includes(t.status);
-  return true;
-}
 function _crmSubject(t) {
   const body = String(t.body || '');
   const m = body.match(/^\s*subject:\s*(.+)$/im);
@@ -49993,39 +49986,17 @@ function _crmTouchPill(t) {
   const blocked = _crmBlockedWhy(t);
   return '<span class="cx-pill ' + (blocked ? 'cx-bad' : (_CRM_TOUCH_PILL[t.status] || 'cx-idle')) + '">' + esc(blocked ? 'Blocked' : (_CRM_STATUS_WORD[t.status] || t.status)) + '</span>';
 }
-function _crmObList(tab) {
-  const all = _crm.data.outbound || [];
-  const q = _crm.q.toLowerCase(), ch = _crm.ob.channel;
-  return all.filter(t => _crmObIn(t, tab || _crm.ob.tab) && (!ch || t.channel === ch)
-    && (!q || [t.contact_name, t.account_name, t.body, t.channel, t.assignee, t.contact_email].join(' ').toLowerCase().includes(q)));
-}
-// The counts are the server's (summary covers every touch); the list is the first 1000.
-function _crmObCounts() {
-  const s = _crm.summary || {};
-  const to = s.to_approve || 0, bl = s.blocked || 0;
-  return { pending: Math.max(0, to - bl), blocked: bl, history: s.decided || 0, all: (_crm.data.outbound || []).length };
-}
-
 function _crmHeadHtml() {
   const v = _CRM_VIEWS.find(x => x[0] === _crm.view) || _CRM_VIEWS[0];
   let h = '<div class="crm-eyebrow">CRM / ' + esc(v[1]) + '</div><div class="crm-title-row"><h2 class="crm-title">' + esc(v[1]) + '</h2>'
-    + (_crm.view === 'outbound' ? '<span class="cx-pill cx-idle crm-rule" title="A worker drafts; nothing a person outside the company reads goes out until you approve it">You approve every send</span>' : '')
     + '</div><div class="crm-sub">' + esc(v[3]) + '</div>';
-  if (_crm.view === 'outbound') {
-    const c = _crmObCounts();
-    const card = (tab, label, n, hint) => '<button class="crm-stat' + (_crm.ob.tab === tab ? ' on' : '') + '" data-v="' + tab + '" onclick="_crmSet(\'ob\',this.dataset.v)" title="' + esc(hint) + '">'
-      + '<span class="crm-stat-l">' + esc(label) + '</span><span class="crm-stat-n">' + esc(n) + '</span></button>';
-    h += '<div class="crm-stats">' + card('pending', 'Pending review', c.pending, 'Drafts ready for your approve')
-      + card('blocked', 'Needs attention', c.blocked, 'Drafts that cannot go out as they stand')
-      + card('history', 'Approval history', c.history, 'Touches you approved, declined, or a worker recorded')
-      + '</div>';
-  }
   return h;
 }
 
 function _crmNavHtml() {
   const s = _crm.summary || {};
-  const badge = { outbound: s.to_approve, followups: s.followups_due };
+  // Outbound's badge is the Outbound tab's own "Needs approval" for CRM touches.
+  const badge = { outbound: s.outbound_needs, followups: s.followups_due };
   return '<div class="crm-nav-h">Relationships</div>' + _CRM_VIEWS.map(([id, label, glyph]) =>
     '<button class="crm-nav-item' + (_crm.view === id ? ' on' : '') + '" data-v="' + id + '" onclick="_crmSet(\'view\',this.dataset.v)"' + (_crm.view === id ? ' aria-current="page"' : '') + '>'
     + '<span class="crm-nav-g" aria-hidden="true">' + glyph + '</span><span class="crm-nav-l">' + esc(label) + '</span>'
@@ -50045,16 +50016,9 @@ function _crmRender() {
   const chip = (kind, v, label, on, n) => '<button class="cx-filter' + (on ? ' on' : '') + '" data-kind="' + kind + '" data-v="' + esc(v)
     + '" onclick="_crmSet(this.dataset.kind,this.dataset.v)">' + esc(label) + (n != null ? '<span class="crm-chip-n">' + esc(n) + '</span>' : '') + '</button>';
   // On a phone the rail is hidden and the sections are the first chips of the one row.
-  const vcount = { people: s.people, companies: s.companies, deals: s.deals, followups: s.followups_due || null, outbound: s.to_approve || null };
+  const vcount = { people: s.people, companies: s.companies, deals: s.deals, followups: s.followups_due || null, outbound: s.outbound_needs || null };
   let h = _CRM_VIEWS.map(([id, label]) => chip('view', id, label, _crm.view === id, vcount[id] != null ? vcount[id] : null).replace('class="cx-filter', 'class="cx-filter crm-vchip')).join('')
     + '<span class="crm-sep crm-vchip" aria-hidden="true"></span>';
-  if (_crm.view === 'outbound') {
-    const c = _crmObCounts();
-    h += _CRM_OB_TABS.map(([id, label]) => chip('ob', id, label, _crm.ob.tab === id, c[id])).join('');
-    const chans = [...new Set((_crm.data.outbound || []).map(t => t.channel))].sort();
-    h += '<select class="input crm-status" aria-label="Channel" onchange="_crm.ob.channel=this.value;_crmRender()"><option value="">All channels</option>'
-      + chans.map(c => '<option value="' + esc(c) + '"' + (_crm.ob.channel === c ? ' selected' : '') + '>' + esc(_crmChannelName(c)) + '</option>').join('') + '</select>';
-  }
   if (_crm.view === 'funnel') {
     const by = _crm.funnelBy || 'campaign';
     h += chip('funnel', 'campaign', 'By campaign', by === 'campaign') + chip('funnel', 'signal', 'By signal', by === 'signal') + chip('funnel', 'sequence', 'By sequence', by === 'sequence') + chip('funnel', 'cohort', 'By cohort', by === 'cohort');
@@ -50081,25 +50045,6 @@ function _crmRender() {
     + ' onclick="_crmOpen(this.dataset.kind,this.dataset.id)" onkeydown="if(event.key===\'Enter\')_crmOpen(this.dataset.kind,this.dataset.id)">' + inner + '</div>';
   const empty = (msg) => { list.innerHTML = '<div class="crm-empty">' + (_crm.err ? '' : msg) + '</div>'; };
   const filtered = _crm.q || _crm.grade || _crm.status || _crm.stage;
-  if (_crm.view === 'outbound') {
-    const items = _crmObList();
-    if (!items.length) {
-      empty(_crm.q || _crm.ob.channel ? 'Nothing matches.' : _crm.ob.tab === 'pending' ? 'Nothing waiting for you. Workers put drafts here when a sequence step comes due.'
-        : _crm.ob.tab === 'blocked' ? 'Nothing blocked.' : 'Nothing yet.');
-      return;
-    }
-    const bulk = _crm.ob.tab === 'pending';
-    if (!_crm.sel) _crm.sel = new Set();
-    for (const id of [..._crm.sel]) if (!items.some(t => t.id === id)) _crm.sel.delete(id);
-    list.innerHTML = (bulk ? _crmBulkBar(items) : '') + items.map(t => row('touch', t.id, (bulk ? '<input type="checkbox" class="crm-pick" aria-label="Select" data-id="' + esc(t.id) + '"' + (_crm.sel.has(t.id) ? ' checked' : '') + ' onclick="event.stopPropagation()" onchange="_crmPick(this.dataset.id,this.checked)">' : '') + _crmAvatar(t.contact_name || t.account_name)
-      + '<div class="crm-main"><div class="crm-line"><span class="crm-name">' + esc(t.contact_name || t.account_name || 'Unknown') + '</span>'
-      + (t.contact_name && t.account_name ? '<span class="crm-meta crm-co">' + esc(t.account_name) + '</span>' : '') + '</div>'
-      + '<div class="crm-meta crm-subj">' + esc(_crmSubject(t)) + '</div>'
-      + '<div class="crm-meta">' + esc([_crmChannelName(t.channel) + (t.action && t.action !== t.channel ? ' ' + t.action : ''), t.due_date ? 'due ' + t.due_date : '', t.assignee ? 'by ' + t.assignee : ''].filter(Boolean).join(' · ')) + '</div></div>'
-      + _crmTouchPill(t), ' crm-obrow')).join('')
-      + (items.length >= 1000 ? '<div class="crm-meta crm-capnote">Showing the first 1000 touches.</div>' : '');
-    return;
-  }
   if (_crm.view === 'funnel') { list.innerHTML = _crmFunnelHtml(rows); _crmFunnelBars(); return; }
   if (_crm.view === 'activity') {
     const d = rows || {};
@@ -50358,7 +50303,13 @@ async function _crmTouchSkip(id) {
 // after a decision the next draft opens, and its buttons stay off for a moment
 // so a double tap cannot decide it too.
 const _CRM_SETTLE_MS = 700;
-function _crmTouchById(id) { return (_crm.data.outbound || []).find(t => t.id === id) || ((_crm.data.followups || {}).touches || []).find(t => t.id === id); }
+function _crmTouchById(id) { return (_crm.touch && _crm.touch.id === id ? _crm.touch : null) || ((_crm.data.followups || {}).touches || []).find(t => t.id === id); }
+
+// Back from a touch's record: to the Outbound list it was opened from.
+function _crmTouchBack() {
+  _crmClose();
+  switchView('outbound');
+}
 
 // The later steps written for this person (crm_outbound `copy`): approving
 // this touch approves them as written, each sent on its own day.
@@ -50386,7 +50337,7 @@ async function _crmTouchHtml(t) {
   let h = '<div class="cx-drawer crm-touch-detail" role="dialog" aria-label="' + esc(_crmSubject(t)) + '"><div class="cx-dhead crm-dhead">'
     + _crmTouchPill(t) + '<span class="cx-pill cx-idle">' + esc(_crmChannelName(t.channel)) + (t.action && t.action !== t.channel ? ' ' + esc(t.action) : '') + '</span>'
     + '<span class="crm-dspacer"></span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
-  h += '<button class="btn crm-back" onclick="_crmClose()">&#x2039; All drafts</button>';
+  h += '<button class="btn crm-back" onclick="_crmTouchBack()">&#x2039; Outbound</button>';
   h += '<h3 class="crm-dtitle">' + esc(_crmSubject(t)) + '</h3>';
   h += '<div class="crm-meta crm-dmeta">' + esc([t.contact_name || t.account_name, t.account_name && t.contact_name ? t.account_name : '', t.due_date ? 'due ' + t.due_date : '', t.created ? 'drafted ' + timeAgo(t.created) : ''].filter(Boolean).join(' · ')) + '</div>';
   if (blocked) h += '<div class="crm-blocked">' + esc(blocked) + '. ' + (v && v.ok === false ? 'Edit the draft, or ask its worker to redraft.' : 'It cannot go out; decline it so the worker moves on.') + '</div>';
@@ -50434,7 +50385,7 @@ async function _crmTouchHtml(t) {
         : (t.status === 'drafted' ? '<button class="btn primary crm-approve" data-id="' + id + '" onclick="_crmDecide(this.dataset.id,\'approve\')"' + (blocked ? ' disabled title="' + esc(blocked) + '"' : dis) + '>&#x2713; Approve<span class="crm-long"> touch</span></button>' : '')
           + '<button class="btn" data-id="' + id + '" onclick="_crm.editing=this.dataset.id;_crmDrawerRender()"' + dis + '>Edit<span class="crm-long"> draft</span></button>'
           + '<button class="btn" data-id="' + id + '" onclick="_crmDecide(this.dataset.id,\'decline\')"' + dis + '>Decline</button>'
-          + (t.assignee ? '<button class="btn" data-id="' + id + '" onclick="_crmRedraft(this.dataset.id)"' + dis + ' title="Ask ' + esc(t.assignee) + ' to redraft it, with your note">Redraft</button>' : ''))
+          + (t.assignee ? '<button class="btn" data-id="' + id + '" onclick="_crmRedraft(_crmTouchById(this.dataset.id))"' + dis + ' title="Ask ' + esc(t.assignee) + ' to redraft it, with your note">Redraft</button>' : ''))
       + '</div>';
   } else if (t.status === 'approved') {
     foot += '<div class="crm-decide"><div class="crm-meta crm-wrap">Approved' + (t.approved_at ? ' ' + esc(timeAgo(t.approved_at)) : '')
@@ -50446,14 +50397,6 @@ async function _crmTouchHtml(t) {
   return h + foot + '</div>';
 }
 
-// The next draft in the list after this one (or before it, at the end).
-function _crmNextAfter(id) {
-  const list = _crmObList();
-  const i = list.findIndex(t => t.id === id);
-  if (i < 0) return '';
-  return (list[i + 1] || list[i - 1] || {}).id || '';
-}
-
 async function _crmDecide(id, how) {
   if (_crm.busy) return;
   if (Date.now() < _crm.settleUntil) { console.info('[crm] crm_decide_ignored_after_advance', id); return; }
@@ -50463,7 +50406,6 @@ async function _crmDecide(id, how) {
     if (r === null) return;
     reason = String(r || '').trim();
   }
-  const next = _crmNextAfter(id);
   _crm.busy = true; _crmDrawerRender();
   try {
     if (how === 'approve') {
@@ -50482,8 +50424,7 @@ async function _crmDecide(id, how) {
   _crm.busy = false; _crm.editing = '';
   const t = _crmTouchById(id);
   if (t) t.status = how === 'approve' ? 'approved' : 'skipped';
-  if (_crm.view === 'outbound' && next) { _crm.settleUntil = Date.now() + _CRM_SETTLE_MS; _crm.open = { kind: 'touch', id: next }; setTimeout(() => { if (_crm.open && _crm.open.id === next) _crmDrawerRender(); }, _CRM_SETTLE_MS + 20); }
-  else _crmClose();
+  _crmClose();
   _crmRender();
   if (_crm.open) _crmDrawerRender();
   _crmLoad();
@@ -50506,12 +50447,14 @@ async function _crmSaveDraft(id) {
 }
 
 // Agentic loop: the owner's note goes to the worker that wrote the draft.
-async function _crmRedraft(id) {
-  const t = _crmTouchById(id);
+// `t` is a plain touch: { id, assignee, channel, action, contact_id, and
+// contact_name, account_name or name }. The CRM record and the Outbound tab
+// both call this, so the worker gets the same ask from either.
+async function _crmRedraft(t) {
   if (!t || !t.assignee) return;
   const note = await showPrompt('What should ' + t.assignee + ' change?', 'Shorter, mention their recent post, ...');
   if (note === null || !String(note).trim()) return;
-  const text = 'Redraft CRM touch ' + t.id + ' (' + _crmChannelName(t.channel) + ' ' + t.action + ' to ' + (t.contact_name || t.account_name) + '). The owner says: ' + String(note).trim()
+  const text = 'Redraft CRM touch ' + t.id + ' (' + _crmChannelName(t.channel) + ' ' + t.action + ' to ' + (t.contact_name || t.account_name || t.name || 'them') + '). The owner says: ' + String(note).trim()
     + '\nRead the person first (GET /api/crm/contacts/' + t.contact_id + '/brief), then PATCH /api/crm/touches/' + t.id + ' with the new body. It comes back to the owner for approval.';
   try {
     const r = await _directInteractionFetch(API + '/api/sessions/' + encodeURIComponent(t.assignee) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
@@ -50742,43 +50685,6 @@ function _crmFunnelHtml(d) {
 // Bar widths from data-w (the slop ratchet refuses inline styles).
 function _crmFunnelBars() {
   document.querySelectorAll('#crm-view .crm-step-bar[data-w], #crm-drawer .crm-step-bar[data-w]').forEach(b => { b.style.width = Math.min(100, Number(b.dataset.w) || 0) + '%'; });
-}
-
-// Bulk decisions on the Pending list (desktop; a phone decides one at a time).
-function _crmBulkBar(items) {
-  const n = _crm.sel.size, all = items.length > 0 && items.every(t => _crm.sel.has(t.id));
-  return '<div class="crm-bulk"><label class="crm-bulk-all"><input type="checkbox" aria-label="Select all"' + (all ? ' checked' : '') + ' onchange="_crmPickAll(this.checked)"> '
-    + (n ? esc(n) + ' selected' : 'Select all') + '</label>'
-    + '<button class="btn primary" onclick="_crmBulk(\'approve\')"' + (n ? '' : ' disabled') + '>Approve ' + (n || '') + '</button>'
-    + '<button class="btn" onclick="_crmBulk(\'decline\')"' + (n ? '' : ' disabled') + '>Decline ' + (n || '') + '</button></div>';
-}
-function _crmPick(id, on) { if (on) _crm.sel.add(id); else _crm.sel.delete(id); _crmRender(); }
-function _crmPickAll(on) { _crm.sel = new Set(on ? _crmObList().map(t => t.id) : []); _crmRender(); }
-
-async function _crmBulk(how) {
-  const ids = [..._crm.sel];
-  if (!ids.length || _crm.busy) return;
-  let reason = '';
-  if (how === 'decline') {
-    const r = await showPrompt('Decline ' + ids.length + ' drafts? Say why if you like: their workers read it.', 'Why (optional)');
-    if (r === null) return;
-    reason = String(r || '').trim();
-  } else if (!(await showConfirm('Approve ' + ids.length + ' drafts? Each worker sends its own.', 'Approve ' + ids.length))) return;
-  _crm.busy = true;
-  let ok = 0;
-  const refused = [];
-  for (const id of ids) {
-    try {
-      if (how === 'approve') await _crmApi('/touches/' + encodeURIComponent(id) + '/approve', { method: 'POST' });
-      else await _crmApi('/touches/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ status: 'skipped', result: 'declined by the owner' + (reason ? ': ' + reason : '') }) });
-      ok++;
-    } catch (e) { refused.push(e.message); }
-  }
-  _crm.busy = false;
-  _crm.sel.clear();
-  console.info('[crm] crm_bulk_decided', { how, ok, refused: refused.length });
-  showToast((how === 'approve' ? 'Approved ' : 'Declined ') + ok + (refused.length ? '; ' + refused.length + ' refused: ' + refused[0] : ''), refused.length > 0);
-  _crmLoad();
 }
 
 const _CRM_CAMPAIGN_PILL = { active: 'cx-ok', draft: 'cx-idle', paused: 'cx-warn', done: 'cx-idle' };
@@ -51238,8 +51144,12 @@ async function _crmDrawerRender() {
     return;
   }
   if (o.kind === 'touch') {
+    // Read fresh on every render (a worker may have redrafted it); the
+    // person's touches when the person is known, which is a short list.
     let t = _crmTouchById(o.id);
-    if (!t) { try { t = ((await _crmApi('/touches?limit=1000')) || []).find(x => x.id === o.id); } catch (e) { console.warn('[crm] touch load failed', e); } }
+    const who = (t && t.contact_id) || (_crm.touchHint && _crm.touchHint.id === o.id ? _crm.touchHint.contact_id : '');
+    try { t = ((await _crmApi('/touches?' + (who ? 'contact_id=' + encodeURIComponent(who) : 'limit=1000'))) || []).find(x => x.id === o.id) || t; } catch (e) { console.warn('[crm] touch load failed', e); }
+    if (t) _crm.touch = t;
     if (!_crm.seqs) { try { _crm.seqs = await _crmApi('/sequences'); } catch (_) { _crm.seqs = []; } }
     const html = t ? await _crmTouchHtml(t) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
     if (!_crm.open || _crm.open.id !== o.id || gen !== _crm.drawerGen) return;
@@ -86468,6 +86378,7 @@ let _obConnectors = {};      // connector id -> connector, for "how it goes out"
 let _obState = 'needs';      // the view: needs | scheduled | approved | sent | declined | failed | all
 let _obChannel = '';         // channel filter, '' = all
 let _obWorker = '';          // worker filter, '' = all
+let _obKind = '';            // source filter, '' = all; 'crm' when the CRM tab's Outbound entry opened it
 let _obQuery = '';           // search text
 let _obOpen = '';            // ref of the open item
 const _obSelected = new Set();   // refs ticked for a bulk decision
@@ -86552,14 +86463,30 @@ function _obBadge() {
 function _obSetView(v) { _obState = v; _obSelected.clear(); _obOpen = ''; _obRender(); }
 function _obSetChannel(c) { _obChannel = _obChannel === c ? '' : c; _obRender(); }
 function _obSetWorker(w) { _obWorker = w; _obRender(); }
+function _obSetKind(k) { _obKind = k || ''; _obSelected.clear(); _obOpen = ''; _obRender(); }
+const _OB_KIND_LABEL = { crm: 'From CRM', email: 'Email', outbound: 'Browser', social: 'Social', chat: 'Chat' };
+
+// The counts the views show, over the whole record of the kind in view: the
+// feed's per-kind counts when it publishes them (CRM), else the listed items.
+function _obCounts() {
+  const d = _obData || {};
+  if (!_obKind) return { counts: d.counts || {}, total: d.n_considered || (d.items || []).length, whole: true };
+  const k = (d.kinds || {})[_obKind];
+  if (k && k.counts) return { counts: k.counts, total: k.n_considered || 0, whole: true };
+  const counts = {};
+  const mine = (d.items || []).filter(it => it.kind === _obKind);
+  mine.forEach(it => { counts[it.state] = (counts[it.state] || 0) + 1; });
+  return { counts, total: mine.length, whole: false };
+}
 function _obSearch(q) { _obQuery = (q || '').trim().toLowerCase(); _obRender(); }
 
 function _obVisible() {
   const all = (_obData && _obData.items) || [];
   return all.filter(it => (_obState === 'all' || it.state === _obState)
+    && (!_obKind || it.kind === _obKind)
     && (!_obChannel || it.channel === _obChannel)
     && (!_obWorker || it.worker === _obWorker)
-    && (!_obQuery || [it.worker, it.to, it.subject, it.text, it.account, it.channel, it.reason, it.target]
+    && (!_obQuery || [it.worker, it.to, it.to_name, it.crm && it.crm.name, it.subject, it.text, it.account, it.channel, it.reason, it.target]
       .some(f => (f || '').toLowerCase().includes(_obQuery))));
 }
 
@@ -86601,9 +86528,8 @@ function _obRender() {
   const view = document.getElementById('outbound-view');
   if (!view || view.style.display === 'none') return;
   const d = _obData || { items: [], counts: {}, channels: {} };
-  const counts = d.counts || {};
-  // Every message on record; the list itself is capped per source.
-  const total = d.n_considered || (d.items || []).length;
+  // Every message on record (of the kind in view); the list itself is capped per source.
+  const { counts, total } = _obCounts();
   // Row 1: the views. One row; it scrolls sideways on a phone. An empty
   // view other than the one open is left out, so the row stays short.
   document.getElementById('ob-views').innerHTML = _OB_VIEWS.map(([k, label]) => {
@@ -86612,9 +86538,23 @@ function _obRender() {
     return '<button class="ob-view' + (_obState === k ? ' on' : '') + '" role="tab" aria-selected="' + (_obState === k) + '" data-v="' + k
       + '" onclick="_obSetView(this.dataset.v)">' + esc(label) + '<span class="ob-count' + (k === 'needs' && n ? ' hot' : '') + '">' + n + '</span></button>';
   }).join('');
-  // Row 2: channels (with how each goes out) and workers.
-  const chans = Object.entries(d.channels || {}).sort((a, b) => (b[1].needs - a[1].needs) || (b[1].total - a[1].total));
-  const workers = [...new Set((d.items || []).map(i => i.worker).filter(Boolean))].sort();
+  // Row 2: the kind filter, channels (with how each goes out) and workers,
+  // each over the kind in view.
+  const kindItems = (d.items || []).filter(i => !_obKind || i.kind === _obKind);
+  let chanMap = d.channels || {};
+  if (_obKind) {
+    chanMap = {};
+    kindItems.forEach(it => {
+      const e = chanMap[it.channel] || (chanMap[it.channel] = { total: 0, needs: 0, via: it.via, connector: it.connector, connector_label: it.connector_label });
+      e.total++; if (it.state === 'needs') e.needs++;
+    });
+  }
+  const chans = Object.entries(chanMap).sort((a, b) => (b[1].needs - a[1].needs) || (b[1].total - a[1].total));
+  const workers = [...new Set(kindItems.map(i => i.worker).filter(Boolean))].sort();
+  const kindEl = document.getElementById('ob-kind');
+  if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\')"'
+    + ' title="Showing only ' + esc((_OB_KIND_LABEL[_obKind] || _obKind).toLowerCase()) + ' messages. Tap to show every message." aria-label="Remove the ' + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' filter">'
+    + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' <span aria-hidden="true">&#x2715;</span></button>' : '';
   const chip = (c, info) => {
     const [ico, name] = _obChan(c);
     const r = _obRoute({ via: info.via, connector: info.connector, connector_label: info.connector_label });
@@ -86654,7 +86594,8 @@ function _obRenderList() {
   if (!rows.length) {
     const empty = { needs: 'Nothing is waiting for you. When a worker wants to message someone outside, it shows up here first.',
       scheduled: 'Nothing is scheduled.', approved: 'Nothing approved is still on its way.', sent: 'Nothing sent yet.' }[_obState] || 'Nothing here.';
-    list.innerHTML = '<div class="ob-empty">' + esc(_obQuery || _obChannel || _obWorker ? 'No messages match these filters.' : empty) + '</div>';
+    list.innerHTML = '<div class="ob-empty">' + esc(_obQuery || _obChannel || _obWorker ? 'No messages match these filters.'
+      : (_obKind === 'crm' && _obState === 'needs' ? 'No CRM drafts are waiting for you. Workers put them here when a sequence step comes due.' : empty)) + '</div>';
     return;
   }
   list.innerHTML = rows.map(it => {
@@ -86673,6 +86614,7 @@ function _obRenderList() {
       + '<div class="ob-row-to">' + esc((it.account ? it.account + ' → ' : '') + _obWho(it))
       + (route.ok === false ? ' <span class="ob-warn" title="' + esc(route.text) + '">' + (route.kind === 'whatsapp' ? 'not linked' : 'connector missing') + '</span>' : '')
       + (it.state !== 'needs' && _obState === 'all' ? ' <span class="cx-pill ' + pill[0] + '">' + esc(pill[1]) + '</span>' : '')
+      + (it.blocked && it.state === 'needs' ? ' <span class="cx-pill cx-bad ob-blocked-pill" title="' + esc(it.blocked) + '">blocked</span>' : '')
       + '</div></div></div>';
   }).join('');
 }
@@ -86680,9 +86622,9 @@ function _obRenderList() {
 // The view's total when the list holds fewer (history is capped per source);
 // 0 when the list is the whole view or a filter narrows it.
 function _obCapped(shown) {
-  const d = _obData || {};
   if (_obChannel || _obWorker || _obQuery) return 0;
-  const total = _obState === 'all' ? (d.n_considered || 0) : ((d.counts || {})[_obState] || 0);
+  const c = _obCounts();
+  const total = _obState === 'all' ? (c.total || 0) : ((c.counts || {})[_obState] || 0);
   return total > shown ? total : 0;
 }
 
@@ -86729,10 +86671,22 @@ function _obRenderDetail() {
       + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>' : '')
       + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref)">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
       + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
+  } else if (it.kind === 'crm' && it.state === 'needs') {
+    // A CRM draft that cannot go out as it stands: Approve says why not, and
+    // Discard tells its worker to move on.
+    actions = '<button class="btn primary ob-approve" disabled title="' + esc(it.blocked || 'Cannot be approved yet') + '">Approve</button>'
+      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
     // scheduled and not yet out: the owner can still call it off.
     actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref)">Cancel send</button>';
+  }
+  // A CRM touch: the person, a redraft by its worker, and the full record
+  // (brief, checks, later steps, edit), the same as the CRM tab offers.
+  if (it.kind === 'crm') {
+    actions += (it.contact_id ? '<button class="btn ob-crm-person" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id)">Open person</button>' : '')
+      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref)" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
+      + '<button class="btn ob-crm-review" data-ref="' + q + '" onclick="_obCrmReview(this.dataset.ref)" title="The brief, the checks, later steps, and Edit">Full review</button>';
   }
   const parent = it.parent && (it.parent.text || it.parent.author) ? it.parent : null;
   const thread = Array.isArray(it.thread) ? it.thread : [];
@@ -86753,6 +86707,8 @@ function _obRenderDetail() {
       + (waited ? '<span class="ob-dim ob-waited">' + esc(waited) + '</span>' : '<span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>')
       + '</div>'
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')
+    + (it.blocked && it.state === 'needs' ? '<div class="ob-section ob-error ob-blocked"><div class="ob-section-h">Blocked: ' + esc(it.blocked) + '</div>'
+        + 'Edit it in the full review, ask ' + esc(it.worker || 'its worker') + ' to redraft it, or discard it so the worker moves on.</div>' : '')
     + '<div id="ob-sched-row" class="ob-sched" hidden></div>'
     + '<div class="ob-fields">'
       + _obField('From', it.account) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
@@ -86778,7 +86734,7 @@ function _obRenderDetail() {
             + '</div>').join('') + '</div>' : '')
     + (it.result_url ? '<div class="ob-section"><div class="ob-section-h">Posted</div><a href="' + esc(it.result_url) + '" target="_blank" rel="noopener">' + esc(it.result_url) + '</a></div>' : '')
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
-    + (it.decision_reason ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : '');
+    + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : '');
   _obRenderSide(it);
   if (editing) { const ta = document.getElementById('ob-edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
 }
@@ -86808,7 +86764,8 @@ function _obRenderSide(it) {
       + (a.status || c.status ? '<div class="ob-kv"><span>Status</span><span>' + esc(a.status || c.status) + '</span></div>' : '')
       + (a.industry ? '<div class="ob-kv"><span>Industry</span><span>' + esc(a.industry) + '</span></div>' : '')
       + (c.last_touch ? '<div class="ob-kv"><span>Last touch</span><span>' + esc(String(c.last_touch).slice(0, 10)) + '</span></div>' : '')
-      + '<button class="btn ob-card-btn" onclick="switchView(\'crm\')">Open CRM</button></div>';
+      + (it.kind === 'crm' && it.contact_id ? '<button class="btn ob-card-btn" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id)">Open person</button>'
+        : '<button class="btn ob-card-btn" onclick="switchView(\'crm\')">Open CRM</button>') + '</div>';
   }
   html += '<div class="ob-card"><div class="ob-card-h">How it goes out</div>'
     + '<div class="ob-route' + (route.ok === false ? ' bad' : '') + '">' + esc(route.text) + '</div>'
@@ -86825,6 +86782,25 @@ function _obRenderSide(it) {
     + esc(it.scheduled_at ? (it.state === 'sent' ? 'Was due ' : 'Sends ') + _apprWhenText(it.scheduled_at)
       : (it.sent_at ? 'Sent ' + new Date(it.sent_at * 1000).toLocaleString() : 'Not scheduled')) + '</div></div>';
   side.innerHTML = html;
+}
+
+// A CRM touch's person, its record and a redraft, through the CRM's own calls.
+function _obCrmPerson(contactId) {
+  if (!contactId) return;
+  switchView('crm');
+  _crmOpen('person', contactId);
+}
+function _obCrmReview(ref) {
+  const it = _obItem(ref);
+  if (!it || it.kind !== 'crm') return;
+  _crm.touchHint = { id: it.id, contact_id: it.contact_id || '' };
+  switchView('crm');
+  _crmOpen('touch', it.id);
+}
+function _obCrmRedraft(ref) {
+  const it = _obItem(ref);
+  if (!it || it.kind !== 'crm') return;
+  return _crmRedraft({ id: it.id, assignee: it.worker, channel: it.channel, action: it.action, contact_id: it.contact_id, name: it.to_name || _obWho(it) });
 }
 
 function _obEdit(ref) {
@@ -86889,8 +86865,8 @@ async function _obEmailRelease(id, body) {
 // One decision through the item's own path. Returns '' on success, else why not.
 async function _obDecideOne(it, verb, reason, extra) {
   // A CRM touch is decided with the CRM's own approve and skip, the same calls
-  // the CRM tab's Outbound view makes (owner, 2026-11-30: drafted touches were
-  // missing from this flow).
+  // and the same note the CRM record's Approve and Decline make (owner,
+  // 2026-11-30: drafted touches were missing from this flow).
   if (it.kind === 'crm') {
     // An edited draft is saved through the CRM's own PATCH first (voice check,
     // the owner's edit kept as an example), so the approve covers those words.
@@ -86905,7 +86881,7 @@ async function _obDecideOne(it, verb, reason, extra) {
     const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
     const r = await fetch(url, verb === 'approve'
       ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
-      : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: reason || 'Discarded in Outbound' }) });
+      : { method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'skipped', result: 'declined by the owner' + (reason ? ': ' + reason : '') }) });
     const d = await r.json().catch(() => ({}));
     return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
   }
@@ -87002,15 +86978,21 @@ async function _obCancel(ref) {
 async function _obBulk(verb) {
   const refs = [..._obSelected];
   if (!refs.length) return;
-  const ok = await showConfirm((verb === 'approve' ? 'Approve and send ' : 'Discard ') + refs.length + ' message' + (refs.length === 1 ? '' : 's') + '?',
-    verb === 'approve' ? 'Approve ' + refs.length : 'Discard ' + refs.length, verb !== 'approve');
-  if (!ok) return;
+  // A discard takes one note for every worker, as the CRM's bulk decline did.
+  let reason = '';
+  if (verb === 'approve') {
+    if (!(await showConfirm('Approve and send ' + refs.length + ' message' + (refs.length === 1 ? '' : 's') + '?', 'Approve ' + refs.length))) return;
+  } else {
+    const r = await showPrompt('Discard ' + refs.length + ' message' + (refs.length === 1 ? '' : 's') + '? Nothing is sent. A note for their workers (optional):', 'Why not');
+    if (r === null) return;
+    reason = String(r).trim();
+  }
   let failed = 0;
   for (const ref of refs) {
     const it = _obItem(ref);
     if (!it) continue;
     _obBusy.add(ref);
-    const err = await _obDecideOne(it, verb, '');
+    const err = await _obDecideOne(it, verb, reason);
     _obBusy.delete(ref);
     if (err) failed++;
     else _obSelected.delete(ref);
