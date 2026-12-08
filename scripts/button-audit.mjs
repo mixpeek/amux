@@ -171,7 +171,9 @@ for (const m of app.matchAll(/([\w$.'"()[\]#-]+)\.addEventListener\('click',\s*(
   const h = handlerOf(body) || (body.match(/^([\w$]+)/) || [])[1] || '';
   if (!h || ['close', 'dismiss'].includes(h)) continue;
   const target = m[1];
-  const isDoc = /^document$/.test(target);
+  // window is the same as document here: a capture listener there is a
+  // global delegate (the worker-card Ctrl/Shift selection), not a control.
+  const isDoc = /^(document|window)$/.test(target);
   if (isDoc) continue; // outside-click closers and global delegates, not controls
   const res = resolveTarget(target, m.index);
   rows.push({ file: 'app.js', line: lineOf(app, m.index), wiring: 'addEventListener', handler: h, tagName: res.tagName, id: res.id,

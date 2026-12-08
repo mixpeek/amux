@@ -4471,6 +4471,7 @@ function _workerActionEligible(s,key) {
   const lifecycle=s.lifecycle||'active';
   if(key==='start') return !s.running && !s.archived && lifecycle==='active';
   if(key==='pause') return !!s.running && !s.archived && lifecycle==='active';
+  if(key==='stop') return !!s.running;
   if(key==='resume') return lifecycle==='paused'||lifecycle==='expired';
   if(key==='archive') return !s.archived && ['paused','expired'].includes(lifecycle);
   if(key==='wake') return !!s.archived;
@@ -4539,17 +4540,104 @@ function _wselBox(name) {
 }
 function _wselRerender() {
   _renderPausedSection(); _renderExpiredSection(); _renderArchivedSection();
+  _wselPaint();
+}
+// The main cards are not re-rendered for a selection change (a full render()
+// per click would rebuild every card); their class is set in place here, and
+// _renderSessionCard writes the same class so a later render keeps it.
+function _wselPaint() {
+  document.querySelectorAll('#cards .card[data-session]').forEach(c => {
+    const on = _workerSel.has(c.dataset.session);
+    c.classList.toggle('wsel-on', on);
+    c.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+// CTRL/CMD AND SHIFT CLICK SELECT WORKERS (owner, 2026-12-07: "control-select
+// multiple workers and that way I can do a bulk delete of, say, stopped
+// workers ... through a Control and Shift select"). The main cards and the
+// paused/expired/archived rows feed the same _workerSel the row checkboxes do,
+// so the bar below acts on one set with one eligibility predicate. Ctrl or Cmd
+// toggles one worker; Shift adds every shown worker between the last one
+// clicked and this one, in screen order.
+const _WSEL_ITEMS = '#cards .card[data-session], #paused-section .paused-card[data-session], #expired-section .paused-card[data-session], #archived-section .archived-card[data-session]';
+let _wselAnchor = null;
+let _wselLast = null;
+function _wselItemFor(e) {
+  const t = e.target;
+  if (!t || !t.closest) return null;
+  const item = t.closest(_WSEL_ITEMS);
+  if (!item || item.classList.contains('draft-card')) return null;
+  // Typing, menus and the row's own checkbox keep their meaning.
+  if (t.closest('input, textarea, select, [contenteditable="true"], .card-menu, .wsel, .worker-group-menu')) return null;
+  return item;
+}
+function _wselShownNames() {
+  return [...document.querySelectorAll(_WSEL_ITEMS)]
+    .filter(c => c.offsetParent !== null && !c.classList.contains('draft-card'))
+    .map(c => c.dataset.session)
+    .filter((n, i, a) => n && a.indexOf(n) === i && _wselWorker(n));
+}
+function _wselClick(name, range) {
+  if (!_wselWorker(name)) return;
+  if (range && _wselAnchor && _wselAnchor !== name) {
+    const shown = _wselShownNames();
+    const a = shown.indexOf(_wselAnchor), b = shown.indexOf(name);
+    if (a >= 0 && b >= 0) {
+      shown.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(n => _workerSel.add(n));
+      _wselRerender();
+      return;
+    }
+  }
+  if (_workerSel.has(name)) _workerSel.delete(name); else _workerSel.add(name);
+  _wselAnchor = name;
+  _wselRerender();
+}
+function _wselToggleOne(name) { closeAllMenus(); _wselClick(name, false); }
+function _wselModifierEvent(e) {
+  if (e.button !== 0 || e.altKey) return;
+  const range = e.shiftKey, toggle = e.ctrlKey || e.metaKey;
+  if (!range && !toggle) return;
+  const item = _wselItemFor(e);
+  if (!item) return;
+  e.preventDefault();
+  e.stopPropagation();
+  // macOS sends Ctrl-click as contextmenu and some browsers also send the
+  // click: the second event of that pair, on the same card, is the same
+  // gesture. Two quick clicks are two gestures and both count.
+  const now = Date.now(), name = item.dataset.session;
+  const prev = _wselLast;
+  _wselLast = { name, type: e.type, ctrl: e.ctrlKey, at: now };
+  if (prev && prev.name === name && prev.ctrl && e.ctrlKey && prev.type !== e.type && now - prev.at < 300) {
+    _wselLast = null;  // the pair is complete; the next event starts a new gesture
+    return;
+  }
+  _wselClick(name, range && !toggle);
+}
+if (typeof window !== 'undefined') {
+  // Window capture runs before the card's own onclick and the document-level
+  // link handlers, so a modified click never also folds the card or opens it.
+  window.addEventListener('click', _wselModifierEvent, true);
+  window.addEventListener('contextmenu', e => { if (e.ctrlKey && !e.metaKey) _wselModifierEvent(e); }, true);
+  // Shift-click would otherwise select the text between the two cards.
+  window.addEventListener('mousedown', e => { if (e.button === 0 && e.shiftKey && _wselItemFor(e)) e.preventDefault(); }, true);
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !_workerSel.size || e.defaultPrevented) return;
+    const a = document.activeElement;
+    if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    if (document.querySelector('#modal-backdrop.open, .modal-overlay.open, #peek-overlay.active, .card-menu.open')) return;
+    _wselClear();
+  });
 }
 function _wselToggle(name,on) { if(on) _workerSel.add(name); else _workerSel.delete(name); _wselRerender(); }
 function _wselGroup(kind,on) { _workerGroupMembers(kind).forEach(s=>{ if(on) _workerSel.add(s.name); else _workerSel.delete(s.name); }); _wselRerender(); }
-function _wselClear() { _workerSel.clear(); _wselRerender(); }
+function _wselClear() { _workerSel.clear(); _wselAnchor = null; _wselRerender(); }
 function _wselWorker(name) {
   const s=sessions.find(x=>x.name===name);
   if(s) return s;
   const w=_expiredWorkerInventory.get(name);
   return w?{...w,name,lifecycle:'expired',archived:false,running:false}:null;
 }
-const _WSEL_ACTIONS=['resume','wake','archive','delete'];
+const _WSEL_ACTIONS=['start','stop','pause','resume','wake','archive','delete'];
 function _renderWorkerSelBar() {
   [..._workerSel].forEach(n=>{ if(!_wselWorker(n)) _workerSel.delete(n); });
   let bar=document.getElementById('worker-selbar');
@@ -4560,7 +4648,7 @@ function _renderWorkerSelBar() {
     const n=picked.filter(s=>_workerActionEligible(s,k)).length;
     return n?'<button type="button" class="btn'+(_VISIBLE_ACTIONS[k].danger?' danger':'')+'" onclick="_wselRun(\''+k+'\')">'+_VISIBLE_ACTIONS[k].label+' '+n+'</button>':'';
   }).join('');
-  const html='<span class="worker-selbar-count">'+picked.length+' selected</span>'+(btns||'<span class="worker-selbar-note">No action applies to these</span>')+'<button type="button" class="btn" onclick="_wselClear()">Clear</button>';
+  const html='<span class="worker-selbar-count">'+picked.length+' selected</span>'+(btns||'<span class="worker-selbar-note">No action applies to these</span>')+'<button type="button" class="btn" onclick="_wselClear()">Clear</button><span class="worker-selbar-hint">Ctrl/&#x2318;-click to add, Shift-click for a range</span>';
   if(bar.innerHTML!==html) bar.innerHTML=html;
 }
 async function _wselRun(key) {
@@ -9742,7 +9830,11 @@ function _workerActionDefinitions(s) {
 function _renderWorkerActionMenu(s, surface) {
   const peek = surface === 'peek';
   const itemClass = peek ? 'peek-more-item' : 'card-menu-item';
-  return _workerActionDefinitions(s).map(action => {
+  // Phones have no Ctrl or Shift: the card menu is their way into the
+  // selection the bulk bar acts on.
+  const select = peek ? '' : '<div class="' + itemClass + '" role="menuitem" data-worker-action="select" onclick="event.stopPropagation();_wselToggleOne(\'' + escJs(s.name) + '\')" title="Add to the selection; Ctrl/&#x2318;-click or Shift-click a card does the same">'
+    + '<span class="mi">&#x2611;</span>' + (_workerSel.has(s.name) ? 'Unselect' : 'Select') + '</div><div class="card-menu-sep"></div>';
+  return select + _workerActionDefinitions(s).map(action => {
     if (action.separator) return '<div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
     const classes = itemClass + (action.danger ? ' danger' : '');
     const close = peek ? '_closePeekMore();' : '';
@@ -10567,7 +10659,7 @@ function _renderSessionCard(s) {
   // time and one consumer read it for one branch.
   const taskIsDesc = !runtimeBoard.cardless && displayTaskSource === 'desc' && !!displayTaskName;
   return `
-  <div class="card ${isExp ? 'expanded' : ''}" data-session="${esc(s.name)}" data-worker-status="${_sessStatusKey(s)}" data-pinned="${s.pinned ? '1' : '0'}" onclick="event.stopPropagation();toggle('${s.name}')">
+  <div class="card ${isExp ? 'expanded' : ''}${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}" data-worker-status="${_sessStatusKey(s)}" data-pinned="${s.pinned ? '1' : '0'}" onclick="event.stopPropagation();toggle('${s.name}')">
     <div class="card-header" onclick="headerTap('${s.name}', event)" onmousedown="tileMouseDown(event,'${s.name}')">
       <div class="card-header-top">
         <div class="card-drag-handle" title="Drag to reorder"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></svg></div>
@@ -12719,7 +12811,7 @@ function _renderPausedSection() {
       if (dir) meta.push(`<code title="${esc(rawDir)}">${esc(dir)}</code>`);
       if (ago) meta.push(`active ${ago}`);
       (s.tags || []).forEach(t => meta.push(`<span class="paused-card-tag">#${esc(t)}</span>`));
-      html += `<div class="paused-card" data-session="${esc(s.name)}">
+      html += `<div class="paused-card${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}">
         <div class="paused-card-top">
           ${_wselBox(s.name)}
           <span class="paused-card-name" onclick="openPeek('${esc(s.name)}')">${esc(s.name)}</span>
@@ -12832,7 +12924,7 @@ function _renderExpiredSection() {
       const epicCard = boardItems.find(c => w.cards.some(ch => ch.epic === c.id));
       const workerTitle = primary ? `${primary.id} · ${primary.title}` : w.name;
       const pending = _workerLifecyclePending.get(w.name);
-      html += `<div class="paused-card" data-session="${esc(w.name)}">
+      html += `<div class="paused-card${_workerSel.has(w.name) ? ' wsel-on' : ''}" data-session="${esc(w.name)}">
         <div class="paused-card-top">
           ${_wselBox(w.name)}
           <span class="paused-card-name">${esc(workerTitle)}</span>
@@ -12920,7 +13012,7 @@ function _renderArchivedSectionBody() {
       if (tokens) meta.push(`${tokens} tok`);
       if (s.creator) meta.push(`by ${esc(s.creator)}`);
       (s.tags || []).forEach(t => meta.push(`<span class="archived-card-tag">#${esc(t)}</span>`));
-      html += `<div class="archived-card" data-session="${esc(s.name)}">
+      html += `<div class="archived-card${_workerSel.has(s.name) ? ' wsel-on' : ''}" data-session="${esc(s.name)}">
         <div class="archived-card-top">
           ${_wselBox(s.name)}
           <span class="archived-card-name" onclick="openPeek('${esc(s.name)}')">${esc(s.name)}</span>
