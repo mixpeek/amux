@@ -252,8 +252,8 @@ pub(crate) fn begin_launch(name: &str, provider: &str) -> std::io::Result<(Strin
         json!({"run_id": run, "provider": provider, "started": ts}).to_string(),
     )?;
     if let Err(e) = std::fs::rename(&temp, dir.join("current.json")) {
-        let _ = std::fs::remove_file(&temp);
-        tracing::warn!(worker = %name, error = %e, measured = true, n_considered = 1,
+        let cleanup = std::fs::remove_file(&temp).err();
+        tracing::warn!(worker = %name, error = %e, cleanup_error = ?cleanup, measured = true, n_considered = 1,
             verdict = "native_status_launch_record_failed", "launch record not written");
         return Err(e);
     }

@@ -2571,7 +2571,7 @@ async fn terminal_closed(state: &AppState, name: &str, reason: &str) {
 /// Follow an open terminal: record the conversation its CLI is on, and
 /// release it when the pane closes. One watcher per worker.
 fn spawn_terminal_watch(state: &AppState, name: &str) {
-    if !TERMINAL_WATCHERS.lock().unwrap().insert(name.to_string()) {
+    if !TERMINAL_WATCHERS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string()) {
         return;
     }
     let (state, name) = (state.clone(), name.to_string());
@@ -2598,7 +2598,7 @@ fn spawn_terminal_watch(state: &AppState, name: &str) {
                 }
             }
         }
-        TERMINAL_WATCHERS.lock().unwrap().remove(&name);
+        TERMINAL_WATCHERS.lock().unwrap_or_else(|e| e.into_inner()).remove(&name);
     });
 }
 
