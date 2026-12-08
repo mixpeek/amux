@@ -3767,7 +3767,7 @@ fn scan_subagent_activity_walk(now: f64) -> (BTreeMap<String, f64>, usize) {
         .join(".claude/projects");
     let claims = crate::api::session_verbs::conversation_claims();
     let mut known = SUBAGENT_DIRS.lock().unwrap_or_else(|p| p.into_inner());
-    let (newest, n_conv, full) = subagent_newest(&projects, now, &mut known, SUBAGENT_FULL_WALK_S);
+    let (newest, n_conv, full, _read) = subagent_newest(&projects, now, &mut known, SUBAGENT_FULL_WALK_S);
     if full {
         tracing::debug!(conversations = n_conv, subagent_dirs = newest.len(), verdict = "subagent_full_walk", "subagent scan walked every conversation");
     }
@@ -3788,14 +3788,15 @@ fn scan_subagent_activity_walk(now: f64) -> (BTreeMap<String, f64>, usize) {
 /// Conversation -> newest subagent transcript mtime, for conversations whose
 /// subagents wrote in the last hour. A full walk when `known` is missing or
 /// older than `full_every`, otherwise only the recorded dirs that are hot or
-/// changed (SUBAGENT_HOT_S). Returns the conversations (full walk) or dirs
-/// (between walks) it read, and whether this was a full walk.
+/// changed (SUBAGENT_HOT_S). Returns the conversations (full walk) or known
+/// dirs (between walks) it considered, whether this was a full walk, and how
+/// many subagents dirs it actually read.
 fn subagent_newest(
     projects: &std::path::Path,
     now: f64,
     known: &mut Option<SubagentDirs>,
     full_every: f64,
-) -> (Vec<(std::path::PathBuf, f64)>, usize, bool) {
+) -> (Vec<(std::path::PathBuf, f64)>, usize, bool, usize) {
     let full = known.as_ref().is_none_or(|k| now - k.walked_at >= full_every);
     if full {
         let mut dirs = Vec::new();
@@ -3823,8 +3824,9 @@ fn subagent_newest(
             d.newest = subagent_dir_newest(&d.subs);
         }
         let out = recent_subagents(&dirs, now);
+        let read = dirs.len();
         *known = Some(SubagentDirs { walked_at: now, dirs });
-        return (out, n_conv, true);
+        return (out, n_conv, true, read);
     }
     let k = known.as_mut().expect("checked above");
     let (mut read, mut skipped) = (0usize, 0usize);
@@ -3840,7 +3842,7 @@ fn subagent_newest(
     }
     tracing::trace!(read, skipped, verdict = "subagent_scan_cold_skipped", measured = true, n_considered = read + skipped,
         "subagent scan re-read only the hot or changed dirs");
-    (recent_subagents(&k.dirs, now), read, false)
+    (recent_subagents(&k.dirs, now), read + skipped, false, read)
 }
 
 fn mtime_secs(p: &std::path::Path) -> f64 {
@@ -4083,19 +4085,20 @@ mod subagent_walk_tests {
         touch(&projects.join("p1/c1/subagents/a.jsonl"));
         touch(&projects.join("p1/c2.jsonl")); // no subagents
         let mut known = None;
-        let (found, n, full) = subagent_newest(&projects, now, &mut known, 600.0);
+        let (found, n, full, _) = subagent_newest(&projects, now, &mut known, 600.0);
         assert!(full);
         assert_eq!(n, 2, "a full walk looks at every conversation");
         assert_eq!(found.len(), 1);
         // A conversation that starts its first subagent between full walks...
         touch(&projects.join("p2/c3.jsonl"));
         touch(&projects.join("p2/c3/subagents/b.jsonl"));
-        let (found, n, full) = subagent_newest(&projects, now + 30.0, &mut known, 600.0);
+        let (found, n, full, read) = subagent_newest(&projects, now + 30.0, &mut known, 600.0);
         assert!(!full, "a pass inside the window walked everything again");
-        assert_eq!(n, 1, "only the known subagent dir is read");
+        assert_eq!(n, 1, "only the known subagent dir is considered");
+        assert_eq!(read, 1, "the known hot dir is read");
         assert_eq!(found.len(), 1);
         // ...shows on the next full walk.
-        let (found, n, full) = subagent_newest(&projects, now + 601.0, &mut known, 600.0);
+        let (found, n, full, _) = subagent_newest(&projects, now + 601.0, &mut known, 600.0);
         assert!(full);
         assert_eq!(n, 3);
         assert_eq!(found.len(), 2);
@@ -4118,18 +4121,19 @@ mod subagent_walk_tests {
         touch(&projects.join("p1/c2.jsonl"));
         touch(&projects.join("p1/c2/subagents/hot.jsonl"));
         let mut known = None;
-        let (found, _, full) = subagent_newest(&projects, now, &mut known, 600.0);
+        let (found, _, full, _) = subagent_newest(&projects, now, &mut known, 600.0);
         assert!(full);
         assert_eq!(found.len(), 1, "only the hot conversation is recent: {found:?}");
-        let (found, n, full) = subagent_newest(&projects, now + 30.0, &mut known, 600.0);
+        let (found, n, full, read) = subagent_newest(&projects, now + 30.0, &mut known, 600.0);
         assert!(!full);
-        assert_eq!(n, 1, "the cold dir was re-read between full walks");
+        assert_eq!(n, 2, "every known dir is considered, so n_considered stays the population");
+        assert_eq!(read, 1, "the cold dir was re-read between full walks");
         assert_eq!(found.len(), 1);
         // A new subagent in the cold conversation moves the dir's mtime, so it is read at once.
         std::thread::sleep(std::time::Duration::from_millis(1100));
         touch(&projects.join("p1/c1/subagents/new.jsonl"));
-        let (found, n, _) = subagent_newest(&projects, now + 60.0, &mut known, 600.0);
-        assert_eq!(n, 2, "a cold dir that gained a file was not re-read");
+        let (found, _, _, read) = subagent_newest(&projects, now + 60.0, &mut known, 600.0);
+        assert_eq!(read, 2, "a cold dir that gained a file was not re-read");
         assert_eq!(found.len(), 2, "the new subagent did not show: {found:?}");
     }
 }
