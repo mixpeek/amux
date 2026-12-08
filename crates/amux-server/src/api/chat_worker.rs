@@ -380,7 +380,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
         let n = name.to_string();
         tokio::spawn(async move { pump(st, n).await });
     }
-    lane.publish(json!({"type": "queued", "ahead": 0, "waiting": 0, "busy": true}));
+    lane.publish_with_queue(json!({"type": "queued", "ahead": 0, "waiting": 0, "busy": true}));
     true
 }
 
@@ -449,7 +449,7 @@ impl ChatAdapter {
         // `waiting` = messages queued behind the running turn, which is what
         // the view shows; `ahead` alone read 0 for the first queued message.
         let waiting = if turn_running { ahead + 1 } else { 0 };
-        lane.publish(json!({"type": "queued", "ahead": ahead, "waiting": waiting, "busy": turn_running}));
+        lane.publish_with_queue(json!({"type": "queued", "ahead": ahead, "waiting": waiting, "busy": turn_running}));
         Dispatch::Handled((
             true,
             if turn_running {
@@ -513,6 +513,16 @@ fn persist_queue(name: &str, q: &VecDeque<Queued>) {
     }
 }
 
+/// The messages waiting behind the running turn, in delivery order, as the
+/// Chat tab shows them. A queued message used to show only as "1 message
+/// queued": its words vanished from the composer and reappeared only when its
+/// turn began (2026-12-08, verifying "in worker chat make sure queueing works").
+/// Every event that changes the queue carries this, and so does the history
+/// snapshot, so a reload or a second device shows the same list.
+fn queue_view(q: &VecDeque<Queued>) -> Vec<Value> {
+    q.iter().map(|q| json!({"text": q.text, "origin": q.origin, "msg_id": q.msg_id})).collect()
+}
+
 fn load_queue(name: &str) -> Vec<Queued> {
     std::fs::read_to_string(queue_path(name))
         .ok()
@@ -544,6 +554,17 @@ impl Lane {
         let mut j = self.journal.lock().unwrap();
         let s = j.push(ev);
         let _ = self.tx.send(s);
+    }
+    /// Publish `ev` carrying the queue as it stands. The queue lock is held
+    /// across the publish, so events reach the stream in the order the queue
+    /// changed: the last one a client applies is the current queue, and a
+    /// message that has started is never shown as still waiting. Lock order is
+    /// queue then journal; nothing takes them the other way round.
+    fn publish_with_queue(&self, mut ev: Value) {
+        // A poisoned lock still holds a usable queue; showing it beats a panic.
+        let q = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        ev["queue"] = json!(queue_view(&q));
+        self.publish(ev);
     }
 }
 
@@ -935,7 +956,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
     )
     .await;
     let waiting = lane.queue.lock().unwrap().len();
-    lane.publish(json!({
+    lane.publish_with_queue(json!({
         "type": "user", "turn_id": turn_id, "text": q.text, "origin": q.origin, "msg_id": q.msg_id,
         "ts": crate::config::now_f64(), "waiting": waiting,
     }));
@@ -2496,7 +2517,8 @@ pub(crate) async fn history_route(
             json!({"retained_events": events, "retained_bytes": bytes, "evicted": j.evicted}),
         )
     };
-    let queued = lane.queue.lock().unwrap().len();
+    let queue = queue_view(&lane.queue.lock().unwrap());
+    let queued = queue.len();
     let wt = super::worker_exec::worker_type_of(&name);
     Json(json!({
         "name": name,
@@ -2505,6 +2527,7 @@ pub(crate) async fn history_route(
         "running": running(&name),
         "busy": lane.busy.load(Ordering::SeqCst),
         "queued": queued,
+        "queue": queue,
         "streaming": live.map(|a| json!(a)).unwrap_or(Value::Null),
         "cursor": cursor,
         "stream_ring": ring,

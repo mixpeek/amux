@@ -20239,7 +20239,7 @@ function _workerRenderer(name) {
 // repaints at most once per animation frame, and only its unsettled tail is
 // re-parsed (settled markdown blocks are frozen DOM). The finished message is
 // rendered from its full text, so it is what a full re-render produces.
-const _chat = { name: null, es: null, messages: [], streaming: null, loadedAt: 0, busy: false, queued: 0, gen: 0,
+const _chat = { name: null, es: null, messages: [], streaming: null, loadedAt: 0, busy: false, queued: 0, queue: [], gen: 0,
   cursor: '', stick: true, unseen: false, raf: 0, onScroll: null, live: null, offlineNote: '',
   holdUntil: 0, holdCap: 0, held: 0, onRelease: null, downSince: 0, retryTimer: 0, graceTimer: 0, attempts: 0 };
 
@@ -20338,6 +20338,7 @@ async function _chatLoad(name) {
   _chat.messages = d.messages || [];
   _chatCacheSave(name, _chat.messages);
   _chat.busy = !!d.busy; _chat.queued = d.queued || 0;
+  _chat.queue = Array.isArray(d.queue) ? d.queue : [];
   _chat.streaming = d.streaming && d.streaming.turn_id ? _chatNewTurn(d.streaming) : null;
   _chat.loadedAt = Date.now();
   // The snapshot matches this cursor exactly; the stream resumes from it.
@@ -20469,6 +20470,27 @@ function _chatStartWatchdog(name) {
   }, 5000);
 }
 
+// The messages waiting behind the running reply, as the server holds them
+// (chat_worker.rs queue_view). A queued send used to show only as "1 message
+// queued": its words left the composer and came back only when its turn
+// began. Every event that changes the queue carries the whole list; a server
+// without it leaves the list empty once nothing waits.
+function _chatQueueApply(m) {
+  if (Array.isArray(m.queue)) _chat.queue = m.queue;
+  else if (!(m.waiting > 0)) _chat.queue = [];
+}
+function _chatQueuedHtml() {
+  const recorded = new Set(_chat.messages.filter(x => x.role === 'user' && x.msg_id).map(x => x.msg_id));
+  let html = '';
+  for (const q of _chat.queue || []) {
+    if (!q || (q.msg_id && recorded.has(q.msg_id))) continue;
+    const from = q.origin && q.origin !== 'owner' ? esc(q.origin) + ' &middot; ' : '';
+    html += _chatBubble('user', esc(q.text || '').replace(/\n/g, '<br>'),
+      from + 'queued &middot; answered after the current reply', 'chat-queued-msg',
+      q.msg_id ? ' data-queued-msg-id="' + esc(q.msg_id) + '"' : '');
+  }
+  return html;
+}
 function _chatOnEvent(name, m) {
   if (m.type === 'hello') {
     // A different epoch means a new server process: our cursor is void.
@@ -20488,6 +20510,7 @@ function _chatOnEvent(name, m) {
     _chat.streaming = _chatNewTurn({ turn_id: m.turn_id });
     _chat.busy = true;
     _chat.queued = m.waiting || 0;
+    _chatQueueApply(m);
     _chatRender();
     return;
   }
@@ -20499,8 +20522,8 @@ function _chatOnEvent(name, m) {
     _chatRender();
     return;
   }
-  if (m.type === 'queued') { _chat.queued = m.waiting || 0; _chatRender(); return; }
-  if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chatRender(); return; }
+  if (m.type === 'queued') { _chat.queued = m.waiting || 0; _chatQueueApply(m); _chatRender(); return; }
+  if (m.type === 'stopped') { _chat.streaming = null; _chat.busy = false; _chat.queued = 0; _chat.queue = []; _chatRender(); return; }
   if (m.type === 'retry') { if (_chat.streaming) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id }); _chatRender(); return; }
   if (!_chat.streaming || (m.turn_id && _chat.streaming.turn_id !== m.turn_id)) _chat.streaming = _chatNewTurn({ turn_id: m.turn_id });
   _chatApply(_chat.streaming, m);
@@ -20847,8 +20870,10 @@ function _chatRender(errorText) {
   // while its response is in flight or awaiting a receipt, and the Chat tab
   // showed both (Ethan, 2026-10-01: "chat creates a duplicate message").
   const recordedIds = new Set(_chat.messages.filter(x => x.role === 'user' && x.msg_id).map(x => x.msg_id));
+  // A queued message is on the server too: shown once, as queued.
+  for (const q of _chat.queue || []) if (q && q.msg_id) recordedIds.add(q.msg_id);
   const pendingSends = _pendingSendsFor(_chat.name).filter(p => !p.msg_id || !recordedIds.has(p.msg_id));
-  if (!_chat.messages.length && !_chat.streaming && !errorText && !pendingSends.length && !_chat.downSince) {
+  if (!_chat.messages.length && !_chat.streaming && !errorText && !pendingSends.length && !(_chat.queue || []).length && !_chat.downSince) {
     html += '<div class="chat-empty">' + (chatOf
       ? 'Ask anything about ' + esc(chatOf) + '\u2019s work below.'
       : s.running
@@ -20861,7 +20886,7 @@ function _chatRender(errorText) {
   for (const p of pendingSends) html += _chatPendingBubble(p);
   body.innerHTML = '<div class="chat-log">' + html + '<div class="chat-live-slot"></div>'
     + '<div class="chat-queued-slot">' + (_chat.queued > 0 ? '<div class="chat-queued">' + _chat.queued + ' message'
-      + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + '</div></div>'
+      + (_chat.queued > 1 ? 's' : '') + ' queued</div>' : '') + _chatQueuedHtml() + '</div></div>'
     + '<button type="button" class="chat-jump" hidden onclick="_chatJumpToLatest()">Latest &#x2193;</button>';
   _chat.live = null;
   if (_chat.streaming) _chatPaintLive();

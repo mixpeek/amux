@@ -721,6 +721,7 @@
 .chat-offline-note { margin:var(--space-2) auto; padding:var(--space-1-5) var(--space-2-5); max-width:560px; border-radius:var(--radius-control); background:color-mix(in srgb, var(--yellow) 12%, transparent); color:var(--yellow); font-size:var(--fs-md); text-align:center; }
 .chat-msg.chat-pending .chat-bubble { opacity:0.7; border-style:dashed; }
 .chat-msg.chat-pending .chat-meta { color:var(--yellow); }
+.chat-msg.chat-queued-msg .chat-bubble { opacity:0.7; border-style:dashed; }
 .chat-queued { text-align: center; color: var(--dim); font-size: var(--fs-lg); padding: var(--space-4) var(--space-2); }
   .chat-queued { padding: var(--space-1); font-size: var(--fs-sm); }
   .chat-typing { display: inline-flex; gap: var(--space-1); padding: var(--space-1) 0; }
