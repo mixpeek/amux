@@ -32280,12 +32280,28 @@ const _DICT_WARM_MS = 45000;   // how long the mic stays warm between takes
 let _dictWarmTimer = 0;
 let _dictAudioCtx = null, _dictAnalyser = null, _dictRafId = 0, _dictPopupOpen = false;
 
+// Every step of a take also goes to the server's durable record
+// (POST /api/dictation/events, kept 30 days; GET /api/dictation/diagnostics
+// reads it back). The client-debug ring empties on each deploy and the log
+// rolls over in hours, so a bad take used to leave nothing to look at.
+let _dictTakeId = '';
 function _dictBeacon(verdict, extra) {
+  const body = JSON.stringify(Object.assign({ kind: 'dictation', verdict, take: _dictTakeId, measured: true, n_considered: 1, ver: APP_VER }, extra || {}));
   try {
-    fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ kind: 'dictation', verdict, measured: true, n_considered: 1, ver: APP_VER }, extra || {})) }).catch(() => {});
-  } catch (e) {}
+    fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+  } catch (e) { console.warn('dictation: beacon not sent', verdict, e); }
+  try {
+    fetch(API + '/api/dictation/events', { method: 'POST', _skipOutbox: true, keepalive: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }), body })
+      .catch(e => console.warn('dictation: take event not recorded', verdict, e));
+  } catch (e) { console.warn('dictation: take event not recorded', verdict, e); }
 }
+function _dictNewTake(path) {
+  _dictTakeId = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  _dictPeak = 0; _dictVoiced = 0; _dictFrames = 0; _dictCtxState = '';
+  return _dictTakeId;
+}
+let _dictPeak = 0, _dictVoiced = 0, _dictFrames = 0, _dictCtxState = '';
 
 function _dictToggleRec() { if (_dictRecording) _dictStopRec(); else _dictStartRec(); }
 
@@ -32374,6 +32390,20 @@ async function _dictStartRec() {
   try { _dictRecorder = new MediaRecorder(_dictStream, opts); }
   catch(e) { try { _dictRecorder = new MediaRecorder(_dictStream); } catch(e2) { showToast('Recorder unavailable'); return; } }
   _dictChunks = [];
+  _dictNewTake('web');
+  {
+    const tr = _dictStream.getAudioTracks()[0];
+    let st = {};
+    try { st = (tr && tr.getSettings && tr.getSettings()) || {}; } catch (e) {}
+    _dictBeacon('dict_take_started', { path: 'web', mic_asked: _dictMic() || '', mic_used: (tr && tr.label) || '',
+      track_state: tr ? tr.readyState : 'none', muted: !!(tr && tr.muted), sample_rate: st.sampleRate || 0, mime: mime || '' });
+    if (tr) {
+      const take = _dictTakeId, t0 = Date.now();
+      tr.onended = () => { if (_dictRecording && take === _dictTakeId) _dictBeacon('dict_track_ended', { mic_used: tr.label || '', after_ms: Date.now() - t0 }); };
+      tr.onmute = () => { if (_dictRecording && take === _dictTakeId) _dictBeacon('dict_track_muted', { mic_used: tr.label || '', after_ms: Date.now() - t0 }); };
+    }
+  }
+  _dictRecorder.onerror = e => _dictBeacon('dict_recorder_error', { error: String((e && e.error && (e.error.name || e.error.message)) || 'error').slice(0, 120) });
   // Not awaited: in the Mac app a storage write can hang for minutes, and the
   // recorder waited on it with the popup on "Starting mic…" at 0:00 (owner,
   // 2026-11-03). Storage runs its writes in order, so this clear still lands
@@ -32409,7 +32439,10 @@ function _dictStartMeter() {
       _dictAnalyser.getByteFrequencyData(data);
       let sum = 0;
       for (let i = 0; i < data.length; i++) sum += data[i];
-      _dictLevel(Math.min(1, (sum / data.length) / 90));
+      const lv = Math.min(1, (sum / data.length) / 90);
+      _dictFrames++; if (lv > _dictPeak) _dictPeak = lv; if (lv > 0.12) _dictVoiced++;
+      if (_dictAudioCtx) _dictCtxState = _dictAudioCtx.state;
+      _dictLevel(lv);
     }
     _dictRafId = requestAnimationFrame(draw);
   };
@@ -32487,6 +32520,8 @@ function _dictNativeHints() {
 }
 function _dictNativeStart(bridge) {
   _dictCancelled = false;
+  _dictNewTake('native');
+  _dictBeacon('dict_take_started', { path: 'native', mic_asked: _dictMic() || '' });
   _dictNative = { at: Date.now() };
   _dictRecording = true; _dictStartedAt = Date.now();
   document.getElementById('dict-rec-btn')?.classList.add('recording');
@@ -32514,8 +32549,11 @@ function _dictPillSays(t, ms) {
 }
 window._dictNativeEvent = function (ev) {
   if (!ev || !ev.type) return;
-  if (ev.type === 'level') { if (_dictNative) _dictLevel(ev.v); return; }
-  if (ev.type === 'started') return;
+  if (ev.type === 'level') {
+    if (_dictNative) { const lv = +ev.v || 0; _dictFrames++; if (lv > _dictPeak) _dictPeak = lv; if (lv > 0.12) _dictVoiced++; _dictCtxState = 'native'; _dictLevel(ev.v); }
+    return;
+  }
+  if (ev.type === 'started') { _dictBeacon('dict_native_started', { setup_ms: ev.setup_ms || 0 }); return; }
   // The app could not use the chosen microphone and took the default (amux-dictation-core.swift).
   if (ev.type === 'notice') {
     _dictBeacon('dict_mic_missing', { native: true });
@@ -32561,7 +32599,9 @@ window._dictMicsChanged = function (ev) {
     else lines.push(m + ' disconnected. Dictation did not use it.');
   }
   if (!lines.length) return;
-  _dictBeacon('dict_mic_changed', { added: (ev.added || []).length, removed: (ev.removed || []).length, uses_new: (ev.added || []).includes(using) });
+  _dictBeacon('dict_mic_changed', { added: (ev.added || []).length, removed: (ev.removed || []).length, uses_new: (ev.added || []).includes(using),
+    added_names: (ev.added || []).slice(0, 4), removed_names: (ev.removed || []).slice(0, 4), using, during_take: !!_dictRecording,
+    lost_chosen: !!chosen && (ev.removed || []).includes(chosen) });
   showToast(lines.join(' '));
 };
 async function _dictNativeDone(ev, take) {
@@ -32569,7 +32609,8 @@ async function _dictNativeDone(ev, take) {
   if (_dictCancelled) return;
   let text = String(ev.text || '').trim();
   if (!text) {
-    _dictBeacon('dict_native_empty', { ms: ev.ms });
+    _dictBeacon('dict_native_empty', { ms: ev.ms, peak: Math.round(_dictPeak * 1000) / 1000, frames: _dictFrames,
+      voiced_share: _dictFrames ? Math.round(_dictVoiced / _dictFrames * 1000) / 1000 : null });
     _dictPillSays('Heard nothing', 1500);
     return;
   }
@@ -32748,7 +32789,7 @@ async function _dictOutboxAdd(blob, mime, ms) {
   const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   try {
     const bytes = await blob.arrayBuffer();
-    await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '',
+    await _dictUpdate(q => q.concat([{ id, bytes, mime, ms, ts: Date.now(), session: peekSession || '', take: _dictTakeId,
       state: 'pending', attempts: 0, last: 0, error: '', text: '' }]));
     return id;
   } catch (e) {
@@ -32769,10 +32810,15 @@ async function _dictOutboxDel(id) {
 
 async function _dictUpload() {
   const ms = Date.now() - _dictStartedAt;
-  if (!_dictChunks.length) { _dictStatus('Nothing recorded'); _dictClosePopup(false); return; }
+  const level = { peak: Math.round(_dictPeak * 1000) / 1000, voiced_share: _dictFrames ? Math.round(_dictVoiced / _dictFrames * 1000) / 1000 : null, frames: _dictFrames, meter: _dictCtxState || 'none' };
+  if (!_dictChunks.length) { _dictBeacon('dict_take_failed', Object.assign({ why: 'no_audio_data', ms }, level)); _dictStatus('Nothing recorded'); _dictClosePopup(false); return; }
   const blob = new Blob(_dictChunks, { type: _dictChunks[0].type || 'audio/webm' });
   _dictChunks = [];
-  if (blob.size < 1200) { _dictStatus('Too short — hold a bit longer'); _dictClosePopup(false); return; }
+  if (blob.size < 1200) { _dictBeacon('dict_take_failed', Object.assign({ why: 'too_short', ms, bytes: blob.size }, level)); _dictStatus('Too short — hold a bit longer'); _dictClosePopup(false); return; }
+  // A take the meter heard nothing in: said, and still sent (the meter can be
+  // wrong; the transcriber decides). The record shows which mic it was.
+  if (_dictFrames >= 10 && _dictPeak < 0.05 && _dictCtxState === 'running') _dictBeacon('dict_take_silent', Object.assign({ ms, bytes: blob.size, mic_used: ((_dictStream && _dictStream.getAudioTracks()[0]) || {}).label || '' }, level));
+  else _dictBeacon('dict_take_recorded', Object.assign({ ms, bytes: blob.size }, level));
   const mime = (blob.type || 'audio/webm').split(';')[0];
   const online_ = typeof online === 'undefined' || online;
   const id = _dictStoreDown() && online_ ? null : await _dictOutboxAdd(blob, mime, ms);   // safe on disk before anything can fail
@@ -32812,10 +32858,12 @@ async function _dictSendDirect(blob, mime, ms) {
       return null;
     }
     if (d.error) throw new Error(d.error);
+    _dictBeacon(d.text ? 'dict_take_done' : 'dict_take_silent', { chars: (d.text || '').length, ms: ms || 0, via: 'direct' });
     _dictStatus('Added to the composer — review, then send');
     _dictInsert(d.text);
     return d.text || '';
   } catch (e) {
+    _dictBeacon('dict_send_failed', { error: String((e && e.message) || 'failed').slice(0, 120), bytes: blob.size || 0, via: 'direct' });
     _dictStatus('Not sent and not saved: ' + String((e && e.message) || 'failed').slice(0, 80) + '. The recording is still here; try again.');
     return null;
   }
@@ -32912,6 +32960,9 @@ async function _dictTrySendOnce(id, interactive) {
     }
     if (d.error) throw new Error(d.error);
     await _dictOutboxPatch(id, { state: 'done', text: d.text || '', error: '', last: Date.now() });
+    { const keep = _dictTakeId; _dictTakeId = it.take || keep;
+      _dictBeacon(d.text ? 'dict_take_done' : 'dict_take_silent', { chars: (d.text || '').length, ms: it.ms || 0, attempts: (it.attempts || 0) + 1, recovered: !!it.recovered });
+      _dictTakeId = keep; }
     await _dictPruneDone();
     if (interactive) { _dictStatus('Added to the composer — review, then send'); _dictInsert(d.text); }
     if (_peekTab === 'dictation') _dictLoad();
@@ -32919,6 +32970,9 @@ async function _dictTrySendOnce(id, interactive) {
   } catch(e) {
     clearTimeout(timer);
     const msg = String((e && e.message) || 'failed').slice(0, 140);
+    { const keep = _dictTakeId; _dictTakeId = it.take || keep;
+      _dictBeacon('dict_send_failed', { error: msg.slice(0, 120), attempts: (it.attempts || 0) + 1, online: typeof online === 'undefined' ? null : !!online });
+      _dictTakeId = keep; }
     await _dictOutboxPatch(id, { state: 'failed', attempts: (it.attempts || 0) + 1,
                                  last: Date.now(), error: msg });
     if (interactive) _dictStatus('Kept — tap Retry. (' + msg.slice(0, 60) + ')');

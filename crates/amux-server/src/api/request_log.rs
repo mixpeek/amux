@@ -4447,6 +4447,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/dictation/settings",
         methods: &["GET", "PUT"],
     },
+    RouteEntry { path: "/api/dictation/events", methods: &["POST"] },
+    RouteEntry { path: "/api/dictation/diagnostics", methods: &["GET"] },
     RouteEntry {
         path: "/api/dictate",
         methods: &["POST"],

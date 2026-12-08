@@ -1456,6 +1456,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("cmd_history", "queued_at", true),
     ("cmd_history", "ts", true),
     ("dictation_history", "ts", true),
+    // 0197: api/dictation_events.rs writes epoch seconds (now_f64() as i64).
+    ("dictation_events", "ts", false),
     ("guard_verdicts", "outcome_ts", false),
     ("guard_verdicts", "ts", false),
     // 28cdee7b added the table; `record` stamps chrono::Utc::now().timestamp(), which is seconds.

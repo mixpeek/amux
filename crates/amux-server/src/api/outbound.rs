@@ -299,6 +299,11 @@ pub fn browser_gate(state: &AppState, worker: &str, page_url: &str, action: &str
     }
     let host = outbound_host(page_url)?;
     let open = state.store.read().ok().and_then(|c| window_in(&c, worker, host, now()));
+    if let Some(id) = open.as_deref() {
+        if let Some(held) = pace_gate(state, id) {
+            return Some(held);
+        }
+    }
     if let Some(id) = open {
         tracing::info!(worker, host, action, approval = %id, measured = true, n_considered = 1,
             verdict = "outbound_browser_allowed", "outbound: an approved request lets this worker type on this site");
@@ -310,6 +315,46 @@ pub fn browser_gate(state: &AppState, worker: &str, page_url: &str, action: &str
         "ok": false, "code": "outbound_needs_approval", "host": host, "action": action,
         "error": format!("{host} sends messages to people outside; typing there needs the owner's approval of the exact message first"),
         "next": "POST $AMUX_URL/api/outbound {channel, action, target_url, to, text, reason, context: {parent: {author, text, url}, thread: [...]}} with your X-Amux-Session; once the owner approves, you are told and this browser may type there for a while. Then POST /api/outbound/<id>/done {url}.",
+    }))).into_response())
+}
+
+/// The pacing hold for typing under approval `label` (`OUT-<n>`), if this
+/// account sent that kind of thing on that channel too recently or too often
+/// today (api/outbound_pace.rs). The approval window is stretched to cover the
+/// wait, so a paced message is late, never lost.
+fn pace_gate(state: &AppState, label: &str) -> Option<Response> {
+    if !super::outbound_pace::enabled() {
+        return None;
+    }
+    let n = parse_id(label)?;
+    let at = now();
+    let conn = state.store.read().ok()?;
+    let row = get_in(&conn, n).ok().flatten()?;
+    let s = |k: &str| row[k].as_str().unwrap_or("").to_string();
+    let (ch, kind, p) = super::outbound_pace::judge_outbound(&conn, &s("channel"), &s("action"), &s("account"), at, n);
+    drop(conn);
+    if p.allowed {
+        return None;
+    }
+    let until = p.next_at + window_s();
+    let store = state.store.clone();
+    tokio::spawn(async move {
+        if let Err(e) = store
+            .write_async(move |c| {
+                c.execute("UPDATE outbound_requests SET window_until = MAX(COALESCE(window_until, 0), ?2) WHERE id = ?1 AND state = 'approved'",
+                    rusqlite::params![n, until])?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await
+        {
+            tracing::warn!(id = n, error = %e, measured = true, n_considered = 1, verdict = "outbound_paced_window_not_stretched",
+                "outbound pacing: the approval window was not stretched to cover the wait; it may close before the slot");
+        }
+    });
+    super::outbound_pace::log_held("browser_gate", label, &ch, kind, &p);
+    Some((StatusCode::TOO_MANY_REQUESTS, Json(json!({
+        "ok": false, "code": "outbound_paced", "id": label, "retry_at": p.next_at, "pace": p.to_json(&ch, kind),
+        "error": format!("{}. Your approval {label} stays open until then; send it at that time.", p.explain(&ch, kind)),
     }))).into_response())
 }
 
@@ -360,6 +405,20 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
     let ctx = context(&channel, &action, &s("account"), &to, &target, "", &text, &worker, &extra);
     let touch = s("crm_touch");
     let at = now();
+    // Pacing (api/outbound_pace.rs): past the account's daily limit for this
+    // kind of message, the worker hears when the next one may go instead of
+    // queuing another the owner would approve into a burst.
+    if super::outbound_pace::enabled() {
+        if let Some((ch, kind, p)) = state.store.read().ok().map(|c| super::outbound_pace::judge_outbound(&c, &channel, &action, &s("account"), at, 0)) {
+            if p.why == Some("daily_cap") {
+                super::outbound_pace::log_held("outbound_create", &worker, &ch, kind, &p);
+                return (StatusCode::TOO_MANY_REQUESTS, Json(json!({
+                    "ok": false, "code": "outbound_paced", "retry_at": p.next_at, "pace": p.to_json(&ch, kind),
+                    "error": format!("{}. File it after then.", p.explain(&ch, kind)),
+                }))).into_response();
+            }
+        }
+    }
     let cell = std::sync::Arc::new(std::sync::Mutex::new(None::<(i64, bool)>));
     let w = cell.clone();
     let (wk, ch, ac, acct, rcp, tg, hs, tx, cx, tc) =
@@ -1095,6 +1154,57 @@ mod tests {
         let (code, v) = json_of(done(State(st.clone()), worker("gtm"), AxPath(id.clone()), Some(Json(json!({"url": "https://x.com/e/status/10"})))).await).await;
         assert_eq!((code, v["state"].as_str()), (StatusCode::OK, Some("sent")));
         assert!(browser_gate(&st, "gtm", "https://x.com/jane/status/9", "type", &typing).is_some(), "a sent message closes its window");
+    }
+
+    /// Pacing (api/outbound_pace.rs): two LinkedIn invitations approved
+    /// together are typed apart (the second waits, its window stretched to
+    /// cover the wait), and a worker past the day's limit is told when.
+    #[tokio::test]
+    async fn approved_linkedin_invitations_go_out_spaced_and_stop_at_the_days_limit() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let ask = |_w: &'static str, who: &str| json!({"channel": "linkedin", "action": "connect",
+            "target_url": format!("https://www.linkedin.com/in/{who}"), "to": who, "text": format!("hi {who}"), "reason": "r"});
+        let (_, a) = json_of(create(State(st.clone()), worker("gtm"), Json(ask("gtm", "ann"))).await).await;
+        let (_, b) = json_of(create(State(st.clone()), worker("ops"), Json(ask("ops", "bob"))).await).await;
+        let (a, b) = (a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string());
+        for id in [&a, &b] {
+            let (code, v) = json_of(decide(&st, &HeaderMap::new(), id, true, None).await).await;
+            assert_eq!(code, StatusCode::OK, "the owner's approvals are not refused: {v}");
+        }
+        let typing = json!({"action": "type", "text": "hi"});
+        let url = "https://www.linkedin.com/in/x";
+        // The first approval was decided earlier in the same second as the
+        // second: whichever types second waits.
+        assert!(browser_gate(&st, "gtm", url, "type", &typing).is_some() || browser_gate(&st, "ops", url, "type", &typing).is_some(),
+            "two invitations at once: one of them is held");
+        let held = browser_gate(&st, "ops", url, "type", &typing).or_else(|| browser_gate(&st, "gtm", url, "type", &typing)).unwrap();
+        let (code, v) = json_of(held).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("outbound_paced")), "{v}");
+        assert_eq!(v["pace"]["why"], "spacing");
+        let retry = v["retry_at"].as_i64().unwrap();
+        assert!(retry > now() && retry <= now() + 180 + 90 + 2, "{retry}");
+        let held_id = parse_id(v["id"].as_str().unwrap()).unwrap();
+        for _ in 0..50 {
+            let w = get_in(&st.store.read().unwrap(), held_id).unwrap().unwrap()["window_until"].as_i64().unwrap_or(0);
+            if w >= retry + window_s() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let w = get_in(&st.store.read().unwrap(), held_id).unwrap().unwrap()["window_until"].as_i64().unwrap_or(0);
+        assert!(w >= retry + window_s(), "the window covers the wait: {w} vs {retry}");
+
+        // Twenty invitations sent today: the twenty-first is refused when asked.
+        st.store.write(|c| {
+            for i in 0..20 {
+                c.execute("INSERT INTO outbound_requests (worker, channel, action, host, body, state, created_at, decided_at, done_at)
+                           VALUES ('gtm', 'linkedin', 'invite', 'linkedin.com', 'x', 'sent', ?1, ?1, ?1)", [now() - 3600 - i])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(ask("gtm", "cat"))).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("outbound_paced")), "{v}");
+        assert_eq!(v["pace"]["why"], "daily_cap");
+        assert!(v["error"].as_str().unwrap().contains("today's limit"), "{v}");
     }
 
     /// A WhatsApp message amux sends itself: the owner edits and schedules it
