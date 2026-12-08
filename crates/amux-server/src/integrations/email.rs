@@ -1804,6 +1804,16 @@ impl GmailClient {
     /// Python `_gmail_get_thread`: full thread with decoded bodies; every
     /// unread message in it is marked read (python's read-on-open behavior,
     /// best-effort — a failed modify never fails the read).
+    /// The RFC 5322 Message-IDs of a thread's messages, oldest first, read
+    /// with format=metadata so nothing about the thread changes (get_thread
+    /// marks unread mail read). A follow-up sets In-Reply-To and References
+    /// from them, which is how the RECIPIENT's mail threads it: a Gmail
+    /// threadId threads only the sender's own mailbox.
+    pub async fn thread_message_ids(&self, account: &str, thread_id: &str) -> Result<Vec<String>, String> {
+        let url = format!("{GMAIL_BASE}/threads/{}?format=metadata&metadataHeaders=Message-ID", urlencode(thread_id));
+        Ok(message_ids_of(&self.api(account, "GET", &url, None).await?))
+    }
+
     pub async fn get_thread(&self, account: &str, thread_id: &str) -> Value {
         let url = format!("{GMAIL_BASE}/threads/{}?format=full", urlencode(thread_id));
         let thread = match self.api(account, "GET", &url, None).await {
@@ -2330,6 +2340,21 @@ fn header_map(msg: &Value) -> HashMap<String, String> {
 
 /// Same map from a bare PAYLOAD object (a thread's per-message payloads have
 /// no `/payload` prefix — `header_map` above reads a full message resource).
+/// The Message-ID header of each message in a Gmail thread resource, in order.
+pub fn message_ids_of(thread: &Value) -> Vec<String> {
+    thread
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|ms| {
+            ms.iter()
+                .filter_map(|m| header_map_of(m.get("payload").unwrap_or(&Value::Null)).get("message-id").cloned())
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn header_map_of(payload: &Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
     if let Some(hs) = payload.get("headers").and_then(Value::as_array) {
@@ -2625,6 +2650,24 @@ pub fn read_email_log(home: &Path, days: i64, limit: usize, session_filter: &str
 
 #[cfg(test)]
 mod tests {
+    /// mxp-brand-a-day, 12-08: a pool follow-up landed in its own thread at
+    /// the recipient. The thread's Message-IDs, oldest first, are what its
+    /// In-Reply-To and References are built from.
+    #[test]
+    fn a_threads_message_ids_are_read_oldest_first_and_blanks_dropped() {
+        let t = serde_json::json!({"messages": [
+            {"payload": {"headers": [{"name": "Message-ID", "value": " <a1@mail.gmail.com> "}]}},
+            {"payload": {"headers": [{"name": "Subject", "value": "Re: x"}]}},
+            {"payload": {"headers": [{"name": "message-id", "value": "<b2@mail.gmail.com>"}]}}
+        ]});
+        assert_eq!(super::message_ids_of(&t), vec!["<a1@mail.gmail.com>".to_string(), "<b2@mail.gmail.com>".to_string()]);
+        assert!(super::message_ids_of(&serde_json::json!({"error": "x"})).is_empty());
+        let raw = super::build_rfc822(&super::MimeSpec { from: "a@x.io", to: "b@y.io", cc: "", subject: "Re: x",
+            in_reply_to: "<b2@mail.gmail.com>", references: "<a1@mail.gmail.com> <b2@mail.gmail.com>",
+            plain: "hi", html: "", boundary: "bnd", attachments: &[], extra_headers: &[] });
+        assert!(raw.contains("In-Reply-To: <b2@mail.gmail.com>") && raw.contains("References: <a1@mail.gmail.com> <b2@mail.gmail.com>"), "{raw}");
+    }
+
     use super::*;
 
     /// AF-538. The four arms measured over the live store, 500 rows / 90 days:
