@@ -44,7 +44,10 @@ HOME = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_HOME", "~/.amux/land-ga
 LOG = os.path.expanduser("~/.amux/logs/land-gate.log")
 RECEIPT_TTL_S = 14 * 86400
 MAX_LOCAL_SPECS = int(os.environ.get("AMUX_LAND_GATE_MAX_SPECS", "12"))
-RUST_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_RUST_TIMEOUT_S", "2400"))
+# 5400, measured (GitHub #526): a full amux-server leg took 4087s on this
+# host while it was strained, so 2400 read rust_unmeasured on changes that
+# would have passed. A leg that finishes sooner is unaffected.
+RUST_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_RUST_TIMEOUT_S", "5400"))
 E2E_TIMEOUT_S = int(os.environ.get("AMUX_LAND_GATE_E2E_TIMEOUT_S", "2400"))
 MIGRATIONS = "crates/amux-server/migrations/"
 SMOKE_FALLBACK = ["worker-toolbar-boot.spec.ts", "settings-layout.spec.ts"]
@@ -419,6 +422,12 @@ def rust_filter(files, pkgs, tree=None):
         elif tm:
             edited.add(tm.group(1))
             clauses.add("(package(=%s) & binary(=%s))" % (pkg, tm.group(1)))
+        elif rest.startswith("src/") and tree and includers(tree, m.group(1), rest):
+            # An asset compiled into the crate (include_str!/include_bytes!)
+            # runs the tests of the modules that include it, not the crate's
+            # whole unit suite (GitHub #526: a vault_fill.js edit ran it all).
+            for mod in includers(tree, m.group(1), rest):
+                clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, mod))
         elif not rest.endswith(".md"):
             clauses.add("(package(=%s) & kind(lib))" % pkg)
             if tree and "/" in rest and not rest.startswith("src/"):
@@ -428,6 +437,35 @@ def rust_filter(files, pkgs, tree=None):
     for pkg in crates:
         clauses.add("(package(=%s) & kind(test)%s)" % (pkg, not_slow))
     return " | ".join(sorted(clauses)), (skipped if crates else [])
+
+
+def includers(tree, crate_dir, rest):
+    """Module paths (a::b) of the .rs files in this crate that compile `rest`
+    (a non-Rust file under src/) in with include_str!/include_bytes!. Empty
+    when none does, and the caller then runs the crate's whole unit suite."""
+    src = os.path.join(tree, "crates", crate_dir, "src")
+    name = os.path.basename(rest)
+    pat = re.compile(r"include_(?:str|bytes)!\s*\(\s*(?:concat!\s*\()?[^)]*" + re.escape(name) + r"\"")
+    mods = []
+    for root, _dirs, fnames in os.walk(src):
+        for fn in fnames:
+            if not fn.endswith(".rs"):
+                continue
+            path = os.path.join(root, fn)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if not pat.search(text):
+                continue
+            parts = os.path.relpath(path, src)[:-3].split(os.sep)
+            if parts[-1] in ("mod", "lib", "main"):
+                parts = parts[:-1] + ["tests"]
+            mods.append("::".join(parts))
+    if mods:
+        log("verdict=rust_asset_scoped asset=%s includers=%s" % (rest, ",".join(sorted(mods))))
+    return sorted(set(mods))
 
 
 NEXTEST_FAIL = re.compile(r"^\s+(?:FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[[^\]]*\] (?:\([^)]*\) )?(\S+) (\S+)\s*$", re.M)
@@ -681,15 +719,35 @@ def wait_for_load():
     told = False
     while True:
         per = os.getloadavg()[0] / cores
-        if per <= limit:
-            return {"verdict": "load_ok", "per_core": round(per, 2), "waited_s": round(time.time() - t0)}
+        # Memory too (GitHub #526): the runs that could not finish sat at
+        # 85-94% memory with swap nearly full while load per core stayed
+        # under the limit. The level is the one `amux resources` reports.
+        level = memory_level()
+        if per <= limit and level not in ("strained", "critical"):
+            return {"verdict": "load_ok", "per_core": round(per, 2), "pressure": level,
+                    "waited_s": round(time.time() - t0)}
         if time.time() - t0 >= budget:
-            log("verdict=land_gate_ran_loaded per_core=%.2f waited_s=%d lane=%s" % (per, budget, lane() or "human"))
-            return {"verdict": "load_ran_anyway", "per_core": round(per, 2), "waited_s": budget}
+            log("verdict=land_gate_ran_loaded per_core=%.2f pressure=%s waited_s=%d lane=%s" % (
+                per, level, budget, lane() or "human"))
+            return {"verdict": "load_ran_anyway", "per_core": round(per, 2), "pressure": level, "waited_s": budget}
         if not told:
-            print("land gate: load %.2f per core is over %.1f; waiting up to %ds before building" % (per, limit, budget))
+            print("land gate: load %.2f per core (limit %.1f), host pressure %s; waiting up to %ds before building"
+                  % (per, limit, level, budget))
+            log("verdict=land_gate_waits_for_host per_core=%.2f pressure=%s budget_s=%d" % (per, level, budget))
             told = True
         time.sleep(30)
+
+
+def memory_level():
+    """`amux resources --json` pressure.level (ok, strained, critical), or
+    "unmeasured" when the CLI is missing or does not answer; unmeasured never
+    holds the gate."""
+    try:
+        r = subprocess.run(["amux", "resources", "--json"], capture_output=True, text=True, timeout=30)
+        p = json.loads(r.stdout).get("pressure") or {}
+        return p.get("level") if p.get("measured") else "unmeasured"
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "unmeasured"
 
 
 # ---------- receipts ----------
