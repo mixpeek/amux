@@ -48514,18 +48514,21 @@ function _chromeLoad() {
   if (shared && ownTabs.length && !joined) {
     // A browser tab that kept its own bar before the strip was shared joins it
     // once: a tab showing what a shared tab shows is that tab, any other is
-    // added, so no window loses a tab.
+    // added, so no window loses a tab. An added tab goes right after the tab
+    // before it in this window's own order, not at the end: on 2026-12-07 a
+    // window's open tab, 11th of 11, came back 17th of 17 after its join.
     const tabs = shared.slice(), remap = new Map(), taken = new Set();
-    let next = Math.max(0, ...tabs.map(t => t.id)) + 1, kept = 0, mapped = 0, added = 0;
+    let next = Math.max(0, ...tabs.map(t => t.id)) + 1, kept = 0, mapped = 0, added = 0, after = null;
     for (const t of ownTabs) {
       const h = ownView(t.id) || '';
-      if (tabs.some(x => x.id === t.id) && !taken.has(t.id) && (_chromeViewShared(t.id) || '') === h) { remap.set(t.id, t.id); taken.add(t.id); kept++; continue; }
+      if (tabs.some(x => x.id === t.id) && !taken.has(t.id) && (_chromeViewShared(t.id) || '') === h) { remap.set(t.id, t.id); taken.add(t.id); kept++; after = t.id; continue; }
       const m = h ? tabs.find(x => !taken.has(x.id) && _chromeViewShared(x.id) === h) : null;
-      if (m) { remap.set(t.id, m.id); taken.add(m.id); mapped++; continue; }
+      if (m) { remap.set(t.id, m.id); taken.add(m.id); mapped++; after = m.id; continue; }
       const id = next++;
-      tabs.push({ id, name: t.name });
+      const at = after === null ? 0 : tabs.findIndex(x => x.id === after) + 1;
+      tabs.splice(at, 0, { id, name: t.name });
       _chromeViewSet(id, h);
-      remap.set(t.id, id); taken.add(id); added++;
+      remap.set(t.id, id); taken.add(id); added++; after = id;
     }
     _chromeStripMerge = { kept, mapped, added };
     _chromeLoadSource = 'session_joined';

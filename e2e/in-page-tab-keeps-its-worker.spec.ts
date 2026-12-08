@@ -205,10 +205,10 @@ test('sync: a browser tab with its own older bar joins the shared strip without 
   await page.waitForFunction(READY);
   await page.reload();
   await page.waitForFunction(READY);
-  expect(await page.evaluate('_chromeTabs.map(t => [t.id, t.name])'), 'w-third is added, w-second is the shared tab 2').toEqual([[1, ''], [2, ''], [3, 'mine']]);
-  expect(await page.evaluate('_chromeActiveId'), 'the open tab is still the one on w-third').toBe(3);
+  expect(await page.evaluate('_chromeTabs.map(t => [t.id, t.name])'), 'w-third is added after tab 1, where it sat; w-second is the shared tab 2').toEqual([[1, ''], [3, 'mine'], [2, '']]);
+  expect(await page.evaluate('_chromeActiveId'), 'the open tab is still the one on w-third, in its place (second)').toBe(3);
   expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:3'))).toBe('#peek=w-third');
-  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_strip') || '{}')).tabs.map((t: any) => t.id)).toEqual([1, 2, 3]);
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_strip') || '{}')).tabs.map((t: any) => t.id)).toEqual([1, 3, 2]);
   await expect.poll(async () => (await tabFrame(page, 3)).evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
 });
 
