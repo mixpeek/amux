@@ -4127,6 +4127,65 @@ pub fn host_memory_not_critical(
     }
 }
 
+/// AF-1683 (#505): macOS's fseventsd held a 74 GB footprint (65 GB of it
+/// compressed or swapped) for four days while swap sat at 97%, and nothing in
+/// amux named it. One failing result per non-worker process that has held at
+/// least `hog_share` of RAM by footprint for `hog_secs`, keyed by name and
+/// pid; an explicit pass for each one that cleared, so its incident heals
+/// when the process exits or shrinks instead of waiting out the absent-entity
+/// hour. A worker is never a hog here: shedding a worker's load is the
+/// resources boundary's job. Unknown until a footprint sample exists.
+pub fn host_no_process_hoards_memory(m: Option<&crate::runtime_jobs::host_guard::MemoryHolders>) -> Vec<InvariantResult> {
+    const ID: &str = "host.no_process_hoards_memory";
+    let Some(m) = m else {
+        return vec![InvariantResult::unknown(ID, "the host guard has not sampled process footprints yet")];
+    };
+    if !m.measured || m.ram_total_mb.is_none() {
+        return vec![InvariantResult::unknown(
+            ID,
+            m.why_unmeasured.clone().unwrap_or_else(|| "process footprints were not measured".into()),
+        )
+        .evidence(json!({"measured": false, "n_considered": m.n_considered}))];
+    }
+    let mut out: Vec<InvariantResult> = m
+        .hogs
+        .iter()
+        .map(|h| {
+            let remedy = if h.kind == "system" {
+                "a macOS daemon: a restart of that process or a reboot frees it, and that is the owner's call"
+            } else {
+                "not a worker: whoever owns it decides whether it restarts"
+            };
+            InvariantResult::fail(
+                ID,
+                format!("no non-worker process holds {:.0}% or more of RAM by footprint for {}s", 100.0 * m.hog_share, m.hog_secs),
+                format!(
+                    "{} ({}) has held a {:.1} GB footprint ({:.0}% of RAM, {:.1} GB resident) for {}s; {}",
+                    h.name,
+                    crate::runtime_jobs::host_guard::kind_phrase(&h.kind, h.worker.as_deref()),
+                    h.footprint_mb / 1024.0,
+                    100.0 * h.share_of_ram,
+                    h.resident_mb / 1024.0,
+                    h.held_over_share_s.unwrap_or(0),
+                    remedy,
+                ),
+            )
+            .entity(crate::runtime_jobs::host_guard::holder_key(h))
+            .evidence(json!({"holder": h, "measured": true, "n_considered": m.n_considered, "sampled_at": m.sampled_at}))
+        })
+        .collect();
+    out.extend(m.cleared.iter().map(|c| {
+        InvariantResult::pass(ID).entity(c.key.clone()).evidence(json!({"cleared_at": c.cleared_at}))
+    }));
+    if m.hogs.is_empty() {
+        out.push(InvariantResult::pass(ID).evidence(json!({
+            "measured": true, "n_considered": m.n_considered, "largest": m.largest,
+            "hog_share": m.hog_share, "hog_secs": m.hog_secs,
+        })));
+    }
+    out
+}
+
 /// The after-the-fact half of AMUX-3397: a fresh `.panic` artifact in the
 /// diagnostic-reports directory means the host died out from under the fleet,
 /// and the incident should be READ off amux instead of reconstructed from
@@ -9387,6 +9446,35 @@ mod negative_controls {
             no_fresh_kernel_panic(&[], 7.0 * 86400.0, NOW)[0].status,
             Status::Pass
         );
+    }
+
+    /// AF-1683 (#505): the fseventsd specimen fails by name with its remedy,
+    /// a cleared holder heals by name, and no sample is unknown, never a pass.
+    #[test]
+    fn a_system_daemon_hoarding_ram_fails_by_name_and_clears_by_name() {
+        use crate::runtime_jobs::host_guard::{ClearedHolder, MemoryHolder, MemoryHolders};
+        let hog = MemoryHolder {
+            pid: 412, name: "fseventsd".into(), command: "/usr/sbin/fseventsd".into(), kind: "system".into(), worker: None,
+            footprint_mb: 75776.0, resident_mb: 9728.0, compressed_mb: 66560.0, share_of_ram: 0.771, held_over_share_s: Some(3700),
+        };
+        let mut m = MemoryHolders {
+            measured: true, why_unmeasured: None, n_considered: 20, source: "top".into(), ram_total_mb: Some(98304.0),
+            holders: vec![hog.clone()], largest: None, hogs: vec![hog], cleared: vec![], hog_share: 0.25, hog_secs: 3600,
+            sample_ms: 900, sampled_at: 1,
+        };
+        let r = host_no_process_hoards_memory(Some(&m));
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!((r[0].status, r[0].entity_key.as_str()), (Status::Fail, "fseventsd:412"));
+        assert!(r[0].observed.contains("fseventsd (the system, not a worker) has held a 74.0 GB footprint")
+            && r[0].observed.contains("reboot") && r[0].observed.contains("owner"), "{}", r[0].observed);
+        m.hogs.clear();
+        m.cleared = vec![ClearedHolder { key: "fseventsd:412".into(), cleared_at: 2 }];
+        let r = host_no_process_hoards_memory(Some(&m));
+        assert!(r.iter().any(|x| x.status == Status::Pass && x.entity_key == "fseventsd:412"), "{r:?}");
+        assert!(r.iter().all(|x| x.status == Status::Pass));
+        assert_eq!(host_no_process_hoards_memory(None)[0].status, Status::Unknown);
+        m.measured = false;
+        assert_eq!(host_no_process_hoards_memory(Some(&m))[0].status, Status::Unknown);
     }
 
     /// The pressure check carries the kernel's verdict: only critical fails,

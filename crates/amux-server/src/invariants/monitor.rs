@@ -911,6 +911,12 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
     // waiting for a human to read /Library/Logs/DiagnosticReports.
     out.extend(host_memory_check());
     out.extend(kernel_panic_check());
+    // AF-1683 (#505): a single non-worker process (fseventsd, 74 GB) held the
+    // swap for four days with no instrument naming it. The host guard keeps
+    // footprint streaks; this publishes the ones past the window.
+    out.extend(checks::host_no_process_hoards_memory(
+        crate::runtime_jobs::host_guard::current().as_ref().and_then(|p| p.memory.as_ref()),
+    ));
 
     tm.mark(&out, "10. host memory + kernel-panic tripwire");
     // -- 9. fire-alarm reachability: can the owner-alert channel reach a human?

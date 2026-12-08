@@ -8513,9 +8513,13 @@ HELP
       *) die "amux resources: unknown option $1" ;;
     esac
   done
-  local out
+  local out mem
   out=$(_curl -sk --max-time 30 "$AMUX_API/api/resources?worker=${worker}") || die "amux resources: the server did not answer"
   if [[ -n "$raw" ]]; then printf '%s\n' "$out"; return 0; fi
+  # The largest processes by memory footprint (AF-1683), from the host guard's
+  # own sample. Best effort: an older server has no `memory` and the section
+  # says so rather than printing nothing.
+  mem=$(_curl -sk --max-time 10 "$AMUX_API/api/metrics/host/pressure" 2>/dev/null) || mem='{}'
   # The formatter is a quoted heredoc so it can use ordinary quotes, and it
   # stays python 3.9 compatible (/usr/bin/python3 on macOS).
   printf '%s' "$out" | python3 -c "$(cat <<'PY'
@@ -8577,6 +8581,32 @@ if w:
         print('  profile not declared: tools default to a quarter of the cores (set AMUX_WORKER_CPUS / AMUX_WORKER_MEM_GB in the Scope tab)')
     for o in w.get('over_profile') or []:
         print('  OVER    %s' % o)
+PY
+)"
+  printf '%s' "$mem" | python3 -c "$(cat <<'PY'
+import json, sys, time
+try:
+    mm = (json.load(sys.stdin) or {}).get('memory')
+except ValueError:
+    mm = None
+# Footprint is resident plus compressed plus swapped, the number Activity
+# Monitor shows. `ps` RSS leaves out what is compressed or swapped, so a daemon
+# holding 74 GB read as 9.5 GB here until 2026-12 (AF-1683).
+if not mm:
+    print('Memory   unmeasured: this server publishes no footprint sample yet')
+elif not mm.get('measured'):
+    print('Memory   unmeasured: %s' % mm.get('why_unmeasured'))
+else:
+    print('Memory   largest by footprint (resident + compressed + swapped), system processes included; %d read by %s, %ds old' % (
+        mm.get('n_considered', 0), mm.get('source', '?'), int(time.time()) - int(mm.get('sampled_at') or 0)))
+    for h in (mm.get('holders') or [])[:6]:
+        owner = h.get('worker') if h.get('kind') == 'worker' else h.get('kind')
+        print('  %-24s %6.1f GB footprint  %5.1f GB resident  %3.0f%% RAM  %-14s pid %d' % (
+            h['name'][:24], h['footprint_mb'] / 1024, h['resident_mb'] / 1024, 100 * h.get('share_of_ram', 0), (owner or '?')[:14], h['pid']))
+    if mm.get('largest'):
+        print('  ' + mm['largest'])
+    for h in mm.get('hogs') or []:
+        print('  HOLDING %s has held over %.0f%% of RAM for %ss (verdict=memory_holder_held)' % (h['name'], 100 * mm.get('hog_share', 0), h.get('held_over_share_s')))
 PY
 )"
   _resources_guard_line
