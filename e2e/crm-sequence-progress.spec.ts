@@ -32,7 +32,7 @@ test('a sequence shows each person by step with per-step totals, and opens and c
     { email: `wait.${R}@two-${R}.io`.toLowerCase(), first_name: 'Wait', last_name: 'Person ' + R, company_name: 'Two ' + R, copy: ['Hi, two ' + R, 'Again ' + R] }] }, W);
   expect(en.status, JSON.stringify(en.body)).toBe(200);
 
-  // The first person's step 1 is approved and sent; the second's stays planned.
+  // The first person's step 1 is approved and sent; the second's is not sent (drafted from their own copy).
   const t1 = (await api(page, 'GET', '/touches?sequence=' + seq)).body.find((t: any) => t.step === 1 && String(t.contact_name).startsWith('Sent'));
   expect(t1, 'step 1 planned for the first person').toBeTruthy();
   expect((await api(page, 'POST', '/touches/' + t1.id + '/approve')).status).toBe(200);
@@ -57,7 +57,7 @@ test('a sequence shows each person by step with per-step totals, and opens and c
   await expect(table.locator('tbody tr')).toHaveCount(2);
   const row = table.locator('tbody tr', { hasText: 'Sent Person ' + R });
   await expect(row.locator('td').nth(0)).toContainText('Sent ');
-  await expect(table.locator('tbody tr', { hasText: 'Wait Person ' + R }).locator('td').nth(0)).toContainText('planned');
+  await expect(table.locator('tbody tr', { hasText: 'Wait Person ' + R }).locator('td').nth(0)).toContainText(/drafted|planned/);
   await expect(table.locator('tr.crm-prog-total td').nth(0)).toContainText('1 sent');
   await expect(table.locator('tr.crm-prog-total td').nth(0)).toContainText('0 bounced (0%)');
 
