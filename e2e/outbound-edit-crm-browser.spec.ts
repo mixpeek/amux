@@ -13,6 +13,8 @@ import { test, expect } from './fixtures';
 import { cleanup } from './teardown';
 
 test('a CRM touch and a browser-typed message are edited and approved from Outbound', async ({ page, request }, info) => {
+  // Two messages, each opened, edited and decided, with server read-backs.
+  test.setTimeout(120_000);
   const run = `${info.repeatEachIndex}-${Math.random().toString(36).slice(2, 8)}`;
   const worker = `ob-ed-${info.project.name}-${run}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
@@ -73,6 +75,9 @@ test('a CRM touch and a browser-typed message are edited and approved from Outbo
     // The CRM touch: Edit saves through the CRM, then approve.
     await page.waitForTimeout(800); // the settle after the last decision
     await page.evaluate('_obLoad()');
+    // On a phone the list and the open message are separate screens: go back
+    // to the list, as the owner would, before picking the next one.
+    await page.evaluate('_obBack()');
     const trow = page.locator(`#ob-list .ob-row[data-ref="crm:${tid}"]`);
     await expect(trow).toBeVisible({ timeout: 15_000 });
     await trow.click();
