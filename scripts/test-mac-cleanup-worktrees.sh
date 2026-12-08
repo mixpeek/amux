@@ -220,6 +220,16 @@ touch "$FIX/toplevel/.git/worktrees/co/logs/HEAD"
 WORKTREE_REPOS="$FIX/toplevel" reap_idle_worktrees "$FIX/root12@1" 2 1 > "$FIX/out12c.txt"
 check "a fresh reflog (a lane's commit or checkout) reads active, with no tree walk" "0" "$WORKTREES_ELIGIBLE"
 
+echo "13. a worktree judged eligible is reaped then, even when the judging uses up the budget (12-08 02:37Z: eligible 4, reaped 0)"
+mkdir -p "$FIX/root13/lane"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root13/lane/a" main
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root13/lane/b" main
+backdate "$FIX/root13/lane/a"; backdate "$FIX/root13/lane/b"
+printf '#!/bin/bash\n[ "$3" = status ] && sleep 2\nexec %s "$@"\n' "$REALGIT" > "$FIX/slowgit/git"; chmod +x "$FIX/slowgit/git"
+PATH="$FIX/slowgit:$PATH" WORKTREE_BUDGET_S=3 reap_idle_worktrees "$FIX/root13@3" 2 0 > "$FIX/out13.txt"
+check "the first eligible one is reaped inside the budget" "no" "$(yn [ -d "$FIX/root13/lane/a" ] && [ -d "$FIX/root13/lane/b" ])"
+check "every eligible one is reaped or still judged next" "$WORKTREES_ELIGIBLE" "$WORKTREES_REAPED"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else

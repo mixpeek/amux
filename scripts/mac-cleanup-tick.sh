@@ -2501,12 +2501,12 @@ wt_mtime() { # <path>
 
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
-  local cands eligible lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
+  local cands lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
   local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how
   local judged_db="${STATE_DIR:-${TMPDIR:-/tmp}}/worktree-judged.tsv" judged_now
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
-  cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); eligible=$(mktemp "${TMPDIR:-/tmp}/wt-elig.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
+  cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
   find_detached_worktrees "$roots" "$WORKTREE_DEPTH" "$WORKTREE_SCAN_S" > "$cands"
   sort -u "$cands" -o "$cands"
   judged_now=$(mktemp "${TMPDIR:-/tmp}/wt-judged.XXXXXX")
@@ -2522,7 +2522,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
     echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, open handles UNMEASURED (lsof produced nothing): reaped 0, nothing is deleted without it"
-    rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}" "${judged_now:-}"; return 0
+    rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:-}"; return 0
   fi
   while IFS= read -r d; do
     [ -d "$d" ] || continue
@@ -2579,25 +2579,27 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # all walks into each one to name every file (10 s here at load 70).
     if [ -n "$(git -C "$d" status --porcelain --untracked-files=normal 2>/dev/null)" ]; then n_dirty=$((n_dirty+1)); continue; fi
     if has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
-    printf '%s\t%s\t%s\n' "$toplevel" "$d" "$how" >> "$eligible"
     [ "$how" = merged ] || n_landed=$((n_landed+1))
     WORKTREES_ELIGIBLE=$((WORKTREES_ELIGIBLE+1))
-  done < "$cands"
-  while IFS=$'\t' read -r toplevel d how; do
-    if [ $(( $(date +%s) - t0 )) -ge "$WORKTREE_BUDGET_S" ]; then n_over=$((n_over+1)); continue; fi
+    # Reaped as soon as it is judged eligible. A separate reap pass after the
+    # judging ran only on what budget the judging left, and at load 26 the
+    # judging took it all: the 02:37Z tick on 12-08 found 4 eligible, reaped 0
+    # and counted them over budget, and having been judged they went to the
+    # back of the next tick's line.
     if [ "$dry" = 1 ]; then
       echo "mac-cleanup:   would reap worktree $d (idle >= ${idle_h}h, ${how}, clean, dry run)"
       continue
     fi
-    $LSOF_CMD > "$lsofsnap" 2>/dev/null || true
+    # </dev/null: this runs inside the loop reading the candidate list.
+    $LSOF_CMD > "$lsofsnap" 2>/dev/null </dev/null || true
     if [ ! -s "$lsofsnap" ] || has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
-    if git -C "$toplevel" worktree remove "$d" >/dev/null 2>&1; then
+    if git -C "$toplevel" worktree remove "$d" >/dev/null 2>&1 </dev/null; then
       WORKTREES_REAPED=$((WORKTREES_REAPED+1))
       echo "mac-cleanup:   reaped worktree $d (idle >= ${idle_h}h, ${how}, clean)$([ "$how" = merged ] || echo ' (verdict=worktree_landed_reaped)')"
     else
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (git worktree remove refused -- left in place)"
     fi
-  done < "$eligible"
+  done < "$cands"
   echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
   # The ledger keeps this pass's judgements and the earlier ones of candidates
   # still present; a removed or vanished checkout drops out. getline in BEGIN,
@@ -2610,7 +2612,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
         !($2 in now) && ($2 in cur)' "$judged_db"
     } > "$judged_db.tmp.$$" && mv -f "$judged_db.tmp.$$" "$judged_db"
   fi
-  rm -f -- "${cands:?}" "${eligible:?}" "${lsofsnap:?}" "${judged_now:?}"
+  rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:?}"
 }
 
 # ── Claude Code session temp dirs (DESKT-77) ────────────────────────────────
