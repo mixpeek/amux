@@ -130,7 +130,7 @@ for _ in $(seq 1 15); do [ -s "$TMP/fifo-a" ] && break; sleep 0.5; done
 ok "the first to arrive takes the freed slot" '[ -s "$TMP/fifo-a" ] && [ ! -s "$TMP/fifo-b" ]'
 wait "$fa" "$fb"
 ok "and the second follows once it is free, leaving no ticket behind" '[ -s "$TMP/fifo-b" ] && [ -z "$(ls "$D" | grep "^wait-")" ]'
-grep -q "verdict=land_precheck_slot_taken" "$log" && ok "the take names its place in line" true || ok "the take names its place in line" false
+grep -q "at place [0-9]* of [0-9]* in line (verdict=land_precheck_slot_taken)" "$log" && ok "the take names its place in line" true || ok "the take names its place in line" false
 sleep 30 & h9=$!; ln -sfn "$h9@gone" "$D/wait-000000000001-1"
 ok "a dead waiter's ticket is no obstacle" 'AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue; [ -n "$_LAND_PC_SLOT" ] && [ ! -e "$D/wait-000000000001-1" ]'
 _land_precheck_release; kill "$h9" 2>/dev/null; rm -f "$D/slot-1"

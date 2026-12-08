@@ -9648,7 +9648,7 @@ _land_precheck_admit() {
         f="$d/slot-$i"
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
-          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, first in line of $live_w waiting (verdict=land_precheck_slot_taken)" >> "$log"
+          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line (verdict=land_precheck_slot_taken)" >> "$log"
           return 0
         fi
       done
