@@ -7001,6 +7001,11 @@ pub struct CiRun {
     /// commits first. The finding routes to the first one: a flaky spec is
     /// fixed fastest by whoever wrote it (velocity audit 2026-10-22).
     pub test_owners: Vec<String>,
+    /// GitHub #506: the e2e specs Playwright lists as failed on every retry,
+    /// as `path [project]`, and the ones it lists as flaky (failed, then
+    /// passed). Same one-run budget; empty when the log has no summary.
+    pub hard_failed: Vec<String>,
+    pub flaky_tests: Vec<String>,
     /// The commit the run tested.
     pub head_sha: String,
     /// For a failing run: the `Amux-Session` trailer on that commit, and
@@ -7461,6 +7466,22 @@ pub fn ci_findings(runs: &[CiRun], now: f64) -> (Vec<Finding>, Vec<Suppressed>) 
                 },
             ),
             (
+                "hard_failed".into(),
+                if newest.hard_failed.is_empty() {
+                    "<no Playwright summary in the failed-job log>".into()
+                } else {
+                    newest.hard_failed.join(", ")
+                },
+            ),
+            (
+                "flaky_not_counted".into(),
+                match (newest.flaky_tests.is_empty(), newest.hard_failed.is_empty()) {
+                    (false, _) => newest.flaky_tests.join(", "),
+                    (true, false) => "none".into(),
+                    (true, true) => "<no Playwright summary in the failed-job log>".into(),
+                },
+            ),
+            (
                 "test_owners".into(),
                 if newest.test_owners.is_empty() {
                     "<unknown: routed to AMUX_AUTOFIX_SESSION>".into()
@@ -7494,7 +7515,7 @@ pub fn ci_findings(runs: &[CiRun], now: f64) -> (Vec<Finding>, Vec<Suppressed>) 
             signature,
             // The signature, not the title, is the dedupe key, so naming the
             // newest failing test here costs no refile.
-            title: match newest.failing_tests.first() {
+            title: match newest.hard_failed.first().or(newest.failing_tests.first()) {
                 Some(t) => format!(
                     "CI red: {workflow} — {count}x consecutive since {} ({t})",
                     ci_when(first_seen)
@@ -7713,6 +7734,8 @@ async fn fetch_ci_runs(now: f64) -> (Vec<CiRun>, Vec<Suppressed>) {
                 failing_step: None,
                 failing_tests: Vec::new(),
                 test_owners: Vec::new(),
+                hard_failed: Vec::new(),
+                flaky_tests: Vec::new(),
                 head_sha: s("headSha"),
                 head_lane: None,
                 head_lane_isolated: false,
@@ -7797,6 +7820,8 @@ async fn fetch_ci_runs(now: f64) -> (Vec<CiRun>, Vec<Suppressed>) {
                 failing_step: None,
                 failing_tests: Vec::new(),
                 test_owners: Vec::new(),
+                hard_failed: Vec::new(),
+                flaky_tests: Vec::new(),
                 head_sha: s("headSha"),
                 head_lane: None,
                 head_lane_isolated: false,
@@ -7859,12 +7884,20 @@ async fn fetch_ci_runs(now: f64) -> (Vec<CiRun>, Vec<Suppressed>) {
             timeout_s,
         )
         .await
-        .map(|log| ci_failing_test_paths(&log))
+        .map(|log| (ci_failing_test_paths(&log), ci_playwright_summary(&log)))
         .unwrap_or_default();
+        let (tests, summary) = tests;
+        let fmt = |v: &[(String, String)]| v.iter().map(|(p, f)| format!("{f} [{p}]")).collect::<Vec<_>>();
+        let (hard, flaky) = (fmt(&summary.failed), fmt(&summary.flaky));
+        tracing::info!(run = run_id, workflow = %wf_name_for_log(&runs, run_id), hard_failed = hard.len(), flaky = flaky.len(),
+            measured = true, n_considered = hard.len() + flaky.len(), verdict = "ci_red_specs_split",
+            "ci: a red run's Playwright summary read: hard failures and flaky specs apart");
         let owners = ci_test_owners(&repo, &tests).await;
         for r in runs.iter_mut().filter(|r| r.run_id == run_id) {
             r.failing_tests = tests.clone();
             r.test_owners = owners.clone();
+            r.hard_failed = hard.clone();
+            r.flaky_tests = flaky.clone();
         }
     }
 
@@ -7930,6 +7963,7 @@ pub fn ci_first_red_commit(r: &CiRun) -> String {
 /// on 2026-11-09 with `failing_tests: <none named>`, because only the first
 /// two shapes were read.
 pub fn ci_failing_test_paths(log: &str) -> Vec<String> {
+    let summary = ci_playwright_summary(log);
     let mut out: Vec<String> = Vec::new();
     for line in log.lines() {
         let path = if let Some(i) = line.find(") [") {
@@ -7946,9 +7980,70 @@ pub fn ci_failing_test_paths(log: &str) -> Vec<String> {
         if let Some(p) = path.map(str::trim) {
             let test_file =
                 p.ends_with(".spec.ts") || p.ends_with(".test.mjs") || p.ends_with(".rs");
-            if test_file && !p.contains(' ') && !out.iter().any(|o| o == p) {
+            // GitHub #506: Playwright numbers a flaky spec's failed attempt
+            // the same way as a hard failure. Its own summary says which is
+            // which, so a spec it lists only as flaky is not a failure.
+            let only_flaky = summary.flaky.iter().any(|(_, f)| f == p)
+                && !summary.failed.iter().any(|(_, f)| f == p);
+            if test_file && !only_flaky && !p.contains(' ') && !out.iter().any(|o| o == p) {
                 out.push(p.to_string());
             }
+        }
+    }
+    out
+}
+
+fn wf_name_for_log(runs: &[CiRun], run_id: i64) -> String {
+    runs.iter().find(|r| r.run_id == run_id).map(|r| r.workflow.clone()).unwrap_or_default()
+}
+
+/// Playwright's end-of-run summary in a failed-job log: the specs under
+/// `N failed` (failed on every retry) and under `N flaky` (failed, then
+/// passed on a retry), each with its project (`desktop`, `mobile`, ...).
+#[derive(Debug, Default, PartialEq)]
+pub struct CiPlaywrightSummary {
+    pub failed: Vec<(String, String)>,
+    pub flaky: Vec<(String, String)>,
+}
+
+pub fn ci_playwright_summary(log: &str) -> CiPlaywrightSummary {
+    let mut out = CiPlaywrightSummary::default();
+    // 0 = outside a block, 1 = under "N failed", 2 = under "N flaky".
+    let mut block = 0u8;
+    for line in log.lines() {
+        // `gh run view --log-failed` prefixes "job<TAB>step<TAB>timestamp ".
+        let body = line.rsplit('\t').next().unwrap_or(line);
+        let body = match body.split_once("Z ") {
+            Some((ts, rest)) if ts.len() >= 19 && ts.as_bytes()[4] == b'-' => rest,
+            _ => body,
+        };
+        let t = body.trim();
+        if let Some((n, word)) = t.split_once(' ') {
+            if n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() {
+                block = match word.trim() {
+                    "failed" => 1,
+                    "flaky" => 2,
+                    _ => 0,
+                };
+                continue;
+            }
+        }
+        if block == 0 {
+            continue;
+        }
+        let Some(rest) = t.strip_prefix('[') else {
+            block = 0;
+            continue;
+        };
+        let Some((project, after)) = rest.split_once("] › ") else { continue };
+        let Some(path) = after.split(':').next().map(str::trim) else { continue };
+        if path.contains(' ') || !(path.ends_with(".spec.ts") || path.ends_with(".test.mjs")) {
+            continue;
+        }
+        let entry = (project.to_string(), path.to_string());
+        let list = if block == 1 { &mut out.failed } else { &mut out.flaky };
+        if !list.contains(&entry) {
+            list.push(entry);
         }
     }
     out
@@ -17591,6 +17686,8 @@ mod tests {
             failing_step: None,
             failing_tests: Vec::new(),
             test_owners: Vec::new(),
+            hard_failed: Vec::new(),
+            flaky_tests: Vec::new(),
             head_sha: String::new(),
             head_lane: None,
             head_lane_isolated: false,
@@ -17658,6 +17755,28 @@ mod tests {
         );
     }
 
+    /// GitHub #506: a scheduled run on 2026-11-30 failed on one spec while
+    /// a second spec failed once and passed its retry. Playwright numbers
+    /// both; only its summary says which is which. The flaky one must not
+    /// read as main's failure (or route the card to its author).
+    #[test]
+    fn a_flaky_spec_is_not_a_failure_and_a_hard_failure_names_its_device() {
+        let log = "e2e-shards (3)\tGolden\t2026-11-30T04:20:00Z   1) [desktop] › e2e/crm-tab.spec.ts:350:5 › outbound review\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:01Z   2) [mobile] › e2e/board-triage.spec.ts:12:5 › triage\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z   1 failed\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z     [desktop] › e2e/crm-tab.spec.ts:350:5 › outbound review\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z   1 flaky\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z     [mobile] › e2e/board-triage.spec.ts:12:5 › triage\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z   3 skipped\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z     [desktop] › e2e/other.spec.ts:1:1 › skipped one\n\
+            e2e-shards (3)\tGolden\t2026-11-30T04:20:02Z   40 passed (2.1m)\n";
+        let s = ci_playwright_summary(log);
+        assert_eq!(s.failed, vec![("desktop".to_string(), "e2e/crm-tab.spec.ts".to_string())]);
+        assert_eq!(s.flaky, vec![("mobile".to_string(), "e2e/board-triage.spec.ts".to_string())]);
+        assert_eq!(ci_failing_test_paths(log), vec!["e2e/crm-tab.spec.ts".to_string()],
+            "the flaky spec is numbered too, and must not count as a failure");
+    }
+
     #[test]
     fn test_owners_rank_by_commits_and_skip_hand_commits() {
         let trailers = "amux-cloud\n\namux,amux-app\namux\n(human)\namux-cloud\namux\n";
@@ -17701,6 +17820,19 @@ mod tests {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         assert_eq!(ev["test_owners"], "amux-cloud, amux");
+        assert_eq!(ev["flaky_not_counted"], "<no Playwright summary in the failed-job log>");
+
+        // GitHub #506: with the run's Playwright summary read, the title names
+        // the hard failure and its device, and the flaky spec is listed apart.
+        let newest = runs.last_mut().unwrap();
+        newest.hard_failed = vec!["e2e/map-manage.spec.ts [mobile]".into()];
+        newest.flaky_tests = vec!["e2e/board-triage.spec.ts [desktop]".into()];
+        let (h, _) = ci_findings(&runs, unix_now());
+        assert!(h[0].title.ends_with("(e2e/map-manage.spec.ts [mobile])"), "{}", h[0].title);
+        assert_eq!(h[0].signature, f[0].signature, "naming the device must not refile");
+        let ev: BTreeMap<&str, &str> = h[0].evidence.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(ev["hard_failed"], "e2e/map-manage.spec.ts [mobile]");
+        assert_eq!(ev["flaky_not_counted"], "e2e/board-triage.spec.ts [desktop]");
     }
 
     #[tokio::test]
