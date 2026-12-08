@@ -8845,6 +8845,84 @@ async fn review_and_done_are_refused_with_every_unmet_check_listed_together() {
     assert_eq!(v["status"], json!("review"), "{v}");
 }
 
+// ---- AF-1686 (GitHub #510): archived children release their epic ----------
+
+/// An epic whose remaining children were archived as obsolete closes on `done`
+/// without a hand edit of its dependencies. The children are linked both ways
+/// the planner links them (`epic` and the root's `depends_on`). A claim on a
+/// card whose input was archived still waits, and its refusal names the write
+/// that drops the dependency.
+#[tokio::test]
+async fn an_epic_whose_open_children_are_archived_closes_on_done() {
+    let (app, _dir) = app();
+    let epic = create(
+        &app,
+        json!({ "title": "weekly brief", "session": "lane-510", "type": "epic",
+        "desc": "artifact: crates/amux-server/src/api/board.rs" }),
+    )
+    .await;
+    let epic_id = epic["id"].as_str().unwrap().to_string();
+    let mut kids = Vec::new();
+    for title in ["invented undo fix", "invented history fix"] {
+        let v = create(
+            &app,
+            json!({ "title": title, "session": "lane-510", "type": "code", "status": "backlog" }),
+        )
+        .await;
+        let id = v["id"].as_str().unwrap().to_string();
+        let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{id}"),
+            Some(json!({ "epic": epic_id })), &[("X-Amux-Session", "lane-510")]).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        kids.push(id);
+    }
+    // The planner's root is claimed before its required outcomes exist.
+    move_as(&app, &epic_id, "doing", "lane-510").await;
+    let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{epic_id}"),
+        Some(json!({ "depends_on": kids })), &[("X-Amux-Session", "lane-510")]).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+
+    // Control: while the children are live, done is refused on them.
+    let done = json!({ "status": "done", "evidence": EV,
+        "gate_checked": ["Outcome recorded in the item (what happened, and why it is closed)"] });
+    let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{epic_id}"),
+        Some(done.clone()), &[("X-Amux-Session", "lane-510")]).await;
+    assert_eq!(st, StatusCode::CONFLICT, "live children must hold the epic: {v}");
+
+    for id in &kids {
+        let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{id}"),
+            Some(json!({ "archived": 1, "archive_outcome": "obsolete: not named by the brief" })),
+            &[("X-Amux-Session", "lane-510")]).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+    }
+
+    // A dependent claim still waits on an archived input, and says how to drop it.
+    let waiting = create(
+        &app,
+        json!({ "title": "needs the undo fix", "session": "lane-510", "type": "chore",
+        "status": "backlog", "next_action": "Do the scoped work" }),
+    )
+    .await;
+    let waiting_id = waiting["id"].as_str().unwrap().to_string();
+    let (st, _, _) = send_with(&app, "PATCH", &format!("/api/board/{waiting_id}"),
+        Some(json!({ "depends_on": [kids[0].clone()] })), &[("X-Amux-Session", "lane-510")]).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{waiting_id}"),
+        Some(json!({ "status": "doing", "next_action": "Do the scoped work now" })),
+        &[("X-Amux-Session", "lane-510")]).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    let m = v["missing"].as_array().unwrap().iter()
+        .find(|m| m["check"] == "dependency_archived")
+        .unwrap_or_else(|| panic!("the claim refusal names the archived input: {v}"));
+    assert!(m["fix"].as_str().unwrap().contains("\"depends_on\":[]"), "{m}");
+
+    let (st, _, v) = send_with(&app, "PATCH", &format!("/api/board/{epic_id}"),
+        Some(done), &[("X-Amux-Session", "lane-510")]).await;
+    assert_eq!(st, StatusCode::OK, "archived children release their epic: {v}");
+    let (_, _, closed) = send_with(&app, "GET", &format!("/api/board/{epic_id}"), None, &[]).await;
+    assert_eq!(closed["status"], json!("done"), "{closed}");
+    assert_eq!(closed["depends_on"], json!(kids), "no dependency edit was needed: {closed}");
+}
+
 // ---- AMUX-4786: the refusal names the DEPENDENCY's type, not a constant -----
 
 /// Park a dependency at `done` carrying an exact type.

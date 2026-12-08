@@ -3303,7 +3303,22 @@ fn epic_completion_candidates_at(
                     .map(|rows| rows.flatten().collect::<Vec<_>>())
                 })
                 .unwrap_or_default();
-            let root = bs::get_issue(conn, &epic).ok().flatten()?;
+            let mut root = bs::get_issue(conn, &epic).ok().flatten()?;
+            // An archived required outcome is retired the same way an archived
+            // `epic` child is (the query above already skips those): it can
+            // never finish, so it does not hold the root open (AF-1686).
+            let retired: Vec<String> = root
+                .depends_on
+                .iter()
+                .filter(|id| bs::get_issue(conn, id).ok().flatten().is_some_and(|c| c.archived != 0))
+                .cloned()
+                .collect();
+            if !retired.is_empty() {
+                tracing::debug!(epic = %root.id, retired = %retired.join(","), measured = true,
+                    n_considered = root.depends_on.len(), verdict = "archived_outcome_released",
+                    "epic completion skips archived required outcomes");
+                root.depends_on.retain(|id| !retired.contains(id));
+            }
             for id in &root.depends_on {
                 if !children.iter().any(|(child,_)|child==id) {
                     let status=bs::get_issue(conn,id).ok().flatten().map(|c|c.status).unwrap_or_else(||"missing".into());
@@ -3486,6 +3501,26 @@ mod epic_completion_unit_tests {
         conn.execute("UPDATE issues SET status='todo' WHERE id='C'", [])
             .unwrap();
         assert_eq!(epic_completion_candidates_at(&conn, home.path()).len(), 1);
+    }
+
+    /// AF-1686: a required outcome archived as obsolete does not hold the
+    /// root open, the way an archived `epic` child already does not.
+    #[test]
+    fn an_archived_required_outcome_does_not_hold_epic_completion() {
+        let home = tempfile::tempdir().unwrap();
+        let conn = crate::db::migrate::test_memdb();
+        conn.execute_batch(
+            "INSERT INTO issues(id,title,status,type,epic,depends_on,created,updated,owner_type) VALUES
+            ('E','brief','doing','epic',NULL,'[\"A\",\"X\"]',1,1,'agent'),
+            ('A','named task','verified','code','E','[]',1,1,'agent'),
+            ('X','invented task','backlog','code',NULL,'[]',1,1,'agent');",
+        )
+        .unwrap();
+        assert!(epic_completion_candidates_at(&conn, home.path()).is_empty());
+        conn.execute("UPDATE issues SET archived=1 WHERE id='X'", []).unwrap();
+        let candidates = epic_completion_candidates_at(&conn, home.path());
+        assert_eq!(candidates.len(), 1, "{candidates:?}");
+        assert_eq!(candidates[0].1, vec![("A".to_string(), "verified".to_string())]);
     }
 
     #[test]
