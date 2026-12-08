@@ -223,7 +223,9 @@ pub(crate) fn capture_after_probe_timeout(probe: serde_json::Value) {
     #[cfg(not(test))]
     {
         let now = crate::config::now_f64();
-        if !crate::log_dedupe::first_this_bucket("tmux-timeout-sample", (now / 60.0) as i64) {
+        // Same 15-minute bucket as the capture below: the observation this
+        // gate admits is itself a socket and process scan.
+        if !crate::log_dedupe::first_this_bucket("tmux-timeout-sample", (now / 900.0) as i64) {
             return;
         }
         if let Err(error) = std::thread::Builder::new()
@@ -454,8 +456,14 @@ async fn capture_stall_evidence(
 ) {
     let now = crate::config::now_f64();
     let key = format!("tmux-stall-evidence:{trigger}:{:?}", observation.owners);
+    // Fleet probe timeouts: at most one capture per 15 minutes (desktop,
+    // 2026-12-07). Per-minute buckets produced 409 captures a day, each a
+    // `top -l 1 -n 200`, a full `ps` and a 1 s `/usr/bin/sample` of the fleet's
+    // own tmux server. `sample` suspends that single-threaded server on every
+    // tick, so the evidence of a stall was feeding the next stall; four
+    // captures an hour still show its shape.
     let bucket = if trigger == "fleet_probe_timeout" {
-        (now / 60.0) as i64
+        (now / 900.0) as i64
     } else {
         crate::log_dedupe::hour_bucket(now)
     };
