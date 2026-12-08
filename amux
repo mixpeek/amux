@@ -11082,7 +11082,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.79"
+LAND_BEHAVIOR_VERSION="2026-12-08.80"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -13774,6 +13774,42 @@ _land_scrub_git_config_env() {
   echo "amux land: an inherited GIT_CONFIG block set core.sshCommand to empty; dropped it for this land (verdict=land_blank_ssh_command_scrubbed dropped=$dropped kept=${#keep_k[@]})" >&2
 }
 
+# _land_app_credential: export GIT_CONFIG_* so git over https to github.com
+# asks a GitHub App token minted at each request, then the stored gh login.
+# Sets _LAND_CRED_VERDICT for the caller to log (no subshell: the exports
+# must reach the caller).
+_land_app_credential_env() {
+  # GIT OVER HTTPS AUTHENTICATES WITH THE GITHUB APP, MINTED AT EACH REQUEST
+  # (mixpeek-meta-worker, 2026-12-08). The owner ordered his personal GitHub
+  # tokens revoked, and one is the gh OAuth grant behind this Mac's stored
+  # login, which every land's HTTPS push used. So git's credential helpers for
+  # github.com are, for this land only (GIT_CONFIG_* in the environment, which
+  # every git it runs inherits, the pre-push hook's included): first a helper
+  # that mints a GitHub App installation token when git asks
+  # (get-token.sh --min-remaining keeps a token that is about to expire from
+  # being handed out), then the stored gh login as a fallback while it exists.
+  # A token minted when git asks cannot expire while the land waits, which is
+  # why exported tokens are dropped above. SSH remotes are unaffected.
+  # AMUX_LAND_APP_CREDENTIAL=0 keeps git's own configuration.
+  local _app_tok="$HOME/.amux/github-app/get-token.sh"
+  if [ "${AMUX_LAND_APP_CREDENTIAL:-1}" != 0 ] && [ -x "$_app_tok" ]; then
+    local _n=${GIT_CONFIG_COUNT:-0}
+    case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+    export "GIT_CONFIG_KEY_$_n=credential.https://github.com.helper" "GIT_CONFIG_VALUE_$_n="
+    export "GIT_CONFIG_KEY_$((_n+1))=credential.https://github.com.helper"
+    export "GIT_CONFIG_VALUE_$((_n+1))=!f() { test \"\$1\" = get || exit 0; t=\$('$_app_tok' --raw --min-remaining 600 2>/dev/null) || exit 0; [ -n \"\$t\" ] || exit 0; echo username=x-access-token; echo \"password=\$t\"; }; f"
+    _n=$((_n+2))
+    if command -v gh >/dev/null 2>&1; then
+      export "GIT_CONFIG_KEY_$_n=credential.https://github.com.helper" "GIT_CONFIG_VALUE_$_n=!$(command -v gh) auth git-credential"
+      _n=$((_n+1))
+    fi
+    export GIT_CONFIG_COUNT=$_n
+    _LAND_CRED_VERDICT="verdict=land_push_credential_app: git over https to github.com asks a GitHub App token minted at each request (the stored gh login is the fallback)"
+  else
+    _LAND_CRED_VERDICT="verdict=land_push_credential_stored: git uses its own credential configuration ($([ -x "$_app_tok" ] && echo 'AMUX_LAND_APP_CREDENTIAL=0' || echo "no $_app_tok"))"
+  fi
+}
+
 cmd_land() {
   if [ "${1:-}" = stats ]; then shift; _land_stats "$@"; return; fi
   # A LAND'S NETWORK GIT HAS A TIME LIMIT (mixpeek-meta-worker, 12-05):
@@ -14379,8 +14415,9 @@ p.communicate(msg.encode())
   # rc 7). Nothing in land needs the variable: _land_mq_gh mints its own.
   if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
     unset GH_TOKEN GITHUB_TOKEN
-    _land_log "verdict=land_env_token_dropped: GH_TOKEN/GITHUB_TOKEN unset for this land; git and gh use the stored login, since an exported token can expire while the land waits"
+    _land_log "verdict=land_env_token_dropped: GH_TOKEN/GITHUB_TOKEN unset for this land; git asks the App credential below at each request, since an exported token can expire while the land waits"
   fi
+  _land_app_credential_env; _land_log "$_LAND_CRED_VERDICT"
   # _land_pushing <pid>: does that process have a live `git push` or pre-push
   # hook among its descendants?
   # Is the lock's holder still the process that took it? `kill -0` alone passes
