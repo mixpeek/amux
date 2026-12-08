@@ -86717,6 +86717,8 @@ function _obRenderDetail() {
       + _obField('Sends', it.state === 'scheduled' && it.scheduled_at ? _apprWhenText(it.scheduled_at) : '')
     + '</div>'
     + body
+    // The later steps an approval approves with it, the CRM's own card (AF-1672).
+    + (it.kind === 'crm' ? _crmLaterCopyHtml(it) : '')
     + '<div class="ob-tags"><span class="ob-tag">' + esc(ico + ' ' + chName) + '</span>'
       + (it.worker ? '<button class="ob-tag ob-tag-link" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Worker: ' + esc(it.worker) + '</button>' : '')
       + (it.card ? '<span class="ob-tag">Card ' + esc(it.card) + '</span>' : '') + '</div>'

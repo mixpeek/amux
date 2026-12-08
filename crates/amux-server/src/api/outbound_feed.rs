@@ -487,6 +487,13 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
         m.insert("contact_id".into(), json!(contact_id));
         m.insert("sequence".into(), json!(seq));
         m.insert("step".into(), json!(step));
+        // The steps an approval of this one approves with it, the same card
+        // the CRM shows (AF-1672: the Outbound tab showed only "step 1 of").
+        if state == "needs" {
+            if let Some(later) = crate::api::crm_agent::later_copy(conn, &seq, &contact_id, step) {
+                m.insert("later_copy".into(), later);
+            }
+        }
         if let Some(a) = approved {
             m.insert("decided_at".into(), json!(a));
         }
@@ -639,7 +646,33 @@ pub fn crm_for(conn: &Connection, channel: &str, to: &str, target: &str) -> Valu
                 "SELECT {COLS} FROM crm_contacts WHERE deleted IS NULL AND {c} <> '' AND (lower({c}) = ?1 OR instr(?1, lower({c})) > 0 OR instr(lower({c}), ?1) > 0) LIMIT 1"), &key)).flatten()
         })
     };
-    let Some(mut c) = found else { return Value::Null };
+    let Some(c) = found else { return Value::Null };
+    enrich(conn, c)
+}
+
+/// The CRM contact a touch belongs to, by its id (AF-1672): a CRM touch is
+/// never matched by its recipient text. TCH-952 (a LinkedIn connect for the
+/// owner) showed a templates e2e contact, because the LinkedIn match is a
+/// loose `instr` with LIMIT 1.
+pub fn crm_for_id(conn: &Connection, contact_id: &str) -> Value {
+    let c = conn.query_row(
+        "SELECT id, name, role, company, email, status, account_id, linkedin, twitter FROM crm_contacts WHERE id = ?1 AND deleted IS NULL",
+        [contact_id],
+        |r| Ok(json!({
+            "id": r.get::<_, String>(0)?, "name": r.get::<_, Option<String>>(1)?, "role": r.get::<_, Option<String>>(2)?,
+            "company": r.get::<_, Option<String>>(3)?, "email": r.get::<_, Option<String>>(4)?,
+            "status": r.get::<_, Option<String>>(5)?, "account_id": r.get::<_, Option<String>>(6)?,
+            "linkedin": r.get::<_, Option<String>>(7)?, "twitter": r.get::<_, Option<String>>(8)?,
+        })),
+    ).optional().ok().flatten();
+    match c {
+        Some(c) => enrich(conn, c),
+        None => Value::Null,
+    }
+}
+
+/// A contact's company and last interaction, for the Outbound side panel.
+fn enrich(conn: &Connection, mut c: Value) -> Value {
     if let Some(aid) = c["account_id"].as_str().filter(|a| !a.is_empty()).map(str::to_string) {
         let acct = conn.query_row(
             "SELECT id, name, domain, status, industry FROM crm_accounts WHERE id = ?1 AND deleted IS NULL",
@@ -706,7 +739,10 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
         bn.cmp(&an).then_with(|| if an && bn { key(a).total_cmp(&key(b)) } else { key(b).total_cmp(&key(a)) })
     });
     for it in items.iter_mut() {
-        let crm = crm_for(conn, it["channel"].as_str().unwrap_or(""), it["to"].as_str().unwrap_or(""), it["target"].as_str().unwrap_or(""));
+        let crm = match (it["kind"].as_str(), it["contact_id"].as_str().filter(|c| !c.is_empty())) {
+            (Some("crm"), Some(cid)) => crm_for_id(conn, cid),
+            _ => crm_for(conn, it["channel"].as_str().unwrap_or(""), it["to"].as_str().unwrap_or(""), it["target"].as_str().unwrap_or("")),
+        };
         it["crm"] = crm;
     }
     json!({
@@ -781,6 +817,29 @@ mod tests {
 
     // Owner, 2026-11-30: "I dont see any in the approval flow" while drafted
     // LinkedIn connects sat in the CRM. Drafted outward touches are waiting
+    /// AF-1672: TCH-952, a LinkedIn connect for the owner, showed another
+    /// contact as its recipient (a loose LinkedIn match picked an e2e contact)
+    /// and no later steps. A CRM row's person comes from its contact_id, and
+    /// it carries the later steps its approval approves.
+    #[test]
+    fn a_crm_touch_names_its_own_contact_and_the_later_steps_its_approval_approves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::apply_all(&mut c).unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-tpl', 'World', 'ethan+templates@mixpeek.com', 'linkedin.com/in/ethan', 1, 1);
+             INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p-me', 'Ethan', 'ethan@mixpeek.com', 'linkedin.com/in/ethan-steininger', 2, 2);
+             INSERT INTO crm_enrollments (sequence_id, contact_id, enrolled_by, created, updated, copy) VALUES ('SEQ-32', 'p-me', 'owner', 3, 3, '{\"1\":\"Hi\",\"2\":\"Following up\",\"3\":\"Last one\"}');
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-952', 'p-me', 'linkedin', 'connect', 'Hi', 'gtm-engine', 'drafted', 'SEQ-32', 1, 4, 4);",
+        )
+        .unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let it = v["items"].as_array().unwrap().iter().find(|i| i["id"] == "TCH-952").cloned().expect("the touch is listed");
+        assert_eq!(it["crm"]["id"], "p-me", "its own contact, not a LinkedIn look-alike: {it}");
+        assert_eq!(it["later_copy"].as_array().map(|a| a.len()), Some(2), "steps 2 and 3 go with it: {it}");
+    }
+
     // items here; an auto action (like) is not outward; a blocked one says why.
     #[test]
     fn drafted_crm_touches_wait_here_and_a_blocked_one_says_why() {

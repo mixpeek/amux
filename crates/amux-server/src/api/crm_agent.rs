@@ -420,18 +420,8 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
         // owner reads every email before one click sends the sequence.
         for t in rows.iter_mut().filter(|t| matches!(t["status"].as_str(), Some("planned" | "drafted"))) {
             let (seq, contact, step) = (t["sequence"].as_str().unwrap_or(""), t["contact_id"].as_str().unwrap_or(""), t["step"].as_i64().unwrap_or(0));
-            if seq.is_empty() {
-                continue;
-            }
-            let copy: Option<String> = conn
-                .query_row("SELECT copy FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND copy_approved_at IS NULL AND copy<>''", [seq, contact], |r| r.get(0))
-                .ok();
-            let v: Value = copy.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
-            let Some(o) = v.as_object().filter(|o| o.contains_key(&step.to_string())) else { continue };
-            let mut later: Vec<(i64, String)> = o.iter().filter_map(|(k, x)| Some((k.parse::<i64>().ok()?, x.as_str()?.to_string()))).filter(|(k, _)| *k > step).collect();
-            later.sort();
-            if !later.is_empty() {
-                t["later_copy"] = json!(later.into_iter().map(|(k, x)| json!({ "step": k, "body": x })).collect::<Vec<_>>());
+            if let Some(later) = later_copy(&conn, seq, contact, step) {
+                t["later_copy"] = later;
             }
         }
         Ok(rows)
@@ -1205,6 +1195,23 @@ fn automated_sender(addr: &str) -> bool {
         "noreply" | "no-reply" | "donotreply" | "do-not-reply" | "notifications" | "notification"
         | "notify" | "mailer-daemon" | "postmaster" | "bounce" | "bounces" | "calendar-notification"
         | "invitations" | "alerts" | "automated" | "auto-reply" | "autoreply")
+}
+
+/// The later steps an approval of this step approves with it, from the
+/// person's own unapproved copy in the sequence: `[{step, body}]`, or None.
+/// One reader for the CRM's touch list and the Outbound feed (AF-1672).
+pub(crate) fn later_copy(conn: &rusqlite::Connection, seq: &str, contact: &str, step: i64) -> Option<Value> {
+    if seq.is_empty() || contact.is_empty() {
+        return None;
+    }
+    let copy: Option<String> = conn
+        .query_row("SELECT copy FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2 AND copy_approved_at IS NULL AND copy<>''", [seq, contact], |r| r.get(0))
+        .ok();
+    let v: Value = copy.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+    let o = v.as_object().filter(|o| o.contains_key(&step.to_string()))?;
+    let mut later: Vec<(i64, String)> = o.iter().filter_map(|(k, x)| Some((k.parse::<i64>().ok()?, x.as_str()?.to_string()))).filter(|(k, _)| *k > step).collect();
+    later.sort();
+    (!later.is_empty()).then(|| json!(later.into_iter().map(|(k, x)| json!({ "step": k, "body": x })).collect::<Vec<_>>()))
 }
 
 /// The five entities Gmail puts in a snippet, decoded (`&amp;` last, so an
