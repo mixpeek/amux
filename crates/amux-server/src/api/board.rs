@@ -10484,7 +10484,7 @@ enum PatchOut {
         /// (session, from_status, to_status) when a status change happened,
         /// for reactive pickup: if the transition freed the lane (done/verified/
         /// discarded), fire an immediate pickup instead of waiting 60s.
-        status_transition: Option<(String, String, String)>,
+        status_transition: Option<Box<(String, String, String)>>,
         /// (owner_session, title, note) when a NON-owner appended a progress
         /// note to someone else's card (AVE-36). `amux board progress`
         /// reported success while notifying nobody, and `ask` notified — with
@@ -10493,7 +10493,7 @@ enum PatchOut {
         /// a row on a card they were actively working. The write that already
         /// happens gains its consequence: a named consumer (the owner), at
         /// the next turn boundary, deduped.
-        progress_notify: Option<(String, String, String)>,
+        progress_notify: Option<Box<(String, String, String)>>,
         /// AMUX-364: status or blocked_on moved in this same PATCH. Only such
         /// a note, a review verdict, or one from a human/coordinator may wake
         /// the owner more than once per WAKE_WINDOW_SECS.
@@ -15289,11 +15289,11 @@ pub async fn patch_item(
             };
             let event = ev_snap(&next, mutation);
             let st = status_event.as_ref().map(|(f, t)| {
-                (
+                Box::new((
                     next.session.clone().unwrap_or_default(),
                     f.clone(),
                     t.clone(),
-                )
+                ))
             });
             // AVE-36: a non-owner's append earns the owner a notice. Self-notes
             // and unattributed callers notify nobody (the automation that
@@ -15332,7 +15332,7 @@ pub async fn patch_item(
                     && (!caller_lane.is_empty() || notify_human)
                     && owner != caller_lane
                     && !reviewer_progress_only)
-                    .then(|| (owner, next.title.clone(), note))
+                    .then(|| Box::new((owner, next.title.clone(), note)))
             });
             // A NOTE ON AN ARCHIVED CARD REACHES NOBODY, AND THE WRITE SUCCEEDS
             // (ts-gke, 2026-08-31).
@@ -15610,7 +15610,7 @@ pub async fn patch_item(
             // AVE-36: the note landed; now say honestly whether the OWNER was
             // told. "progress noted" with nobody notified is how three confirms
             // in a row went unread on a card its owner was actively working.
-            if let Some((owner, title, note)) = progress_notify {
+            if let Some((owner, title, note)) = progress_notify.map(|b| *b) {
                 if !crate::api::session_verbs::is_running(&owner).await {
                     body["owner_notified"] = json!(false);
                     body["owner_notify_reason"] = json!(format!(
@@ -15882,7 +15882,7 @@ pub async fn patch_item(
             // no-ops unless the text names a MSG id.
             let reached_done = status_transition
                 .as_ref()
-                .is_some_and(|(_, _, to)| matches!(to.as_str(), "done" | "verified"));
+                .is_some_and(|b| matches!(b.2.as_str(), "done" | "verified"));
             if capture_note.contains("MSG-") || reached_done {
                 let st = state.clone();
                 let (card, note) = (id.clone(), capture_note.clone());
@@ -15904,7 +15904,7 @@ pub async fn patch_item(
                 });
             }
             // REACTIVE DRIVE through the same gates as the periodic sweep.
-            if let Some((session, _from, to)) = status_transition {
+            if let Some((session, _from, to)) = status_transition.map(|b| *b) {
                 if matches!(to.as_str(), "done" | "verified" | "discarded") && !session.is_empty() {
                     let st = state.clone();
                     crate::db::interactions::spawn(async move {
