@@ -68257,6 +68257,8 @@ function _askNewThread(peek) {
   const metaEl = document.getElementById(peek ? 'peek-ask-meta' : 'ask-meta');
   if (ansEl) ansEl.innerHTML = '';
   if (metaEl) metaEl.textContent = '';
+  const sugEl = document.getElementById(peek ? 'peek-ask-suggestions' : 'ask-suggestions');
+  if (sugEl) sugEl.hidden = false;
   document.getElementById(peek ? 'peek-ask-q' : 'ask-q')?.focus();
 }
 // The thread, oldest first, newest answer last. Earlier turns collapse: the
@@ -68300,15 +68302,34 @@ function _peekAskToggle() {
   p.style.display = open ? '' : 'none';
   if (open) { _askSuggestions(true); document.getElementById('peek-ask-q')?.focus(); }
 }
-/// Light markdown, applied AFTER escaping: **bold**, `code`, and leading
-/// bullet markers. The answer is model output about untrusted message text, so
-/// it is never inserted as HTML; only this fixed set of markers becomes tags.
+/// The answer as rendered Markdown (AF-1652, owner 12-07: "markdown responses
+/// that are rich and viewable and clickable"). It is model output about
+/// untrusted message text, so it goes through renderMarkdown, which sanitizes
+/// with DOMPurify; then every MSG-<id> in its text becomes a button that opens
+/// that message. Ids inside code stay text.
 function _askFormat(answer) {
-  let out = esc(String(answer).replace(/^\s+/, ''));
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/`([^`\n]+)`/g, '<code style="background:var(--bg);padding:1px var(--space-1);border-radius:var(--radius-sm);">$1</code>');
-  out = out.replace(/^[ \t]*[-*][ \t]+/gm, '\u2022 ');
-  return out;
+  const box = document.createElement('div');
+  box.className = 'ask-md markdown md-content';
+  box.innerHTML = renderMarkdown(String(answer || '').replace(/^\s+/, ''));
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const hits = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (/MSG-\d+/.test(n.nodeValue) && !n.parentElement.closest('code, pre, a, button')) hits.push(n);
+  }
+  for (const n of hits) {
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    n.nodeValue.replace(/MSG-(\d+)/g, (m, id, at) => {
+      frag.append(n.nodeValue.slice(last, at));
+      const b = document.createElement('button');
+      b.className = 'ask-msg-link'; b.type = 'button'; b.textContent = m;
+      b.setAttribute('onclick', '_askOpenCitation(' + JSON.stringify(id) + ')');
+      frag.append(b); last = at + m.length; return m;
+    });
+    frag.append(n.nodeValue.slice(last));
+    n.replaceWith(frag);
+  }
+  return box.outerHTML;
 }
 async function _askRun(peek) {
   const qEl = document.getElementById(peek ? 'peek-ask-q' : 'ask-q');
@@ -68384,6 +68405,10 @@ async function _askRun(peek) {
     + secs;
   askedThread.push({ q: question, a: d.answer || '' });
   if (qEl) qEl.value = '';   // the box is ready for the follow-up
+  // The suggestions are for an empty panel; once a thread runs, the answer gets
+  // their room (AF-1652). New brings them back.
+  const sugEl = document.getElementById(peek ? 'peek-ask-suggestions' : 'ask-suggestions');
+  if (sugEl) sugEl.hidden = true;
   // One row of message buttons: what the answer cited, and the closest
   // matches by shared words, so a message the prose missed is still one tap away.
   const idRow = (label, ids) => Array.isArray(ids) && ids.length

@@ -12331,3 +12331,11 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .mdx-sc-edit { min-width: 0; }
   .mdx-sc-row .mdx-sc-del, .mdx-sc-add { min-width: 44px; min-height: 44px; }
 }
+
+/* AF-1652: the Ask answer renders Markdown. The answer box keeps pre-wrap for
+   its plain-text states, so the rendered block resets it, and MSG ids in the
+   prose are inline buttons that open the message. */
+.ask-md { white-space: normal; }
+.ask-md > :first-child { margin-top: 0; }
+.ask-msg-link { font: inherit; font-size: .92em; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 600px) { #ask-answer { font-size: var(--fs-lg); } }
