@@ -1,5 +1,69 @@
 [
   {
+    "hash": "1e1af90d85ecd46c6b1e0c69ba8a657d21189da0",
+    "short": "1e1af90d",
+    "title": "Your next meeting in the Mac menu bar",
+    "date": "2026-12-07",
+    "type": "feat",
+    "tags": [
+      "desktop",
+      "calendar",
+      "mac"
+    ],
+    "description": "The amux icon in the Mac menu bar now shows your next calendar event, and clicking it lists the rest of the day. It merges amux's own events with every Google calendar you have turned on, skips declined and cancelled ones, and keeps repeating events at their usual time across a daylight-saving change."
+  },
+  {
+    "hash": "d4e9c129b9993882d2830c718a28f381fa587987",
+    "short": "d4e9c129",
+    "title": "Workers fix a held message before you decide",
+    "date": "2026-12-07",
+    "type": "feat",
+    "tags": [
+      "outbound",
+      "approvals",
+      "messaging"
+    ],
+    "description": "A worker that filed a WhatsApp, iMessage, LinkedIn or X message waiting for your approval can now rewrite it in place instead of filing a second copy. You see the new words in Outbound and Needs you, and an Approve you pressed on the old words is refused, so nothing goes out that you did not read."
+  },
+  {
+    "hash": "dbda5b6039a36db50a43ee3e67050bbe248cfa31",
+    "short": "dbda5b60",
+    "title": "Every button answers a tap in the iPhone app",
+    "date": "2026-12-07",
+    "type": "fix",
+    "tags": [
+      "ios",
+      "mobile",
+      "dashboard"
+    ],
+    "description": "iOS sometimes dropped a tap that landed while the screen was repainting, so a button looked dead. A short, still tap on any button that gets no click now presses it, or the same button after a repaint, and the miss is logged so it can be traced."
+  },
+  {
+    "hash": "50e59fdc0150320c48206c32848bb1ceb2dd1a39",
+    "short": "50e59fdc",
+    "title": "Ask answers in Messages render as rich Markdown",
+    "date": "2026-12-07",
+    "type": "fix",
+    "tags": [
+      "messages",
+      "search"
+    ],
+    "description": "Answers in the Messages Ask panel now show headings, lists, links and tables, and every cited MSG id is a button that opens that message. The suggestion chips step aside once you have an answer, so it gets the room."
+  },
+  {
+    "hash": "3e979b2769590d528068cebe5178a0bfddba3dc4",
+    "short": "3e979b27",
+    "title": "Gemini Notebook from amux with /google-notebook",
+    "date": "2026-12-05",
+    "type": "feat",
+    "tags": [
+      "skills",
+      "google",
+      "research"
+    ],
+    "description": "The new /google-notebook skill creates Gemini Notebook (formerly NotebookLM) notebooks from amux, adds files, links and YouTube videos as sources, asks grounded questions, and generates briefings, audio overviews, slides and quizzes. It signs in with your own Chrome session, no password, and can download a whole notebook to a local folder."
+  },
+  {
     "hash": "8fd02e2d09002c6f1f936c016e0ea08ebc57494d",
     "short": "8fd02e2d",
     "title": "Downloads in the iPhone app save to Files",
