@@ -9618,31 +9618,60 @@ _land_precheck_admit() {
   [ "$n" -gt 0 ] || return 0
   d="$(_land_pc_slot_dir)"; mkdir -p "$d" 2>/dev/null || return 0
   mine="$$@$(_land_pstart $$)"; said=""
+  # FIFO (desktop, MSG-131340, 12-07): a freed slot used to go to whichever
+  # waiter polled first, so with ~60 mixpeek lands waiting an amux land sat 25+
+  # min while the holders turned over twice. Each waiter now leaves a wait
+  # ticket, wait-<start>-<pid> naming its pid@lstart, and takes a slot only
+  # while its place among the live tickets is within the free slots. A gone
+  # waiter's ticket is dropped by whoever finds it.
+  local w free place live_w
+  _LAND_PC_WAIT="$d/wait-$(printf '%012d' "$(date +%s)")-$$"
+  ln -sfn "$mine" "$_LAND_PC_WAIT" 2>/dev/null || _LAND_PC_WAIT=""
   while :; do
+    free=0
     for i in $(seq 1 "$n"); do
       f="$d/slot-$i"
       if [ -L "$f" ] && ! _land_slot_live "$(readlink "$f" 2>/dev/null)"; then
         mv -f -- "$f" "$f.gone.$$" 2>/dev/null && rm -f -- "$f.gone.$$"
       fi
-      if ln -s "$mine" "$f" 2>/dev/null; then
-        _LAND_PC_SLOT="$f"
-        [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s" >> "$log"
-        return 0
-      fi
+      [ -L "$f" ] || free=$((free + 1))
     done
+    place=1; live_w=0
+    for w in "$d"/wait-*; do
+      [ -L "$w" ] || continue
+      if ! _land_slot_live "$(readlink "$w" 2>/dev/null)"; then rm -f -- "$w"; continue; fi
+      live_w=$((live_w + 1))
+      [ "$w" \< "${_LAND_PC_WAIT:-$d/wait-~}" ] && place=$((place + 1))
+    done
+    if [ -z "$_LAND_PC_WAIT" ] || [ "$place" -le "$free" ]; then
+      for i in $(seq 1 "$n"); do
+        f="$d/slot-$i"
+        if ln -s "$mine" "$f" 2>/dev/null; then
+          _LAND_PC_SLOT="$f"; _land_pc_wait_drop
+          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, first in line of $live_w waiting (verdict=land_precheck_slot_taken)" >> "$log"
+          return 0
+        fi
+      done
+    fi
     if _land_pc_is_head; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting for a slot: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
-      return 0
+      _land_pc_wait_drop; return 0
     fi
     if _land_pc_upgraded; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: new land code is installed, so the waiter re-execs onto it and this run stays unmeasured (verdict=land_precheck_wait_upgraded)" >> "$log"
-      return 3
+      _land_pc_wait_drop; return 3
     fi
-    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits: all $n precheck slot(s) on this machine are held, by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
+    [ -n "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waits at place $place of $live_w in line: $free of $n precheck slot(s) free, held by pid(s)$(for f in "$d"/slot-*; do [ -L "$f" ] && f="$(readlink "$f")" && printf ' %s' "${f%%@*}"; done) (verdict=land_precheck_slot_wait)" >> "$log"
     said=1; sleep "$poll"
   done
 }
+_land_pc_wait_drop() {
+  [ -n "${_LAND_PC_WAIT:-}" ] || return 0
+  case "$(readlink "$_LAND_PC_WAIT" 2>/dev/null)" in $$|$$@*) rm -f -- "$_LAND_PC_WAIT" ;; esac
+  _LAND_PC_WAIT=""
+}
 _land_precheck_release() {
+  _land_pc_wait_drop
   [ -n "${_LAND_PC_SLOT:-}" ] || return 0
   case "$(readlink "$_LAND_PC_SLOT" 2>/dev/null)" in $$|$$@*) rm -f -- "$_LAND_PC_SLOT" ;; esac
   _LAND_PC_SLOT=""
@@ -11053,7 +11082,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.77"
+LAND_BEHAVIOR_VERSION="2026-12-07.78"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:

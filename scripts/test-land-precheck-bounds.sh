@@ -119,6 +119,29 @@ rm -f "$lock.q"/*; : > "$log"
 ok "and an idle one found that way runs at once" 'grep -q "verdict=land_precheck_head_runs" "$log"'
 _land_precheck_release; kill "$h7" 2>/dev/null; rm -f "$D/slot-1"; unset lock
 
+echo "5e. slots go to waiters in arrival order, not to whoever polls first"
+export AMUX_LAND_PRECHECK_SLOTS=1
+sleep 60 & h8=$!; rm -f "$D/slot-1" "$D"/wait-*; ln -s "$h8@$(_land_pstart $h8)" "$D/slot-1"
+admit_bg "$TMP/fifo-a"; fa=$!; sleep 2
+admit_bg "$TMP/fifo-b"; fb=$!; sleep 2
+ok "both wait with a ticket each, in order" '[ "$(ls "$D" | grep -c "^wait-")" = 2 ]'
+kill "$h8" 2>/dev/null; wait "$h8" 2>/dev/null
+for _ in $(seq 1 15); do [ -s "$TMP/fifo-a" ] && break; sleep 0.5; done
+ok "the first to arrive takes the freed slot" '[ -s "$TMP/fifo-a" ] && [ ! -s "$TMP/fifo-b" ]'
+wait "$fa" "$fb"
+ok "and the second follows once it is free, leaving no ticket behind" '[ -s "$TMP/fifo-b" ] && [ -z "$(ls "$D" | grep "^wait-")" ]'
+grep -q "verdict=land_precheck_slot_taken" "$log" && ok "the take names its place in line" true || ok "the take names its place in line" false
+sleep 30 & h9=$!; ln -sfn "$h9@gone" "$D/wait-000000000001-1"
+ok "a dead waiter's ticket is no obstacle" 'AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue; [ -n "$_LAND_PC_SLOT" ] && [ ! -e "$D/wait-000000000001-1" ]'
+_land_precheck_release; kill "$h9" 2>/dev/null; rm -f "$D/slot-1"
+sleep 30 & h10=$!; ln -sfn "$h10@$(_land_pstart $h10)" "$D/wait-000000000001-$h10"
+admit_bg "$TMP/fifo-c"; fc=$!; sleep 3
+ok "with a slot free, a newcomer behind an older live waiter does not take it" '[ ! -s "$TMP/fifo-c" ] && [ ! -e "$D/slot-1" ]'
+rm -f "$D/wait-000000000001-$h10"; kill "$h10" 2>/dev/null
+for _ in $(seq 1 10); do [ -s "$TMP/fifo-c" ] && break; sleep 0.5; done
+ok "and takes it once the older waiter is gone" '[ -s "$TMP/fifo-c" ]'
+wait "$fc"
+
 echo "5c. a waiter in a slot wait leaves it when new land code is installed"
 export AMUX_LAND_PRECHECK_SLOTS=1
 q="$TMP/land-y.q"; mkdir -p "$q"; echo lane > "$q/000000000001-1"; sleep 30 & hd=$!; mv "$q/000000000001-1" "$q/000000000001-$hd"
