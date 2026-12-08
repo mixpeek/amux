@@ -1796,6 +1796,25 @@
   .fe-drawer-card-fact { display: flex; gap: var(--space-2); font-size: var(--fs-sm); color: var(--dim); }
   .fe-drawer-card-fact span:last-child { color: var(--text); }
   .fe-drawer-card-open { margin-top: var(--space-2); }
+  .fe-drawer-card-why { font-size: var(--fs-sm); color: var(--dim); max-width: 28em; overflow-wrap: anywhere; }
+  /* Every other kind: the viewer's own renderer in a box that fills the drawer
+     (video, audio, PDF, Office, spreadsheets, binaries, HTML). Nothing inside
+     may be wider or taller than the drawer; each scrolls in its own box. */
+  .fe-drawer-body.fe-drawer-body-rich, .fe-drawer-body.fe-drawer-body-pdf, .fe-drawer-body.fe-drawer-body-html { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+  #fe-drawer-body > .file-overlay-body { flex: 1; min-height: 0; min-width: 0; border: 0; border-radius: 0; }
+  #fe-drawer-body > .file-overlay-body.file-video { padding: var(--space-2); background: var(--shade); }
+  #fe-drawer-body .file-video-wrap { width: 100%; max-width: 100%; min-width: 0; height: 100%; min-height: 0; justify-content: center; }
+  #fe-drawer-body video.file-video { flex: 0 1 auto; min-height: 0; max-height: 100%; max-width: 100%; object-fit: contain; }
+  #fe-drawer-body .file-video-meta { font-size: var(--fs-xs); }
+  #fe-drawer-body .pdf-native { min-height: 0 !important; height: 100% !important; border-radius: 0 !important; display: block; }
+  #fe-drawer-body > .file-overlay-body.file-pdf { overflow: hidden; }
+  #fe-drawer-body > .file-overlay-body.file-office .office-panel { max-width: 45%; }
+  #fe-drawer-body > .file-overlay-body.fe-drawer-sheet { padding: 0; white-space: normal; font-family: inherit; }
+  #fe-drawer-body > .file-overlay-body.fe-drawer-audio { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: var(--space-3); padding: var(--space-4); white-space: normal; font-family: inherit; }
+  .fe-drawer-audio-icon { font-size: var(--fs-6xl); line-height: 1; }
+  .fe-drawer-audio audio { width: 100%; max-width: 420px; }
+  .fe-drawer-audio-meta { font-size: var(--fs-sm); color: var(--dim); }
   @media (max-width: 600px) { .fe-drawer { display: none !important; } }
   .fe-col-headers {
     display: grid; grid-template-columns: minmax(0,1fr) 60px 92px 92px 30px;

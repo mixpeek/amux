@@ -2388,6 +2388,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_fdShowRich": {
+      "kind": "command._fdShowRich",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_fdShowText": {
       "kind": "command._fdShowText",
       "feedback_required": true,
@@ -7142,6 +7148,12 @@
     },
     "_xlsxEditorTeardown": {
       "kind": "command._xlsxEditorTeardown",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_xlsxRenderReadonly": {
+      "kind": "command._xlsxRenderReadonly",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

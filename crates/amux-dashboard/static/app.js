@@ -35498,7 +35498,10 @@ function _binPrevBeacon(fields) {
     .catch(e => console.warn('file-preview beacon not sent', e));
 }
 async function _renderBinaryPreview(data, body) {
+  // A token per target element: the Files drawer and the viewer each render
+  // into their own body, and one must not cancel the other's preview.
   const gen = ++_binPrevGen;
+  body._binPrevTok = gen;
   const fname = data.path.split('/').pop();
   const rawUrl = _binPrevUrl('raw', data);
   body.className = 'file-overlay-body file-binprev';
@@ -35506,7 +35509,7 @@ async function _renderBinaryPreview(data, body) {
     + (data.size ? ' &middot; ' + esc(_fmtBytes(data.size)) : '') + '</span>'
     + '<a class="btn" href="' + esc(_authUrl(rawUrl)) + '" download="' + esc(fname) + '">Download</a></div><div class="binprev-main"><div class="pdf-note">Loading preview&hellip;</div></div>';
   const main = body.querySelector('.binprev-main');
-  const live = () => gen === _binPrevGen && main.isConnected;
+  const live = () => body._binPrevTok === gen && main.isConnected;
   const getJson = async (route) => {
     const r = await fetch(_authUrl(_binPrevUrl(route, data)), { cache: 'no-store' });
     const d = await r.json().catch(() => ({}));
@@ -35595,7 +35598,11 @@ async function _binPrevHex(data, el, rawUrl, live) {
     + (data.size > 4096 ? '<div class="binprev-note">First 4 KB of ' + esc(_fmtBytes(data.size)) + '.</div>' : '');
 }
 async function _renderOffice(data, body) {
+  // A token per target element, as _renderBinaryPreview: the drawer and the
+  // viewer render separately, and switching the body to another kind ends it.
   const gen = ++_officeGen;
+  body._officeTok = gen;
+  const live = () => body._officeTok === gen && body.isConnected && body.classList.contains('file-office');
   const isDoc = /\.(docx|docm|dotx)$/i.test(data.path);
   const t0 = performance.now();
   body.className = 'file-overlay-body file-office';
@@ -35606,13 +35613,13 @@ async function _renderOffice(data, body) {
     const [buf] = await Promise.all([
       fetch(rawUrl, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }),
       _lazyLib(isDoc ? 'docx' : 'pptx')]);
-    if (gen !== _officeGen) return;
+    if (!live()) return;
     const zip = await window.JSZip.loadAsync(buf);
     const items = isDoc ? await _docxRender(buf, zip, doc) : await _pptxRender(buf, zip, doc);
-    if (gen !== _officeGen) return;
+    if (!live()) return;
     _officeCommentsMount(body, items.list, items.pick, { format: isDoc ? 'docx' : 'pptx', ms: Math.round(performance.now() - t0) });
   } catch (e) {
-    if (gen !== _officeGen) return;
+    if (!live()) return;
     const msg = String(e && e.message || e);
     _officeBeacon({ verdict: 'office_render_failed', format: isDoc ? 'docx' : 'pptx', error: msg, ms: Math.round(performance.now() - t0) });
     const fname = data.path.split('/').pop();
@@ -35794,6 +35801,93 @@ async function _pptxRender(buf, zip, doc) {
   return { list, pick: it => _officeFlash(slideEls()[it.slide]) };
 }
 
+// An HTML file as a page: a sandboxed frame showing it as part of its folder's
+// site (_htmlSiteFrame), or alone from its own URL. The viewer and the Files
+// drawer both use it. `data` needs `path`; `etag` and `content` are optional.
+function _fileHtmlFrame(data, body) {
+  body.className = 'file-overlay-body file-html-preview';
+  const iframe = document.createElement('iframe');
+  // allow-scripts (NOT allow-same-origin) → the page's own JS runs so it's
+  // interactive (arrow/keydown nav, carousels, buttons), but the frame stays a
+  // unique opaque origin and CANNOT reach the amux dashboard (can't read the
+  // auth token or touch parent DOM). allow-popups/allow-forms so "open link" /
+  // form buttons work. Deliberately NOT allow-same-origin: pairing it with
+  // allow-scripts would let a previewed page escape the sandbox. Consequence:
+  // the parent can't read iframe.contentDocument, so the viewer's anchor-scroll
+  // binding no-ops; native in-page #anchors still work inside the frame.
+  iframe.sandbox = 'allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox';
+  // Fill the preview box and let the iframe scroll its own content (see CSS note).
+  iframe.setAttribute('scrolling', 'yes');
+  iframe.style.cssText = 'width:100%;flex:1;min-height:0;border:none;background:var(--on-solid);';
+  body.innerHTML = '';
+  body.appendChild(iframe);
+  const purl = _htmlPreviewUrl(data.path, data.etag);   // own URL: anchors/links stay in the document
+  _htmlSiteFrame(iframe, data.path, () => { if (purl) iframe.src = _authUrl(purl); else iframe.srcdoc = data.content || ''; });
+  return iframe;
+}
+// A rendered ebook (EPUB/FB2/CBZ inlined to one HTML document by the server)
+// in a sandboxed, script-free frame, in the viewer or the Files drawer.
+function _fileEbookFrame(data, body) {
+  body.className = 'file-overlay-body file-html-preview file-ebook';
+  const iframe = document.createElement('iframe');
+  iframe.sandbox = 'allow-same-origin';
+  iframe.setAttribute('scrolling', 'yes');
+  iframe.style.cssText = 'width:100%;flex:1;min-height:0;border:none;background:color-mix(in srgb, var(--shade) 4%, var(--on-solid));';
+  body.innerHTML = '';
+  body.appendChild(iframe);
+  // Load the file from its own URL, not srcdoc. In a srcdoc frame the
+  // document is about:srcdoc while links resolve against the DASHBOARD's
+  // URL, so an in-page "#plan" or a sibling "page2.html" navigated the frame
+  // to the dashboard (the sign-in page behind a door): Ethan,
+  // /home/amux/mtp/index.html, 2026-10-07. From /api/file/raw-path/<file>,
+  // anchors scroll in place and relative links reach sibling files. The
+  // sandbox attribute above and the route's CSP keep it an opaque origin.
+  const _previewUrl = _htmlPreviewUrl(data.path, data.etag);
+  if (_previewUrl) iframe.src = _authUrl(_previewUrl); else iframe.srcdoc = data.content;
+  return iframe;
+}
+// A video, inline and paused, with the media keeper's authed source (HLS on
+// Apple WebKit when the server offers it), reconnect and saved position. The
+// viewer mounts it with its full-screen button; the Files drawer without
+// (owner, 2026-12-08: "the preview always shows a preview for every file type").
+// A keeper of the same label whose element left the page is closed first.
+function _fileVideoMount(data, body, opts) {
+  const rawUrl = API + '/api/file/raw?path=' + encodeURIComponent(data.path);
+  body.className = 'file-overlay-body file-video';
+  const size = data.size ? _fmtBytes(data.size) : '';
+  body.innerHTML = '<div class="file-video-wrap">'
+    // src ON THE VIDEO, authed (Ethan, 2026-10-10: "video doesnt play until
+    // i do full screen"). This was an unauthenticated <source> typed by
+    // _vpMimeFromUrl, which read the extension of "/api/file/raw" and so
+    // declared every file video/mp4. The full-screen player sets
+    // v.src = _authUrl(url) and played the same .webm. A failed <source>
+    // also fires its error on the source, not the video, so the "cannot
+    // play" fallback below never ran and the player sat black at 00:00.
+    // The source is attached by the media keeper below (authed, HLS on Apple
+    // WebKit when the server offers it, with reconnect and resume).
+    + '<video class="file-video" controls playsinline preload="metadata"></video>'
+    + '<div class="file-video-meta"><span>' + esc(size) + '</span>'
+    + (opts.fullscreen ? '<button class="btn" onclick="_fileVideoFullscreen()">Full-screen player</button>' : '') + '</div></div>';
+  const v = body.querySelector('video');
+  v._vpUrl = rawUrl;
+  const saved = parseFloat(localStorage.getItem(_vpPosKey(rawUrl)));
+  v.onpause = () => _vpSavePos(v);
+  v.onseeked = () => _vpSavePos(v);
+  const metaEl = body.querySelector('.file-video-meta span');
+  for (const k of [..._mediaKeepers]) {
+    if (k.label === opts.label && !k.el.isConnected) { k.close(); _mediaKeepers.delete(k); }
+  }
+  const keeper = new _MediaKeeper(v, {label: opts.label, onState: (kind, info) => {
+    if (!metaEl) return;
+    metaEl.textContent = kind === 'reconnecting'
+      ? (info && info.delay ? 'Could not load, retrying in ' + Math.round(info.delay / 1000) + 's (Download also works)' : 'Reconnecting')
+      : kind === 'buffering' ? 'Buffering'
+      : kind === 'failed' ? 'This browser cannot play this video; use Download.'
+      : size;
+  }});
+  keeper.load({rawUrl, hlsUrl: data.hls_url ? API + data.hls_url : '', start: saved > 0 ? saved : 0, autoplay: false});
+  return keeper;
+}
 function _renderFileBody(data, mode) {
   // A markdown file with its text is the editor (_mdxShow); anything else
   // puts the viewer's own panes back first.
@@ -35834,23 +35928,8 @@ function _renderFileBody(data, mode) {
   // Renderable ebook (EPUB/FB2/CBZ): server already inlined everything into a
   // self-contained HTML doc — render it in a sandboxed (no-script) iframe.
   if (data.is_ebook && data.content && !data.is_binary) {
-    body.className = 'file-overlay-body file-html-preview file-ebook';
-    const iframe = document.createElement('iframe');
-    iframe.sandbox = 'allow-same-origin';
-    iframe.setAttribute('scrolling', 'yes');
-    iframe.style.cssText = 'width:100%;flex:1;min-height:0;border:none;background:color-mix(in srgb, var(--shade) 4%, var(--on-solid));';
-    body.innerHTML = '';
-    body.appendChild(iframe);
+    const iframe = _fileEbookFrame(data, body);
     _bindReadPosFrame(iframe, data.path);   // resume reading position
-    // Load the file from its own URL, not srcdoc. In a srcdoc frame the
-    // document is about:srcdoc while links resolve against the DASHBOARD's
-    // URL, so an in-page "#plan" or a sibling "page2.html" navigated the frame
-    // to the dashboard (the sign-in page behind a door): Ethan,
-    // /home/amux/mtp/index.html, 2026-10-07. From /api/file/raw-path/<file>,
-    // anchors scroll in place and relative links reach sibling files. The
-    // sandbox attribute above and the route's CSP keep it an opaque origin.
-    const _previewUrl = _htmlPreviewUrl(data.path, data.etag);
-    if (_previewUrl) iframe.src = _authUrl(_previewUrl); else iframe.srcdoc = data.content;
     return;
   }
   if (data.is_video) {
@@ -35860,41 +35939,7 @@ function _renderFileBody(data, mode) {
     // off to the full-screen player, which drops the header: no file name, no
     // clickable folder path. The header now stays, the video plays inline with
     // the same saved position, and the full-screen player is one tap away.
-    const rawUrl = API + '/api/file/raw?path=' + encodeURIComponent(data.path);
-    const fname = data.path.split('/').pop();
-    body.className = 'file-overlay-body file-video';
-    const size = data.size ? _fmtBytes(data.size) : '';
-    body.innerHTML = '<div class="file-video-wrap">'
-      // src ON THE VIDEO, authed (Ethan, 2026-10-10: "video doesnt play until
-      // i do full screen"). This was an unauthenticated <source> typed by
-      // _vpMimeFromUrl, which read the extension of "/api/file/raw" and so
-      // declared every file video/mp4. The full-screen player sets
-      // v.src = _authUrl(url) and played the same .webm. A failed <source>
-      // also fires its error on the source, not the video, so the "cannot
-      // play" fallback below never ran and the player sat black at 00:00.
-      // The source is attached by the media keeper below (authed, HLS on Apple
-      // WebKit when the server offers it, with reconnect and resume).
-      + '<video class="file-video" controls playsinline preload="metadata"></video>'
-      + '<div class="file-video-meta"><span>' + esc(size) + '</span>'
-      + '<button class="btn" onclick="_fileVideoFullscreen()">Full-screen player</button></div></div>';
-    const v = body.querySelector('video');
-    v._vpUrl = rawUrl;
-    const saved = parseFloat(localStorage.getItem(_vpPosKey(rawUrl)));
-    v.onpause = () => _vpSavePos(v);
-    v.onseeked = () => _vpSavePos(v);
-    const metaEl = body.querySelector('.file-video-meta span');
-    for (const k of [..._mediaKeepers]) {
-      if (k.label === 'file-video' && !k.el.isConnected) { k.close(); _mediaKeepers.delete(k); }
-    }
-    const keeper = new _MediaKeeper(v, {label: 'file-video', onState: (kind, info) => {
-      if (!metaEl) return;
-      metaEl.textContent = kind === 'reconnecting'
-        ? (info && info.delay ? 'Could not load, retrying in ' + Math.round(info.delay / 1000) + 's (Download also works)' : 'Reconnecting')
-        : kind === 'buffering' ? 'Buffering'
-        : kind === 'failed' ? 'This browser cannot play this video; use Download.'
-        : size;
-    }});
-    keeper.load({rawUrl, hlsUrl: data.hls_url ? API + data.hls_url : '', start: saved > 0 ? saved : 0, autoplay: false});
+    _fileVideoMount(data, body, { label: 'file-video', fullscreen: true });
     return;
   }
   if (data.is_audio) {
@@ -35963,25 +36008,8 @@ function _renderFileBody(data, mode) {
   }
   // Preview
   if (data.is_html && !data.is_csv && !data.is_markdown) {
-    body.className = 'file-overlay-body file-html-preview';
-    const iframe = document.createElement('iframe');
-    // allow-scripts (NOT allow-same-origin) → the page's own JS runs so it's
-    // interactive (arrow/keydown nav, carousels, buttons), but the frame stays a
-    // unique opaque origin and CANNOT reach the amux dashboard (can't read the
-    // auth token or touch parent DOM). allow-popups/allow-forms so "open link" /
-    // form buttons work. Deliberately NOT allow-same-origin: pairing it with
-    // allow-scripts would let a previewed page escape the sandbox. Consequence:
-    // the parent can't read iframe.contentDocument, so the anchor-scroll binding
-    // below no-ops — native in-page #anchors still work inside the frame.
-    iframe.sandbox = 'allow-scripts allow-popups allow-forms allow-popups-to-escape-sandbox';
-    // Fill the preview box and let the iframe scroll its own content (see CSS note).
-    iframe.setAttribute('scrolling', 'yes');
-    iframe.style.cssText = 'width:100%;flex:1;min-height:0;border:none;background:var(--on-solid);';
-    body.innerHTML = '';
-    body.appendChild(iframe);
+    const iframe = _fileHtmlFrame(data, body);
     _bindReadPosFrame(iframe, data.path);   // resume reading position
-    const _purl = _htmlPreviewUrl(data.path, data.etag);   // own URL: anchors/links stay in the document
-    _htmlSiteFrame(iframe, data.path, () => { if (_purl) iframe.src = _authUrl(_purl); else iframe.srcdoc = data.content; });
     iframe.onload = function() {
       // Bind anchor links to scroll within the iframe. Cross-origin under the
       // sandbox above → contentDocument access throws; the try/catch makes this a
@@ -38631,6 +38659,12 @@ async function _openXlsxPreview(path) {
       body.textContent = 'Loading spreadsheet…';
     }
   }
+  await _xlsxRenderReadonly(path, body);
+}
+
+// A workbook read-only, as tables with a tab per sheet: the viewer's fallback
+// when its editor does not load, .xls/.ods there, and the Files drawer.
+async function _xlsxRenderReadonly(path, body) {
   try {
     // Primary: SheetJS (the standard xlsx library) parses the raw bytes in the
     // browser and preserves merged cells, number formats and multi-sheet
@@ -38645,11 +38679,11 @@ async function _openXlsxPreview(path) {
       let html = '';
       if (names.length > 1) {
         html += '<div class="xlsx-tabs">' + names.map((n, i) =>
-          '<button class="xlsx-tab' + (i === 0 ? ' active' : '') + '" onclick="_xlsxShowSheet(' + i + ')">' + esc(n) + '</button>').join('') + '</div>';
+          '<button class="xlsx-tab' + (i === 0 ? ' active' : '') + '" onclick="_xlsxShowSheet(' + i + ', this)">' + esc(n) + '</button>').join('') + '</div>';
       }
       names.forEach((n, i) => {
-        const table = XLSX.utils.sheet_to_html(wb.Sheets[n], { id: 'xlsx-tbl-' + i });
-        html += '<div class="xlsx-sheet" id="xlsx-sheet-' + i + '"' + (i > 0 ? ' style="display:none"' : '') + '><div class="xlsx-scroll">' + table + '</div></div>';
+        const table = XLSX.utils.sheet_to_html(wb.Sheets[n]);
+        html += '<div class="xlsx-sheet"' + (i > 0 ? ' style="display:none"' : '') + '><div class="xlsx-scroll">' + table + '</div></div>';
       });
       body.innerHTML = html;
       return;
@@ -38673,10 +38707,10 @@ async function _openXlsxServerFallback(path, body) {
   let html = '';
   if (sheets.length > 1) {
     html += '<div class="xlsx-tabs">' + sheets.map((s, i) =>
-      '<button class="xlsx-tab' + (i === 0 ? ' active' : '') + '" onclick="_xlsxShowSheet(' + i + ')">' + esc(s.name) + '</button>').join('') + '</div>';
+      '<button class="xlsx-tab' + (i === 0 ? ' active' : '') + '" onclick="_xlsxShowSheet(' + i + ', this)">' + esc(s.name) + '</button>').join('') + '</div>';
   }
   sheets.forEach((s, i) => {
-    html += '<div class="xlsx-sheet" id="xlsx-sheet-' + i + '"' + (i > 0 ? ' style="display:none"' : '') + '>' + _xlsxTableHtml(s) + '</div>';
+    html += '<div class="xlsx-sheet"' + (i > 0 ? ' style="display:none"' : '') + '>' + _xlsxTableHtml(s) + '</div>';
   });
   if (d.truncated) html += '<div class="xlsx-trunc">Large workbook — some rows, columns or sheets were truncated. Use Download for the full file.</div>';
   body.innerHTML = html;
@@ -38695,9 +38729,12 @@ function _xlsxTableHtml(sheet) {
   return h;
 }
 
-function _xlsxShowSheet(i) {
-  document.querySelectorAll('.xlsx-sheet').forEach((el, idx) => { el.style.display = idx === i ? '' : 'none'; });
-  document.querySelectorAll('.xlsx-tab').forEach((el, idx) => { el.classList.toggle('active', idx === i); });
+// The sheet tabs of one workbook: the body the clicked tab is in, so the
+// drawer's workbook and the viewer's switch apart.
+function _xlsxShowSheet(i, tab) {
+  const root = (tab && tab.closest('.file-overlay-body')) || document;
+  root.querySelectorAll('.xlsx-sheet').forEach((el, idx) => { el.style.display = idx === i ? '' : 'none'; });
+  root.querySelectorAll('.xlsx-tab').forEach((el, idx) => { el.classList.toggle('active', idx === i); });
 }
 
 async function _cacheStreamedImage(path, data) {
@@ -39248,7 +39285,7 @@ function _fnavStep(delta) {
 // swipes (_fnavStep). The width is this device's, in localStorage.
 const _FD_WIDTH_KEY = 'amux_files_drawer_w';
 const _FD_MIN = 280;
-const _fd = { path: '', gen: 0 };
+const _fd = { path: '', gen: 0, media: null, ctl: null };
 function _fdAvailable() {
   return !_feTouchDevice() && !(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
 }
@@ -39299,9 +39336,9 @@ function _fdSavedWidth() {
   try { w = parseInt(localStorage.getItem(_FD_WIDTH_KEY) || '', 10) || 0; } catch (e) { w = 0; }
   return w || _fdDefaultWidth();
 }
-// A single click on a file row shows it in the drawer: an image, a text file
-// formatted, anything else as a card. Folders never reach here (they open on
-// click).
+// A single click on a file row shows it in the drawer: every kind the viewer
+// can draw, drawn by the viewer's own renderers. Folders never reach here
+// (they open on click).
 function _fdOnRowClick(row, ev) {
   if (!row || !row.closest('#files-body') || !_fdAvailable()) return;
   // A modifier click builds a multi-selection; the drawer stays on what it shows.
@@ -39311,14 +39348,24 @@ function _fdOnRowClick(row, ev) {
   if (row.dataset.type === 'file' && p) _fdShow(p);
   else if (_fd.path) _fdClose();
 }
-// What the drawer shows for a file. An image as itself; a known non-text kind
-// (archives, media, office, PDF, and HTML, which opens as a site in the viewer)
-// as a card; anything else is fetched and shown as text unless its first bytes
-// say it is binary.
-const _FD_CARD_EXT = /\.(html?|xhtml|pdf|zip|gz|tgz|bz2|xz|zst|tar|7z|rar|dmg|pkg|iso|exe|bin|so|dylib|dll|o|a|class|jar|wasm|mp3|wav|m4a|flac|ogg|oga|aac|opus|mp4|m4v|mov|webm|ogv|mkv|avi|docx?|xlsx?|xlsm|pptx?|odt|ods|odp|key|numbers|pages|sqlite3?|db|psd|ai|sketch|fig|ttf|otf|woff2?|eot|parquet|pkl|pickle|npy|npz|pt|pth|onnx|safetensors|gguf|epub|mobi|mdai)$/i;
+// What the drawer shows for a file (owner, 2026-12-08: "Update so the preview
+// always shows a preview for every file type"). An image as itself; a PDF and
+// an HTML page straight from their URLs; anything else known not to be text
+// asks /api/file what it is (cheap: metadata and the first 8 KB) and is drawn
+// by the viewer's renderer for that kind: video, audio, Office, spreadsheets,
+// archives, databases, fonts and the bytes of any other binary. The rest is
+// fetched and shown as text unless its first bytes say it is binary.
+const _FD_RICH_EXT = /\.(zip|gz|tgz|bz2|xz|zst|tar|7z|rar|dmg|pkg|iso|exe|bin|so|dylib|dll|o|a|class|jar|wasm|mp3|wav|m4a|m4b|flac|ogg|oga|aac|opus|mp4|m4v|mov|webm|ogv|mkv|avi|docx?|docm|dotx|xlsx?|xlsm|pptx?|pptm|ppsx|potx|odt|ods|odp|key|numbers|pages|sqlite3?|db|psd|ai|sketch|fig|ttf|otf|woff2?|eot|parquet|pkl|pickle|npy|npz|pt|pth|onnx|safetensors|gguf|epub|fb2|cbz|cbr|djvu|mobi|azw3?)$/i;
+const _FD_SHEET_EXT = /\.(xlsx|xlsm|xls|ods)$/i;
+// Above these the drawer says so and Enter opens the file in the viewer: these
+// renderers parse the whole file on the page, and stepping must not wait on it.
+const _FD_OFFICE_MAX = 20 * 1024 * 1024;
+const _FD_SHEET_MAX = 8 * 1024 * 1024;
 function _fdKind(path) {
   if (_FNAV_IMAGE.test(path)) return 'image';
-  if (_FD_CARD_EXT.test(path)) return 'card';
+  if (/\.pdf$/i.test(path)) return 'pdf';
+  if (/\.(html?|xhtml)$/i.test(path)) return 'html';
+  if (_FD_RICH_EXT.test(path)) return 'rich';
   return 'text';
 }
 function _fdRow(path) {
@@ -39332,6 +39379,7 @@ function _fdFooter(path, kind) {
   const mod = row ? ((row.querySelector('.fe-cell-date') || {}).textContent || '').trim() : '';
   const keys = kind === 'text' ? _FD_KEYS_STEP + ' · Space, PgUp/PgDn, Home/End scroll · Enter opens'
     : kind === 'image' ? _FD_KEYS_STEP + ' · wheel zooms · Enter opens'
+    : kind === 'video' || kind === 'audio' ? _FD_KEYS_STEP + ' · Space plays/pauses · Enter opens'
     : _FD_KEYS_STEP + ' · Enter opens';
   const meta = document.getElementById('fe-drawer-meta');
   meta.innerHTML = '<span class="fe-drawer-facts">' + esc([size, mod && ('modified ' + mod)].filter(Boolean).join(' · ')) + '</span>'
@@ -39376,6 +39424,7 @@ function _fdShow(path) {
   const opening = el.hidden;
   _fd.path = path;
   const gen = ++_fd.gen;
+  _fdReleaseMedia();
   if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); }
   document.getElementById('fe-drawer-name').textContent = path.split('/').pop();
   document.getElementById('fe-drawer-name').title = path;
@@ -39390,8 +39439,8 @@ function _fdShow(path) {
   body.className = 'fe-drawer-body fe-drawer-body-' + kind;
   _fdFooter(path, kind);
   if (kind === 'image') _fdShowImage(path, gen, body);
-  else if (kind === 'card') _fdShowCard(path, gen, '');
-  else _fdShowText(path, gen, body);
+  else if (kind === 'text') _fdShowText(path, gen, body);
+  else _fdShowRich(path, gen, body, kind);
   _fnavPrefetchAround(path, true);
   for (const q of [list[i + 1], list[i - 1]]) if (q && _fdKind(q) === 'text') _fdFetchText(q).catch(() => {});
   if (opening) amuxTrack('files_drawer', { verdict: 'opened', kind, measured: true, n_considered: list.length });
@@ -39420,15 +39469,16 @@ function _fdShowImage(path, gen, body) {
   body.appendChild(wrap);
   _attachImageZoom(wrap, img, { full: true });
 }
-// A file the drawer does not draw: what it is, and the way to open it.
-function _fdShowCard(path, gen, why) {
+// A file the drawer cannot draw: what it is, why there is no preview, and the
+// way to open it.
+function _fdShowCard(path, gen, why, reason) {
   if (gen !== _fd.gen) return;
+  _fdReleaseMedia();
   const body = document.getElementById('fe-drawer-body');
   body.className = 'fe-drawer-body fe-drawer-body-card';
   const row = _fdRow(path);
   const name = path.split('/').pop(), ext = name.includes('.') ? name.split('.').pop().toUpperCase() : '';
   const type = why === 'binary' ? 'Binary file' + (ext ? ' (' + ext + ')' : '')
-    : /^X?HTML?$/.test(ext) ? 'Web page: opens as a site'
     : ext ? ext + ' file' : 'File';
   const f = _fdFooter(path, 'card');
   const icon = row && row.querySelector('.fe-cell-name .fe-icon, .fe-cell-name svg, .fe-cell-name img');
@@ -39436,17 +39486,126 @@ function _fdShowCard(path, gen, why) {
   body.innerHTML = '<div class="fe-drawer-card">'
     + '<div class="fe-drawer-card-icon" aria-hidden="true">' + (icon ? icon.outerHTML : '&#x1F4C4;') + '</div>'
     + '<div class="fe-drawer-card-name">' + esc(name) + '</div>'
+    + '<div class="fe-drawer-card-why">No preview for this type' + (reason ? ': ' + esc(reason) : '') + '</div>'
     + fact('Type', type) + fact('Size', f.size) + fact('Modified', f.mod)
     + '<button type="button" class="btn btn-primary fe-drawer-card-open" onclick="_fdOpenFull()">Open</button>'
     + '</div>';
+  amuxTrack('files_drawer', { verdict: 'card_shown', reason: reason || why || '', measured: true, n_considered: 1 });
+}
+// The media the drawer plays (a video or an audio file) is its own, never the
+// bottom player: stepping, closing and leaving the Files view stop it, and
+// stepping or closing release it so nothing keeps loading or playing.
+function _fdReleaseMedia() {
+  const k = _fd.media;
+  _fd.media = null;
+  if (_fd.ctl) { _fd.ctl.abort(); _fd.ctl = null; }
+  if (!k) return;
+  k.close();
+  _mediaKeepers.delete(k);
+}
+function _fdPauseMedia() {
+  // switchView can run before this part of the script has (a restored view).
+  try { if (_fd.media) _fd.media.pause(); } catch (e) { /* not defined yet: nothing playing */ }
+}
+// The drawer's own box for a renderer the viewer also uses: the renderer sets
+// its classes on this element, so the drawer body keeps its own.
+function _fdHost(body, kind) {
+  body.className = 'fe-drawer-body fe-drawer-body-rich';
+  const host = document.createElement('div');
+  host.className = 'file-overlay-body';
+  body.replaceChildren(host);
+  if (kind) amuxTrack('files_drawer', { verdict: 'preview_shown', kind, measured: true, n_considered: 1 });
+  return host;
+}
+// Everything that is not an image or text, through the viewer's renderers.
+async function _fdShowRich(path, gen, body, kind, fromText) {
+  const ext = (path.split('/').pop().split('.').pop() || '').toLowerCase();
+  if (kind === 'pdf') { const h = _fdHost(body, 'pdf'); h.classList.add('file-pdf'); _renderPdf({ path, is_pdf: true }, h); return; }
+  if (kind === 'html') { _fileHtmlFrame({ path }, _fdHost(body, 'html')); return; }
+  body.innerHTML = '<div class="fe-drawer-empty">Loading…</div>';
+  // A held arrow key steps past most files: ask only about the one it stops on.
+  await new Promise(r => setTimeout(r, 80));
+  if (gen !== _fd.gen) return;
+  const ctl = new AbortController();
+  _fd.ctl = ctl;
+  let data;
+  try {
+    const r = await fetch(API + '/api/file?path=' + encodeURIComponent(path),
+      { headers: _authHeaders(), signal: AbortSignal.any ? AbortSignal.any([ctl.signal, AbortSignal.timeout(15000)]) : ctl.signal });
+    data = await r.json();
+  } catch (e) {
+    if (gen !== _fd.gen) return;
+    console.warn('[files] drawer: file not described', path, e);
+    _fdShowCard(path, gen, '', 'the server did not answer (' + (e && e.message || e) + ')');
+    return;
+  }
+  if (gen !== _fd.gen) return;
+  if (_fd.ctl === ctl) _fd.ctl = null;
+  if (!data.path) data.path = path;
+  const size = data.size ? _fmtBytes(data.size) : '';
+  if (data.is_ebook && !(data.content && !data.is_binary)) {
+    _fdShowCard(path, gen, '', data.error ? 'this server does not render ebooks yet' : 'a ' + (data.ebook_kind || ext).toUpperCase() + ' ebook cannot be shown in a browser');
+    return;
+  }
+  if (data.error) { _fdShowCard(path, gen, '', data.error); return; }
+  if (data.is_video) {
+    _fdFooter(path, 'video');
+    _fd.media = _fileVideoMount(data, _fdHost(body, 'video'), { label: 'fe-drawer-video', fullscreen: false });
+    return;
+  }
+  if (data.is_audio) {
+    _fdFooter(path, 'audio');
+    const host = _fdHost(body, 'audio');
+    host.classList.add('fe-drawer-audio');
+    host.innerHTML = '<div class="fe-drawer-audio-icon" aria-hidden="true">&#x1F3B5;</div>'
+      + '<audio controls preload="metadata"></audio><div class="fe-drawer-audio-meta">' + esc(size) + '</div>';
+    const meta = host.querySelector('.fe-drawer-audio-meta');
+    const k = new _MediaKeeper(host.querySelector('audio'), { label: 'fe-drawer-audio', onState: (st, info) => {
+      meta.textContent = st === 'reconnecting' ? (info && info.delay ? 'Could not load, retrying in ' + Math.round(info.delay / 1000) + 's' : 'Reconnecting')
+        : st === 'failed' ? 'This browser cannot play this file; Enter opens it.' : size;
+    } });
+    k.load({ rawUrl: API + '/api/file/raw?path=' + encodeURIComponent(path), hlsUrl: data.hls_url ? API + data.hls_url : '', start: 0, autoplay: false });
+    _fd.media = k;
+    return;
+  }
+  if (data.is_pdf) { const h = _fdHost(body, 'pdf'); h.classList.add('file-pdf'); _renderPdf({ path, is_pdf: true }, h); return; }
+  if (data.is_image) { body.className = 'fe-drawer-body fe-drawer-body-image'; body.innerHTML = ''; _fdShowImage(path, gen, body); return; }
+  if (data.is_ebook) { _fileEbookFrame(data, _fdHost(body, 'ebook')); return; }
+  if (_FD_SHEET_EXT.test(path)) {
+    if (data.size > _FD_SHEET_MAX) { _fdShowCard(path, gen, '', 'too large to read here (' + size + '); Enter opens it'); return; }
+    const host = _fdHost(body, 'sheet');
+    host.classList.add('fe-drawer-sheet');
+    host.textContent = 'Loading spreadsheet…';
+    _xlsxRenderReadonly(path, host);
+    return;
+  }
+  if (data.is_binary && _OFFICE_RE.test(path)) {
+    if (data.size > _FD_OFFICE_MAX) { _fdShowCard(path, gen, '', 'too large to read here (' + size + '); Enter opens it'); return; }
+    _renderOffice(data, _fdHost(body, 'office'));
+    return;
+  }
+  if (data.is_binary && data.preview) { _renderBinaryPreview(data, _fdHost(body, 'binary:' + data.preview)); return; }
+  if (data.is_binary) { _fdShowCard(path, gen, 'binary', 'no previewer for this kind of file'); return; }
+  if (typeof data.content === 'string' && !fromText) {
+    body.className = 'fe-drawer-body fe-drawer-body-text';
+    _fdFooter(path, 'text');
+    _fdShowText(path, gen, body, true);
+    return;
+  }
+  _fdShowCard(path, gen, '', 'the server did not say what this file is');
 }
 // A text file: plain at once, then formatted after the frame paints (a big
 // file is highlighted off the click), with a bar when only its head is here.
-function _fdShowText(path, gen, body) {
+function _fdShowText(path, gen, body, fromRich) {
   body.innerHTML = '<div class="fe-drawer-empty">Loading…</div>';
   _fdFetchText(path).then(res => {
     if (gen !== _fd.gen) return;
-    if (res.binary) { _fdShowCard(path, gen, 'binary'); return; }
+    // Binary after all: ask what it is, once (the rich path may send text back here).
+    if (res.binary) {
+      if (fromRich) _fdShowCard(path, gen, 'binary', 'its bytes are binary and the server offered no previewer');
+      else { _fdFooter(path, 'rich'); _fdShowRich(path, gen, body, 'rich', true); }
+      return;
+    }
     const ext = (path.split('/').pop().split('.').pop() || '').toLowerCase();
     const data = { path, content: res.text, is_markdown: /^(md|markdown|mdx)$/.test(ext), is_csv: /^(csv|tsv)$/.test(ext) };
     const box = document.createElement('div');
@@ -39486,6 +39645,7 @@ function _fdClose() {
   const el = document.getElementById('fe-drawer');
   if (!el || el.hidden) { _fd.path = ''; return; }
   _fd.path = ''; _fd.gen++;
+  _fdReleaseMedia();
   el.hidden = true; el.classList.remove('fe-drawer-in');
   document.getElementById('fe-drawer-body').innerHTML = '';
 }
@@ -39506,7 +39666,7 @@ function _fdStep(delta) {
   _fdShow(next);
   return true;
 }
-function _fdOpenFull() { if (_fd.path) openFilePreview(_fd.path); }
+function _fdOpenFull() { if (!_fd.path) return; _fdPauseMedia(); openFilePreview(_fd.path); }
 document.addEventListener('keydown', (e) => {
   if (!_fd.path || activeView !== 'files' || e.defaultPrevented) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -39518,6 +39678,13 @@ document.addEventListener('keydown', (e) => {
   if (t && t.id === 'fe-drawer-grip') return;   // the grip's own arrows resize
   if (_imgZoomKey(e, document.getElementById('fe-drawer-body'))) return;
   const k = e.key;
+  // Space plays and pauses the drawer's video or audio. A focused player
+  // already answers Space itself, and a focused button is pressed by it.
+  if (k === ' ' && _fd.media && !(t && /^(BUTTON|A|VIDEO|AUDIO)$/.test(t.tagName))) {
+    e.preventDefault();
+    if (_fd.media.el.paused) _fd.media.play(); else _fd.media.pause();
+    return;
+  }
   // A text preview scrolls with the page keys; the arrows always step
   // (owner, 2026-12-05), so holding Down never stalls on a long file.
   const box = document.querySelector('#fe-drawer-body .fe-drawer-text');
@@ -49276,6 +49443,7 @@ function switchView(view) {
   if (typeof _peekOpenGeneration !== 'undefined' && !peekSession) _peekOpenGeneration++;
   if (document.getElementById('grid-view').classList.contains('active')) exitGridMode();
   activeView = view;
+  if (view !== 'files') _fdPauseMedia();   // the drawer's video or audio stops with the view
   _zoomFontModeSync(view);
   // Persist the tab to localStorage so it survives iOS evicting the backgrounded
   // PWA (which wipes sessionStorage but keeps localStorage) — restored on load.
