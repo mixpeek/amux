@@ -344,7 +344,9 @@ fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Ve
         // while it is scheduled.
         let direct = crate::api::outbound::server_sends(&channel);
         m.insert("server_sends".into(), json!(direct));
-        m.insert("editable".into(), json!(direct && state == "needs"));
+        // Every held message takes the owner's words (AF-1661); one the worker
+        // posts itself is told the edited text with its approval.
+        m.insert("editable".into(), json!(state == "needs"));
         m.insert("schedulable".into(), json!(direct && state == "needs"));
         m.insert("cancellable".into(), json!(direct && (st_ == "scheduled" || (st_ == "approved" && direct))));
         if let Some(t) = send_at {
@@ -462,6 +464,9 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
         }
         let blocked = if state == "needs" { crm_blocked(unsub, bounced, &cstatus, &voice) } else { String::new() };
         m.insert("decidable".into(), json!(state == "needs" && blocked.is_empty()));
+        // A drafted touch with words is edited through the CRM's own PATCH,
+        // which checks the voice and keeps the owner's edit as an example.
+        m.insert("editable".into(), json!(state == "needs" && !text.trim().is_empty()));
         if !blocked.is_empty() {
             m.insert("decision_reason".into(), json!(format!("Cannot be approved yet: {blocked}. Fix it in the CRM tab.")));
         }
@@ -761,12 +766,14 @@ mod tests {
             (Some("needs"), Some(true), Some("Abbey Thomas"), Some("crm:TCH-110")));
         assert_eq!(connect["target"], "linkedin.com/in/abbey", "the profile it goes to");
         assert_eq!(connect["reason"], "step 1 of sequence SEQ-9");
+        assert_eq!(connect["editable"], true, "the owner can change a drafted touch's words (AF-1661)");
         assert!(by("TCH-111").is_none(), "a like is not outward");
         assert!(by("TCH-113").is_none(), "a planned touch has no text to approve");
         let blocked = by("TCH-112").unwrap();
         assert_eq!(blocked["decidable"], false);
         assert!(blocked["decision_reason"].as_str().unwrap().contains("unsubscribed"), "{blocked}");
         let sent = by("TCH-90").unwrap();
+        assert_eq!(sent["editable"], false, "a sent touch is not edited");
         assert_eq!((sent["state"].as_str(), sent["subject"].as_str(), sent["text"].as_str(), sent["to"].as_str()),
             (Some("sent"), Some("hi Abbey"), Some("Hello there"), Some("abbey@acme.io")));
         assert_eq!(v["counts"]["needs"], 2, "the connect and the blocked dm: {}", v["counts"]);
@@ -804,6 +811,8 @@ mod tests {
         assert_eq!(first["decidable"], true);
         assert_eq!(first["card"], "AMUX-9");
         assert_eq!(first["via"], "browser");
+        assert_eq!((first["editable"].as_bool(), first["schedulable"].as_bool()), (Some(true), Some(false)),
+            "a browser-typed message takes the owner's words but not a time (AF-1661)");
         assert_eq!(first["crm"]["name"], "Rio Longacre", "an X handle matches the CRM contact");
         let only = build(&c, tmp.path(), &FeedQuery { state: Some("sent".into()) });
         assert_eq!(only["items"].as_array().unwrap().len(), 1);

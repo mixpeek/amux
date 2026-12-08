@@ -507,9 +507,11 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     let current = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten());
     let channel = current.as_ref().and_then(|r| r["channel"].as_str().map(str::to_string)).unwrap_or_default();
     let direct = server_sends(&channel);
-    if approve && !direct && (edit.body.is_some() || edit.send_at.is_some()) {
-        return bad(StatusCode::BAD_REQUEST, "not_editable",
-            format!("{id} is a {channel} message the worker posts itself; only its exact text can be approved"));
+    // A message the worker posts itself takes the owner's edit (the worker is
+    // told the exact words), not a time: it posts inside the approval window.
+    if approve && !direct && edit.send_at.is_some() {
+        return bad(StatusCode::BAD_REQUEST, "not_schedulable",
+            format!("{id} is a {channel} message the worker posts itself; it cannot be scheduled"));
     }
     if let (true, Some(seen), Some(cur)) = (approve, edit.seen.as_deref(), current.as_ref().and_then(|r| r["text"].as_str())) {
         if seen.trim() != cur.trim() {
@@ -584,14 +586,15 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
         format!(
             "[amux outbound] {id} approved by {by}: amux sends your {channel} message itself{}. Do not send it yourself.{}{}",
             send_at.map(|t| format!(" at {}", chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&chrono::Local).format("%a %b %-d %-I:%M %p").to_string()).unwrap_or_else(|| t.to_string()))).unwrap_or_else(|| " now".into()),
-            if edited { format!("\nThe owner edited it. Your draft:\n<<<\n{}\n>>>\nWhat goes out:\n<<<\n{}\n>>>", row["draft_body"].as_str().unwrap_or(""), row["text"].as_str().unwrap_or("")) } else { String::new() },
+            edited_notice(&row),
             note.as_deref().map(|n| format!("\nOwner's note: {n}")).unwrap_or_default()
         )
     } else if approve {
         format!(
-            "[amux outbound] {id} approved by {by}: send your {} {} now, exactly as approved, within {} minutes ({} accepts your typing until then). When it is posted: curl -sk -X POST -H 'Content-Type: application/json' -H \"X-Amux-Session: $AMUX_SESSION\" -d '{{\"url\":\"<the post's URL>\"}}' $AMUX_URL/api/outbound/{id}/done{}",
+            "[amux outbound] {id} approved by {by}: send your {} {} now, exactly as approved, within {} minutes ({} accepts your typing until then). When it is posted: curl -sk -X POST -H 'Content-Type: application/json' -H \"X-Amux-Session: $AMUX_SESSION\" -d '{{\"url\":\"<the post's URL>\"}}' $AMUX_URL/api/outbound/{id}/done{}{}",
             row["channel"].as_str().unwrap_or(""), row["action"].as_str().unwrap_or(""), window_s() / 60,
             if host.is_empty() { "the site".to_string() } else { host.clone() },
+            edited_notice(&row),
             note.as_deref().map(|n| format!("\nOwner's note: {n}")).unwrap_or_default()
         )
     } else {
@@ -609,6 +612,17 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     }
     Json(json!({"ok": true, "id": id, "state": new_state, "send_at": row["send_at"], "edited": edited, "server_sends": direct,
         "window_until": row["window_until"], "worker_told": told.is_ok(), "worker_told_error": told.err()})).into_response()
+}
+
+/// What the worker is told when the owner changed its words: its draft and the
+/// text that goes out. A worker that posts the message itself must type the
+/// second one (AF-1661). Empty when the owner approved the draft as written.
+fn edited_notice(row: &Value) -> String {
+    let draft = row["draft_body"].as_str().unwrap_or("");
+    if draft.is_empty() {
+        return String::new();
+    }
+    format!("\nThe owner edited it. Your draft:\n<<<\n{draft}\n>>>\nWhat goes out:\n<<<\n{}\n>>>", row["text"].as_str().unwrap_or(""))
 }
 
 /// The server sent an approved message itself (a Telegram send): record it
@@ -1085,7 +1099,7 @@ mod tests {
 
     /// A WhatsApp message amux sends itself: the owner edits and schedules it
     /// with the approval, the worker's draft is kept, the scheduled send can
-    /// be cancelled, and a browser-typed message cannot be edited.
+    /// be cancelled, and a browser-typed message takes an edit but not a time.
     #[tokio::test]
     async fn a_whatsapp_message_is_edited_scheduled_and_cancelled_by_the_owner() {
         let (home, st) = state();
@@ -1116,8 +1130,16 @@ mod tests {
         let x = json!({"channel": "x", "action": "dm", "to": "@jane", "text": "hi", "reason": "r"});
         let (_, v) = json_of(create(State(st.clone()), worker("ops"), Json(x)).await).await;
         let xid = v["id"].as_str().unwrap().to_string();
-        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: None, seen: None }).await).await;
-        assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_editable")), "{v}");
+        // A browser-typed message takes the owner's words but not a time
+        // (AF-1661): the worker posts it inside the approval window.
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: Some(now() + 60), seen: None }).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_schedulable")), "{v}");
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("Hi Jane, thanks for the intro".into()), send_at: None, seen: None }).await).await;
+        assert_eq!((code, v["state"].as_str(), v["edited"].as_bool()), (StatusCode::OK, Some("approved"), Some(true)), "{v}");
+        let row = get_in(&st.store.read().unwrap(), parse_id(&xid).unwrap()).unwrap().unwrap();
+        assert_eq!((row["text"].as_str(), row["draft_body"].as_str()), (Some("Hi Jane, thanks for the intro"), Some("hi")));
+        let told = edited_notice(&row);
+        assert!(told.contains("What goes out:\n<<<\nHi Jane, thanks for the intro\n>>>") && told.contains("Your draft:\n<<<\nhi\n>>>"), "{told}");
     }
 
     /// Owner, 12-07: the worker that filed a held message rewrites it before

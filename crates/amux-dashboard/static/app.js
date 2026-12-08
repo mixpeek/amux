@@ -86194,8 +86194,10 @@ function _obRenderDetail() {
   if (it.decidable) {
     actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\')">'
         + (_obBusy.has(it.ref) ? 'Working…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
-      + (it.kind === 'email' || it.editable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>'
-        + '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref)">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
+      // Schedule is for a message amux sends itself; Edit is for any held
+      // message with words (AF-1661: CRM touches and browser posts too).
+      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>' : '')
+      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref)">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
       + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
@@ -86208,7 +86210,9 @@ function _obRenderDetail() {
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
   const body = editing
     ? '<textarea id="ob-edit-box" class="input ob-edit" aria-label="Message text" oninput="_obEditText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(_obEditText) + '</textarea>'
-      + '<div class="ob-hint">Approve sends what is in this box. The edit is recorded in the send ledger.</div>'
+      + '<div class="ob-hint">' + (it.via === 'browser' || (it.kind === 'crm' && it.channel !== 'email')
+        ? 'Approve tells ' + esc(it.worker || 'the worker') + ' to post exactly what is in this box.'
+        : 'Approve sends what is in this box.') + ' The edit is recorded in the send ledger.</div>'
     : '<div class="ob-body">' + esc(it.text || '(no text)') + '</div>';
   const replying = it.kind === 'email' && it.action === 'reply all' ? 'to everyone on the thread'
     : (it.kind === 'email' && it.action === 'reply' ? 'to the sender' : '');
@@ -86358,6 +86362,16 @@ async function _obDecideOne(it, verb, reason, extra) {
   // the CRM tab's Outbound view makes (owner, 2026-11-30: drafted touches were
   // missing from this flow).
   if (it.kind === 'crm') {
+    // An edited draft is saved through the CRM's own PATCH first (voice check,
+    // the owner's edit kept as an example), so the approve covers those words.
+    // An email touch keeps its subject line, which the feed shows apart.
+    if (verb === 'approve' && it.editable && _obEditing === it.ref && _obEditText.trim() && _obEditText !== (it.text || '')) {
+      const words = it.channel === 'email' && it.subject ? 'Subject: ' + it.subject + '\n' + _obEditText : _obEditText;
+      const r = await fetch(API + '/api/crm/touches/' + encodeURIComponent(it.id), {
+        method: 'PATCH', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: words }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) return 'the edit was not saved: ' + (d.error || d.reason || d.code || ('HTTP ' + r.status));
+    }
     const url = API + '/api/crm/touches/' + encodeURIComponent(it.id) + (verb === 'approve' ? '/approve' : '');
     const r = await fetch(url, verb === 'approve'
       ? { method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}' }
