@@ -68258,7 +68258,7 @@ function _askNewThread(peek) {
   if (ansEl) ansEl.innerHTML = '';
   if (metaEl) metaEl.textContent = '';
   const sugEl = document.getElementById(peek ? 'peek-ask-suggestions' : 'ask-suggestions');
-  if (sugEl) sugEl.hidden = false;
+  if (sugEl) sugEl.style.display = '';
   document.getElementById(peek ? 'peek-ask-q' : 'ask-q')?.focus();
 }
 // The thread, oldest first, newest answer last. Earlier turns collapse: the
@@ -68408,7 +68408,8 @@ async function _askRun(peek) {
   // The suggestions are for an empty panel; once a thread runs, the answer gets
   // their room (AF-1652). New brings them back.
   const sugEl = document.getElementById(peek ? 'peek-ask-suggestions' : 'ask-suggestions');
-  if (sugEl) sugEl.hidden = true;
+  // style, not the hidden attribute: the row's inline display:flex outranks [hidden].
+  if (sugEl) sugEl.style.display = 'none';
   // One row of message buttons: what the answer cited, and the closest
   // matches by shared words, so a message the prose missed is still one tap away.
   const idRow = (label, ids) => Array.isArray(ids) && ids.length

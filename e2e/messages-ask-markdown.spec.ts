@@ -17,7 +17,12 @@ test('an Ask answer renders Markdown with clickable MSG ids, and the chips step 
   }));
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any).switchView === 'function');
-  await page.evaluate(() => { (window as any).switchView('messages'); (window as any)._msgSetMode('ask'); });
+  // Ask sits on the message log (All messages), not on a channel.
+  await page.waitForFunction("typeof switchView === 'function' && typeof _cvSelect === 'function'");
+  await page.evaluate("switchView('messages')");
+  await page.evaluate("_cvSelect('@all')");
+  await expect(page.locator('#msgs-log-pane')).toBeVisible();
+  await page.click('#msgmode-ask');
   const chips = page.locator('#ask-suggestions');
   await expect(chips.locator('button').first()).toBeVisible();
   await page.fill('#ask-q', 'which worker owns cold start');
