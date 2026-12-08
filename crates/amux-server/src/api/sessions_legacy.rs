@@ -4546,7 +4546,14 @@ pub(crate) fn ai_title_from_file(path: &std::path::Path) -> Option<String> {
 
 /// Claude Code's own title for `name`'s current conversation, if it has one.
 fn claude_ai_title(name: &str, report: Option<&Value>) -> Option<String> {
-    let sid = report?.get("session_id")?.as_str().filter(|s| !s.is_empty())?;
+    let report = report?;
+    // A Codex lane's session id names a Codex thread, which has no Claude
+    // transcript; looking for one walked every Claude project directory
+    // (34 of 49 missing transcripts on 2026-12-08).
+    if report.get("provider").and_then(Value::as_str).is_some_and(|p| p != "claude") {
+        return None;
+    }
+    let sid = report.get("session_id")?.as_str().filter(|s| !s.is_empty())?;
     let path = super::session_verbs::lifecycle_transcript_path(name, sid)?;
     ai_title_from_file(&path)
 }

@@ -34898,21 +34898,34 @@ pub(crate) fn lifecycle_transcript_path(name: &str, lifecycle_session: &str) -> 
     Some(hit)
 }
 
-/// At most one walk of `projects` per conversation a minute. The walk is one
-/// stat per project directory (8,262 on 2026-11-01) and a worker whose report
-/// names a transcript that is not on disk repeated it on every fleet build:
-/// these stats were 83% of `build_array`, which held every signal that does not
-/// come from a hook 6-12 s behind.
+/// At most one walk of `projects` per conversation a minute, and less as it
+/// keeps missing. The walk is one stat per project directory (8,262 on
+/// 2026-11-01) and a worker whose report names a transcript that is not on
+/// disk repeated it on every fleet build: these stats were 83% of
+/// `build_array`, which held every signal that does not come from a hook 6-12 s
+/// behind.
+///
+/// THE MINUTE WAS STILL TOO OFTEN (desktop perf, 2026-12-08). 49 of 307 reports
+/// named a conversation with no transcript anywhere, mostly e2e and idle lanes
+/// whose transcripts are gone for good, and `projects` had grown to 9,017
+/// directories: ~7,400 stats a second, 2,513 of a 10 s server sample. A walk
+/// that finds nothing now doubles the wait before the next, up to 30 minutes.
+/// A conversation that does appear is still found at once when it is under one
+/// of the worker's own directories, which `find_transcript` checks first.
 fn transcript_walk_due(id: &str, now: std::time::Instant) -> bool {
-    static WALKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+    use std::time::Duration;
+    static WALKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Duration)>>> =
         std::sync::OnceLock::new();
-    const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+    const FIRST: Duration = Duration::from_secs(60);
+    const MAX: Duration = Duration::from_secs(30 * 60);
     let mut walked = WALKED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if walked.get(id).is_some_and(|at| now.duration_since(*at) < EVERY) {
-        return false;
-    }
-    walked.retain(|_, at| now.duration_since(*at) < EVERY);
-    walked.insert(id.to_string(), now);
+    let next = match walked.get(id) {
+        Some((at, wait)) if now.duration_since(*at) < *wait => return false,
+        Some((_, wait)) => (*wait * 2).min(MAX),
+        None => FIRST,
+    };
+    walked.retain(|_, (at, _)| now.duration_since(*at) < MAX * 2);
+    walked.insert(id.to_string(), (now, next));
     true
 }
 
@@ -38606,13 +38619,25 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_transcript_walks_the_projects_once_a_minute() {
+    fn a_missing_transcript_walks_the_projects_less_often_each_time_it_misses() {
+        let s = std::time::Duration::from_secs;
         let t = std::time::Instant::now();
         let id = "walk-test-conversation";
         assert!(transcript_walk_due(id, t));
-        assert!(!transcript_walk_due(id, t + std::time::Duration::from_secs(59)));
+        assert!(!transcript_walk_due(id, t + s(59)));
         assert!(transcript_walk_due("walk-test-other", t), "per conversation");
-        assert!(transcript_walk_due(id, t + std::time::Duration::from_secs(60)));
+        assert!(transcript_walk_due(id, t + s(60)));
+        assert!(!transcript_walk_due(id, t + s(60 + 119)), "the second miss waits two minutes");
+        assert!(transcript_walk_due(id, t + s(180)));
+        let mut at = t + s(180);
+        let mut wait = s(240);
+        for _ in 0..8 {
+            at += wait;
+            assert!(transcript_walk_due(id, at));
+            wait = (wait * 2).min(s(1800));
+        }
+        assert!(!transcript_walk_due(id, at + s(1799)), "the wait stops growing at 30 minutes");
+        assert!(transcript_walk_due(id, at + s(1800)));
     }
 
     #[test]
