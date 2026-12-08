@@ -50,6 +50,27 @@ rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true
 { [ "$rc" = 0 ] && grep -q 'verdict=land_gate_slot_reclaimed' "$H/g.err"; } && ok "a dead holder's slot is reclaimed" || bad "dead slot rc=$rc: $(cat "$H/g.err")"
 if ! grep -q 'verdict=land_gate_slot_wait' "$H/g.err"; then ok "and taken at once, with no false wait"; else bad "a reclaimed slot waited: $(cat "$H/g.err")"; fi
 
+# 5. FIFO: a gate that has waited longer takes the freed slot ahead of a
+# newer gate that polls more often (12-07: a gate waited 140 min while three
+# newer gates took the slots it was waiting for).
+: > "$H/runs"; rm -rf "$H/.amux/locks/land-gate"; mkdir -p "$H/.amux/locks/land-gate/slot-1"
+sleep 60 & holder=$!
+echo "$holder busy 1" > "$H/.amux/locks/land-gate/slot-1/owner"
+AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=4 land_gate_run bash -c 'gate old' 2> "$H/old.err" &
+sleep 2
+ls "$H/.amux/locks/land-gate"/wait-* >/dev/null 2>&1 && ok "a waiting gate leaves a ticket" || bad "no wait ticket: $(ls "$H/.amux/locks/land-gate")"
+kill "$holder"; wait "$holder" 2>/dev/null || true; rm -rf "$H/.amux/locks/land-gate/slot-1"
+AMUX_LAND_GATE_SLOTS=1 AMUX_LAND_GATE_SLOT_POLL_S=1 land_gate_run bash -c 'gate new' 2> "$H/new.err" &
+wait
+o=$(awk '$1=="start" && $2=="old"{print $3}' "$H/runs"); n=$(awk '$1=="start" && $2=="new"{print $3}' "$H/runs")
+{ [ -n "$o" ] && [ -n "$n" ] && [ "$o" -le "$n" ] && grep -q 'place 2 of 2 in line' "$H/new.err"; } && ok "FIFO: the older waiter runs first and the newer one waits at place 2" || bad "not FIFO: $(cat "$H/runs") new: $(cat "$H/new.err")"
+grep -q 'at place 1 of' "$H/old.err" && ok "the taken line names the place" || bad "no place on take: $(cat "$H/old.err")"
+[ -z "$(ls "$H/.amux/locks/land-gate" 2>/dev/null)" ] && ok "tickets and slots are gone after both gates" || bad "left: $(ls "$H/.amux/locks/land-gate")"
+# A ticket whose pid is gone (or reused, so its start time differs) is dropped.
+mkdir -p "$H/.amux/locks/land-gate"; printf '%s\nnot its start\n' "$$" > "$H/.amux/locks/land-gate/wait-000000000001-$$"
+rc=0; AMUX_LAND_GATE_SLOTS=1 timeout 20 bash -c 'source "$0"; land_gate_run true' "$H/fns.sh" 2> "$H/t.err" || rc=$?
+{ [ "$rc" = 0 ] && ! grep -q 'verdict=land_gate_slot_wait' "$H/t.err" && [ ! -e "$H/.amux/locks/land-gate/wait-000000000001-$$" ]; } && ok "a stale ticket is dropped and blocks nobody" || bad "stale ticket rc=$rc: $(cat "$H/t.err")"
+
 # 4. The gate's exit status comes through, and 0 slots means no limit.
 rc=0; AMUX_LAND_GATE_SLOTS=1 land_gate_run bash -c 'exit 7' 2>/dev/null || rc=$?
 [ "$rc" = 7 ] && ok "the gate's exit status comes through" || bad "exit status lost"

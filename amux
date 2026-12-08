@@ -11082,7 +11082,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-07.78"
+LAND_BEHAVIOR_VERSION="2026-12-07.79"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
@@ -12667,15 +12667,35 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # a lane's subagent burst, and load15 reached 196% of the cores. A waiting gate
 # says who holds the slots (verdict=land_gate_slot_wait); a slot whose holder
 # died is taken back (verdict=land_gate_slot_reclaimed).
+#
+# FIFO (12-07): a freed slot went to whichever gate polled first, so a gate
+# that had waited 140 min watched three newer gates take the slots it was
+# waiting for. A waiting gate now leaves a ticket, wait-<start>-<pid>, and
+# takes a free slot only while its place among the live tickets is within the
+# free slots. A gone waiter's ticket is dropped by whoever finds it.
 land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir taken
-  local slots=$1 dir=$2 me=$3 i s pid waited=0 said=0 m
+  local slots=$1 dir=$2 me=$3 i s pid waited=0 said=0 m w free place live_w ticket=""
   mkdir -p "$dir"
   while :; do
+    free=0
+    for i in $(seq 1 "$slots"); do [ -d "$dir/slot-$i" ] || free=$((free + 1)); done
+    place=1; live_w=0
+    for w in "$dir"/wait-*; do
+      [ -f "$w" ] || continue
+      # pid and start time, so a reused pid does not hold a place forever.
+      pid=$(head -1 "$w" 2>/dev/null)
+      if [ -z "$pid" ] || [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" != "$(sed -n 2p "$w" 2>/dev/null)" ]; then rm -f -- "$w"; continue; fi
+      live_w=$((live_w + 1))
+      [ -n "$ticket" ] && [ "$w" \< "$ticket" ] && place=$((place + 1))
+    done
+    # A newcomer joins the line behind every live ticket.
+    [ -n "$ticket" ] || place=$((live_w + 1))
     for i in $(seq 1 "$slots"); do
       s="$dir/slot-$i"
-      if mkdir "$s" 2>/dev/null; then
+      if [ "$place" -le "$free" ] && mkdir "$s" 2>/dev/null; then
         printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
-        [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now (verdict=land_gate_slot_taken)" >&2
+        [ -z "$ticket" ] || rm -f -- "$ticket"
+        [ "$said" = 0 ] || echo "amux land: a gate slot freed after ${waited}s; this gate runs now, at place $place of $live_w in line (verdict=land_gate_slot_taken)" >&2
         printf '%s\n' "$s"; return 0
       fi
       pid=$(awk 'NR==1{print $1}' "$s/owner" 2>/dev/null)
@@ -12683,10 +12703,12 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir take
         echo "amux land: gate slot $i was held by pid $pid, which is gone; taking it back (verdict=land_gate_slot_reclaimed)" >&2
         rm -rf "$s"
         # Take it now, rather than saying every slot is busy and waiting a poll.
-        if mkdir "$s" 2>/dev/null; then
+        if [ "$place" -le $((free + 1)) ] && mkdir "$s" 2>/dev/null; then
           printf '%s %s %s\n' "$me" "${AMUX_WORKER:-${AMUX_SESSION:-$(whoami)}}" "$(date +%s)" > "$s/owner"
+          [ -z "$ticket" ] || rm -f -- "$ticket"
           printf '%s\n' "$s"; return 0
         fi
+        free=$((free + 1))
       elif [ -z "$pid" ] && [ -d "$s" ]; then
         # A slot whose owner line was never written (killed between mkdir and
         # write) goes after 60s. GNU stat first: on Linux `stat -f` is the FILE
@@ -12697,8 +12719,13 @@ land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir take
         [ $(( $(date +%s) - m )) -le 60 ] || rm -rf "$s"
       fi
     done
+    if [ -z "$ticket" ]; then
+      ticket="$dir/wait-$(printf '%012d' "$(date +%s)")-$me"
+      printf '%s\n%s\n' "$me" "$(ps -o lstart= -p "$me" 2>/dev/null)" > "$ticket"
+      place=$((live_w + 1)); live_w=$place
+    fi
     if [ "$said" = 0 ] || [ $(( waited % 300 )) -lt "${AMUX_LAND_GATE_SLOT_POLL_S:-10}" ]; then
-      echo "amux land: all $slots land gate slots on this machine are busy ($(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}')); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
+      echo "amux land: $free of $slots land gate slots on this machine are free and this gate is at place $place of $live_w in line; held by $(cat "$dir"/slot-*/owner 2>/dev/null | awk '{printf "%s%s (pid %s)", sep, $2, $1; sep=", "}'); waiting ${waited}s so far (verdict=land_gate_slot_wait)" >&2
       said=1
     fi
     sleep "${AMUX_LAND_GATE_SLOT_POLL_S:-10}"; waited=$(( waited + ${AMUX_LAND_GATE_SLOT_POLL_S:-10} ))
