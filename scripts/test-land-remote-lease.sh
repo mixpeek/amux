@@ -601,8 +601,13 @@ git -C "$H/a" worktree prune 2>/dev/null
 # 32: a holds the lease in its gate; its local lock's pid is overwritten, as a
 # --max-hold takeover leaves it.
 commit a f l7; touch "$H/hold"; before="$(main_has f)"
+runs32="$(wc -l < "$H/hook-runs" 2>/dev/null || echo 0)"
 ( land a l7 AMUX_LAND_REMOTE_LEASE_RENEW_S=1 ) & p32=$!
 for _ in $(seq 1 120); do [ -n "$(lease_now)" ] && grep -q 'lease_taken' "$H/l7.out" 2>/dev/null && break; sleep 0.25; done
+# Take the lock over while the holder's push is IN its hook, as CI's runner
+# did (AF-1643): taken earlier, the holder notices at its next attempt and
+# re-queues, which never exercised the push that still landed.
+for _ in $(seq 1 120); do [ "$(wc -l < "$H/hook-runs" 2>/dev/null || echo 0)" -gt "$runs32" ] && break; sleep 0.25; done
 sleep 600 & other=$!
 for lk in "$H/.amux/locks/"land-*; do case "$lk" in *.q|*.rl.*|*.lent-*|*.loan) continue ;; esac; [ -f "$lk/pid" ] && echo "$other" > "$lk/pid"; done
 for _ in $(seq 1 40); do grep -q 'land_remote_lease_lost_local_lock' "$L" 2>/dev/null && break; sleep 0.25; done

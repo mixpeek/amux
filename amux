@@ -14750,7 +14750,11 @@ p.communicate(msg.encode())
       # $lock/pid names another land (not while this land lends the lock to a
       # --priority ticket, nor in the instant between a mkdir and its pid
       # write), the lease is released and rl-lost set, so this land pushes
-      # nothing. Its push.pid now belongs to the new holder: left alone.
+      # nothing. The lock dir's push.pid now belongs to the new holder and is
+      # left alone. THIS land's push, if one is running (its hook can take
+      # minutes), is stopped by the pid it wrote to its own lease dir: a push
+      # already in its hook when the lock changed hands still landed beside
+      # the new holder (AF-1643, checks shard 2 case 32 on CI's runner).
       local _lp; _lp="$(cat "$_LAND_RL_LOCK/pid" 2>/dev/null || true)"
       if [ -n "$_lp" ] && [ "$_lp" != "$_parent" ] && [ ! -d "$_LAND_RL_LOCK.lent-$_parent" ]; then
         : > "$_LAND_RL_DIR/rl-lost"
@@ -14758,6 +14762,10 @@ p.communicate(msg.encode())
           _land_rl_say "ERROR verdict=land_remote_lease_lost_local_lock: the local lock is now held by pid $_lp (taken over past --max-hold); released $2 and stopped renewing; this land pushes nothing"
         else
           _land_rl_say "ERROR verdict=land_remote_lease_lost_local_lock_release_failed: the local lock is held by pid $_lp; could not delete $2, it expires on its own"
+        fi
+        local _op; _op="$(cat "$_LAND_RL_DIR/own-push.pid" 2>/dev/null || true)"
+        if [ -n "$_op" ] && kill -TERM "$_op" 2>/dev/null; then
+          _land_rl_say "ERROR verdict=land_own_push_stopped_lost_lock: stopped this land's running push (pid $_op) so it cannot land beside pid $_lp"
         fi
         exit 0
       fi
@@ -16710,9 +16718,16 @@ $f"
     if [ -n "${_LAND_PROGRESS:-}" ]; then
       ( while sleep 60; do touch "$_LAND_PROGRESS" 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 & _ptp=$!
     fi
-    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git ${_hp[@]+"${_hp[@]}"} push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; wait $!; } \
+    rc=0; out="$(set -o pipefail; { env -u GH_TOKEN -u GITHUB_TOKEN $_fg_env AMUX_LAND_HOLDER_PID=$$ AMUX_LAND_LOCK="$lock" GIT_SSH_COMMAND="$_ssh" git ${_hp[@]+"${_hp[@]}"} push "$remote" "$stack_tip:$branch" 2>&1 & echo $! > "$lock/push.pid"; [ -z "${_LAND_RL_DIR:-}" ] || echo $! > "$_LAND_RL_DIR/own-push.pid"; wait $!; } \
       | AMUX_TL="$_tl" perl -MTime::HiRes=time -ne 'BEGIN{$|=1; $t0=time; open($o,">>",$ENV{AMUX_TL}) or die} printf $o "%8.1fs %s", time-$t0, $_; print')" || rc=$?
     [ -z "$_ptp" ] || { kill "$_ptp" 2>/dev/null; wait "$_ptp" 2>/dev/null; } || true
+    [ -z "${_LAND_RL_DIR:-}" ] || rm -f -- "$_LAND_RL_DIR/own-push.pid"
+    # A push the heartbeat stopped because the lease was lost ends this land
+    # the way the pre-push check does (rc 7), never as a retry or a refusal.
+    if [ "$rc" != 0 ] && [ -n "${_LAND_RL_DIR:-}" ] && [ -e "$_LAND_RL_DIR/rl-lost" ]; then
+      _land_log "ERROR verdict=land_push_stopped_lease_lost: the lease was lost while this push ran and the push was stopped (rc $rc); nothing pushed"
+      return 7
+    fi
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
     _land_heal_core_worktree "the push and its hook (rc $rc)"
     if [ $rc -ne 0 ] && printf '%s\n' "$out" | _grep_all -q 'closed by remote host'; then
