@@ -16792,7 +16792,16 @@ $f"
     # A push the heartbeat stopped because the lease was lost ends this land
     # the way the pre-push check does (rc 7), never as a retry or a refusal.
     if [ "$rc" != 0 ] && [ -n "${_LAND_RL_DIR:-}" ] && [ -e "$_LAND_RL_DIR/rl-lost" ]; then
-      _land_log "ERROR verdict=land_push_stopped_lease_lost: the lease was lost while this push ran and the push was stopped (rc $rc); nothing pushed"
+      # A TERM can arrive after the remote took the pack, so read the branch
+      # back before saying what happened (land review, F2 on 8f2a68e19).
+      local _rb_lost; _rb_lost="$(git ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | awk '{print $1}')"
+      if [ -n "$_rb_lost" ] && [ "$_rb_lost" = "$(git rev-parse "$stack_tip" 2>/dev/null)" ]; then
+        _land_log "ERROR verdict=land_pushed_after_lease_lost: the lease was lost and the push was stopped (rc $rc), but $remote $branch already reads $(git rev-parse --short "$stack_tip"); check $branch for a second machine's push"
+      elif [ -z "$_rb_lost" ]; then
+        _land_log "ERROR verdict=land_push_stopped_lease_lost: the lease was lost and the push was stopped (rc $rc); $remote $branch could not be read back, so whether it landed is unknown"
+      else
+        _land_log "ERROR verdict=land_push_stopped_lease_lost: the lease was lost while this push ran and the push was stopped (rc $rc); $remote $branch still reads ${_rb_lost:0:9}, nothing pushed"
+      fi
       return 7
     fi
     _land_leg_summary "$_tl" "$(( $(date +%s) - _t0p ))"
