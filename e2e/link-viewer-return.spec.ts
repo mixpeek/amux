@@ -63,7 +63,8 @@ test('closing the viewer lands on the tab the link came from', async ({ page }, 
   expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'the origin bar, rebuilt here').toEqual([1, 3, 5]);
   expect(await page.evaluate('_chromeActiveId'), 'on the tab the link was clicked in').toBe(3);
   expect(new URL(page.url()).search, 'the viewer query is gone from the address').toBe('');
-  expect(new URL(page.url()).hash, 'the link\'s #path= is gone from the address').toBe('');
+  // The address bar shows the open tab (owner, 2026-12-07), not the link's #path=.
+  await expect.poll(() => new URL(page.url()).hash, {message: 'the address is the tab returned to'}).toBe('#peek=alpha');
   await expect(page.locator('#chrome-tab-frames iframe[data-tab-id="3"]')).toHaveAttribute('src', '/?_tab=3#peek=alpha');
   if (testInfo.project.name === 'desktop') {
     await expect(page.locator('#chrome-tabs-bar .chrome-tab.active')).toHaveAttribute('data-tab-id', '3');
@@ -81,7 +82,7 @@ test('when the origin tab is gone, closing opens a new tab on that worker', asyn
   await page.evaluate('dismissFilePreview()');
   expect(await page.evaluate('_chromeTabs.map(t => t.id)')).toEqual([1, 5, 6]);
   expect(await page.evaluate('_chromeActiveId')).toBe(6);
-  expect(new URL(page.url()).hash).toBe('');
+  await expect.poll(() => new URL(page.url()).hash, {message: 'the address is the new tab'}).toBe('#peek=alpha');
   await expect(page.locator('#chrome-tab-frames iframe[data-tab-id="6"]')).toHaveAttribute('src', '/?_tab=6#peek=alpha');
 });
 

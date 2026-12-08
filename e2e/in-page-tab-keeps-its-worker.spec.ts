@@ -338,3 +338,33 @@ test('worker-view: a tab rebuilt after a restart shows its own tab of the worker
   const g2 = await tabFrame(page, two);
   await expect.poll(() => g2.evaluate('_peekTab'), {timeout: 8000}).toBe('files');
 });
+
+// Owner, 2026-12-07: "regardless of what tab I'm on, this is the URL I have:
+// .../#peek=amux-tab-state". Only the page is in the address bar; the other
+// tabs are iframes. The bar now shows the open tab's address, and the page
+// keeps its own aside, so a reload still boots the page on its own worker.
+test('address-bar: the address shows the open tab, and a reload still puts the page on its own worker', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  const ids = await threeTabs(page);
+  const hash = () => page.evaluate(() => location.hash);
+  await expect.poll(hash, {timeout: 5000}).toBe('#peek=w-third');
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[0]);
+  expect(await hash(), 'the page tab shows its own address').toBe('#peek=w-first');
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[1]);
+  expect(await hash()).toBe('#peek=w-second');
+  // A move inside the open tab shows in the bar.
+  await (await tabFrame(page, ids[1])).evaluate(() => (window as any).openPeek('w-other-window'));
+  await expect.poll(hash, {timeout: 5000}).toBe('#peek=w-other-window');
+  // The page's own tab was not touched by what the bar showed.
+  expect(await page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), ids[0])).toBe('#peek=w-first');
+  expect(await page.evaluate('peekSession'), 'the hidden page still shows its worker').toBe('w-first');
+  // A reload while on that tab: the same tab, the bar on it, the page on its own worker.
+  await page.reload();
+  await page.waitForFunction(READY);
+  expect(await page.evaluate('_chromeActiveId')).toBe(ids[1]);
+  await expect.poll(() => page.evaluate('peekSession'), {timeout: 8000}).toBe('w-first');
+  await expect.poll(hash, {timeout: 5000}).toBe('#peek=w-other-window');
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), ids[0]);
+  expect(await hash()).toBe('#peek=w-first');
+});

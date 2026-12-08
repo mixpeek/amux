@@ -48706,6 +48706,7 @@ function _chromeShowActive() {
     }
     fc.querySelectorAll('iframe').forEach(f => f.classList.toggle('hidden', f.dataset.tabId !== String(_chromeActiveId)));
   }
+  _chromeAddressShow();
 }
 
 function _chromeToggleCollapse() {
@@ -48848,6 +48849,7 @@ function _chromeTabLiveHash(id) {
 // which replaces the now-closed tab, becomes the session of the tab I
 // closed"). The page now moves to that tab's own place and its iframe goes.
 function _chromePageGoTo(hash) {
+  _chromePageHash = null;   // the page's own address is the one set here
   try { if (peekSession) closePeek(); } catch (e) { console.warn('[tabs] could not close the closed tab\'s worker', e); }
   if (hash) {
     if (location.hash === hash) _handleDeeplink(hash); else location.hash = hash;
@@ -49059,20 +49061,67 @@ function _chromeMyTabId() {
 }
 let _chromeViewLast = null;   // tab id + address last written or followed
 let _chromeViewQuiet = 0;     // until then, the address is settling from a followed one
+// THE ADDRESS BAR SHOWS THE TAB YOU ARE ON (owner, 2026-12-07: "regardless of
+// what tab I'm on, this is the URL I have: .../#peek=amux-tab-state"). Only the
+// page is in the address bar; every other tab is an iframe, so the bar showed
+// the page's tab whatever tab was open, and a copied or bookmarked address led
+// to another worker. While another tab is open, the bar shows that tab's
+// address and the page keeps its own aside (_chromePageHash). A move the page
+// makes while hidden (a worker closing, a restore) is noticed as an address
+// the bar was not set to, and kept as the page's own. A reload boots the page
+// on its tab's shared address (_chromePageAdoptView), never the shown one.
+let _chromePageHash = null;      // the page's own address while another tab is shown
+let _chromeAddressShown = null;  // what the bar was last set to for another tab
+let _chromeAddressReady = false; // set once the page booted on its own address
+function _chromeOwnHash() {
+  return (!_isInTab && _chromePageHash !== null) ? _chromePageHash : (location.hash || '');
+}
+function _chromeAddressShow() {
+  if (_isInTab || _nativeTabs || _linkViewer || !_chromeAddressReady) return;
+  try {
+    const cur = location.hash || '';
+    if (_chromeActiveId === _chromePageId) {
+      if (_chromePageHash === null) return;
+      // Back on the page: its own address again (or what it moved to while hidden).
+      const h = cur !== _chromeAddressShown ? cur : _chromePageHash;
+      _chromePageHash = null;
+      _chromeAddressShown = null;
+      if (cur !== h) history.replaceState(history.state, '', location.pathname + location.search + h);
+      return;
+    }
+    if (_chromePageHash === null || cur !== _chromeAddressShown) _chromePageHash = cur;
+    const h = _chromeTabLiveHash(_chromeActiveId);
+    _chromeAddressShown = h;
+    if (cur !== h) history.replaceState(history.state, '', location.pathname + location.search + h);
+  } catch (e) { console.warn('[tabs] address bar not set to the open tab', e); }
+}
 function _chromeViewRemember() {
   const id = _chromeMyTabId();
   if (id === null || Date.now() < _chromeViewQuiet) return;
-  const h = location.hash || '';
+  if (!_isInTab) _chromeAddressShow();   // catches a move the hidden page made
+  const h = _chromeOwnHash();
   if (id + h === _chromeViewLast) return;
   _chromeViewLast = id + h;
   if (_chromeViewShared(id) !== h) _chromeViewSet(id, h);
+  // A tab's move shows in the address bar when it is the open tab.
+  if (_isInTab) { try { if (window.parent !== window && typeof window.parent._chromeAddressShow === 'function') window.parent._chromeAddressShow(); } catch (e) {} }
 }
 function _chromeViewFollow(h, why) {
   const id = _chromeMyTabId();
   if (id === null || (h && h.charAt(0) !== '#')) return;
   _chromeViewLast = id + h;
   _chromeViewQuiet = Date.now() + 1500;
-  if ((location.hash || '') === h) return;
+  if (_chromeOwnHash() === h) return;
+  if (!_isInTab && _chromePageHash !== null) {
+    // The page is hidden behind another tab: it moves, and the bar keeps showing that tab.
+    _chromePageHash = h;
+    _chromeAddressShown = null;
+    _chromePageGoTo(h);
+    setTimeout(_chromeAddressShow, 0);
+    console.info('[amux] chrome_tab_synced', { verdict: 'view_followed', why, tab: id, hidden_page: true });
+    amuxTrack('chrome_tab_synced', { verdict: 'view_followed', why, view: h ? h.slice(0, h.indexOf('=') + 1) : 'list', in_tab: 0, hidden_page: 1, measured: true, n_considered: 1 });
+    return;
+  }
   try { if (peekSession && !_hashShowsSession(h, peekSession)) closePeek(); } catch (e) { console.warn('[tabs] could not close the worker another window moved this tab off', e); }
   try { history.replaceState(history.state, '', location.pathname + location.search + h); } catch (e) { console.warn('[tabs] address not updated to the tab\'s shared one', e); }
   if (h) _handleDeeplink(h);
@@ -49085,9 +49134,9 @@ function _chromeViewFollow(h, why) {
 function _chromeViewCatchUp(why) {
   const id = _chromeMyTabId();
   if (id === null) return;
-  if (id + (location.hash || '') !== _chromeViewLast) { _chromeViewRemember(); return; }
+  if (id + _chromeOwnHash() !== _chromeViewLast) { _chromeViewRemember(); return; }
   const h = _chromeViewShared(id);
-  if (h !== null && h !== (location.hash || '')) _chromeViewFollow(h, why);
+  if (h !== null && h !== _chromeOwnHash()) _chromeViewFollow(h, why);
 }
 // A link viewer becomes a full page on its way out, so it listens too; every
 // handler checks _linkViewer when it runs.
@@ -67725,6 +67774,8 @@ function _restoreAppScreen() {
   const bootHash = location.hash;
   _handleDeeplink(bootHash);
   _restoreScreen(bootHash);
+  // The page booted on its own address; from here the address bar shows the open tab.
+  try { _chromeAddressReady = true; _chromeAddressShow(); } catch (e) { console.warn('[tabs] address bar not set to the open tab', e); }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _restoreAppScreen, {once:true});
 else queueMicrotask(_restoreAppScreen);
