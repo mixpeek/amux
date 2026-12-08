@@ -27664,6 +27664,30 @@ async fn dispatch_named(
             .unwrap_or("")
             .to_string();
         let person = super::chat_worker::caller_is_person(&headers, &caller);
+        // THE OWNER'S CHAT MESSAGE TAKES THE TERMINAL'S PATH (Ethan, 2026-12-08:
+        // "make sure chat messages go through the same shit as terminal"). A Chat
+        // tab send used to reach the worker only when the companion's turn got to
+        // it and relayed it: measured on mxp-decomp, sent 14:30:21, delivered by
+        // the companion's `amux send` at 14:34:40, with no delivery receipt on the
+        // owner's row. The same body now goes through this worker's own /send (or
+        // /steer in Queue mode), the handler the terminal composer uses, and the
+        // companion is told it was delivered so it answers without relaying.
+        // A stopped worker keeps the companion path: its send would refuse the
+        // message, and the Chat tab is how the owner asks about a stopped worker.
+        if method == Method::POST
+            && action == "send"
+            && (person || caller.trim().is_empty())
+            && super::chat_worker::direct_delivery_on(&worker)
+            && running_measured(&worker).await != Some(false)
+        {
+            let queue = body.get("queue").map(py_truthy).unwrap_or(false);
+            let r = if queue {
+                steer_mutate(&state, &worker, &Method::POST, &headers, &body).await
+            } else {
+                post_dispatch(&state, &worker, "send", &headers, &body).await
+            };
+            return super::chat_worker::companion_after_direct(&state, &worker, &body, &caller, person, queue, r).await;
+        }
         return super::chat_worker::companion_route(
             &state, &worker, method == Method::POST, &action, receipt, &body, &caller, person,
         )

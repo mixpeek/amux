@@ -262,6 +262,84 @@ pub(crate) async fn companion_route(
     (StatusCode::OK, Json(json!({"ok": true, "msg_id": msg_id, "message": message, "submitted": true, "submission": "confirmed"}))).into_response()
 }
 
+/// Does an owner's Chat tab send go to the worker through its own send path?
+/// On unless the worker's scope sets `AMUX_CHAT_DIRECT_SEND=0`, which restores
+/// the companion relaying it on its next turn.
+pub(crate) fn direct_delivery_on(worker: &str) -> bool {
+    super::session_verbs::scoped_setting_in(&home(), worker, "AMUX_CHAT_DIRECT_SEND")
+        .map(|v| v.trim() != "0")
+        .unwrap_or(true)
+}
+
+/// The Chat tab half of an owner's send that already went through the worker's
+/// own /send (or /steer): `r` is that handler's answer, which is what the owner
+/// gets back, so a refusal reads exactly as it does from the terminal and the
+/// outbox retries it the same way. On success the companion gets the message
+/// with a note that it was delivered, so it answers without relaying it again.
+/// The worker's send recorded the history row; nothing is recorded twice.
+pub(crate) async fn companion_after_direct(
+    state: &AppState,
+    worker: &str,
+    body: &Value,
+    caller: &str,
+    person: bool,
+    queue: bool,
+    r: Response,
+) -> Response {
+    let status = r.status();
+    let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap_or_default();
+    let mut out: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+    let how = if queue { "queued behind its current turn" } else { "sent" };
+    if !status.is_success() {
+        tracing::warn!(worker, status = status.as_u16(), queue, verdict = "chat_send_direct_refused",
+            "an owner's Chat tab message was refused by the worker's send path; the companion was not asked");
+        return (status, Json(out)).into_response();
+    }
+    tracing::info!(worker, queue, caller, person, verdict = "chat_send_direct",
+        "an owner's Chat tab message went to the worker through its own send path");
+    let key = companion_key(worker);
+    let msg_id: String = body.get("msg_id").and_then(Value::as_str).unwrap_or("").trim().chars().take(64).collect();
+    let seen: Vec<String> = load_meta(&key)
+        .get("chat_seen_msg_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let chat = if !msg_id.is_empty() && seen.contains(&msg_id) {
+        json!({"ok": true, "deduped": true})
+    } else {
+        let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        let note = format!(
+            "[amux: this message from the owner was already {how} to {worker} through its normal send path, \
+             the same one the terminal uses. Do not send it to {worker} again. Answer the owner, and follow \
+             {worker}'s reply with `amux peek {worker}` if that helps.]"
+        );
+        let id_for_turn = (!msg_id.is_empty()).then(|| msg_id.clone());
+        match ChatAdapter.deliver_noted(state, &key, &text, SendOrigin::Owner, id_for_turn, Some(note)).await {
+            Dispatch::Handled((true, message)) => {
+                if !msg_id.is_empty() {
+                    let mut keep = seen;
+                    keep.push(msg_id.clone());
+                    let start = keep.len().saturating_sub(64);
+                    update_meta(&key, &[("chat_seen_msg_ids", json!(keep[start..]))]);
+                }
+                json!({"ok": true, "message": message})
+            }
+            Dispatch::Handled((false, why)) => {
+                tracing::warn!(worker, error = %why, verdict = "chat_companion_after_direct_failed",
+                    "the worker has the owner's message; its Chat tab could not take it");
+                json!({"ok": false, "error": why})
+            }
+            _ => json!({"ok": false, "error": "chat adapter did not handle the send"}),
+        }
+    };
+    if let Some(o) = out.as_object_mut() {
+        o.insert("delivered_to".into(), json!(worker));
+        o.insert("delivery_path".into(), json!(if queue { "steer" } else { "send" }));
+        o.insert("chat".into(), chat);
+    }
+    (status, Json(out)).into_response()
+}
+
 /// Does this chat lane exist? A chat worker has an env file; a Chat tab
 /// exists whenever its worker does.
 pub(crate) fn lane_exists(name: &str) -> bool {
@@ -294,7 +372,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
     let lane = lane(name);
     {
         let mut q = lane.queue.lock().unwrap();
-        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None });
+        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, delivered: None });
         persist_queue(name, &q);
     }
     if !lane.busy.swap(true, Ordering::SeqCst) {
@@ -318,6 +396,19 @@ impl ChatAdapter {
         text: &str,
         origin: SendOrigin,
         msg_id: Option<String>,
+    ) -> Dispatch<(bool, String)> {
+        self.deliver_noted(state, name, text, origin, msg_id, None).await
+    }
+
+    /// `deliver_with_id`, with a note only the model reads (`Queued::delivered`).
+    pub(crate) async fn deliver_noted(
+        &self,
+        state: &AppState,
+        name: &str,
+        text: &str,
+        origin: SendOrigin,
+        msg_id: Option<String>,
+        delivered: Option<String>,
     ) -> Dispatch<(bool, String)> {
         if !running(name) {
             // An owner typing into a stopped chat starts it (there is no
@@ -344,6 +435,7 @@ impl ChatAdapter {
                 }
                 .to_string(),
                 msg_id: msg_id.filter(|m| !m.is_empty()),
+                delivered: delivered.clone(),
             });
             persist_queue(name, &q);
             q.len() - 1
@@ -379,6 +471,12 @@ struct Queued {
     /// Absent on queues persisted before this field existed.
     #[serde(default)]
     msg_id: Option<String>,
+    /// Set when the owner's message already reached the worker through its
+    /// own send path (`companion_after_direct`): a line for the model only,
+    /// saying so, so the companion answers without relaying it again. The
+    /// transcript and the Chat tab keep the owner's words as typed.
+    #[serde(default)]
+    delivered: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -860,7 +958,12 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
     report_state(state, name, "active", "UserPromptSubmit", &turn_id).await;
     update_meta(name, &[("last_send", json!(crate::config::now_f64() as i64))]);
 
-    let mut out = execute(state, name, &provider, &q.text, lane, &turn_id, false).await;
+    // The model reads the delivery note; the transcript above keeps the owner's words.
+    let provider_text = match &q.delivered {
+        Some(note) => format!("{note}\n\n{}", q.text),
+        None => q.text.clone(),
+    };
+    let mut out = execute(state, name, &provider, &provider_text, lane, &turn_id, false).await;
     // A resume id the provider no longer has, or a conversation stuck in a
     // state the headless adapter cannot satisfy (deferred tool, stale marker):
     // start a fresh conversation once rather than failing forever.
@@ -892,7 +995,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
         // The failed attempt's error must not linger in the live view.
         lane.publish(json!({"type": "retry", "turn_id": turn_id}));
         TurnFiles::new(&turn_id, 0).remove();
-        out = execute(state, name, &provider, &q.text, lane, &turn_id, true).await;
+        out = execute(state, name, &provider, &provider_text, lane, &turn_id, true).await;
     }
     let duration_ms = started.elapsed().as_millis() as u64;
     // The reply target comes from the message in hand: the meta copy can be
