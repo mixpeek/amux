@@ -233,6 +233,19 @@ o12b="$(tick11 env LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=0)"
   && echo "ok   held entries past their hold wait for the next tick once the budget is spent, and the summary says so" || { echo "FAIL held purge bound: $(printf '%s' "$o12b" | tail -1 | cut -c1-300)"; fail=1; }
 o12c="$(tick11 env LSOF_BIN="$T/fast-lsof")"
 [ ! -e "$R11/.held/pre/a.1000" ] && [ ! -e "$R11/.held/pre/b.1000" ] && echo "ok   the next tick with time deletes them" || { echo "FAIL deferred purge never ran: $(printf '%s' "$o12c" | tail -1 | cut -c1-200)"; fail=1; }
+# One delete is bounded too: on 12-08 08:43Z six held trees took the arm to
+# 275s of 47s. An rm that hangs is cut at the step floor and the entry waits.
+RMSTUB="$T/rmstub"; mkdir -p "$RMSTUB"
+printf '#!/bin/sh\ncase "$*" in *SLOWRM*) exec sleep 20 ;; esac\nexec /bin/rm "$@"\n' > "$RMSTUB/rm"; chmod +x "$RMSTUB/rm"
+mkdir -p "$R11/.held/pre/SLOWRM.1000/x"
+s13=$SECONDS
+o13="$(tick11 env PATH="$RMSTUB:$PATH" LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
+e13=$(( SECONDS - s13 ))
+[ "$e13" -le 8 ] && [ -d "$R11/.held/pre/SLOWRM.1000" ] && printf '%s' "$o13" | grep -qF '1 held past 48 h left for the next tick' \
+  && ! printf '%s' "$o13" | grep -qF 'deleted held '"$R11"'/.held/pre/SLOWRM' \
+  && echo "ok   a held entry whose delete hangs is cut at the step floor and left for the next tick (${e13}s)" || { echo "FAIL purge rm bound: ${e13}s; $(printf '%s' "$o13" | tail -1 | cut -c1-200)"; fail=1; }
+o13b="$(tick11 env LSOF_BIN="$T/fast-lsof")"
+[ ! -e "$R11/.held/pre/SLOWRM.1000" ] && printf '%s' "$o13b" | grep -qF "deleted held $R11/.held/pre/SLOWRM.1000" && echo "ok   the next tick deletes it" || { echo "FAIL slow purge never finished: $(printf '%s' "$o13b" | tail -1 | cut -c1-200)"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail

@@ -3371,7 +3371,14 @@ reap_lane_tmp() { # <dry:0|1>
       [ $(( $(date +%s) - hs )) -ge $(( hold_h * 3600 )) ] || continue
       # A held checkout can take seconds to delete; the rest wait for the next tick.
       if [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_purge_left=$((n_purge_left+1)); continue; fi
-      if rm -rf -- "${h:?}" 2>/dev/null; then
+      # One delete waits what the budget leaves, at least one step floor (Mac
+      # self RCA 20261208-014626: six held trees took lane tmp to 275s of 47s).
+      # Cut short, the entry is part-deleted and past its hold; the next tick
+      # finishes it.
+      if ! perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" rm -rf -- "${h:?}" 2>/dev/null && [ -e "$h" ]; then
+        n_purge_left=$((n_purge_left+1)); continue
+      fi
+      if [ ! -e "$h" ]; then
         n_purged=$((n_purged+1))
         echo "mac-cleanup:   lane tmp deleted held $h after its ${hold_h} h hold (verdict=lane_tmp_held_purged)"
         [ -n "$ledger" ] && mkdir -p "$STATE_DIR" && printf '%s\t%s\t%s\t%s\tpurged_after_h=%s\n' "$(date '+%F %T %z')" "${h#"$root"/}" "-" "$h" "$hold_h" >> "$ledger"
