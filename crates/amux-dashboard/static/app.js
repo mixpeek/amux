@@ -8327,6 +8327,8 @@ async function _niApply(it, action, typed, rule, surface = 'needs-input triage')
     if (it.approval && (action === 'approve' || action === 'approve_always' || action === 'decline')) {
       const body = { approval_ref: it.approval.ref, decision: action === 'decline' ? 'reject' : 'approve' };
       if (typed) body.reason = typed;
+      // A held message its worker may still rewrite: approve only the words shown (outbound.rs Edit::seen).
+      if (action !== 'decline' && it.outbound && typeof it.outbound.text === 'string') body.body = { seen: it.outbound.text };
       if (action === 'approve_always') {
         const days = Number(((rule && rule.until_days) || 0));
         body.remember = days > 0 ? { until: Math.floor(Date.now() / 1000) + days * 86400 } : {};
@@ -85881,6 +85883,9 @@ async function _obDecideOne(it, verb, reason, extra) {
   // A message amux sends itself takes the owner's edit (and a time, from
   // Schedule) with the approval; outbound.rs decide_with applies them.
   const edit = verb === 'approve' && it.editable ? { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...(extra || {}) } : {};
+  // The words the owner was shown: a worker may rewrite a held message, and
+  // the server refuses an approve made on older words (draft_edited_since_viewed).
+  if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') edit.seen = it.text;
   const r = await fetch(API + '/api/approvals/decide', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' },
     // The kind's own fields travel in `body` (approval_cards DecideBody).

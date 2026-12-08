@@ -4771,6 +4771,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/outbound/{id}/edit",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/approvals/cards",
         methods: &["GET"],
     },

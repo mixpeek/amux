@@ -425,6 +425,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
         } else {
             "wait: you are told when the owner approves or rejects it. Do not post it before then."
         },
+        "edit": format!("to change it before the owner decides, POST /api/outbound/{id}/edit {{\"text\": \"<the whole new message>\"}} with your X-Amux-Session; do not file it again"),
     }))).into_response()
 }
 
@@ -466,6 +467,11 @@ async fn one(State(state): State<AppState>, AxPath(id): AxPath<String>) -> Respo
 pub struct Edit {
     pub body: Option<String>,
     pub send_at: Option<i64>,
+    /// The text the owner was shown when they decided. A worker may rewrite
+    /// a held message ([`edit_route`]); an Approve made on earlier words is
+    /// refused (`draft_edited_since_viewed`) so nothing goes out under the
+    /// owner's approval that they did not see.
+    pub seen: Option<String>,
 }
 
 impl Edit {
@@ -473,6 +479,7 @@ impl Edit {
         Edit {
             body: b.get("body").and_then(Value::as_str).map(str::to_string),
             send_at: b.get("send_at").and_then(Value::as_f64).map(|v| v as i64),
+            seen: b.get("seen").and_then(Value::as_str).map(str::to_string),
         }
     }
 }
@@ -504,6 +511,15 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
         return bad(StatusCode::BAD_REQUEST, "not_editable",
             format!("{id} is a {channel} message the worker posts itself; only its exact text can be approved"));
     }
+    if let (true, Some(seen), Some(cur)) = (approve, edit.seen.as_deref(), current.as_ref().and_then(|r| r["text"].as_str())) {
+        if seen.trim() != cur.trim() {
+            tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "outbound_approve_refused_edited",
+                "outbound: an approve was made on words the worker has since changed");
+            return (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "draft_edited_since_viewed", "id": id,
+                "error": "the worker changed this message after you opened it; read the new text, then decide again",
+                "text": cur}))).into_response();
+        }
+    }
     let new_body = edit.body.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
     if new_body.as_ref().is_some_and(|b| b.chars().count() > MAX_TEXT) {
         return bad(StatusCode::BAD_REQUEST, "text_too_long", format!("text is over {MAX_TEXT} characters"));
@@ -517,6 +533,9 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
         (true, _, _) => "approved",
     };
     let until = if direct { at } else { at + window_s() };
+    // The seen check is repeated inside the UPDATE, so an edit that lands
+    // between the read above and this write cannot ride the approval out.
+    let seen = if approve { edit.seen.as_deref().map(|t| t.trim().to_string()) } else { None };
     let (by2, note2, nb, st2) = (by.clone(), note.clone().unwrap_or_default(), new_body.clone(), new_state);
     let res = state
         .store
@@ -526,8 +545,8 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
                    window_until = CASE WHEN ?2 = 'approved' THEN ?6 ELSE NULL END,
                    draft_body = CASE WHEN ?7 IS NOT NULL AND ?7 <> body THEN body ELSE draft_body END,
                    body = COALESCE(?7, body), send_at = ?8
-                 WHERE id = ?1 AND state = 'held'",
-                rusqlite::params![n, st2, at, by2, note2, until, nb, send_at],
+                 WHERE id = ?1 AND state = 'held' AND (?9 IS NULL OR trim(body) = ?9)",
+                rusqlite::params![n, st2, at, by2, note2, until, nb, send_at, seen],
             )?;
             if n_rows > 0 && approve {
                 // A CRM touch filed through here is approved with it.
@@ -547,6 +566,13 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
     let row = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten());
     let Some(row) = row else { return bad(StatusCode::NOT_FOUND, "not_found", format!("no {id}")) };
     if !applied {
+        if row["state"].as_str() == Some("held") && approve && edit.seen.is_some() {
+            tracing::info!(id = %id, measured = true, n_considered = 1, verdict = "outbound_approve_refused_edited",
+                "outbound: an approve raced a worker's edit and was refused");
+            return (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "draft_edited_since_viewed", "id": id,
+                "error": "the worker changed this message after you opened it; read the new text, then decide again",
+                "text": row["text"]}))).into_response();
+        }
         return (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "not_held", "state": row["state"], "id": id}))).into_response();
     }
     let decision = if approve { "approved" } else { "rejected" };
@@ -660,6 +686,97 @@ async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(
         Ok(_) => (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "not_cancellable", "id": id,
             "state": row.as_ref().map(|r| r["state"].clone()).unwrap_or(Value::Null),
             "error": "only a scheduled or approved message that has not started sending can be cancelled"}))).into_response(),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, "write_failed", e.to_string()),
+    }
+}
+
+/// POST /api/outbound/<id>/edit {text, send_at?, reason?}: the worker that
+/// filed a held message rewrites it before the owner decides (owner,
+/// 2026-12-07: "Workers responsible for an outbound should be able to edit
+/// its outbound pre-approved"). Only that worker, only while it is held. The
+/// owner sees the new words in Outbound and on the card, and an Approve made
+/// on the earlier words is refused ([`Edit::seen`]).
+///
+/// Verdicts: outbound_worker_edited, outbound_edit_refused.
+async fn edit_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<Value>>) -> Response {
+    let Some(worker) = caller(&headers) else {
+        return bad(StatusCode::BAD_REQUEST, "worker_required",
+            "send X-Amux-Session: the worker that filed the message edits it; the owner edits as part of Approve in Outbound".into());
+    };
+    let Some(n) = parse_id(&id) else { return bad(StatusCode::BAD_REQUEST, "bad_id", format!("{id} is not OUT-<n>")) };
+    let b = b.map(|Json(v)| v).unwrap_or(Value::Null);
+    let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let text = [s("text"), s("body")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    let send_at = b.get("send_at").and_then(Value::as_f64).map(|v| v as i64);
+    let reason = s("reason");
+    if text.is_empty() && send_at.is_none() && reason.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "nothing_to_change",
+            format!("send {{\"text\": \"<the whole new message>\"}} (and/or send_at, reason). To drop it, ask the owner to reject {id}."));
+    }
+    if text.chars().count() > MAX_TEXT {
+        return bad(StatusCode::BAD_REQUEST, "text_too_long", format!("text is over {MAX_TEXT} characters"));
+    }
+    if send_at.is_some_and(|t| t <= now()) {
+        return bad(StatusCode::BAD_REQUEST, "send_at_past", "send_at is in the past; leave it out to let the owner pick".into());
+    }
+    let Some(row) = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten()) else {
+        return bad(StatusCode::NOT_FOUND, "not_found", format!("no {id}"));
+    };
+    let owner_of = row["worker"].as_str().unwrap_or("").to_string();
+    let refuse = |code: StatusCode, why: &'static str, msg: String| {
+        tracing::info!(worker = %worker, id = %id, why, measured = true, n_considered = 1, verdict = "outbound_edit_refused",
+            "outbound: a worker's edit of a held message was refused");
+        bad(code, why, msg)
+    };
+    if !owner_of.eq_ignore_ascii_case(&worker) {
+        return refuse(StatusCode::FORBIDDEN, "not_the_filing_worker", format!("only {owner_of}, the worker that filed {id}, can edit it"));
+    }
+    if row["state"].as_str() != Some("held") {
+        return refuse(StatusCode::CONFLICT, "not_held", format!("{id} is {}: the owner already decided it, so its words are fixed. File a new request if it must change.",
+            row["state"].as_str().unwrap_or("?")));
+    }
+    let mut ctx = row["context"].clone();
+    if !ctx.is_object() {
+        ctx = json!({});
+    }
+    let before = row["text"].as_str().unwrap_or("").to_string();
+    let new_text = if text.is_empty() { before.clone() } else { text };
+    ctx["text"] = json!(new_text);
+    if !reason.is_empty() {
+        ctx["reason"] = json!(clip(&reason, 2000));
+    }
+    let edits = ctx["worker_edits"].as_i64().unwrap_or(0) + 1;
+    ctx["worker_edits"] = json!(edits);
+    ctx["edited_at"] = json!(now());
+    let (nt, cx, sa, wk) = (new_text.clone(), ctx.clone(), send_at, worker.clone());
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let k = conn.execute(
+                "UPDATE outbound_requests SET body = ?3, context = ?4, send_at = COALESCE(?5, send_at)
+                 WHERE id = ?1 AND worker = ?2 AND state = 'held'",
+                rusqlite::params![n, wk, nt, cx.to_string(), sa],
+            )?;
+            if k > 0 {
+                // The card's copy of the message, which Needs you shows.
+                conn.execute(
+                    "UPDATE _amux_approval_cards SET meta = json_set(meta, '$.outbound', json(?2))
+                     WHERE approval_ref = ?1 AND decided_at IS NULL",
+                    rusqlite::params![crate::api::approval_cards::approval_ref("outbound", &id_label(n)), cx.to_string()],
+                )?;
+            }
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+        })
+        .await;
+    match res {
+        Ok(r) if r.applied => {
+            tracing::info!(worker = %worker, id = %id, edits, before_chars = before.chars().count(), after_chars = new_text.chars().count(),
+                rescheduled = send_at.is_some(), measured = true, n_considered = 1, verdict = "outbound_worker_edited",
+                "outbound: the filing worker rewrote a held message before the owner decided");
+            Json(json!({"ok": true, "id": id, "state": "held", "edits": edits, "unchanged": before == new_text && send_at.is_none() && reason.is_empty(),
+                "note": "still waiting for the owner, who now sees the new text; an approve made on the old text is refused"})).into_response()
+        }
+        Ok(_) => refuse(StatusCode::CONFLICT, "not_held", format!("{id} was decided while you edited it; nothing changed")),
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, "write_failed", e.to_string()),
     }
 }
@@ -807,6 +924,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/outbound/{id}/reject", post(reject_route))
         .route("/api/outbound/{id}/cancel", post(cancel_route))
         .route("/api/outbound/{id}/done", post(done))
+        .route("/api/outbound/{id}/edit", post(edit_route))
 }
 
 #[cfg(test)]
@@ -978,7 +1096,7 @@ mod tests {
         assert!(v["next"].as_str().unwrap_or("").contains("amux sends it itself"), "{v}");
         let id = v["id"].as_str().unwrap().to_string();
         let at = now() + 3600;
-        let edit = Edit { body: Some("Running 10 minutes late, sorry!".into()), send_at: Some(at) };
+        let edit = Edit { body: Some("Running 10 minutes late, sorry!".into()), send_at: Some(at), seen: None };
         let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, edit).await).await;
         assert_eq!((code, v["state"].as_str(), v["edited"].as_bool()), (StatusCode::OK, Some("scheduled"), Some(true)), "{v}");
         let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
@@ -998,8 +1116,60 @@ mod tests {
         let x = json!({"channel": "x", "action": "dm", "to": "@jane", "text": "hi", "reason": "r"});
         let (_, v) = json_of(create(State(st.clone()), worker("ops"), Json(x)).await).await;
         let xid = v["id"].as_str().unwrap().to_string();
-        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: None }).await).await;
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: None, seen: None }).await).await;
         assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_editable")), "{v}");
+    }
+
+    /// Owner, 12-07: the worker that filed a held message rewrites it before
+    /// the owner decides; nobody else can, a decided one cannot change, the
+    /// card shows the new words, and an approve made on the old words is refused.
+    #[tokio::test]
+    async fn the_filing_worker_edits_a_held_message_and_the_owner_approves_only_what_they_saw() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let x = json!({"channel": "linkedin", "action": "dm", "to": "doug", "target_url": "https://www.linkedin.com/in/doug", "text": "intro v1", "reason": "the owner asked"});
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(x)).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        assert!(v["edit"].as_str().unwrap_or("").contains("/edit"), "the worker is told how to edit: {v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        // The card the server files for it (the test state has no global card store).
+        let ask = crate::api::approval_cards::Ask { kind: "outbound", item_id: id.clone(), requester: "gtm".into(), title: "t".into(),
+            question: "q".into(), unblocks: "u".into(), desc: "d".into(), ask_type: "customer_outbound", expires_at: None,
+            meta: json!({"outbound": {"text": "intro v1"}}) };
+        st.store.write_async(move |conn| {
+            crate::api::approval_cards::file_in(conn, &ask, 1.0)?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let edit = |who: &'static str, b: Value| edit_route(State(st.clone()), worker(who), AxPath(id.clone()), Some(Json(b)));
+
+        let (code, v) = json_of(edit("other", json!({"text": "hijack"})).await).await;
+        assert_eq!((code, v["error"].as_str().map(|e| e.contains("only gtm"))), (StatusCode::FORBIDDEN, Some(true)), "{v}");
+        let (code, _) = json_of(edit_route(State(st.clone()), HeaderMap::new(), AxPath(id.clone()), Some(Json(json!({"text": "x"})))).await).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "no session, no edit");
+        let (code, v) = json_of(edit("gtm", json!({})).await).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+
+        let (code, v) = json_of(edit("gtm", json!({"text": "intro v2: verifiable architecture in production"})).await).await;
+        assert_eq!((code, v["edits"].as_i64()), (StatusCode::OK, Some(1)), "{v}");
+        let n = parse_id(&id).unwrap();
+        let row = get_in(&st.store.read().unwrap(), n).unwrap().unwrap();
+        assert_eq!((row["text"].as_str(), row["state"].as_str(), row["context"]["text"].as_str()),
+            (Some("intro v2: verifiable architecture in production"), Some("held"), Some("intro v2: verifiable architecture in production")));
+        let card = crate::api::approval_cards::get_in(&st.store.read().unwrap(), "outbound", &id).unwrap();
+        let l = card.expect("the held message filed its approval card");
+        assert_eq!(l.meta["outbound"]["text"].as_str(), Some("intro v2: verifiable architecture in production"), "Needs you shows the new words");
+
+        let seen_old = Edit { seen: Some("intro v1".into()), ..Edit::default() };
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, seen_old).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("draft_edited_since_viewed")), "{v}");
+        assert_eq!(get_in(&st.store.read().unwrap(), n).unwrap().unwrap()["state"].as_str(), Some("held"), "still waiting");
+
+        let seen_new = Edit { seen: Some("intro v2: verifiable architecture in production".into()), ..Edit::default() };
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, seen_new).await).await;
+        assert_eq!((code, v["state"].as_str()), (StatusCode::OK, Some("approved")), "{v}");
+        let (code, v) = json_of(edit("gtm", json!({"text": "too late"})).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("not_held")), "a decided message's words are fixed: {v}");
+        assert_eq!(get_in(&st.store.read().unwrap(), n).unwrap().unwrap()["text"].as_str(), Some("intro v2: verifiable architecture in production"));
     }
 
     /// Owner, 12-04 via gtm-campaigns: an iMessage or WhatsApp a worker sends
