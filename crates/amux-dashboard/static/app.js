@@ -10407,7 +10407,7 @@ async function _fhRead(path) {
 // Every file link: a markdown link carries the full path; a path in worker
 // output (Messages, Chat, a peek) is relative to the worker, so it is resolved
 // the way its context menu resolves it.
-const _FH_LINKS = '.md-file-link[data-file]:not([data-dir]), .file-link[data-path], .md-link[data-path]';
+const _FH_LINKS = '.md-file-link[data-file]:not([data-dir]), .file-link[data-path]:not([data-dir]), .md-link[data-path]';
 async function _fhPath(a) {
   if (a.classList.contains('md-file-link')) return a.dataset.file || '';
   const raw = (a.dataset.path || '').replace(/(?::\d+){1,2}$/, '');
@@ -22818,6 +22818,22 @@ function stripAnsi(text) {
 // paths, and repo-relative paths (a/b/c.md, crates/x/y.rs:12). Returns sorted,
 // non-overlapping {start,end,type,value} over the PLAIN text.
 const _LINK_TLDS = 'com|org|net|io|ai|app|dev|co|so|us|me|xyz|cloud|tech|site|page|info|biz|tv|gg|ly|build|tools|systems';
+// A FOLDER IN WORKER OUTPUT IS A LINK TOO (owner, 2026-12-05: a worker answered
+// with "/Users/…/2026-12-05-app-v2/screenshots/" and it was plain text; "I
+// should be able to open this and have it directly bring me into the file
+// explorer"). Every output linkifier needed an extension, so only files linked.
+// A folder is an absolute or ~/ path of two or more parts that ends in "/", or
+// one under a home-like root (/Users, /home, ~/…), where an extensionless path
+// is almost always a folder. Elsewhere (/api/fs/resolve, /dev/null) it needs
+// the slash. A click asks the server which it is (_openPathFromOutput).
+function _isOutputFolderPath(p) {
+  p = String(p || '');
+  if (!/^(?:\/|~\/)/.test(p)) return false;
+  if (p.replace(/^~/, '').split('/').filter(Boolean).length < 2) return false;
+  if (p.endsWith('/')) return true;
+  // Without the slash, a last part with a dot (v22.22.0, .zshrc) may be a file.
+  return /^(?:~|\/(?:Users|home|Volumes|private|tmp|opt|mnt|srv))\//.test(p) && !p.slice(p.lastIndexOf('/') + 1).includes('.');
+}
 function _detectTextLinks(plain) {
   const out = [];
   const add = (start, end, type, value) => {
@@ -22876,6 +22892,16 @@ function _detectTextLinks(plain) {
     }
     add(st, en, 'file', m[2]);
   }
+  const folder = /(^|[\s(\x60'"=:\[@])((?:\/|~\/)(?:[\w.@+-]+\/)+(?:[\w.@+-]*\w)?)(?![\w\/@+-])/g;
+  while ((m = folder.exec(plain))) {
+    const st = m.index + m[1].length, en = st + m[2].length;
+    if (!notCall(en) || !_isOutputFolderPath(m[2])) continue;
+    // A hard wrap is not the end of a path: a line that stops mid-path and a
+    // next line that carries on with path text means this is the head
+    // of a wrapped path (usually a file), not a folder.
+    if (plain[en] === '\n' && !m[2].endsWith('/') && /^[\w.@+-]+[\/.]/.test(plain.slice(en + 1))) continue;
+    add(st, en, 'dir', m[2]);
+  }
   // Bare domains: lowercase only; a one-label host (x.com) only on the common
   // TLDs, anything else needs two labels (flawless-footage.ts.app).
   const dom = new RegExp('(^|[^\\w@/.:-])((?:[a-z0-9-]+\\.)+(?:' + _LINK_TLDS + ')(?:/[^\\s<>"\'`)\\]]*)?)(?![\\w.-]*\\w)', 'g');
@@ -22899,6 +22925,7 @@ function _linkWrap(L, htmlText) {
     return '<a href="' + ea(L.value) + '" target="_blank" rel="noopener noreferrer"' + (fp ? ' class="own-file-link" title="' + ea(L.value) + '"' : '') + '>'
       + (fp ? ea(fp) : htmlText) + '</a>';
   }
+  if (L.type === 'dir') return _outputFileLink('file-link', L.value, ' data-dir="1" title="Open in Files: ' + ea(L.value) + '"', htmlText);
   const cls = /\.md(?::\d+)*$/i.test(L.value) ? 'md-link' : 'file-link';
   const title = typeof _resolveOutputPath === 'function' ? ' title="Open: ' + ea(_resolveOutputPath(L.value.replace(/(?::\d+){1,2}$/, ''))) + '"' : '';
   return _outputFileLink(cls, L.value, title, htmlText);
@@ -22923,8 +22950,9 @@ function _outputFileHref(p) {
   if (typeof _resolveOutputPath !== 'function' || typeof _encodeHashPath !== 'function') return '';
   const raw = String(p || '').replace(/(?::\d+){1,2}$/, '');
   const cwd = (typeof peekSessionDir === 'string' && peekSessionDir) || '';
-  const full = _outputHrefCache.get(cwd + '\n' + raw) || _resolveOutputPath(raw);
+  let full = _outputHrefCache.get(cwd + '\n' + raw) || _resolveOutputPath(raw);
   if (!full.startsWith('/') && !full.startsWith('~/')) return '';
+  if (full.length > 1) full = full.replace(/\/+$/, '');
   return location.origin + location.pathname + (typeof _linkViewerQuery === 'function' ? _linkViewerQuery() : '') + '#path=' + _encodeHashPath(full);
 }
 // labelHtml is already-escaped HTML (the visible path, possibly coloured).
@@ -23238,7 +23266,7 @@ function _fileCtxMenu(e, link) {
   _fileCtx = ctx;
   const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
   let h = item('open', '&#x2197;', 'Open');
-  if (_fileCtxCanSplit()) h += item('split', '&#x25EB;', 'Open in split pane');
+  if (_fileCtxCanSplit() && !link.dataset.dir) h += item('split', '&#x25EB;', 'Open in split pane');
   h += item('window', '&#x29C9;', 'Open in new window');
   h += '<div class="card-menu-sep"></div>' + item('copy', '&#x2398;', 'Copy path');
   const m = document.createElement('div');
@@ -23326,7 +23354,26 @@ async function _openPathFromOutput(p) {
     } catch (e) {}
     return;
   }
-  openExplore(full, (typeof peekSession !== 'undefined' && peekSession) ? peekSession : null);
+  const dir = full.length > 1 ? full.replace(/\/+$/, '') : full;
+  let verdict = 'folder';
+  if (!/\/$/.test(full)) {
+    // No extension and no slash: a Makefile or a binary is a file, not a folder.
+    // /api/ls answers "not a directory" for a file and a missing path alike, so
+    // the parent's listing says which; a missing path goes to Files as before.
+    try {
+      const ls = async q => (await fetch(API + '/api/ls?path=' + encodeURIComponent(q), { headers: _authHeaders() })).json();
+      const d = await ls(dir);
+      if (d && d.error) {
+        const cut = dir.lastIndexOf('/');
+        const up = await ls(dir.slice(0, cut) || '/');
+        const name = dir.slice(cut + 1);
+        verdict = ((up && up.entries) || []).some(e => e.name === name && e.type === 'file') ? 'file' : 'missing';
+      }
+    } catch (e) { verdict = 'unchecked'; console.warn('[amux] output link: could not check the folder', e); }
+  }
+  try { amuxTrack('output_folder_link', { verdict, measured: verdict !== 'unchecked', n_considered: 1 }); } catch (e) { console.warn('[links] output_folder_link not tracked', e); }
+  if (verdict === 'file') return openFilePreview(dir);
+  openExplore(dir, (typeof peekSession !== 'undefined' && peekSession) ? peekSession : null);
 }
 
 // Turn file paths in ALREADY-ESCAPED peek HTML into links to the file browser.
@@ -23361,7 +23408,7 @@ function _linkifyPaths(safeHtml) {
     // part of the path (Ethan, 2026-09-24: `@/Users/ethan/.amux/uploads/x.png`
     // opened /Users/ethan/Dev/amux/@/Users/…). Consumed as its own group and
     // re-emitted as plain text, so the link carries the real path.
-    const RE = /(^|[\s(\[>"'`,;=])(@?)((?:~\/|\.?\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8})(:\d+)?(?![^<]*>)/gm;
+    const RE = /(^|[\s(\[>"'`,;=])(@?)((?:~\/|\.?\/)?(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8}|(?:~\/|\/)(?:[\w.@-]+\/)+[\w.@-]*)(:\d+)?(?![^<]*>)/gm;
     return String(safeHtml).replace(RE, (m, pre, at, path, line, offset, whole) => {
       // Already a link: ansiToHtml now links paths on the plain text (so a path
       // split by syntax colours still links). Do not wrap it a second time.
@@ -23392,7 +23439,10 @@ function _linkifyPaths(safeHtml) {
       let p = path, tail = line || '';
       const dot = p.match(/\.$/);
       if (dot) { p = p.slice(0, -1); tail = '.' + tail; }
-      if (!/\.[A-Za-z0-9]{1,8}$/.test(p)) return m;
+      // A folder (see _isOutputFolderPath) opens the Files view at it.
+      const isDir = !/\.[A-Za-z0-9]{1,8}$/.test(p);
+      if (isDir && !_isOutputFolderPath(p)) return m;
+      if (isDir) return pre + at + _outputFileLink('file-link', p, ' data-dir="1" title="Open in Files: ' + esc(p) + '"', esc(p + (line || ''))) + (dot ? '.' : '');
       // A RELATIVE path is only meaningful against the session's cwd. With no
       // cwd we cannot resolve it, and linking it anyway would render text that
       // looks clickable and does nothing — the precise failure this file already
@@ -33724,7 +33774,9 @@ function clearPeekSearch() {
 }
 
 // ── File preview ──
-function _csvEsc(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// Cells land in title="..." as well as in text, so " is escaped too: a cell such
+// as x" onmouseover="..." must stay text, not become a handler (mixpeek/amux#523 review).
+function _csvEsc(s) { return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 let _csvRows = [], _csvHeader = [], _csvSort = { col: -1, asc: true }, _csvColWidths = [], _csvFrozen = false;
 
 function renderCsvTable(csv) {
@@ -33894,10 +33946,29 @@ let _fileViewMode = 'preview';
 // (ctrl+wheel on Chrome, gesture events on Safari), wheel-pan when zoomed, and
 // double-tap/click to toggle. Element-level transform (the PWA viewport locks
 // page zoom, so we can't rely on the browser's own pinch).
-function _attachImageZoom(wrap, img) {
+// opts.full (the Files viewer and its drawer, owner 2026-12-05: "intuitive
+// zoom", and no visible controls over the preview): the plain scroll wheel
+// zooms around the cursor too, a mouse drags to pan when zoomed, a "150%"
+// label shows for a second while the zoom changes and never at rest, and
+// wrap._zoom takes the + − 0 keys. Without it (split pane, diagrams) the wheel
+// zooms only with Ctrl, as before.
+function _attachImageZoom(wrap, img, opts) {
+  opts = opts || {};
   let scale = 1, tx = 0, ty = 0;
   const MIN = 1, MAX = 8, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  function apply() { img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')'; wrap.classList.toggle('zoomed', scale > 1.01); }
+  let label = null, labelTimer = 0, shown = 1;
+  function apply() {
+    img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+    wrap.classList.toggle('zoomed', scale > 1.01);
+    // The level, briefly, only when it changed: not a control, never at rest.
+    if (label && Math.abs(scale - shown) > 0.001) {
+      shown = scale;
+      label.textContent = Math.round(scale * 100) + '%';
+      label.classList.add('show');
+      clearTimeout(labelTimer);
+      labelTimer = setTimeout(() => label.classList.remove('show'), 1000);
+    }
+  }
   function clampPan() {
     const r = wrap.getBoundingClientRect();
     const maxX = Math.max(0, (img.offsetWidth * scale - r.width) / 2);
@@ -33914,12 +33985,48 @@ function _attachImageZoom(wrap, img) {
     clampPan(); apply();
   }
   const reset = () => { scale = 1; tx = 0; ty = 0; apply(); };
-  // Desktop: trackpad pinch (ctrl+wheel) zooms; plain wheel pans when zoomed.
-  wrap.addEventListener('wheel', e => {
+  const center = () => { const r = wrap.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const zoomBy = (f) => { const [cx, cy] = center(); zoomAt(f, cx, cy); };
+  // Desktop: trackpad pinch (ctrl+wheel) zooms; plain wheel pans when zoomed,
+  // or zooms too with opts.full. A mouse notch is ~100px of delta (or 3 lines):
+  // unclamped it jumped ~2.7x per notch with Ctrl, which read as the browser
+  // zooming. Each event is clamped so a notch is one ~20% step, while a
+  // trackpad's small pinch deltas pass through as before.
+  const onWheel = e => {
     e.preventDefault();
-    if (e.ctrlKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);
+    const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    if (e.ctrlKey) zoomAt(Math.exp(-clamp(dy, -25, 25) * 0.01), e.clientX, e.clientY);
+    else if (opts.full) zoomAt(Math.exp(-clamp(dy, -100, 100) * 0.002), e.clientX, e.clientY);
     else if (scale > 1) { tx -= e.deltaX; ty -= e.deltaY; clampPan(); apply(); }
-  }, { passive: false });
+  };
+  wrap.addEventListener('wheel', onWheel, { passive: false });
+  if (opts.full) {
+    // A mouse drags the zoomed image. Touch keeps its own pan below.
+    let drag = null;
+    wrap.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0 || scale <= 1) return;
+      e.preventDefault();
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone already */ }
+      wrap.classList.add('panning');
+    });
+    wrap.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      tx += e.clientX - drag.x; ty += e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      clampPan(); apply();
+    });
+    const endDrag = e => { if (!drag || e.pointerId !== drag.id) return; drag = null; wrap.classList.remove('panning'); };
+    wrap.addEventListener('pointerup', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
+    label = document.createElement('div');
+    label.className = 'img-zoom-level';
+    label.setAttribute('role', 'status');
+    label.setAttribute('aria-live', 'polite');
+    wrap.appendChild(label);
+    wrap.classList.add('img-zoom-full');
+    apply();
+  }
   // Safari desktop trackpad pinch (non-standard gesture events).
   let gScale = 1;
   wrap.addEventListener('gesturestart', e => { e.preventDefault(); gScale = scale; }, { passive: false });
@@ -33952,7 +34059,24 @@ function _attachImageZoom(wrap, img) {
     }
   }, { passive: false });
   wrap.addEventListener('touchend', e => { if (e.touches.length < 2) { lastDist = 0; lastMid = null; } });
-  return { zoomAt, reset };
+  const api = { zoomAt, reset, zoomBy, wheel: onWheel, scale: () => scale };
+  wrap._zoom = api;
+  return api;
+}
+// The + − 0 keys for a zoomable image in `root` (the viewer body or the drawer).
+// True when the key was a zoom key and there was an image to zoom.
+function _imgZoomKey(e, root) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const wrap = root && root.querySelector('.img-zoom-wrap.img-zoom-full');
+  const z = wrap && wrap._zoom;
+  if (!z) return false;
+  const k = e.key;
+  if (k === '+' || k === '=') z.zoomBy(1.5);
+  else if (k === '-' || k === '_') z.zoomBy(1 / 1.5);
+  else if (k === '0') z.reset();
+  else return false;
+  e.preventDefault();
+  return true;
 }
 
 // Mobile file-preview header: collapse all actions into a ⋮ dropdown so the title
@@ -34674,6 +34798,52 @@ function _fileHighlightHTML(data) {
     + '</div>';
 }
 
+// ONE TEXT PREVIEW for the viewer and the Files drawer (owner, 2026-12-05:
+// "Markdown, JSON, .txt and generally any text file should open in the
+// preview, nicely formatted"). Returns { kind, cls, html }: cls goes on a
+// .file-overlay-body. Markdown is rendered with its frontmatter, CSV is a table,
+// JSON is pretty-printed and highlighted (with a note when it does not parse),
+// code is highlighted. Options for the drawer: `plain` shows .txt, .log and
+// text with no known grammar as wrapped monospace rather than letting
+// highlightAuto guess colours; `cut` says only the head of the file is here,
+// so a JSON parse error means nothing; `readOnly` renders CSV as a plain table,
+// because renderCsvTable is the viewer's one interactive table (fixed ids and
+// module state for sort, filter and freeze) and a second copy would take them.
+const _PLAIN_TEXT_EXT = /^(txt|text|log|out|err)$/;
+function _fileTextPreviewHtml(data, opts) {
+  opts = opts || {};
+  const content = data.content || '';
+  const { name, ext } = _fileExtName(data);
+  if (data.is_csv) {
+    return { kind: 'csv', cls: 'file-csv', html: opts.readOnly ? _csvStaticTable(content, opts.cut) : renderCsvTable(content) };
+  }
+  if (data.is_markdown) {
+    const fm = _parseFrontmatter(content);
+    return { kind: 'markdown', cls: 'markdown md-content', html: _renderFrontmatterBlock(fm.meta) + renderMarkdown(fm.body, data.path, { workers: true }) };
+  }
+  if (opts.plain && (_PLAIN_TEXT_EXT.test(ext) || !(_HLJS_EXT[ext] || _HLJS_EXT[name]))) {
+    return { kind: 'text', cls: 'file-raw', html: esc(content) };
+  }
+  let note = '';
+  if (!opts.cut && !data.truncated && (ext === 'json' || ext === 'geojson') && content.trim() && content.length <= _HL_MAX) {
+    try { JSON.parse(content); }
+    catch (e) { note = '<div class="file-json-invalid" role="note">Not valid JSON: ' + esc(e.message) + '</div>'; }
+  }
+  return { kind: 'code', cls: 'file-code', html: note + _fileHighlightHTML(data) };
+}
+// A read-only CSV/TSV table in the viewer's table style, for the drawer.
+function _csvStaticTable(text, cut) {
+  if (cut) { const nl = text.lastIndexOf('\n'); if (nl > 0) text = text.slice(0, nl); }   // the last row may be half a row
+  const parsed = (window.Papa ? Papa.parse(text, { header: false, skipEmptyLines: true, dynamicTyping: false }) : { data: [] });
+  if (!parsed.data.length) return '<div class="fe-drawer-empty">Empty file</div>';
+  const MAX = 500, head = parsed.data[0], rows = parsed.data.slice(1), shown = rows.slice(0, MAX);
+  const more = rows.length > MAX ? '<div class="csv-toolbar"><span class="csv-meta">First ' + MAX + ' of ' + rows.length.toLocaleString() + (cut ? '+' : '') + ' rows</span></div>' : '';
+  return more + '<div class="csv-wrap"><table class="csv-table"><thead><tr><th class="csv-rownum">#</th>'
+    + head.map(h => '<th><span class="csv-th-text" title="' + _csvEsc(h) + '">' + _csvEsc(h) + '</span></th>').join('') + '</tr></thead><tbody>'
+    + shown.map((r, ri) => '<tr><td class="csv-rownum">' + (ri + 1) + '</td>' + head.map((_, ci) => '<td title="' + _csvEsc(r[ci]) + '">' + _csvEsc(r[ci]) + '</td>').join('') + '</tr>').join('')
+    + '</tbody></table></div>';
+}
+
 // AMUX-3068: render PDFs with pdf.js so agent-produced reports preview on iOS.
 // The native <embed type=application/pdf> shows a blank box on iOS Safari / the
 // iOS PWA (mobile WebKit won't render inline PDFs), and amux is mobile-first, so
@@ -35177,7 +35347,7 @@ async function _renderBinaryPreview(data, body) {
         const img = document.createElement('img');
         img.className = 'img-zoomable';
         img.alt = fname;
-        img.onload = () => { if (!live()) return ok(); main.replaceChildren(wrap); _attachImageZoom(wrap, img); ok(); };
+        img.onload = () => { if (!live()) return ok(); main.replaceChildren(wrap); _attachImageZoom(wrap, img, { full: true }); ok(); };
         img.onerror = () => fail(new Error(kind === 'quicklook' ? 'Quick Look could not draw it' : 'no tool here could convert it'));
         wrap.appendChild(img);
         img.src = _authUrl(_binPrevUrl('preview-image', data));
@@ -35477,7 +35647,7 @@ function _renderFileBody(data, mode) {
     img.className = 'img-zoomable';
     wrap.appendChild(img);
     body.appendChild(wrap);
-    _attachImageZoom(wrap, img);
+    _attachImageZoom(wrap, img, { full: true });
     return;
   }
   if (data.is_pdf) {
@@ -35617,19 +35787,7 @@ function _renderFileBody(data, mode) {
     return;
   }
   // Preview
-  if (data.is_csv) {
-    body.className = 'file-overlay-body file-csv';
-    body.innerHTML = renderCsvTable(data.content);
-    _bindReadPosDiv(body, data.path);
-  } else if (data.is_markdown) {
-    body.className = 'file-overlay-body markdown md-content';
-    const fm = _parseFrontmatter(data.content);
-    body.innerHTML = _renderFrontmatterBlock(fm.meta) + renderMarkdown(fm.body, data.path, { workers: true });
-    _bindMdFileLinks(body);
-    _fileBindAnchors(body);
-    _bindReadPosDiv(body, data.path);
-    _mdAskPaint();
-  } else if (data.is_html) {
+  if (data.is_html && !data.is_csv && !data.is_markdown) {
     body.className = 'file-overlay-body file-html-preview';
     const iframe = document.createElement('iframe');
     // allow-scripts (NOT allow-same-origin) → the page's own JS runs so it's
@@ -35667,11 +35825,19 @@ function _renderFileBody(data, mode) {
         });
       } catch(e) {}
     };
+  } else if (data.is_csv || data.is_markdown) {
+    const v = _fileTextPreviewHtml(data);
+    body.className = 'file-overlay-body ' + v.cls;
+    body.innerHTML = v.html;
+    if (v.kind === 'markdown') { _bindMdFileLinks(body); _fileBindAnchors(body); }
+    _bindReadPosDiv(body, data.path);
+    if (v.kind === 'markdown') _mdAskPaint();
   } else {
     // Code / plain text — syntax-highlighted preview (JSON/JSONL pretty-printed).
     // The Raw tab still shows unformatted text (mode==='raw' above).
-    body.className = 'file-overlay-body file-code';
-    body.innerHTML = _fileHighlightHTML(data);
+    const v = _fileTextPreviewHtml(data);
+    body.className = 'file-overlay-body ' + v.cls;
+    body.innerHTML = v.html;
     _bindReadPosDiv(body, data.path);
     // If this file's grammar is not in the common bundle, fetch it and re-render
     // once. Render-then-upgrade rather than await-then-render so the file is on
@@ -35682,7 +35848,7 @@ function _renderFileBody(data, mode) {
         if (!ok) return;
         const b2 = document.getElementById('file-body');
         if (!b2 || !b2.classList.contains('file-code')) return;   // user moved on
-        b2.innerHTML = _fileHighlightHTML(data);
+        b2.innerHTML = _fileTextPreviewHtml(data).html;
         _bindReadPosDiv(b2, data.path);
       });
     }
@@ -38260,6 +38426,7 @@ async function _openXlsxPreview(path) {
   const subEl = document.getElementById('file-subpath');
   if (subEl) { const dir = path.slice(0, path.lastIndexOf('/')) || '/'; subEl.textContent = dir; subEl.title = path; }
   document.getElementById('file-overlay').dataset.path = path;
+  _fnavRender(path);
   _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);
@@ -38427,7 +38594,19 @@ function _fileHashSync(path) {
     // Closed while the address moved elsewhere: what the file covered is
     // gone already, and it must not be put back by a later close (land review F1).
     if (!path && !own) { _fileHashUnder = null; return; }
-    if (h !== want) history.replaceState(history.state, '', location.pathname + location.search + want);
+    // WHO OPENED THE FILE travels with the address (owner, 2026-12-05: "pressing X
+    // takes me back to the terminal"). After a reload (a deploy, a trial rebuild,
+    // an iOS resume) the boot could not tell this #path=<file> from a link pasted
+    // from outside, so its close cleared the address and went to the worker view.
+    // history.state survives a reload and a pasted link has none, so a file opened
+    // over the Files view says so here and its close goes back to its folder.
+    let st = history.state;
+    if (path) {
+      const from = activeView === 'files' ? 'files' : 'other';
+      const m = st && st.amuxFileFrom;
+      if (!m || m.path !== path || m.from !== from) st = Object.assign({}, st, { amuxFileFrom: { path, from } });
+    }
+    if (h !== want || st !== history.state) history.replaceState(st, '', location.pathname + location.search + want);
   } catch (e) {}
 }
 async function openFilePreview(path, options = {}) {
@@ -38477,6 +38656,8 @@ async function openFilePreview(path, options = {}) {
   // The path the open file is saved under (Mac app restore, tab URLs): the
   // title can read as the markdown heading or carry a "cached" suffix.
   document.getElementById('file-overlay').dataset.path = path;
+  _fnavRender(path);
+  _fnavPrefetchAround(path, false);
   _fvAnnOpen(path);
   _fileHashSync(path);
   _fileFresh(null);   // the last file's label is not this one's
@@ -38491,10 +38672,11 @@ async function openFilePreview(path, options = {}) {
   // saved-offline sat on "Loading..." while the server was unreachable,
   // because a hung request never reached the cache in the catch below).
   const gen = ++_filePreviewGen;
-  let fresh = false;
+  let fresh = false, cachedShown = null;
   if (!options.readOnly) {
     _idb.getFile(path).then(cached => {
       if (gen !== _filePreviewGen || fresh || !cached || cached.type !== 'file') return;
+      cachedShown = cached.data;
       _fileShowCached(path, cached);
     }).catch(() => {});
   }
@@ -38567,7 +38749,10 @@ async function openFilePreview(path, options = {}) {
     dlBtn.dataset.url = API + '/api/file/raw?path=' + encodeURIComponent(data.path);
     dlBtn.dataset.filename = data.path.split('/').pop();
     dlBtn.style.display = '';
-    _renderFileBody(data, _fileViewMode);
+    // The same picture already shown from this device's copy (a prefetched
+    // neighbour) is not drawn again: that would reset a zoom begun meanwhile.
+    const sameImage = data.is_image && data.data_url && cachedShown && cachedShown.data_url === data.data_url;
+    if (!sameImage) _renderFileBody(data, _fileViewMode);
     _spSetupEditableTitle(path, data);
     if (data.source === 'git') {
       const banner = document.createElement('div');
@@ -38738,6 +38923,7 @@ function closeFilePreview() {
   _cTitleEl.onkeydown = null;
   delete _cTitleEl.dataset.spEditable;
   document.getElementById('file-overlay').classList.remove('active');
+  _fnavRender(null);
   _fileHashSync(null);
   _fileFresh(null);
   document.getElementById('file-download-btn').style.display = 'none'; _presentSetup(null);
@@ -38749,6 +38935,9 @@ function closeFilePreview() {
   document.getElementById('file-edit-wrap').style.display = 'none';
   document.getElementById('file-body').style.display = '';
   const closingPath = (_fileData && _fileData.path) || null;
+  // The drawer follows the viewer: after stepping there, it shows the last image viewed.
+  const viewed = document.getElementById('file-overlay').dataset.path || '';
+  if (_fd.path && viewed && viewed !== _fd.path && _fnavList(viewed, _FNAV_ANY).length) _fdShow(viewed);
   _fileData = null;
   _fileViewMode = 'preview';
   // A load still in flight belongs to a viewer that is gone: without this its
@@ -38781,6 +38970,449 @@ function _fileBootLinkClose() {
   amuxTrack('file_link_close', { verdict: 'address_cleared', measured: true, n_considered: 1 });
   switchView('sessions');
 }
+
+// ── PREVIOUS / NEXT IN THE FOLDER (owner, 2026-12-05: "after opening an image,
+// Left and Right should go to the previous and next item in the folder, so I
+// can sort through them"). The list is the Files view's rows as shown, read
+// when the key is pressed, so it follows the current sort, filter and search.
+// Only images and videos step: text, PDF and the editor keep their arrow keys.
+const _FNAV_MEDIA = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?|mp4|m4v|mov|webm|ogv)$/i;
+const _FNAV_IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|heif|tiff?)$/i;
+const _FNAV_ANY = /[^/]$/;   // every file: the drawer steps through them all
+function _fnavDir(p) { return String(p || '').slice(0, String(p || '').lastIndexOf('/')); }
+// The media files beside `path` in the Files list, in the order shown. Empty
+// when the file did not come from the list that is showing.
+function _fnavList(path, re) {
+  re = re || _FNAV_MEDIA;
+  if (!path || !re.test(path) || activeView !== 'files') return [];
+  const body = document.getElementById('files-body');
+  if (!body) return [];
+  const dir = _fnavDir(path), out = [];
+  for (const r of body.querySelectorAll('.fe-row[data-type="file"]')) {
+    const p = r.dataset.path || '';
+    if (_fnavDir(p) === dir && re.test(p)) out.push(p);
+  }
+  return out.includes(path) ? out : [];
+}
+function _fnavCurrent() {
+  const ov = document.getElementById('file-overlay');
+  return ov && ov.classList.contains('active') ? (ov.dataset.path || '') : '';
+}
+// The ‹ › buttons and the "3 / 40" count for the open file (null: hide them).
+function _fnavRender(path) {
+  const list = path ? _fnavList(path) : [];
+  const i = list.indexOf(path), on = list.length > 1;
+  const prev = document.getElementById('file-nav-prev'), next = document.getElementById('file-nav-next');
+  const count = document.getElementById('file-nav-count');
+  if (prev) { prev.hidden = !on; prev.disabled = i <= 0; }
+  if (next) { next.hidden = !on; next.disabled = i < 0 || i >= list.length - 1; }
+  if (count) { count.hidden = !on; count.textContent = on ? (i + 1) + ' / ' + list.length : ''; }
+}
+// LOAD THE NEIGHBOURS AHEAD (owner, 2026-12-05: "Left and Right should feel
+// instant"). The viewer opens cache-first from this device's file store, so the
+// previous and next images are fetched into it (and decoded) while the current
+// one is looked at; the drawer, which shows the raw image, warms the browser's
+// image cache the same way. One fetch per file a minute, images only.
+const _fnavPrefetched = new Map();
+function _fnavPrefetchAround(path, forDrawer) {
+  const list = _fnavList(path, _FNAV_IMAGE), i = list.indexOf(path);
+  if (i < 0) return;
+  if (_fnavPrefetched.size > 500) _fnavPrefetched.clear();
+  for (const p of [list[i + 1], list[i - 1]]) {
+    if (!p) continue;
+    const key = (forDrawer ? 'raw:' : 'file:') + p, t = _fnavPrefetched.get(key);
+    if (t && Date.now() - t < 60000) continue;
+    _fnavPrefetched.set(key, Date.now());
+    if (forDrawer) { const im = new Image(); im.decoding = 'async'; im.src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(p)); continue; }
+    fetch(API + '/api/file?path=' + encodeURIComponent(p), { signal: AbortSignal.timeout(15000) })
+      .then(r => r.json())
+      .then(data => {
+        if (!data || data.error || !data.is_image) return;
+        const n = data.data_url ? data.data_url.length : 0;
+        if (n > 0 && n <= _FILE_CACHE_MAX) { _idb.setFile(p, { type: 'file', data }); const im = new Image(); im.src = data.data_url; }
+        else if (data.raw_url) { const im = new Image(); im.src = _authUrl(API + data.raw_url); }
+      })
+      .catch(e => { _fnavPrefetched.delete(key); console.warn('[files] prefetch of the next image failed', e); });
+  }
+}
+// Step the viewer by `delta` through the folder. True when the step was ours
+// to take (it may sit at an end). It stops at either end rather than wrapping,
+// as Quick Look does.
+function _fnavStep(delta) {
+  const cur = _fnavCurrent();
+  const list = _fnavList(cur), i = list.indexOf(cur);
+  if (i < 0 || list.length < 2) return false;
+  const j = i + delta;
+  if (j < 0 || j >= list.length) {
+    amuxTrack('file_step', { verdict: 'at_end', measured: true, n_considered: list.length });
+    return true;
+  }
+  const next = list[j];
+  // The row follows the file when the opened file was the one selection (a
+  // double-click selects it), so closing lands on the last file viewed. A
+  // multi-selection is left alone; a tap on a phone selects nothing.
+  const body = document.getElementById('files-body');
+  if (_fsel.root === body && _fsel.paths.size === 1 && _fsel.paths.has(cur)) {
+    _fsel.paths = new Set([next]); _fsel.anchor = next; _fselApply();
+  }
+  const row = body && Array.from(body.querySelectorAll('.fe-row')).find(r => r.dataset.path === next);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  const prefetched = _fnavPrefetched.has('file:' + next);
+  openFilePreview(next);
+  amuxTrack('file_step', { verdict: delta < 0 ? 'prev' : 'next', prefetched, measured: true, n_considered: list.length });
+  return true;
+}
+
+// ── THE PREVIEW DRAWER (owner, 2026-12-05: "when an image is clicked, keep the
+// selection, but also open a preview in a drawer that slides in from the side,
+// inside the page; resizable, especially on desktop"). Desktop pointer only: a
+// single click on an image row selects it (as before) and shows it here, beside
+// the list, which stays usable. Left/Right step through the folder's images,
+// Enter opens the full viewer, Escape closes the drawer before it clears the
+// selection. A phone has no room for it: a tap opens the full viewer, which
+// swipes (_fnavStep). The width is this device's, in localStorage.
+const _FD_WIDTH_KEY = 'amux_files_drawer_w';
+const _FD_MIN = 280;
+const _fd = { path: '', gen: 0 };
+function _fdAvailable() {
+  return !_feTouchDevice() && !(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
+}
+function _fdMaxWidth() {
+  const split = document.getElementById('fe-split');
+  return Math.max(_FD_MIN, Math.round((split ? split.clientWidth : innerWidth) * 0.7));
+}
+function _fdDefaultWidth() {
+  const split = document.getElementById('fe-split');
+  return Math.round((split ? split.clientWidth : innerWidth) * 0.4);
+}
+// From the drawer's top (or the sticky line once scrolled) to the window's bottom.
+// The Files view ends at the bottom of the window on desktop, so the list
+// scrolls inside it and the drawer beside it is the list's height: one scroll,
+// not the page's and the preview's (owner, 2026-12-06). CSS reads --files-top
+// (where the view starts with the page at the top) and --files-pad (the body's
+// bottom padding). A phone keeps the page scroll, so nothing is measured there
+// (and the page is never scrolled to the top under the person's thumb).
+const _FILES_ONE_SCROLL = '(min-width: 601px)';
+let _filesFitRaf = 0;
+function _filesFit() {
+  const view = document.getElementById('files-view');
+  if (!view || view.style.display === 'none' || _filesFitRaf || !window.matchMedia(_FILES_ONE_SCROLL).matches) return;
+  _filesFitRaf = requestAnimationFrame(() => {
+    _filesFitRaf = 0;
+    if (view.style.display === 'none') return;
+    if (scrollY) window.scrollTo(0, 0);
+    const top = Math.max(0, Math.round(view.getBoundingClientRect().top)) + 'px';
+    const pad = (parseFloat(getComputedStyle(document.body).paddingBottom) || 0) + 'px';
+    if (view.style.getPropertyValue('--files-top') !== top) view.style.setProperty('--files-top', top);
+    if (view.style.getPropertyValue('--files-pad') !== pad) view.style.setProperty('--files-pad', pad);
+  });
+}
+// Measured again when the view is shown (switchView), and whenever the body
+// changes size: a resize of the window, or a banner appearing above the view
+// (the page grows past the window). Showing the view from a short page can leave
+// the body's size unchanged, so switchView's call is not redundant.
+if (window.ResizeObserver) new ResizeObserver(_filesFit).observe(document.body);
+function _fdApplyWidth(w, save) {
+  const el = document.getElementById('fe-drawer');
+  if (!el) return;
+  const px = Math.min(_fdMaxWidth(), Math.max(_FD_MIN, Math.round(w)));
+  el.style.width = px + 'px';
+  if (save) { try { localStorage.setItem(_FD_WIDTH_KEY, String(px)); } catch (e) { console.warn('[files] drawer width not saved', e); } }
+}
+function _fdSavedWidth() {
+  let w = 0;
+  try { w = parseInt(localStorage.getItem(_FD_WIDTH_KEY) || '', 10) || 0; } catch (e) { w = 0; }
+  return w || _fdDefaultWidth();
+}
+// A single click on a file row shows it in the drawer: an image, a text file
+// formatted, anything else as a card. Folders never reach here (they open on
+// click).
+function _fdOnRowClick(row, ev) {
+  if (!row || !row.closest('#files-body') || !_fdAvailable()) return;
+  // A modifier click builds a multi-selection; the drawer stays on what it shows.
+  // (The capture-phase selection listener usually takes these first.)
+  if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey)) return;
+  const p = row.dataset.path || '';
+  if (row.dataset.type === 'file' && p) _fdShow(p);
+  else if (_fd.path) _fdClose();
+}
+// What the drawer shows for a file. An image as itself; a known non-text kind
+// (archives, media, office, PDF, and HTML, which opens as a site in the viewer)
+// as a card; anything else is fetched and shown as text unless its first bytes
+// say it is binary.
+const _FD_CARD_EXT = /\.(html?|xhtml|pdf|zip|gz|tgz|bz2|xz|zst|tar|7z|rar|dmg|pkg|iso|exe|bin|so|dylib|dll|o|a|class|jar|wasm|mp3|wav|m4a|flac|ogg|oga|aac|opus|mp4|m4v|mov|webm|ogv|mkv|avi|docx?|xlsx?|xlsm|pptx?|odt|ods|odp|key|numbers|pages|sqlite3?|db|psd|ai|sketch|fig|ttf|otf|woff2?|eot|parquet|pkl|pickle|npy|npz|pt|pth|onnx|safetensors|gguf|epub|mobi|mdai)$/i;
+function _fdKind(path) {
+  if (_FNAV_IMAGE.test(path)) return 'image';
+  if (_FD_CARD_EXT.test(path)) return 'card';
+  return 'text';
+}
+function _fdRow(path) {
+  return Array.from(document.querySelectorAll('#files-body .fe-row')).find(r => r.dataset.path === path) || null;
+}
+// The keys, said where they are used (owner, 2026-12-05): in the footer and on ‹ ›.
+const _FD_KEYS_STEP = '← → ↑ ↓ step';
+function _fdFooter(path, kind) {
+  const row = _fdRow(path);
+  const size = row ? ((row.querySelector('.fe-cell-size') || {}).textContent || '').trim() : '';
+  const mod = row ? ((row.querySelector('.fe-cell-date') || {}).textContent || '').trim() : '';
+  const keys = kind === 'text' ? _FD_KEYS_STEP + ' · Space, PgUp/PgDn, Home/End scroll · Enter opens'
+    : kind === 'image' ? _FD_KEYS_STEP + ' · wheel zooms · Enter opens'
+    : _FD_KEYS_STEP + ' · Enter opens';
+  const meta = document.getElementById('fe-drawer-meta');
+  meta.innerHTML = '<span class="fe-drawer-facts">' + esc([size, mod && ('modified ' + mod)].filter(Boolean).join(' · ')) + '</span>'
+    + '<span class="fe-drawer-keys" title="' + esc(keys) + '">' + esc(keys) + '</span>';
+  return { size, mod };
+}
+// THE HEAD OF A TEXT FILE, not all of it: the drawer asks /api/file/raw for
+// the first 256 KB with a Range header, so a 5 MB log costs 256 KB and the
+// list never waits on it. Cut at the last whole line. Answers are kept 30 s
+// so stepping back is instant and the neighbours can load ahead.
+const _FD_TEXT_MAX = 256 * 1024;
+const _fdTextCache = new Map();
+function _fdFetchText(path) {
+  const hit = _fdTextCache.get(path);
+  if (hit && Date.now() - hit.at < 30000) return hit.p;
+  const p = (async () => {
+    const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path),
+      { headers: _authHeaders({ Range: 'bytes=0-' + (_FD_TEXT_MAX - 1) }), signal: AbortSignal.timeout(15000) });
+    if (r.status === 416) return { text: '', total: 0, shown: 0, cut: false };   // an empty file has no byte 0
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    let bytes = new Uint8Array(await r.arrayBuffer());
+    const m = /\/(\d+)\s*$/.exec(r.headers.get('content-range') || '');
+    const total = m ? Number(m[1]) : bytes.length;
+    if (bytes.length > _FD_TEXT_MAX) bytes = bytes.subarray(0, _FD_TEXT_MAX);   // a server that ignored the Range
+    if (bytes.subarray(0, 8192).includes(0)) return { binary: true, total };
+    let text = new TextDecoder('utf-8').decode(bytes);
+    const cut = total > bytes.length;
+    if (cut) {
+      const nl = text.lastIndexOf('\n');
+      text = nl > text.length / 2 ? text.slice(0, nl + 1) : text.replace(/�+$/, '');
+    }
+    return { text, total, shown: bytes.length, cut };
+  })();
+  if (_fdTextCache.size > 40) _fdTextCache.clear();
+  _fdTextCache.set(path, { at: Date.now(), p });
+  p.catch(() => _fdTextCache.delete(path));
+  return p;
+}
+function _fdShow(path) {
+  const el = document.getElementById('fe-drawer');
+  if (!el || !path) return;
+  const opening = el.hidden;
+  _fd.path = path;
+  const gen = ++_fd.gen;
+  if (opening) { _fdApplyWidth(_fdSavedWidth(), false); el.hidden = false; el.classList.add('fe-drawer-in'); }
+  document.getElementById('fe-drawer-name').textContent = path.split('/').pop();
+  document.getElementById('fe-drawer-name').title = path;
+  const list = _fnavList(path, _FNAV_ANY), i = list.indexOf(path);
+  const count = document.getElementById('fe-drawer-count');
+  count.textContent = list.length > 1 ? (i + 1) + ' / ' + list.length : '';
+  document.getElementById('fe-drawer-prev').disabled = i <= 0;
+  document.getElementById('fe-drawer-next').disabled = i < 0 || i >= list.length - 1;
+  const body = document.getElementById('fe-drawer-body');
+  body.innerHTML = '';
+  const kind = _fdKind(path);
+  body.className = 'fe-drawer-body fe-drawer-body-' + kind;
+  _fdFooter(path, kind);
+  if (kind === 'image') _fdShowImage(path, gen, body);
+  else if (kind === 'card') _fdShowCard(path, gen, '');
+  else _fdShowText(path, gen, body);
+  _fnavPrefetchAround(path, true);
+  for (const q of [list[i + 1], list[i - 1]]) if (q && _fdKind(q) === 'text') _fdFetchText(q).catch(() => {});
+  if (opening) amuxTrack('files_drawer', { verdict: 'opened', kind, measured: true, n_considered: list.length });
+}
+function _fdShowImage(path, gen, body) {
+  const wrap = document.createElement('div');
+  wrap.className = 'img-zoom-wrap';
+  const img = document.createElement('img');
+  img.className = 'img-zoomable fe-drawer-img';
+  img.alt = path.split('/').pop();
+  img.decoding = 'async';
+  // Offline, or the server gone: the copy saved on this device, if there is one.
+  img.onerror = () => {
+    if (gen !== _fd.gen) return;
+    _idb.getFile(path).then(c => {
+      if (gen !== _fd.gen) return;
+      const d = c && c.type === 'file' ? c.data : null;
+      const src = d && (d.data_url || (d.blob ? URL.createObjectURL(d.blob) : ''));
+      if (src) { img.onerror = null; img.src = src; return; }
+      body.innerHTML = '<div class="fe-drawer-empty">Could not load this image, and it has no saved copy on this device.</div>';
+      amuxTrack('files_drawer', { verdict: 'image_unavailable', measured: true, n_considered: 1 });
+    }).catch(() => {});
+  };
+  img.src = _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(path));
+  wrap.appendChild(img);
+  body.appendChild(wrap);
+  _attachImageZoom(wrap, img, { full: true });
+}
+// A file the drawer does not draw: what it is, and the way to open it.
+function _fdShowCard(path, gen, why) {
+  if (gen !== _fd.gen) return;
+  const body = document.getElementById('fe-drawer-body');
+  body.className = 'fe-drawer-body fe-drawer-body-card';
+  const row = _fdRow(path);
+  const name = path.split('/').pop(), ext = name.includes('.') ? name.split('.').pop().toUpperCase() : '';
+  const type = why === 'binary' ? 'Binary file' + (ext ? ' (' + ext + ')' : '')
+    : /^X?HTML?$/.test(ext) ? 'Web page: opens as a site'
+    : ext ? ext + ' file' : 'File';
+  const f = _fdFooter(path, 'card');
+  const icon = row && row.querySelector('.fe-cell-name .fe-icon, .fe-cell-name svg, .fe-cell-name img');
+  const fact = (k, v) => v ? '<div class="fe-drawer-card-fact"><span>' + k + '</span><span>' + esc(v) + '</span></div>' : '';
+  body.innerHTML = '<div class="fe-drawer-card">'
+    + '<div class="fe-drawer-card-icon" aria-hidden="true">' + (icon ? icon.outerHTML : '&#x1F4C4;') + '</div>'
+    + '<div class="fe-drawer-card-name">' + esc(name) + '</div>'
+    + fact('Type', type) + fact('Size', f.size) + fact('Modified', f.mod)
+    + '<button type="button" class="btn btn-primary fe-drawer-card-open" onclick="_fdOpenFull()">Open</button>'
+    + '</div>';
+}
+// A text file: plain at once, then formatted after the frame paints (a big
+// file is highlighted off the click), with a bar when only its head is here.
+function _fdShowText(path, gen, body) {
+  body.innerHTML = '<div class="fe-drawer-empty">Loading…</div>';
+  _fdFetchText(path).then(res => {
+    if (gen !== _fd.gen) return;
+    if (res.binary) { _fdShowCard(path, gen, 'binary'); return; }
+    const ext = (path.split('/').pop().split('.').pop() || '').toLowerCase();
+    const data = { path, content: res.text, is_markdown: /^(md|markdown|mdx)$/.test(ext), is_csv: /^(csv|tsv)$/.test(ext) };
+    const box = document.createElement('div');
+    box.className = 'file-overlay-body file-raw fe-drawer-text';
+    box.textContent = res.text;
+    const parts = [];
+    if (res.cut) {
+      const bar = document.createElement('div');
+      bar.className = 'fe-drawer-cut';
+      bar.innerHTML = 'Showing the first ' + esc(_fmtBytes(res.shown)) + ' of ' + esc(_fmtBytes(res.total))
+        + ' · <button type="button" class="fe-drawer-cut-open" onclick="_fdOpenFull()">Open for all</button>';
+      parts.push(bar);
+    }
+    parts.push(box);
+    body.replaceChildren(...parts);
+    const format = () => {
+      if (gen !== _fd.gen) return;
+      const v = _fileTextPreviewHtml(data, { plain: true, cut: res.cut, readOnly: true });
+      box.className = 'file-overlay-body fe-drawer-text ' + v.cls;
+      box.innerHTML = v.html;
+      if (v.kind === 'markdown') _bindMdFileLinks(box);
+      const lang = v.kind === 'code' && (_HLJS_EXT[ext] || '');
+      if (lang && window.hljs && !hljs.getLanguage(lang)) {
+        _hljsEnsureLang(lang).then(ok => { if (ok && gen === _fd.gen) box.innerHTML = _fileTextPreviewHtml(data, { plain: true, cut: res.cut, readOnly: true }).html; });
+      }
+    };
+    if (res.text.length <= 32 * 1024) format(); else requestAnimationFrame(() => setTimeout(format, 0));
+    amuxTrack('files_drawer', { verdict: 'text_shown', cut: !!res.cut, bytes: res.shown, total: res.total, measured: true, n_considered: 1 });
+  }).catch(e => {
+    if (gen !== _fd.gen) return;
+    body.innerHTML = '<div class="fe-drawer-empty">Could not load this file.</div>';
+    console.warn('[files] drawer: text not loaded', path, e);
+    amuxTrack('files_drawer', { verdict: 'text_unavailable', measured: true, n_considered: 1 });
+  });
+}
+function _fdClose() {
+  const el = document.getElementById('fe-drawer');
+  if (!el || el.hidden) { _fd.path = ''; return; }
+  _fd.path = ''; _fd.gen++;
+  el.hidden = true; el.classList.remove('fe-drawer-in');
+  document.getElementById('fe-drawer-body').innerHTML = '';
+}
+// Step the drawer through the folder's files in list order (Up/Down and
+// Left/Right alike, as Quick Look does). A single selection follows it, as
+// Finder's arrow keys do; a multi-selection stays.
+function _fdStep(delta) {
+  const list = _fnavList(_fd.path, _FNAV_ANY), i = list.indexOf(_fd.path);
+  if (i < 0) return false;
+  const j = i + delta;
+  if (j < 0 || j >= list.length) return true;
+  const next = list[j], body = document.getElementById('files-body');
+  if (_fsel.paths.size <= 1) {
+    _fsel.root = body; _fsel.paths = new Set([next]); _fsel.anchor = next; _fselApply();
+  }
+  const row = Array.from(body.querySelectorAll('.fe-row')).find(r => r.dataset.path === next);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  _fdShow(next);
+  return true;
+}
+function _fdOpenFull() { if (_fd.path) openFilePreview(_fd.path); }
+document.addEventListener('keydown', (e) => {
+  if (!_fd.path || activeView !== 'files' || e.defaultPrevented) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const fo = document.getElementById('file-overlay');
+  if (fo && fo.classList.contains('active')) return;
+  if (document.querySelector('.modal-overlay.open, #modal-backdrop.open')) return;
+  const t = e.target;
+  if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  if (t && t.id === 'fe-drawer-grip') return;   // the grip's own arrows resize
+  if (_imgZoomKey(e, document.getElementById('fe-drawer-body'))) return;
+  const k = e.key;
+  // A text preview scrolls with the page keys; the arrows always step
+  // (owner, 2026-12-05), so holding Down never stalls on a long file.
+  const box = document.querySelector('#fe-drawer-body .fe-drawer-text');
+  if (box && !(t && /^(BUTTON|A)$/.test(t.tagName))) {
+    const page = Math.max(40, box.clientHeight * 0.9);
+    let dy = null;
+    if (k === ' ' || k === 'PageDown') dy = (k === ' ' && e.shiftKey) ? -page : page;
+    else if (k === 'PageUp') dy = -page;
+    if (dy !== null) { e.preventDefault(); box.scrollBy({ top: dy }); return; }
+    if (k === 'Home' || k === 'End') { e.preventDefault(); box.scrollTop = k === 'Home' ? 0 : box.scrollHeight; return; }
+  }
+  if (k === 'ArrowLeft' || k === 'ArrowUp') { e.preventDefault(); _fdStep(-1); }
+  else if (k === 'ArrowRight' || k === 'ArrowDown') { e.preventDefault(); _fdStep(1); }
+  else if (k === 'Enter') { e.preventDefault(); _fdOpenFull(); }
+});
+// Ctrl+wheel (a trackpad pinch) anywhere over the viewer or the drawer zooms
+// the image, never the page: past the image's own frame (the header, the
+// margins) the browser used to take it as page zoom.
+['file-overlay', 'fe-drawer'].forEach(id => {
+  const host = document.getElementById(id);
+  if (!host) return;
+  host.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    const w = host.querySelector('.img-zoom-wrap.img-zoom-full');
+    if (!w || !w._zoom || w.contains(e.target)) return;
+    w._zoom.wheel(e);
+  }, { passive: false });
+});
+// Resize by dragging the left edge; double-click resets; arrows on the focused
+// grip move it by 24px for keyboard users.
+(function () {
+  const grip = document.getElementById('fe-drawer-grip');
+  if (!grip) return;
+  let startX = 0, startW = 0, dragging = false;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const el = document.getElementById('fe-drawer');
+    dragging = true; startX = e.clientX; startW = el.getBoundingClientRect().width;
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('fe-drawer-resizing');
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => { if (dragging) _fdApplyWidth(startW + (startX - e.clientX), false); });
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('fe-drawer-resizing');
+    try { grip.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+    _fdApplyWidth(document.getElementById('fe-drawer').getBoundingClientRect().width, true);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => {
+    try { localStorage.removeItem(_FD_WIDTH_KEY); } catch (e) { console.warn('[files] drawer width not reset', e); }
+    _fdApplyWidth(_fdDefaultWidth(), false);
+  });
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const w = document.getElementById('fe-drawer').getBoundingClientRect().width;
+    _fdApplyWidth(w + (e.key === 'ArrowLeft' ? 24 : -24), true);
+  });
+  // A narrower window keeps the drawer within its 70% cap; a phone-sized one closes it.
+  window.addEventListener('resize', () => {
+    if (!_fd.path) return;
+    if (!_fdAvailable()) { _fdClose(); return; }
+    const el = document.getElementById('fe-drawer');
+    _fdApplyWidth(el.getBoundingClientRect().width, false);
+  });
+})();
 
 async function _downloadFileBytes(url, filename) {
   try {
@@ -39599,7 +40231,8 @@ async function _libOpen() {
     _libBuildFacet('lib-format', d.facets.formats, 'All formats');
     _libBuildFacet('lib-tag', d.facets.tags, 'All groups');
     document.getElementById('files-library').style.display = 'flex';
-    document.getElementById('fe-scroll').style.display = 'none';
+    _fdClose();
+    document.getElementById('fe-split').style.display = 'none';
     document.getElementById('fe-status').style.display = 'none';
     const searchWrap = document.getElementById('files-search').parentElement;
     if (searchWrap) searchWrap.style.display = 'none';
@@ -39609,7 +40242,7 @@ async function _libOpen() {
 }
 function _libClose() {
   document.getElementById('files-library').style.display = 'none';
-  document.getElementById('fe-scroll').style.display = '';
+  document.getElementById('fe-split').style.display = '';
   document.getElementById('fe-status').style.display = '';
   const searchWrap = document.getElementById('files-search').parentElement;
   if (searchWrap) searchWrap.style.display = '';
@@ -39847,6 +40480,7 @@ async function loadFiles(path) {
   const body = document.getElementById('files-body');
   body.innerHTML = '<div style="padding:var(--space-4);color:var(--dim)">Loading...</div>';
   _filesPath = path;
+  if (_fd.path && _fnavDir(_fd.path) !== String(path || '').replace(/\/$/, '')) _fdClose();
   _filesRecentAdd(path, 'dir');
   // Update URL hash so path is shareable / bookmarkable (hash works in PWA mode).
   // A file open over the listing keeps the address: the listing behind a
@@ -40001,7 +40635,7 @@ function _feBuildRow(entry, parentPath, depth, q, opts) {
       row.onclick = () => openFile(entryPath);
     } else {
       row.title = 'Double-click to open';
-      row.onclick = (ev) => _fselClick(row, ev || {});
+      row.onclick = (ev) => { _fselClick(row, ev || {}); _fdOnRowClick(row, ev || {}); };
       row.ondblclick = () => openFile(entryPath);
     }
   }
@@ -40265,6 +40899,11 @@ document.addEventListener('keydown', (e) => {
   const root = _fsel.root && document.contains(_fsel.root) && _fsel.root.offsetParent ? _fsel.root : null;
   // Esc with a selection only clears it, as in Finder: it used to reach the
   // worker view's own Esc handler too and close the whole view.
+  // A file open over the list takes Escape first: it closes the file and keeps
+  // the selection, so the folder comes back as it was left.
+  const fo = document.getElementById('file-overlay');
+  if (e.key === 'Escape' && fo && fo.classList.contains('active')) return;
+  if (e.key === 'Escape' && _fd.path && activeView === 'files') { e.preventDefault(); e.stopImmediatePropagation(); _fdClose(); return; }
   if (e.key === 'Escape' && _fsel.paths.size) { e.preventDefault(); e.stopImmediatePropagation(); _fselClear(); return; }
   if (root && (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); _fselSelectAll(root); }
 }, true);
@@ -44633,11 +45272,25 @@ function _exploreSearchFilter(q) {
   const _SWIPE_MIN = 24;      // px before any visual follow starts
   const _SWIPE_CLOSE = 120;   // px of horizontal travel required to dismiss
   const _SWIPE_RATIO = 2;     // dx must be >= 2x dy: clearly sideways, not diagonal
+  const _SWIPE_NAV = 60;      // px of sideways travel that steps to the next image
   let sx = 0, sy = 0, tracking = false;
+  // PHOTO MODE (owner, 2026-12-05: sort through a folder's images on the
+  // phone). An unzoomed image in a folder with more than one: sideways swipes
+  // step through them (_fnavStep) and a swipe DOWN closes, as in a photo app.
+  // Every other file keeps swipe-right-to-close.
+  let photo = false;
+  const body = () => document.getElementById('file-body');
+  const _photoMode = () => {
+    const cur = _fnavCurrent();
+    if (!_FNAV_IMAGE.test(cur) || _fnavList(cur).length < 2) return false;
+    const wrap = document.querySelector('#file-body .img-zoom-wrap');
+    return !!wrap && !wrap.classList.contains('zoomed');
+  };
   const _cancel = () => {
     if (!tracking) return;
     tracking = false;
     el.style.transform = ''; el.style.transition = '';
+    const b = body(); if (b) { b.style.transform = ''; b.style.transition = ''; }
   };
   // True while the page is pinch-zoomed: panning a zoomed image is a pan, not a
   // dismiss, and closing the viewer under it loses the user's zoom.
@@ -44649,6 +45302,8 @@ function _exploreSearchFilter(q) {
     if (e.touches.length > 1 || _zoomed()) { _cancel(); return; }
     sx = e.touches[0].clientX; sy = e.touches[0].clientY; tracking = true;
     el.style.transition = 'none';
+    photo = _photoMode();
+    if (photo) { const b = body(); if (b) b.style.transition = 'none'; }
   }, {passive: true});
   el.addEventListener('touchmove', e => {
     // A second finger landing MID-gesture is the common case: the pinch starts
@@ -44658,6 +45313,14 @@ function _exploreSearchFilter(q) {
     const dx = e.touches[0].clientX - sx;
     const dyRaw = e.touches[0].clientY - sy;
     const dy = Math.abs(dyRaw);
+    if (photo) {
+      if (Math.abs(dx) >= _SWIPE_MIN && Math.abs(dx) >= dy * _SWIPE_RATIO) {
+        const b = body(); if (b) b.style.transform = 'translateX(' + (dx - Math.sign(dx) * _SWIPE_MIN) + 'px)';
+      } else if (dyRaw >= _SWIPE_MIN && dyRaw >= Math.abs(dx) * _SWIPE_RATIO) {
+        el.style.transform = 'translateY(' + (dyRaw - _SWIPE_MIN) + 'px)';
+      }
+      return;
+    }
     if (dy > 30 && dx < 30) { _cancel(); return; }
     // Require the motion to be clearly HORIZONTAL before it looks like a
     // dismiss. Zooming and ordinary scrolling both drift sideways a little, and
@@ -44674,6 +45337,23 @@ function _exploreSearchFilter(q) {
     const dx = e.changedTouches[0].clientX - sx;
     el.style.transition = 'transform 0.25s cubic-bezier(.4,0,.2,1)';
     const dyEnd = Math.abs(e.changedTouches[0].clientY - sy);
+    if (photo) {
+      photo = false;
+      const b = body(), dyDown = e.changedTouches[0].clientY - sy;
+      if (b) { b.style.transition = el.style.transition; b.style.transform = ''; }
+      if (Math.abs(dx) > _SWIPE_NAV && Math.abs(dx) > dyEnd * _SWIPE_RATIO) {
+        el.style.transform = '';
+        _fnavStep(dx < 0 ? 1 : -1);
+      } else if (dyDown > _SWIPE_CLOSE && dyDown > Math.abs(dx) * _SWIPE_RATIO) {
+        el.style.transform = 'translateY(100%)';
+        setTimeout(() => { dismissFilePreview(); el.style.transform = ''; el.style.transition = ''; }, 260);
+        return;
+      } else {
+        el.style.transform = '';
+      }
+      setTimeout(() => { el.style.transition = ''; if (b) b.style.transition = ''; }, 260);
+      return;
+    }
     if (dx > _SWIPE_CLOSE && dx > dyEnd * _SWIPE_RATIO) {
       el.style.transform = 'translateX(100%)';
       setTimeout(() => { dismissFilePreview(); el.style.transform = ''; el.style.transition = ''; }, 260);
@@ -46237,6 +46917,17 @@ document.addEventListener('keydown', (e) => {
       // (closing on Escape threw away a half-typed cell, 2026-10-26). The ✕ closes.
       if (_xlsxEd) return;
       dismissFilePreview();
+      return;
+    }
+    {
+      const t = e.target;
+      if (!(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) && _imgZoomKey(e, document.getElementById('file-body'))) return;
+    }
+    // Left and Right step through the folder's images and videos (_fnavStep).
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const t = e.target;
+      const typing = t && (/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(t.tagName) || t.isContentEditable);
+      if (!typing && _fnavStep(e.key === 'ArrowLeft' ? -1 : 1)) e.preventDefault();
     }
     return;
   }
@@ -48188,7 +48879,7 @@ function switchView(view) {
   // "Message history" modal reached from inside a peek.
   if (view === 'sessions') { fetchSessions(); _dbgLog('Workers refreshed on navigation'); }
   if (view === 'messages') { _msgsReenter(); _cvEnter(); try { const m = localStorage.getItem('amux_msg_mode'); if (m && ['messages','trends','ask'].includes(m)) _msgSetMode(m); } catch(e) {} }
-  if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); }
+  if (view === 'files') { loadFiles(_filesPath); _filesRenderBookmarks(); _filesFit(); }
   if (view === 'scratchpad') _scratchpadLoad();
   if (view === 'record') _recorderInit();
   if (view === 'mdai') _mdaiTabLoad();
@@ -66124,6 +66815,11 @@ function _navGo(i) { if (i >= 0 && i < _nav.list.length && i !== _nav.pos) histo
     if (cur && typeof cur.amuxNav === 'number' && !(state && typeof state.amuxNav === 'number')) {
       state = Object.assign({}, state && typeof state === 'object' ? state : {}, { amuxNav: cur.amuxNav });
     }
+    // Who opened the file at #path= (_fileHashSync) survives the same writes. It
+    // names its path, so a marker left on an entry that moved on never applies.
+    if (cur && cur.amuxFileFrom && !(state && 'amuxFileFrom' in state)) {
+      state = Object.assign({}, state && typeof state === 'object' ? state : {}, { amuxFileFrom: cur.amuxFileFrom });
+    }
     return rs(state, title, url);
   };
 })();
@@ -66515,8 +67211,20 @@ async function _handleDeeplink(hash) {
       const parent = dpath.split('/').slice(0, -1).join('/') || '/';
       _filesPath = parent;
       switchView('files');
+      // A file the Files view opened before the reload is not a link: closing it
+      // returns to its folder like any file opened there (see _fileHashSync).
+      const mark = history.state && history.state.amuxFileFrom;
+      const fromFiles = !!(mark && mark.from === 'files' && mark.path === dpath);
       await openFilePreview(dpath);
-      _fileBootLinkPath = (_fileData && _fileData.path) || null;
+      _fileBootLinkPath = fromFiles ? null : ((_fileData && _fileData.path) || null);
+      if (!fromFiles && _fileBootLinkPath) {
+        // Still a link after another reload: the open above wrote 'files'.
+        try { history.replaceState(Object.assign({}, history.state, { amuxFileFrom: { path: _fileBootLinkPath, from: 'link' } }), '', location.href); } catch (e) { console.warn('[amux] file link: state not kept', e); }
+      }
+      if (fromFiles) {
+        console.info('[amux] file_link_close', { verdict: 'reopened_from_files' });
+        amuxTrack('file_link_close', { verdict: 'reopened_from_files', measured: true, n_considered: 1 });
+      }
       if (edit) {
         const ok = !!(_fileData && _fileData.path && _fileEditable(_fileData));
         if (ok) setFileViewMode('edit');
