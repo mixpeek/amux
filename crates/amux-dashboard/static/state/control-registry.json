@@ -4902,6 +4902,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_peekCliClosed": {
+      "kind": "command._peekCliClosed",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekCliEnter": {
+      "kind": "command._peekCliEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_peekCliOpen": {
+      "kind": "command._peekCliOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_peekComputerHeadLoad": {
       "kind": "command._peekComputerHeadLoad",
       "feedback_required": true,

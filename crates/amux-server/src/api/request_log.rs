@@ -3498,6 +3498,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/sessions/{name}/chat/interrupt",
         methods: &["POST"],
     },
+    RouteEntry {
+        path: "/api/sessions/{name}/chat/terminal",
+        methods: &["POST"],
+    },
     // -- realtime rooms (api/rt.rs): WebSocket + SSE/POST fallback + debug
     RouteEntry { path: "/api/rt", methods: &["GET"] },
     RouteEntry { path: "/api/rt/events", methods: &["GET"] },

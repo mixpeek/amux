@@ -242,12 +242,21 @@ pub(crate) fn begin_launch(name: &str, provider: &str) -> std::io::Result<(Strin
     let ts = crate::config::now_f64();
     let dir = root().join(name);
     std::fs::create_dir_all(&dir)?;
-    let temp = dir.join("current.tmp");
+    // A temp name of its own: two launches of one worker at once (a start
+    // and an owner send that also starts it) shared `current.tmp`, and the
+    // second rename failed with ENOENT after the first moved it. The last
+    // rename wins, which is the newer launch.
+    let temp = dir.join(format!("current.{run}.tmp"));
     std::fs::write(
         &temp,
         json!({"run_id": run, "provider": provider, "started": ts}).to_string(),
     )?;
-    std::fs::rename(temp, dir.join("current.json"))?;
+    if let Err(e) = std::fs::rename(&temp, dir.join("current.json")) {
+        let _ = std::fs::remove_file(&temp);
+        tracing::warn!(worker = %name, error = %e, measured = true, n_considered = 1,
+            verdict = "native_status_launch_record_failed", "launch record not written");
+        return Err(e);
+    }
     Ok((run, ts))
 }
 fn start_from_generation(launch: &Value, fallback: f64) -> f64 {
@@ -703,6 +712,29 @@ fn replay_run(state: &AppState, name: &str, dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    /// Two launches of one worker at once both record (a start racing an
+    /// owner send that also starts it). With one shared `current.tmp` the
+    /// loser's rename failed with ENOENT and the send answered "launch record".
+    #[test]
+    fn concurrent_launches_of_one_worker_both_record() {
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        for _ in 0..25 {
+            let threads: Vec<_> = (0..4)
+                .map(|_| std::thread::spawn(|| super::begin_launch("race-w", "claude").map(|(run, _)| run)))
+                .collect();
+            let runs: Vec<String> = threads.into_iter().map(|t| t.join().unwrap().expect("every launch records")).collect();
+            let current: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(super::root().join("race-w").join("current.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(runs.iter().any(|r| current["run_id"] == r.as_str()), "current.json names one of the launches");
+        }
+        let left: Vec<_> = std::fs::read_dir(super::root().join("race-w")).unwrap().flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
+        assert!(left.is_empty(), "no temp file is left behind: {left:?}");
+    }
+
     /// gs12 review: the hook's error log had 16K lines and no reader.
     #[test]
     fn observer_errors_are_counted_once_by_type_then_only_new_lines() {
