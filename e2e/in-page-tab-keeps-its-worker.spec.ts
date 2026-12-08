@@ -304,3 +304,37 @@ test('open-tab: the open tab survives a reload of every frame, and the page repo
   expect(left).toMatchObject({active: third, active_at: 2, page: first, page_at: 1, n_tabs: 3});
   expect(back).toMatchObject({active: third, saved_active: third, source: 'session', nav: 'reload', link_boot_from: 0});
 });
+
+// Owner, 2026-12-07: a tab left on a worker's terminal "did not open into the
+// terminal view where I left it after the server restarted. It instead brought
+// me to the File Explorer." A worker's open tab and split were remembered per
+// worker, shared by every amux tab, so a tab rebuilt on #peek=<worker> (the
+// terminal) took the Files tab another amux tab last showed for that worker.
+test('worker-view: a tab rebuilt after a restart shows its own tab of the worker, not the one another tab chose', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  await page.goto('/');
+  await page.waitForFunction(READY);
+  // The page tab: w-first, on its terminal.
+  await page.evaluate(() => (window as any).openPeek('w-first'));
+  await expect.poll(() => page.evaluate('_peekTab')).toBe('terminal');
+  const one = await page.evaluate('_chromePageId') as number;
+  // Another tab: the same worker, on its Files tab, opened after.
+  const two = await page.evaluate('_chromeAddTab(), _chromeActiveId') as number;
+  const f2 = await tabFrame(page, two);
+  await f2.evaluate(() => (window as any).openPeek('w-first'));
+  await f2.evaluate(() => (window as any).setPeekTab('files'));
+  await expect.poll(() => f2.evaluate('_peekTab')).toBe('files');
+  await expect.poll(() => page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), two), {timeout: 5000}).toBe('#peek=w-first&tab=files');
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), one);
+  await page.waitForTimeout(1200);
+  // The server restarts: the page reloads, every tab is rebuilt.
+  await page.reload();
+  await page.waitForFunction(READY);
+  await expect.poll(() => page.evaluate('peekSession'), {timeout: 8000}).toBe('w-first');
+  await page.waitForTimeout(1200);   // past the deeplink's own tab switch
+  expect(await page.evaluate('_peekTab'), 'the page tab is back on the terminal it was left on').toBe('terminal');
+  await page.evaluate((i: number) => (window as any)._chromeSwitchTab(i), two);
+  const g2 = await tabFrame(page, two);
+  await expect.poll(() => g2.evaluate('_peekTab'), {timeout: 8000}).toBe('files');
+});

@@ -22098,6 +22098,25 @@ function _peekViewGet(name) {
   const v = name ? _peekViewsLoad()[name] : null;
   return (v && typeof v === 'object') ? v : null;
 }
+// EACH AMUX TAB KEEPS ITS OWN VIEW OF ITS WORKER (owner, 2026-12-07: a tab
+// left on a worker's terminal came back after a server restart on "the File
+// Explorer"). The record above is per worker and shared by every amux tab, so
+// a tab rebuilt on #peek=<worker> (the terminal: the address names no other
+// tab) took the Files tab another amux tab last showed for that worker. The
+// tab's own record, keyed by its id like its address (_CHROME_TAB_VIEW_KEY),
+// wins; the worker's record is for a tab that never showed that worker.
+const _PEEK_VIEW_TAB_KEY = 'amux_peek_view_tab:';
+function _peekViewTabId() {
+  try { return typeof _chromeMyTabId === 'function' ? _chromeMyTabId() : null; } catch (e) { return null; }   // before the bar is set up
+}
+function _peekViewTabGet(name) {
+  const id = _peekViewTabId();
+  if (id === null || !name) return null;
+  try {
+    const v = JSON.parse(localStorage.getItem(_PEEK_VIEW_TAB_KEY + id) || 'null');
+    return (v && typeof v === 'object' && v.worker === name) ? v : null;
+  } catch (e) { return null; }
+}
 function _peekViewRemember() {
   if (window._peekEmbed || _peekViewApplying || !peekSession) return;
   const all = _peekViewsLoad();
@@ -22120,6 +22139,11 @@ function _peekViewRemember() {
     if (ratio) entry.ratio = ratio;
   }
   all[peekSession] = entry;
+  const tabId = _peekViewTabId();
+  if (tabId !== null) {
+    try { localStorage.setItem(_PEEK_VIEW_TAB_KEY + tabId, JSON.stringify(Object.assign({ worker: peekSession }, entry))); }
+    catch (e) { console.warn('[peek] this tab\'s view of its worker not saved; a rebuild takes the worker\'s last view', e); }
+  }
   const names = Object.keys(all);
   if (names.length > _PEEK_VIEW_CAP) {
     names.sort((a, b) => ((all[b] && all[b].ts) || 0) - ((all[a] && all[a].ts) || 0));
@@ -22130,7 +22154,9 @@ function _peekViewRemember() {
 // Called at the end of openPeek, which has already reset to the default view.
 function _peekViewApply(name) {
   if (window._peekEmbed || name !== peekSession) return;
-  const v = _peekViewGet(name);
+  const own = _peekViewTabGet(name);
+  const v = own || _peekViewGet(name);
+  try { amuxTrack('peek_view_restored', { verdict: own ? 'tab_own_view' : (v ? 'worker_last_view' : 'default_view'), tab: (v && v.tab) || 'terminal', measured: true, n_considered: 1 }); } catch (e) {}
   _peekViewApplying = true;
   try {
     // The header stage this worker was left at, else the last one chosen.
@@ -22157,6 +22183,9 @@ function _peekViewApply(name) {
   } finally {
     _peekViewApplying = false;
   }
+  // What this tab now shows of the worker is its own from here: a tab that
+  // only opened the worker had no record, and took another tab's on a rebuild.
+  _peekViewRemember();
 }
 
 // --- Split pane drag resize ---
@@ -48392,6 +48421,7 @@ function _chromeViewSet(id, h) {
 }
 function _chromeViewDel(id) {
   try { localStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  try { localStorage.removeItem('amux_peek_view_tab:' + id); } catch (e) {}
   try { sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
 }
 function _chromeTabSavedHash(id) {
