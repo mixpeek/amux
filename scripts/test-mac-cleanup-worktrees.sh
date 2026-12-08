@@ -35,6 +35,8 @@ AMUX_CLEANUP_LIB_ONLY=1 . "$TICK"
 export AMUX_CLEANUP_STATE_DIR="$FIX/assess-state" AMUX_CLEANUP_RECLAIM_TRIGGER_CMD="${RECLAIM_TRIGGER_STUB:-echo 204}" AMUX_CLEANUP_DEMOTE_PS_CMD=true AMUX_CLEANUP_ESCALATE_CMD="true" AMUX_CLEANUP_HISTORY_CMD="true" AMUX_CLEANUP_CARD_CMD="true"
 
 WORKTREE_DEPTH=2; WORKTREE_SCAN_S=30; WORKTREE_WALK_S=30; WORKTREE_BUDGET_S=60; WORKTREE_REPOS=""
+# Never the real ~/.amux/tmp/.trash: reaped fixtures go to the test's own trash.
+WORKTREE_TRASH="$FIX/trash"
 printf 'launchd 1 root cwd DIR 1,18 64 2 /\n' > "$FIX/lsof.base"
 LSOF_CMD="cat $FIX/lsof.base"
 
@@ -229,6 +231,31 @@ printf '#!/bin/bash\n[ "$3" = status ] && sleep 2\nexec %s "$@"\n' "$REALGIT" > 
 PATH="$FIX/slowgit:$PATH" WORKTREE_BUDGET_S=3 reap_idle_worktrees "$FIX/root13@3" 2 0 > "$FIX/out13.txt"
 check "the first eligible one is reaped inside the budget" "no" "$(yn [ -d "$FIX/root13/lane/a" ] && [ -d "$FIX/root13/lane/b" ])"
 check "every eligible one is reaped or still judged next" "$WORKTREES_ELIGIBLE" "$WORKTREES_REAPED"
+
+echo "14. a reap moves the checkout to the trash and a background delete removes it, outside the tick"
+# Mac self RCA 20261208-055707: git worktree remove deleted a whole checkout
+# inside the tick, 130s of a 38s share for one reap. A git whose worktree remove
+# hangs stands in for a big checkout under load: the reap must not wait on it.
+mkdir -p "$FIX/root14/lane"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root14/lane/big" main
+backdate "$FIX/root14/lane/big"
+printf '#!/bin/bash\n[ "$3 $4" = "worktree remove" ] && sleep 20\nexec %s "$@"\n' "$REALGIT" > "$FIX/slowgit/git"; chmod +x "$FIX/slowgit/git"
+s14=$SECONDS
+PATH="$FIX/slowgit:$PATH" reap_idle_worktrees "$FIX/root14@3" 2 0 > "$FIX/out14.txt"
+e14=$(( SECONDS - s14 ))
+check "the reap did not wait on a slow delete (${e14}s)" "yes" "$(yn [ "$e14" -lt 15 ])"
+check "the checkout is gone from its path" "no" "$(yn [ -d "$FIX/root14/lane/big" ])"
+check "git no longer lists it" "no" "$(git -C "$FIX/toplevel" worktree list --porcelain | grep -qx "worktree $FIX/root14/lane/big" && echo yes || echo no)"
+check "the log says it went to the trash" "yes" "$(yn grep -q '1 reaped this tick moved there' "$FIX/out14.txt")"
+check "and a background delete started" "yes" "$(yn grep -q 'verdict=worktree_trash_delete_started' "$FIX/out14.txt")"
+for i in $(seq 1 30); do [ -z "$(ls -A "$FIX/trash" 2>/dev/null)" ] && break; sleep 0.5; done
+check "the background delete empties the trash" "" "$(ls -A "$FIX/trash" 2>/dev/null)"
+echo "15. with no trash, the arm removes the checkout itself, as before"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root14/lane/small" main
+backdate "$FIX/root14/lane/small"
+WORKTREE_TRASH="" reap_idle_worktrees "$FIX/root14@3" 2 0 > "$FIX/out15.txt"
+check "removed in the tick" "no" "$(yn [ -d "$FIX/root14/lane/small" ])"
+check "and not via the trash" "no" "$(yn grep -q 'moved to the trash' "$FIX/out15.txt")"
 
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"

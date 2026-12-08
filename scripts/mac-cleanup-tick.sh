@@ -514,6 +514,12 @@ WORKTREE_WALK_S=${AMUX_CLEANUP_WORKTREE_WALK_S:-30}
 # candidates before the find walk runs (glob, colon-separated).
 WORKTREE_REPOS=${AMUX_CLEANUP_WORKTREE_REPOS:-$HOME/Dev/*}
 WORKTREE_BUDGET_S=${AMUX_CLEANUP_WORKTREE_BUDGET_S:-120}
+# Where a reaped checkout goes: a rename into this dir, then one background
+# delete outside the tick (Mac self RCA 20261208-055707: `git worktree remove`
+# deleted a whole checkout inside the tick, 130s of a 38s share for one reap,
+# so a tick reaped about one of 131). Same volume only; otherwise the arm
+# removes as before. Empty to always remove in the tick.
+WORKTREE_TRASH=${AMUX_CLEANUP_WORKTREE_TRASH-$LANE_TMP_ROOT/.trash}
 WORKTREE_DEPTH=${AMUX_CLEANUP_WORKTREE_DEPTH:-2}
 # `git cherry` bound for the landed-by-patch check below; past it the worktree
 # is kept and counted unmeasured.
@@ -2506,10 +2512,46 @@ wt_mtime() { # <path>
   printf '%s' "$t"
 }
 
+# Moves worktree <d> of <toplevel> into WORKTREE_TRASH and prunes git's
+# record of it. 0 moved; 1 kept, because it changed or was locked at this last
+# look (git worktree remove makes the same check at removal time); 2 not moved
+# (no trash, another volume, or the rename failed), so the caller removes it.
+worktree_to_trash() { # <toplevel> <d> <gitdir>
+  local top=$1 d=$2 gd=$3 t=${WORKTREE_TRASH:-} dd td dst
+  [ -n "$t" ] && mkdir -p "$t" 2>/dev/null || return 2
+  # GNU first: GNU `stat -f` is --file-system and prints several lines.
+  dd=$(stat -c %d "$d" 2>/dev/null || stat -f %d "$d" 2>/dev/null || true)
+  td=$(stat -c %d "$t" 2>/dev/null || stat -f %d "$t" 2>/dev/null || true)
+  [ -n "$dd" ] && [ "$dd" = "$td" ] || return 2
+  [ ! -e "$gd/locked" ] || return 1
+  [ -z "$(git -C "$d" status --porcelain --untracked-files=normal 2>/dev/null </dev/null)" ] || return 1
+  dst="$t/$(basename "$d").$(date +%s).$$"
+  mv -- "$d" "$dst" 2>/dev/null || return 2
+  git -C "$top" worktree prune >/dev/null 2>&1 </dev/null || true
+  return 0
+}
+
+# Starts one detached, niced delete of everything in WORKTREE_TRASH, unless
+# one is already running. Its time is outside the tick's budget.
+worktree_trash_delete_bg() { # [reaped into it this tick]
+  local t=${WORKTREE_TRASH:-} n pid now=${1:-0}
+  [ -n "$t" ] && [ -d "$t" ] || return 0
+  n=$(find "$t" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+  [ "${n:-0}" -gt 0 ] || return 0
+  pid=$(cat "$t.pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -qF -- "$t"; then
+    echo "mac-cleanup: worktree trash: $now reaped this tick moved there; $n entr(ies) in $t, a background delete is already running (pid $pid) (verdict=worktree_trash_delete_running)"
+    return 0
+  fi
+  perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV' nice -n 15 /bin/sh -c 'for e in "$1"/* "$1"/.[!.]*; do [ -e "$e" ] && rm -rf -- "$e"; done' sh "$t" </dev/null >/dev/null 2>&1 &
+  pid=$!; echo "$pid" > "$t.pid"
+  echo "mac-cleanup: worktree trash: $now reaped this tick moved there; $n entr(ies) in $t, deleting in the background (pid $pid, nice 15, outside the tick's budget) (verdict=worktree_trash_delete_started)"
+}
+
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
-  local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how
+  local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how trc n_trashed=0
   local judged_db="${STATE_DIR:-${TMPDIR:-/tmp}}/worktree-judged.tsv" judged_now
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
@@ -2600,7 +2642,13 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     # </dev/null: this runs inside the loop reading the candidate list.
     $LSOF_CMD > "$lsofsnap" 2>/dev/null </dev/null || true
     if [ ! -s "$lsofsnap" ] || has_open_handle "$d" "$lsofsnap"; then n_open=$((n_open+1)); continue; fi
-    if git -C "$toplevel" worktree remove "$d" >/dev/null 2>&1 </dev/null; then
+    trc=0; worktree_to_trash "$toplevel" "$d" "$gitdir" || trc=$?
+    if [ "$trc" = 1 ]; then
+      n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (changed or locked at the last look -- left in place)"
+    elif [ "$trc" = 0 ]; then
+      WORKTREES_REAPED=$((WORKTREES_REAPED+1)); n_trashed=$((n_trashed+1))
+      echo "mac-cleanup:   reaped worktree $d (idle >= ${idle_h}h, ${how}, clean)$([ "$how" = merged ] || echo ' (verdict=worktree_landed_reaped)') [moved to the trash]"
+    elif git -C "$toplevel" worktree remove "$d" >/dev/null 2>&1 </dev/null; then
       WORKTREES_REAPED=$((WORKTREES_REAPED+1))
       echo "mac-cleanup:   reaped worktree $d (idle >= ${idle_h}h, ${how}, clean)$([ "$how" = merged ] || echo ' (verdict=worktree_landed_reaped)')"
     else
@@ -2608,6 +2656,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     fi
   done < "$cands"
   echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
+  [ "$dry" = 1 ] || worktree_trash_delete_bg "$n_trashed"
   # The ledger keeps this pass's judgements and the earlier ones of candidates
   # still present; a removed or vanished checkout drops out. getline in BEGIN,
   # never NR==FNR: an empty first file would make that hold for every line.
