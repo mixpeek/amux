@@ -212,6 +212,24 @@ mkdir -p "$R11/pre/now/html"; for i in $(seq 1 80); do echo $i > "$R11/pre/now/h
 o11d="$(tick11 env LANE_TMP_HOLD_H=0)"
 [ ! -e "$R11/pre/now" ] && ! ls -d "$R11"/.held/pre/now.* >/dev/null 2>&1 && printf '%s' "$o11d" | grep -qF "lane tmp removed $R11/pre/now" \
   && echo "ok   LANE_TMP_HOLD_H=0 deletes at once, as before" || { echo "FAIL hold off: $o11d"; fail=1; }
+# Mac self RCA 20261208-014626: the budget started after the held purge and the
+# two open-file scans, which had no bound of their own, so the arm took 73s of
+# an 8s share and the worktrees arm after it was skipped in three ticks. Setup
+# now spends the same budget: a slow lsof waits one step floor and reaps
+# nothing, and held entries past their hold wait once the budget is spent.
+printf '#!/bin/sh\nexec sleep 20\n' > "$T/slow-lsof"; chmod +x "$T/slow-lsof"
+s12=$SECONDS
+o12="$(tick11 env LSOF_BIN="$T/slow-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
+e12=$(( SECONDS - s12 ))
+[ "$e12" -le 6 ] && printf '%s' "$o12" | grep -q 'verdict=lane_tmp_cwd_unmeasured' \
+  && echo "ok   a slow open-file scan waits what the budget leaves, one step floor, and reaps nothing (${e12}s)" || { echo "FAIL setup bound: ${e12}s; $(printf '%s' "$o12" | tail -1 | cut -c1-200)"; fail=1; }
+mkdir -p "$R11/.held/pre/a.1000" "$R11/.held/pre/b.1000"
+o12b="$(tick11 env LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=0)"
+[ -d "$R11/.held/pre/a.1000" ] && [ -d "$R11/.held/pre/b.1000" ] && printf '%s' "$o12b" | grep -qF '2 held past 48 h left for the next tick, the 0s budget spent (verdict=lane_tmp_held_purge_deferred)' \
+  && printf '%s' "$o12b" | grep -qE 'setup \(held purge, schedules, open files\) [0-9]+s of the 0s budget' \
+  && echo "ok   held entries past their hold wait for the next tick once the budget is spent, and the summary says so" || { echo "FAIL held purge bound: $(printf '%s' "$o12b" | tail -1 | cut -c1-300)"; fail=1; }
+o12c="$(tick11 env LSOF_BIN="$T/fast-lsof")"
+[ ! -e "$R11/.held/pre/a.1000" ] && [ ! -e "$R11/.held/pre/b.1000" ] && echo "ok   the next tick with time deletes them" || { echo "FAIL deferred purge never ran: $(printf '%s' "$o12c" | tail -1 | cut -c1-200)"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail

@@ -331,6 +331,11 @@ USER_TMP_IDLE_MIN=${AMUX_CLEANUP_USER_TMP_IDLE_MIN:-1440}
 # killed still leave them. One whose holder-lock names a live pid is kept, and
 # at most this many go per tick.
 USER_TMP_MAX=${AMUX_CLEANUP_USER_TMP_MAX:-3000}
+# Seconds the arm may spend (Mac self RCA 20261208-014626): it had no bound and
+# no place in TICK_ARM_PLAN, so on loaded ticks it took 76-91s sizing and
+# deleting test dirs, and two of three ticks in 24h skipped the worktrees arm.
+# A dir not reached waits for the next tick.
+USER_TMP_BUDGET_S=${AMUX_CLEANUP_USER_TMP_BUDGET_S:-60}
 # Workers with workspace isolation get TMPDIR=~/.amux/tmp/<worker>, outside the
 # per-user temp dir above, so nothing reaped them: 101 GB in 13,336 entries
 # idle over 12 h on 2026-10-04 with the disk at 57 GB free.
@@ -584,7 +589,9 @@ TICK_SKIPPED=""
 # (Mac self RCA 20261108-050521), once taking worktrees with it. Its weight is
 # what it took on those ticks (3-23s). When fseventsd is quiet the census does
 # not run and its share goes back to whatever runs after.
-TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"cargo_targets:75 superseded_artifacts:75 claude_tmp:100 lane_tmp:30 worktrees:50 fseventsd_churn_census:20"}
+# user tmp joined the list after it took 76-91s on two loaded ticks with no
+# share of its own (Mac self RCA 20261208-014626); it takes 8-10s on most ticks.
+TICK_ARM_PLAN=${AMUX_CLEANUP_TICK_ARM_PLAN:-"cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 worktrees:50 fseventsd_churn_census:20"}
 TICK_ARM_SHARE=0     # the running arm's cap, for an arm that sizes its own phases
 
 # Claude Code session temp dirs (DESKT-77). Claude Code gives every session
@@ -3325,6 +3332,14 @@ keep_docker_context() { # <profile>
 #    it is still idle LANE_TMP_NOTICE_MIN after its notice. Needs STATE_DIR,
 #    where the notices are recorded (lane-tmp-notice.tsv).
 reap_lane_tmp() { # <dry:0|1>
+  # The budget counts from here (Mac self RCA 20261208-014626): it used to start
+  # after the held purge and the two open-file scans, which had no bound of
+  # their own, so the arm took 73s of an 8s share and 131s of 35s, and three
+  # ticks in 24h skipped the worktrees arm after it.
+  local t0=$SECONDS budget=${LANE_TMP_BUDGET_S:-90} step_min=${LANE_TMP_STEP_MIN_S:-5} n_purge_left=0
+  # Seconds a setup step may wait: what the budget has left, at least one step
+  # floor, at most LANE_TMP_REFS_S.
+  _lt_setup_s() { local x=$(( budget - (SECONDS - t0) )); [ "$x" -ge "$step_min" ] || x=$step_min; [ "$x" -le "${LANE_TMP_REFS_S:-30}" ] || x=${LANE_TMP_REFS_S:-30}; echo "$x"; }
   local dry=$1 root="${LANE_TMP_ROOT%/}" e ce n=0 kb=0 k inuse capped=0 named db n_named=0 n_small=0 n_marked=0 n_unsaved=0 ledger=""
   [ -n "${STATE_DIR:-}" ] && ledger="$STATE_DIR/lane-tmp-removed.log"
   local notice_kb=${LANE_TMP_NOTICE_KB:-512000} notice_min=${LANE_TMP_NOTICE_MIN:-360} notice_file="" notice_dir="" n_notice=0 n_notice_wait=0
@@ -3354,6 +3369,8 @@ reap_lane_tmp() { # <dry:0|1>
       [ -e "$h" ] || continue
       hs=${h##*.}; case "$hs" in ''|*[!0-9]*) continue ;; esac
       [ $(( $(date +%s) - hs )) -ge $(( hold_h * 3600 )) ] || continue
+      # A held checkout can take seconds to delete; the rest wait for the next tick.
+      if [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_purge_left=$((n_purge_left+1)); continue; fi
       if rm -rf -- "${h:?}" 2>/dev/null; then
         n_purged=$((n_purged+1))
         echo "mac-cleanup:   lane tmp deleted held $h after its ${hold_h} h hold (verdict=lane_tmp_held_purged)"
@@ -3375,7 +3392,7 @@ reap_lane_tmp() { # <dry:0|1>
     | sed -E 's#^.*/\.amux/tmp/##' | sort -u)
   # Resolved here, not only at the top: the suites run this function on its own.
   local lsof_bin=${LSOF_BIN:-${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbin/lsof)}}
-  inuse=$("$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
+  inuse=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" "$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
   # Fail closed: an empty answer means lsof did not run, never that nothing is in use.
   if [ -z "$inuse" ]; then
     echo "mac-cleanup: lane tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing), reaped nothing this tick (verdict=lane_tmp_cwd_unmeasured)"
@@ -3388,7 +3405,7 @@ reap_lane_tmp() { # <dry:0|1>
   # fd, the executable included) or names on its command line (ps) is in use.
   # An lsof that ran out of time or gave nothing reaps nothing, as above.
   local refs="" rrc=0 lsall root_c; root_c=$( (cd "$root" && pwd -P) || printf '%s' "$root"); root_c=${root_c#/private}
-  lsall=$(perl -e 'alarm shift; exec @ARGV' "${LANE_TMP_REFS_S:-30}" "$lsof_bin" -nP -Fn 2>/dev/null) || rrc=$?
+  lsall=$(perl -e 'alarm shift; exec @ARGV' "$(_lt_setup_s)" "$lsof_bin" -nP -Fn 2>/dev/null) || rrc=$?
   if [ "$rrc" = 142 ] || [ -z "$lsall" ]; then
     echo "mac-cleanup: lane tmp: WARN open files UNMEASURED ($lsof_bin rc=$rrc), reaped nothing this tick (verdict=lane_tmp_open_files_unmeasured)"
     return 0
@@ -3398,8 +3415,8 @@ reap_lane_tmp() { # <dry:0|1>
   local n_open=0
   # Resumes where the last pass ran out of time or hit the cap, as reap_claude_tmp
   # does, so the same front entries cannot use up every tick's budget.
-  local -a ents=(); local j nall start=0 stopped="" t0=$SECONDS rc out n_unk=0 n_unsized=0 n_over=0
-  local walk=${LANE_TMP_WALK_S:-20} budget=${LANE_TMP_BUDGET_S:-90} cursor_file="" wl step_min=${LANE_TMP_STEP_MIN_S:-5}
+  local -a ents=(); local j nall start=0 stopped="" rc out n_unk=0 n_unsized=0 n_over=0 t_setup=$(( SECONDS - t0 ))
+  local walk=${LANE_TMP_WALK_S:-20} cursor_file="" wl
   [ -n "${STATE_DIR:-}" ] && cursor_file="$STATE_DIR/lane-tmp.cursor"
   for e in "$root"/*/*; do [ -e "$e" ] && ents+=("$e"); done
   nall=${#ents[@]}
@@ -3423,7 +3440,9 @@ reap_lane_tmp() { # <dry:0|1>
     # to count it cost more than the share itself: 20,000+ entries under
     # ~/.amux/tmp ran the arm to 51-63s of a 21-27s share, and three ticks on
     # 11-30 skipped arms for it (Mac self RCA 20261130-140620).
-    if [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$(( nall - j )); stopped=$e; break; fi
+    # The first entry is judged even when setup spent the share, so a pass on a
+    # small share still moves the cursor.
+    if [ "$j" -gt 0 ] && [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$(( nall - j )); stopped=$e; break; fi
     # Each step below waits at most what the budget has left, not a whole walk:
     # five 20s steps on one entry ran the arm to 196s of an 81s share (Mac self
     # RCA 20261127-095953). A step cut short keeps the entry, as a timeout does.
@@ -3546,15 +3565,16 @@ reap_lane_tmp() { # <dry:0|1>
   if [ "$dry" != 1 ] && [ -n "$cursor_file" ]; then
     if [ -n "$stopped" ]; then mkdir -p "$STATE_DIR" && printf '%s\n' "$stopped" > "$cursor_file"; else rm -f "$cursor_file"; fi
   fi
-  echo "mac-cleanup: lane tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n entr$([ "$n" = 1 ] && echo y || echo ies) idle over ${LANE_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') ($root); kept $n_named named by an enabled schedule, $n_small small file(s) under ${small_kb}K, $n_small_dir small dir(s) (<= ${keep_dir_files} files, under ${keep_dir_kb}K in all), $n_marked marked .amux-keep, $n_unsaved git checkout(s) with unsaved work, $n_open open or named by a running process (verdict=lane_tmp_in_use_kept)$([ "$n_held" -gt 0 ] && echo "; $n_held of them held in $held_root for ${hold_h} h")$([ "$n_purged" -gt 0 ] && echo "; deleted $n_purged held past ${hold_h} h")$([ "$n_notice" -gt 0 ] && echo "; gave notice for $n_notice large entr(ies)")$([ "$n_notice_wait" -gt 0 ] && echo "; $n_notice_wait large entr(ies) inside their ${notice_min} min notice")$([ "$capped" = 1 ] && echo "; capped at $LANE_TMP_MAX this tick, the rest next tick")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose idle walk ran past ${walk}s (idleness unknown)")$([ "$n_unsized" -gt 0 ] && echo "; kept $n_unsized idle whose size could not be read (verdict=lane_tmp_size_unmeasured)")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget")$([ -n "$stopped" ] && [ "$dry" != 1 ] && echo ", the next tick starts at ${stopped#"$root"/}")"
+  echo "mac-cleanup: lane tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n entr$([ "$n" = 1 ] && echo y || echo ies) idle over ${LANE_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}') ($root); kept $n_named named by an enabled schedule, $n_small small file(s) under ${small_kb}K, $n_small_dir small dir(s) (<= ${keep_dir_files} files, under ${keep_dir_kb}K in all), $n_marked marked .amux-keep, $n_unsaved git checkout(s) with unsaved work, $n_open open or named by a running process (verdict=lane_tmp_in_use_kept)$([ "$n_held" -gt 0 ] && echo "; $n_held of them held in $held_root for ${hold_h} h")$([ "$n_purged" -gt 0 ] && echo "; deleted $n_purged held past ${hold_h} h")$([ "$n_purge_left" -gt 0 ] && echo "; $n_purge_left held past ${hold_h} h left for the next tick, the ${budget}s budget spent (verdict=lane_tmp_held_purge_deferred)")$([ "$n_notice" -gt 0 ] && echo "; gave notice for $n_notice large entr(ies)")$([ "$n_notice_wait" -gt 0 ] && echo "; $n_notice_wait large entr(ies) inside their ${notice_min} min notice")$([ "$capped" = 1 ] && echo "; capped at $LANE_TMP_MAX this tick, the rest next tick")$([ "$n_unk" -gt 0 ] && echo "; kept $n_unk whose idle walk ran past ${walk}s (idleness unknown)")$([ "$n_unsized" -gt 0 ] && echo "; kept $n_unsized idle whose size could not be read (verdict=lane_tmp_size_unmeasured)")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget")$([ -n "$stopped" ] && [ "$dry" != 1 ] && echo ", the next tick starts at ${stopped#"$root"/}"); setup (held purge, schedules, open files) ${t_setup}s of the ${budget}s budget"
 }
 
 reap_user_tmp() { # <dry:0|1>
   local dry=$1 root="${USER_TMP_ROOT%/}" d b n=0 kb=0 k inuse nr=0 krs=0 nlive=0 capped=0 pid lk max=${USER_TMP_MAX:-3000}
+  local t0=$SECONDS budget=${USER_TMP_BUDGET_S:-60} step=${USER_TMP_STEP_S:-5} n_over=0
   [ -d "$root" ] || { echo "mac-cleanup: user tmp: no $root"; return 0; }
   # Resolved here, not only at the top: the suites run this function on its own.
   local raw lsof_bin=${LSOF_BIN:-${AMUX_CLEANUP_LSOF_BIN:-$(command -v lsof 2>/dev/null || echo /usr/sbin/lsof)}}
-  raw=$("$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
+  raw=$(perl -e 'alarm shift; exec @ARGV' "${USER_TMP_LSOF_S:-30}" "$lsof_bin" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sed 's|^/private||')
   # Fail closed: an empty answer means lsof did not run, never that nothing is in use.
   if [ -z "$raw" ]; then
     echo "mac-cleanup: user tmp: WARN in-use directories UNMEASURED ($lsof_bin gave nothing), reaped nothing this tick (verdict=user_tmp_cwd_unmeasured)"
@@ -3566,6 +3586,8 @@ reap_user_tmp() { # <dry:0|1>
     b=${d##*/}
     printf '%s\n' "$inuse" | grep -qx "/$b" && continue
     if [ "$((n + nr))" -ge "$max" ]; then capped=1; break; fi
+    # Spent: the rest are counted and wait for the next tick.
+    if [ "$n_over" -gt 0 ] || [ $(( SECONDS - t0 )) -ge "$budget" ]; then n_over=$((n_over+1)); continue; fi
     case $b in
       .tmp*)
         # A test still running holds its store: keep the dir while that pid lives.
@@ -3577,18 +3599,18 @@ reap_user_tmp() { # <dry:0|1>
           pid=
         done
         if [ -n "$pid" ]; then nlive=$((nlive+1)); continue; fi
-        k=$(du -sk "$d" 2>/dev/null | cut -f1)
+        k=$(perl -e 'alarm shift; exec @ARGV' "$step" du -sk "$d" 2>/dev/null | cut -f1)
         if [ "$dry" = 1 ]; then nr=$((nr+1)); krs=$((krs+${k:-0})); continue; fi
         rm -rf -- "${root:?}/${b:?}" 2>/dev/null && { nr=$((nr+1)); krs=$((krs+${k:-0})); }
         continue ;;
     esac
-    k=$(du -sk "$d" 2>/dev/null | cut -f1)
+    k=$(perl -e 'alarm shift; exec @ARGV' "$step" du -sk "$d" 2>/dev/null | cut -f1)
     if [ "$dry" = 1 ]; then n=$((n+1)); kb=$((kb+${k:-0})); continue; fi
     rm -rf -- "${root:?}/${b:?}" 2>/dev/null && { n=$((n+1)); kb=$((kb+${k:-0})); }
   done <<EOF
 $(find "$root" -maxdepth 1 \( -name 'tmp.*' -o -name '.tmp*' \) -type d -mmin +"$USER_TMP_IDLE_MIN" 2>/dev/null)
 EOF
-  echo "mac-cleanup: user tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n tmp.* dir(s) idle over ${USER_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}'), and $nr .tmp* test dir(s), $(awk -v k="$krs" 'BEGIN{printf "%.1fG", k/1048576}') ($root)$([ "$nlive" -gt 0 ] && echo "; kept $nlive whose holder-lock pid is alive")$([ "$capped" = 1 ] && echo "; capped at $max this tick, the rest next tick") (verdict=user_tmp_reaped)"
+  echo "mac-cleanup: user tmp: $([ "$dry" = 1 ] && echo 'would remove' || echo removed) $n tmp.* dir(s) idle over ${USER_TMP_IDLE_MIN} min, $(awk -v k="$kb" 'BEGIN{printf "%.1fG", k/1048576}'), and $nr .tmp* test dir(s), $(awk -v k="$krs" 'BEGIN{printf "%.1fG", k/1048576}') ($root)$([ "$nlive" -gt 0 ] && echo "; kept $nlive whose holder-lock pid is alive")$([ "$capped" = 1 ] && echo "; capped at $max this tick, the rest next tick")$([ "$n_over" -gt 0 ] && echo "; $n_over not reached inside the ${budget}s budget, the rest next tick (verdict=user_tmp_budget_spent)") (verdict=user_tmp_reaped)"
 }
 
 # Over <cap> of build cache in docker context <ctx>, prune cache unused for
@@ -4059,8 +4081,10 @@ if tick_arm "claude tmp"; then
   fi
   reap_claude_tmp "$CLAUDE_TMP_ROOT" "$ctmp_idle" "$DRY"
 fi
-[ "${AMUX_CLEANUP_USER_TMP:-1}" = 1 ] && tick_arm "user tmp" && reap_user_tmp "$DRY"
+[ "${AMUX_CLEANUP_USER_TMP:-1}" = 1 ] && tick_arm "user tmp" USER_TMP_BUDGET_S && reap_user_tmp "$DRY"
 [ "${AMUX_CLEANUP_LANE_TMP:-1}" = 1 ] && tick_arm "lane tmp" LANE_TMP_BUDGET_S && reap_lane_tmp "$DRY"
+# Its own section, so its time is not billed to lane tmp (Mac self RCA 20261208-014626).
+tick_mark "idle vms"
 VMS_STOPPED=0
 vm_level=$($PRESSURE_CMD 2>/dev/null); case "$vm_level" in ''|*[!0-9]*) vm_level=-1 ;; esac
 vm_level=$(vm_arm_pressure "${level:-}" "$vm_level")
