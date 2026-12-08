@@ -4,8 +4,8 @@
 //! commands are all the same thing: a Message. Making it a durable entity —
 //! not command plumbing — gives threads, delivery tracking, search, and
 //! audit history without building each separately, and it is why
-//! `WorkerCommand::DeliverMessage(MessageId)` carries a REFERENCE: the text
-//! lives here, in a store that survives restarts. The Python system lost
+//! `WorkerCommand::DeliverMessage(HistoryId)` carries a REFERENCE: the text
+//! lives in a durable `cmd_history` row that survives restarts. The Python system lost
 //! pending steering text on every restart because the text lived in the
 //! delivery pipe.
 //!
@@ -239,7 +239,8 @@ mod tests {
     #[test]
     fn delivery_advances_through_full_chain() {
         let mut m = msg_to_worker();
-        m.advance_delivery(DeliveryState::Delivered { at: t(1) }).unwrap();
+        m.advance_delivery(DeliveryState::Delivered { at: t(1) })
+            .unwrap();
         m.advance_delivery(DeliveryState::Acknowledged { at: t(2) })
             .unwrap();
         m.advance_delivery(DeliveryState::ActedOn {

@@ -1,29 +1,31 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e2330">
   <title>amux vs Plandex — AI Coding Agent Fleet vs Single-Task Engine (2026)</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="amux vs Plandex: compare the open-source multi-agent control plane with Plandex's single-task AI coding engine. Parallel fleet vs sequential execution, mobile-first vs CLI-only, self-healing vs manual restart.">
+  <meta name="description" content="amux vs Plandex: compare the open-source multi-agent control plane with Plandex's single-task AI coding engine. Parallel fleet vs sequential execution, mobile-first vs CLI-only, usage-limit resume vs manual restart.">
   <meta name="keywords" content="amux vs plandex, plandex alternative, plandex ai coding, plandex vs claude code, open source ai coding agent comparison, ai coding agent fleet vs single task, plandex 2026">
   <link rel="canonical" href="https://amux.io/compare/amux-vs-plandex/">
   <meta property="og:title" content="amux vs Plandex — AI Coding Agent Fleet vs Single-Task Engine (2026)">
-  <meta property="og:description" content="amux runs a fleet of 10-50 parallel coding agents. Plandex manages one long-running task at a time. Both are open source. Here's when to use each.">
+  <meta property="og:description" content="amux runs a fleet of 10-50 parallel coding agents. Plandex manages one long-running task at a time. Both can be self-hosted. Here's when to use each.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-plandex/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-plandex.jpg">
+  <meta property="og:image:alt" content="amux vs Plandex">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="amux vs Plandex — AI Coding Agent Fleet vs Single-Task Engine (2026)">
-  <meta name="twitter:description" content="amux runs a fleet of 10-50 parallel coding agents with self-healing, mobile monitoring, and built-in CRM. Plandex manages long-running single tasks. Compare.">
-  <meta name="twitter:image" content="https://amux.io/og-image.png">
+  <meta name="twitter:description" content="amux runs a fleet of 10-50 parallel coding agents with usage-limit resume, mobile monitoring, and built-in CRM. Plandex manages long-running single tasks. Compare.">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-plandex.jpg">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <script src="/site.js"></script>
 
   <script type="application/ld+json">
   {
@@ -42,13 +44,13 @@
     "@context": "https://schema.org",
     "@type": "Article",
     "headline": "amux vs Plandex — AI Coding Agent Fleet vs Single-Task Engine (2026)",
-    "description": "Compare amux's open-source multi-agent control plane with Plandex's long-running single-task AI coding engine. Parallel fleet vs sequential execution, mobile-first vs CLI-only.",
+    "description": "Compare amux's self-hosted multi-agent control plane with Plandex's long-running single-task AI coding engine. Parallel fleet vs sequential execution, mobile-first vs CLI-only.",
     "url": "https://amux.io/compare/amux-vs-plandex/",
     "datePublished": "2026-07-08",
     "dateModified": "2026-08-28",
     "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io"},
     "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}},
-    "image": "https://amux.io/og-image.png"
+    "image": "https://amux.io/og/compare-amux-vs-plandex.jpg"
   }
   </script>
 
@@ -70,7 +72,7 @@
         "name": "What is the main difference between amux and Plandex?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Scale and scope. Plandex manages one long-running coding task at a time with careful staged review. amux manages a fleet of 10-50 parallel Claude Code, Codex, or Gemini CLI agents, each working on a separate task simultaneously. amux adds a self-healing watchdog, built-in kanban board, CRM, Gmail API email, browser automation, scheduler, and a native iOS app for phone-first monitoring. Plandex is a task engine; amux is a team control plane."
+          "text": "Scale and scope. Plandex manages one long-running coding task at a time with careful staged review. amux manages a fleet of 10-50 parallel Claude Code, Codex, or Gemini CLI agents, each working on a separate task simultaneously. amux adds usage-limit resume, stall alerts, a built-in kanban board, CRM, Gmail API email, browser automation, scheduler, and a native iOS app for phone-first monitoring. Plandex is a task engine; amux is a team control plane."
         }
       },
       {
@@ -116,18 +118,42 @@
     ]
   }
   </script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
 </head>
 <body>
   <header class="site-header">
     <a class="logo" href="/">amux</a>
-    <nav>
-      <a href="/docs/" class="hide-mobile">docs</a>
-      <a href="/guides/" class="hide-mobile">guides</a>
-      <a href="/compare/" class="hide-mobile">compare</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
       <a href="/demos/" class="hide-mobile">demos</a>
-      <a href="/blog/" class="hide-mobile">blog</a>
-      <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" class="nav-cta-primary nav-cta">iOS app</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta">GitHub <span class="gh-stars" id="gh-stars"></span></a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
     </nav>
   </header>
   <main>
@@ -137,20 +163,8 @@
     <p class="subtitle">AI coding agent fleet vs. single-task coding engine — two different problems, two different tools. <em>Updated August 2026.</em></p>
 
     <!-- EXP-066: plandex compare top-of-page green CTA -->
-    <div style="background:linear-gradient(135deg,#064e3b,#065f46);border:1px solid #059669;border-radius:10px;padding:1.25rem 1.5rem;margin:1.5rem 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem"
-         data-exp="EXP-066">
-      <div>
-        <div style="font-weight:600;color:#d1fae5;font-size:1rem;margin-bottom:0.25rem">Run your entire AI engineering team overnight — not just one task</div>
-        <div style="color:#a7f3d0;font-size:0.875rem">amux orchestrates dozens of Claude Code, Codex &amp; Gemini CLI agents in parallel — open source, MIT licensed, 373+ stars.</div>
-      </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"
-         onclick="if(window.posthog) posthog.capture('exp066_plandex_compare_topofpage_cta_click', {page: window.location.pathname})"
-         style="display:inline-flex;align-items:center;gap:0.5rem;background:#059669;color:#fff;text-decoration:none;padding:0.625rem 1.25rem;border-radius:8px;font-size:0.9rem;font-weight:600;white-space:nowrap;flex-shrink:0">
-        View amux on GitHub ★
-      </a>
-    </div>
 
-    <p>If you want to run <strong>one complex, multi-file coding task carefully</strong> with staged review and rollback, Plandex is purpose-built for that. If you want to run <strong>10-50 coding tasks in parallel overnight</strong>, check results from your phone in the morning, and manage agents alongside CRM and email — that's amux. Both are open source. They are not direct competitors; they solve different layers of the AI coding problem.</p>
+    <p>If you want to run <strong>one complex, multi-file coding task carefully</strong> with staged review and rollback, Plandex is purpose-built for that. If you want to run <strong>10-50 coding tasks in parallel overnight</strong>, check results from your phone in the morning, and manage agents alongside CRM and email — that's amux. Both can be self-hosted. They are not direct competitors; they solve different layers of the AI coding problem.</p>
 
     <h2>Quick comparison</h2>
     <table>
@@ -165,7 +179,7 @@
         <tr><td>Parallel agents</td><td>10-50 simultaneous sessions</td><td>1 session at a time</td></tr>
         <tr><td>Execution model</td><td>Parallel fleet (tmux sessions)</td><td>Sequential long-running task</td></tr>
         <tr><td>AI models supported</td><td>Claude Code, Codex CLI, Gemini CLI</td><td>Claude, GPT-4, Gemini, Llama (API)</td></tr>
-        <tr><td>Self-healing watchdog</td><td>Yes — auto-compact, restart, replay</td><td>No — manual restart required</td></tr>
+        <tr><td>Recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td><td>No — manual restart required</td></tr>
         <tr><td>YOLO mode (unattended)</td><td>Yes — default for new sessions</td><td>Not applicable (interactive review)</td></tr>
         <tr><td>Mobile app</td><td>iOS App Store + PWA</td><td>No</td></tr>
         <tr><td>Kanban board</td><td>Built-in SQLite board with atomic claiming</td><td>No</td></tr>
@@ -175,7 +189,7 @@
         <tr><td>Scheduler</td><td>Cron-style recurring tasks</td><td>No</td></tr>
         <tr><td>Staged diff review</td><td>No (agents push directly)</td><td>Yes — sandbox + review before apply</td></tr>
         <tr><td>Rollback</td><td>Git-based (agent opens PRs)</td><td>Built-in undo/rewind</td></tr>
-        <tr><td>Overnight runs</td><td>Primary use case (self-healing)</td><td>Possible but requires staying at terminal</td></tr>
+        <tr><td>Overnight runs</td><td>Primary use case (usage-limit resume, stall alerts)</td><td>Possible but requires staying at terminal</td></tr>
         <tr><td>Session cloning</td><td>Clone any live session via dashboard or <code>POST /api/sessions/&lt;name&gt;/clone</code></td><td>No session cloning</td></tr>
         <tr><td>Isolated workers</td><td>ISOLATED option at create time — stripped worker with no harness tools injected</td><td>N/A (single terminal session)</td></tr>
         <tr><td>Remote management</td><td>amux-remote: connect to a remote amux server over Tailscale or SSH</td><td>Local CLI only</td></tr>
@@ -191,8 +205,8 @@
     <p>Plandex is well-suited for high-risk tasks where you want to review every file change before it lands: large refactors, schema migrations, security-sensitive code changes.</p>
 
     <h2>What is amux?</h2>
-    <p>amux is an open-source control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors, and self-heals dozens of parallel Claude Code, Codex, or Gemini CLI sessions, with built-in kanban, notes, CRM, email, browser automation, and a scheduler. Self-healing, single Rust binary, zero external dependencies, MIT licensed.</p>
-    <p>amux's primary use case is <strong>parallel fleet management for overnight autonomous work</strong>. You queue up 10-20 tasks before bed, assign one agent per task, and wake up to pull requests. The self-healing watchdog handles context overflow, process crashes, stuck tool-approval prompts, and silent hangs — all without you being present.</p>
+    <p>amux is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches and monitors dozens of parallel Claude Code, Codex, or Gemini CLI sessions, with built-in kanban, notes, CRM, email, browser automation, and a scheduler. Usage-limit and reboot recovery, single Rust binary, zero external dependencies, MIT + Commons Clause.</p>
+    <p>amux's primary use case is <strong>parallel fleet management for overnight autonomous work</strong>. You queue up 10-20 tasks before bed, assign one agent per task, and wake up to pull requests. Delivery is held through usage limits and resumes at the provider's reset, YOLO mode approves tool prompts, and stall detection alerts you if an agent stops making progress, all without you being present.</p>
 
     <h2>Where Plandex beats amux</h2>
     <p>If you have a single, complex, high-risk coding job that touches many files and needs careful incremental review, Plandex is stronger. Its sandbox model means no change lands in your working tree until you approve it. The rewind feature lets you backtrack without hunting through git history. And because Plandex supports local models (Llama via Ollama), you can run it fully air-gapped at zero API cost.</p>
@@ -208,7 +222,7 @@
     <p>If your goal is to maximize throughput — running many tasks in parallel, overnight, without supervision — amux is the right tool. The gap widens when you need business-layer features (CRM, email, browser automation) that Plandex doesn't have, or when you want to manage your agents from your phone while away from your desk.</p>
     <ul>
       <li><strong>Parallel fleet</strong> — 10-50 agents running simultaneously, not sequentially</li>
-      <li><strong>Self-healing watchdog</strong> — auto-compact on context overflow, restart on crash, replay last message</li>
+      <li><strong>Recovery</strong> — resumes after usage limits, workers return after a macOS reboot, stall alerts, and a configurable Claude Code compaction threshold</li>
       <li><strong>YOLO mode (default)</strong> — auto-approves tool prompts so agents never block overnight</li>
       <li><strong>Plan strip visibility</strong> — read Claude Code's native task list in real time from the dashboard</li>
       <li><strong>Mobile-first</strong> — native iOS app + PWA for phone management, Plandex has neither</li>
@@ -225,8 +239,8 @@
     <p>The practical consequence: in one night, amux can complete 10-50 tasks; Plandex completes 1-3 (sequentially, with review pauses). If throughput is the bottleneck, amux wins. If quality-of-review on a single critical task is the bottleneck, Plandex wins.</p>
 
     <h2>Overnight autonomy</h2>
-    <p>Plandex is designed for interactive use — you guide it, review its diffs, and approve changes. Running it unattended overnight is technically possible but not its intended use: it will pause waiting for your review and there is no watchdog to restart it if something goes wrong.</p>
-    <p>amux is purpose-built for overnight autonomy. YOLO mode (now the default for new sessions in July 2026) auto-approves all tool-approval prompts. The watchdog monitors every session for idle hangs, context overflow, thinking-block corruption, and process crashes. If any occur, it handles them automatically. You can queue work at 11pm and wake up at 7am to 10 completed PRs.</p>
+    <p>Plandex is designed for interactive use — you guide it, review its diffs, and approve changes. Running it unattended overnight is technically possible but not its intended use: it will pause waiting for your review.</p>
+    <p>amux is purpose-built for overnight autonomy. YOLO mode (now the default for new sessions in July 2026) auto-approves all tool-approval prompts. When an agent hits a usage limit, amux holds delivery and resumes it at the provider's reset, and stall detection alerts you if an agent stops making progress. You can queue work at 11pm and wake up at 7am to 10 completed PRs.</p>
     <p>From your phone — via the amux iOS app or PWA — you can check which tasks each agent completed, peek at the last 100 lines of any session's output, and send one-tap canned messages to redirect agents without touching your laptop.</p>
 
     <h2>Business tooling</h2>
@@ -244,7 +258,7 @@
     <p><strong>Choose amux if:</strong></p>
     <ul>
       <li>You want 10-50 parallel agents running overnight</li>
-      <li>You need self-healing autonomy (no babysitting)</li>
+      <li>You need agents that resume on their own after usage limits (no babysitting)</li>
       <li>You manage your agents from your phone</li>
       <li>You need CRM, email, browser automation, or a scheduler alongside your coding agents</li>
       <li>You want a shared kanban board with atomic task claiming for a team of agents</li>
@@ -267,7 +281,7 @@
     </details>
     <details>
       <summary><strong>Can amux run Plandex sessions?</strong></summary>
-      <p>Not directly. amux manages Claude Code, Codex CLI, and Gemini CLI sessions via tmux. Plandex has its own execution environment. You could run a Plandex CLI session inside a tmux pane and observe it via amux's terminal peek, but amux's watchdog and task-claiming logic won't integrate with Plandex's internal state.</p>
+      <p>Not directly. amux manages Claude Code, Codex CLI, and Gemini CLI sessions via tmux. Plandex has its own execution environment. You could run a Plandex CLI session inside a tmux pane and observe it via amux's terminal peek, but amux's stall detection and task-claiming logic won't integrate with Plandex's internal state.</p>
     </details>
     <details>
       <summary><strong>Does amux support local models like Ollama?</strong></summary>
@@ -275,13 +289,13 @@
     </details>
     <details>
       <summary><strong>What is the quickest way to get started with amux?</strong></summary>
-      <p>Install via <code>brew install amux</code> or download the single Rust binary from GitHub releases. Register a project, start a session, and run <code>amux serve</code> to open the dashboard. The whole process takes under 5 minutes. See the <a href="/guides/getting-started/">getting started guide</a>.</p>
+      <p>Install via <code>curl -fsSL https://amux.io/install.sh | bash</code> or download the single Rust binary from GitHub releases. Register a project, start a session, and run <code>amux serve</code> to open the dashboard. The whole process takes under 5 minutes. See the <a href="/guides/getting-started/">getting started guide</a>.</p>
     </details>
 
     <div class="cta-box">
       <h3>Try amux — run your AI engineering team tonight</h3>
-      <p>Open source, MIT licensed, single Rust binary, zero external dependencies. Runs on any Mac or Linux machine.</p>
-      <pre><code>brew install amux
+      <p>Open source, MIT + Commons Clause, single Rust binary, zero external dependencies. Runs on any Mac or Linux machine.</p>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
 amux register myproject --dir ~/Dev/myproject --yolo
 amux serve  # → https://localhost:8824</code></pre>
       <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px">
@@ -294,51 +308,24 @@ amux serve  # → https://localhost:8824</code></pre>
     <p style="margin-top:32px;color:var(--muted);font-size:.85rem">Related: <a href="/compare/amux-vs-codex/">amux vs Codex CLI</a> · <a href="/compare/amux-vs-aider/">amux vs Aider</a> · <a href="/compare/amux-vs-devin/">amux vs Devin</a> · <a href="/compare/amux-vs-openhands/">amux vs OpenHands</a> · <a href="/compare/">All comparisons</a></p>
   </main>
 
-  <footer class="sub-footer">
-    <div class="footer-inner">
-      <div class="footer-top">
-        <div class="footer-brand-col">
-          <a href="/" class="footer-logo">amux</a>
-          <p>Open-source control plane for AI agents.</p>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Resources</div>
-          <ul>
-            <li><a href="/guides/">Guides</a></li>
-            <li><a href="/blog/">Blog</a></li>
-            <li><a href="/demos/">Demos</a></li>
-            <li><a href="/glossary/">Glossary</a></li>
-            <li><a href="/faq/">FAQ</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Compare</div>
-          <ul>
-            <li><a href="/compare/amux-vs-cursor/">vs Cursor</a></li>
-            <li><a href="/compare/amux-vs-devin/">vs Devin</a></li>
-            <li><a href="/compare/amux-vs-cline/">vs Cline</a></li>
-            <li><a href="/compare/">All comparisons</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">More</div>
-          <ul>
-            <li><a href="/use-cases/">Use Cases</a></li>
-            <li><a href="/solutions/">Solutions</a></li>
-            <li><a href="/for/">For your stack</a></li>
-            <li><a href="/changelog/">Changelog</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <span>MIT License. Built by <a href="https://mixpeek.com">Mixpeek</a></span>
-        <div class="footer-bottom-links">
-          <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS App</a>
-          <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>
-        </div>
-      </div>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
     </div>
-  </footer>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
   <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

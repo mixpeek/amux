@@ -1,18 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e2330">
-  <title>amux vs Claude Desktop — amux</title>
-    <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="Compare amux with the Claude Desktop app for development workflows.">
-  <meta name="keywords" content="amux vs claude desktop, claude app alternative, terminal vs desktop AI coding">
+  <title>amux vs Claude Desktop — Coding Agent Fleet vs Conversational App</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code agents in parallel for autonomous coding at scale. Side-by-side comparison with use-case guide.">
+  <meta name="keywords" content="amux vs claude desktop, claude desktop alternative, claude desktop mcp vs amux, claude code vs claude desktop, when to use claude desktop, ai coding agent fleet 2026">
   <link rel="canonical" href="https://amux.io/compare/amux-vs-claude-desktop/">
-  <meta property="og:title" content="amux vs Claude Desktop — amux">
-  <meta property="og:description" content="Compare amux with the Claude Desktop app for development workflows.">
+  <meta property="og:title" content="amux vs Claude Desktop — Coding Agent Fleet vs Conversational App">
+  <meta property="og:description" content="Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code in parallel for autonomous coding at scale. Full comparison with decision guide.">
   <meta property="og:url" content="https://amux.io/compare/amux-vs-claude-desktop/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-claude-desktop.jpg">
+  <meta property="og:image:alt" content="amux vs Claude Desktop">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -20,85 +23,153 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <script src="/site.js"></script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs Claude Desktop","item":"https://amux.io/compare/amux-vs-claude-desktop/"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"amux vs Claude Desktop","description":"Compare amux with the Claude Desktop app for development workflows.","url":"https://amux.io/compare/amux-vs-claude-desktop/","about":{"@type":"SoftwareApplication","name":"amux","url":"https://amux.io/","applicationCategory":"DeveloperApplication"}}</script>
-  </head>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs Claude Desktop","description":"Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code agents in parallel for autonomous coding at scale.","datePublished":"2026-03-06","dateModified":"2026-09-26","author":{"@type":"Organization","name":"amux"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"url":"https://amux.io/compare/amux-vs-claude-desktop/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the difference between amux and Claude Desktop?","acceptedAnswer":{"@type":"Answer","text":"Claude Desktop is Anthropic's GUI app for conversational use of Claude — chat, document analysis, Projects, and MCP server connections. amux runs Claude Code (the coding-specialized CLI) in parallel terminal sessions with a web dashboard and agent orchestration layer. Claude Desktop is the right tool when you want to have a conversation. amux is the right tool when you want Claude to autonomously execute code changes in a repository, in parallel, without supervision."}},{"@type":"Question","name":"Can I use Claude Desktop and amux together?","acceptedAnswer":{"@type":"Answer","text":"Yes — they are complementary, not competing. A common workflow: use Claude Desktop (or Claude.ai) to plan a feature, generate the CLAUDE.md spec, and think through architecture. Then use amux to hand off the implementation to 5-10 parallel Claude Code sessions that each tackle one sub-task. Claude Desktop handles strategy and ideation; amux handles execution at scale."}},{"@type":"Question","name":"Does Claude Desktop replace Claude Code?","acceptedAnswer":{"@type":"Answer","text":"No. Claude Desktop uses the same Claude model but in a conversational interface. Claude Code is a separate CLI tool with direct filesystem access, shell execution, and long-horizon coding capabilities. Claude Desktop can use MCP filesystem tools to read files, but it is not designed for autonomous code execution across a large repository — that is Claude Code's domain."}},{"@type":"Question","name":"What is amux and how does it relate to Claude Code?","acceptedAnswer":{"@type":"Answer","text":"amux is the orchestration layer for Claude Code. Claude Code is a single coding agent. amux multiplies that into a fleet: it manages 10-50 parallel Claude Code sessions, coordinates their tasks via a shared kanban board, resumes them after usage limits and macOS reboots, and provides a web dashboard for monitoring. You install amux once, configure sessions for your project, and queue tasks for the fleet to execute."}},{"@type":"Question","name":"Does amux work with Claude Desktop MCP servers?","acceptedAnswer":{"@type":"Answer","text":"MCP servers configured in Claude Desktop's settings are separate from the MCP servers used by Claude Code. amux ships with a centralized mcp.json that configures MCP servers for all Claude Code sessions in the fleet — filesystem, memory, github, browser automation. You configure them once in amux and all sessions inherit them; you don't need to configure each session individually."}},{"@type":"Question","name":"Which is better for coding projects — Claude Desktop or amux?","acceptedAnswer":{"@type":"Answer","text":"For active coding on a real repository (adding features, fixing bugs, writing tests, refactoring), amux with Claude Code wins on every dimension: it makes file changes, runs tests, commits code, and operates overnight without supervision. Claude Desktop is better for discussing code, reviewing architecture, generating specs, and tasks that don't require direct filesystem writes."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-desktop.jpg">
+  <meta name="twitter:title" content="amux vs Claude Desktop — Coding Agent Fleet vs Conversational App">
+  <meta name="twitter:description" content="Claude Desktop is for conversations and MCP tool connections. amux runs Claude Code in parallel for autonomous coding at scale. Full comparison with decision guide.">
+</head>
 <body>
   <header class="site-header">
     <a class="logo" href="/">amux</a>
-    <nav>
-      <a href="/docs/" class="hide-mobile">docs</a>
-      <a href="/guides/" class="hide-mobile">guides</a>
-      <a href="/compare/" class="hide-mobile">compare</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
       <a href="/demos/" class="hide-mobile">demos</a>
-      <a href="/blog/" class="hide-mobile">blog</a>
-      <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" class="nav-cta-primary nav-cta">iOS app</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta">GitHub <span class="gh-stars" id="gh-stars"></span></a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
     </nav>
   </header>
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/compare/">Compare</a> <span class="sep">›</span> <span>amux vs Claude Desktop</span></div>
     <h1>amux vs Claude Desktop</h1>
-<p class="subtitle">Claude Desktop is for conversations. amux is for coding at scale. The comparison clarifies when to use which.</p>
-<p><strong>Claude Desktop</strong> is Anthropic's native macOS and Windows application for conversational use of Claude — chat, document analysis, MCP tool connections. <strong>amux</strong> runs Claude Code (the coding-specialized CLI) in parallel terminal sessions with a web dashboard and agent orchestration.</p>
-<h2>Key differences</h2>
-<table><thead><tr><th>Feature</th><th>amux</th><th>Claude Desktop</th></tr></thead><tbody><tr><td>Agent type</td><td>Claude Code (autonomous coding CLI)</td><td>Claude chat (conversational)</td></tr><tr><td>Parallel sessions</td><td>Dozens of independent coding sessions</td><td>Single conversation window</td></tr><tr><td>Codebase access</td><td>Direct filesystem, git, bash access</td><td>MCP filesystem (read-heavy)</td></tr><tr><td>Unattended operation</td><td>Self-healing overnight runs</td><td>Interactive, requires user prompts</td></tr><tr><td>Task coordination</td><td>Shared kanban board</td><td>No task management</td></tr><tr><td>Open source</td><td>Yes (MIT)</td><td>No</td></tr><tr><td>Mobile</td><td>PWA dashboard</td><td>iOS/Android app</td></tr></tbody></table>
-<h2>When to use Claude Desktop</h2>
-<p>Claude Desktop is excellent for <strong>general-purpose AI assistance</strong>: drafting documents, analyzing files, researching topics, having extended conversations. If you need Claude to help you think through a problem, write a document, or analyze data, Claude Desktop is the right tool.</p>
-<h2>When to use amux</h2>
-<p>When you need Claude to <strong>actually execute code changes</strong> in your repository — autonomously, in parallel, with self-healing, overnight. amux runs Claude Code, which has direct filesystem and shell access and is specifically optimized for long-horizon coding tasks. It's the right tool when the output is code, not conversation.</p>
-<div class="cta-box"><h3>Get started with amux</h3><p>Run dozens of Claude Code agents in parallel. Python 3 + tmux. Open source.</p><pre><code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh
-amux register myproject --dir ~/Dev/myproject --yolo
-amux start myproject
-amux serve  # → https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a></div>
-  </main>
-  <footer class="sub-footer">
-    <div class="footer-inner">
-      <div class="footer-top">
-        <div class="footer-brand-col">
-          <a href="/" class="footer-logo">amux</a>
-          <p>Open-source control plane for AI agents.</p>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Resources</div>
-          <ul>
-            <li><a href="/guides/">Guides</a></li>
-            <li><a href="/blog/">Blog</a></li>
-            <li><a href="/demos/">Demos</a></li>
-            <li><a href="/glossary/">Glossary</a></li>
-            <li><a href="/faq/">FAQ</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Compare</div>
-          <ul>
-            <li><a href="/compare/amux-vs-cursor/">vs Cursor</a></li>
-            <li><a href="/compare/amux-vs-devin/">vs Devin</a></li>
-            <li><a href="/compare/amux-vs-cline/">vs Cline</a></li>
-            <li><a href="/compare/">All comparisons</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">More</div>
-          <ul>
-            <li><a href="/use-cases/">Use Cases</a></li>
-            <li><a href="/solutions/">Solutions</a></li>
-            <li><a href="/for/">For your stack</a></li>
-            <li><a href="/changelog/">Changelog</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <span>MIT License. Built by <a href="https://mixpeek.com">Mixpeek</a></span>
-        <div class="footer-bottom-links">
-          <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS App</a>
-          <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>
-        </div>
-      </div>
-    </div>
-  </footer>
+    <p class="subtitle">Claude Desktop is for conversations. amux is for coding at scale. Updated September 2026.</p>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+    <!-- EXP-094: top-of-page CTA — amux-vs-claude-desktop, started 2026-09-26 -->
+
+    <p><strong>Claude Desktop</strong> is Anthropic's native macOS and Windows application for conversational use of Claude — chat, Projects, document analysis, and MCP server connections for tools like filesystem and web search. <strong>amux</strong> runs Claude Code (the coding-specialized CLI) in parallel terminal sessions with a web dashboard and agent orchestration layer. These tools solve different problems and work well together.</p>
+
+    <h2>Key differences</h2>
+    <table>
+      <thead><tr><th>Feature</th><th>amux + Claude Code</th><th>Claude Desktop</th></tr></thead>
+      <tbody>
+        <tr><td>Primary use</td><td>Autonomous code execution at scale</td><td>Conversational AI assistance</td></tr>
+        <tr><td>Parallel sessions</td><td>10-50 independent coding agents</td><td>Single conversation window</td></tr>
+        <tr><td>Codebase access</td><td>Direct filesystem, git, bash — full write access</td><td>MCP filesystem (read-oriented, requires approval)</td></tr>
+        <tr><td>Unattended operation</td><td>Overnight runs that resume after usage limits, 8h+ without supervision</td><td>Interactive — requires user prompts to continue</td></tr>
+        <tr><td>Task coordination</td><td>Shared SQLite kanban board with atomic claiming</td><td>No task management</td></tr>
+        <tr><td>Agent recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td><td>Session ends if context fills or rate limit hits</td></tr>
+        <tr><td>Deploy feedback loop</td><td>Workers wake when their commits go live (deploy-wake)</td><td>No CI/CD integration</td></tr>
+        <tr><td>Multi-runtime</td><td>Claude Code, Codex, Gemini CLI in the same fleet</td><td>Claude only</td></tr>
+        <tr><td>Mobile monitoring</td><td>PWA dashboard, iOS app (App Store)</td><td>iOS/Android app (conversational)</td></tr>
+        <tr><td>MCP servers</td><td>Centralized mcp.json for all sessions</td><td>Per-app settings, not fleet-wide</td></tr>
+        <tr><td>Open source</td><td>Source-available, MIT + Commons Clause</td><td>No</td></tr>
+        <tr><td>Cost</td><td>Free (you pay for Claude API tokens)</td><td>Included with Claude subscription</td></tr>
+      </tbody>
+    </table>
+
+    <h2>When to use Claude Desktop</h2>
+    <p>Claude Desktop is the right tool for <strong>strategic and conversational work</strong>:</p>
+    <ul>
+      <li>Drafting documents, emails, reports</li>
+      <li>Researching and analyzing information</li>
+      <li>Planning architecture and generating CLAUDE.md specs for your Claude Code sessions</li>
+      <li>Reviewing code diffs and asking questions</li>
+      <li>Using MCP-connected tools (web search, browser, Calendar) interactively</li>
+      <li>Anything where you want a back-and-forth conversation rather than autonomous execution</li>
+    </ul>
+
+    <h2>When to use amux</h2>
+    <p>amux is the right tool when the output is <strong>code in a repository</strong>, not conversation:</p>
+    <ul>
+      <li>Implementing a backlog of features across multiple files</li>
+      <li>Running overnight coding sessions without supervision</li>
+      <li>Parallel test writing, refactoring, or documentation passes</li>
+      <li>CI/CD feedback loops where agents need to know when their commits deployed</li>
+      <li>Multi-agent coordination where one agent's output feeds another's input</li>
+      <li>Any task where 10 agents finishing 10 tasks simultaneously saves you 9 hours</li>
+    </ul>
+
+    <h2>Using Claude Desktop and amux together</h2>
+    <p>The most productive developers use both. A typical workflow:</p>
+    <ol>
+      <li><strong>Plan with Claude Desktop:</strong> Open a conversation, describe your goal, generate the spec, create a CLAUDE.md file for the project.</li>
+      <li><strong>Decompose with Claude Desktop:</strong> Ask Claude Desktop to break the spec into 10-15 discrete tasks, each small enough for one agent to handle.</li>
+      <li><strong>Execute with amux:</strong> Paste the tasks into the amux kanban board, start 10 Claude Code sessions, and let them claim and finish the tasks overnight.</li>
+      <li><strong>Review with Claude Desktop:</strong> In the morning, review the resulting PRs with Claude Desktop's code review conversation mode.</li>
+    </ol>
+    <p>This pattern — strategy in Claude Desktop, execution in amux — lets a solo developer ship at a team's pace without coordinating anyone manually.</p>
+
+    <h2 id="whats-new-sept-2026">What's new in amux (September 2026)</h2>
+    <p>Recent releases that extend the gap between amux and alternatives:</p>
+    <ul>
+      <li><strong>Deploy-wake (AMUX-5239):</strong> Workers automatically resume when their commits go live. After a session commits and pushes, amux detects the deployment and sends a wake message with deploy context so the agent can run smoke tests immediately.</li>
+      <li><strong>Named clearance signals:</strong> <code>amux signal wait</code> and <code>amux signal raise</code> let agents coordinate across the fleet without polling. Gate agent B on agent A's output without writing any coordination code.</li>
+      <li><strong>Grounded browser automation:</strong> The observe→act→verify loop prevents agents from acting on stale DOM snapshots. Every browser action confirms its effect before proceeding.</li>
+      <li><strong>Host pressure guard:</strong> amux monitors CPU and memory pressure and backs off from spawning new sessions under load — overnight runs on shared hardware are substantially more stable.</li>
+    </ul>
+
+    <h2>MCP servers: Claude Desktop vs amux</h2>
+    <p>Both tools use MCP servers to extend what Claude can do, but in different ways:</p>
+    <p><strong>Claude Desktop MCP</strong> connects tools to a single conversation — filesystem reading, web search, browser automation, Calendar. Each conversation uses the configured tools interactively, with approval prompts for sensitive operations. Great for one-off tool-augmented conversations.</p>
+    <p><strong>amux MCP</strong> configures a centralized <code>~/.amux/mcp.json</code> that applies to every Claude Code session in the fleet. Tools like playwright, github, and filesystem are available to all 10-50 agents simultaneously. You configure once, and every agent inherits the configuration without any per-session setup.</p>
+
+    <div class="cta-box">
+      <h3>Start your Claude Code fleet</h3>
+      <p>Run 10-50 Claude Code agents in parallel. Open source Rust binary. Installs in 30 seconds.</p>
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
+amux register myproject --dir ~/Dev/myproject
+amux start myproject
+# Dashboard at https://localhost:8824</code></pre>
+      <a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub ★</a>
+    </div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

@@ -1,1256 +1,430 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0b0b0c">
-<title>amux — The Agent Control Plane</title>
+<title>amux: run an AI engineering team | The Agent Control Plane</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" type="image/png" sizes="180x180" href="/icon.png">
-<meta name="description" content="Run an AI engineering team from one dashboard. amux is the open-source control plane for AI coding agents — launch, coordinate, monitor, and recover dozens of parallel Claude Code, Codex, and Gemini CLI sessions from a single interface. Self-healing, MIT licensed.">
-<meta name="keywords" content="amux, agent control plane, agent infrastructure, agent fleet management, agent observability, claude code multiplexer, parallel AI coding agents, AI agent orchestration, self-healing AI agent, claude code dashboard, run multiple claude code, AI coding while you sleep, AI agent remote control, monitor Claude Code from phone, open source AI tools, ngrok alternative, expose localhost, localhost tunnel">
+<meta name="description" content="Run an AI engineering team from one dashboard. amux is the self-hosted control plane for AI coding agents. Launch, coordinate and monitor dozens of parallel Claude Code, Codex, and Gemini CLI sessions from a single interface. MIT + Commons Clause.">
+<meta name="keywords" content="amux, agent control plane, agent infrastructure, agent fleet management, agent observability, claude code multiplexer, parallel AI coding agents, AI agent orchestration, claude code dashboard, run multiple claude code, AI coding while you sleep, AI agent remote control, monitor Claude Code from phone, self-hosted AI tools">
 <link rel="sitemap" type="application/xml" href="/sitemap.xml">
 <link rel="canonical" href="https://amux.io/">
 <meta name="google-site-verification" content="AJSSTzLMefBajDLdBuVXCqkllDAaLSJ-vWrbabxJQDI">
-<meta property="og:title" content="amux — The Agent Control Plane">
-<meta property="og:description" content="Run an AI engineering team from one dashboard. Open-source control plane for parallel Claude Code agents — launch, coordinate, monitor, and recover dozens of sessions.">
+<meta property="og:title" content="amux: run an AI engineering team">
+<meta property="og:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
 <meta property="og:url" content="https://amux.io">
-<meta property="og:image" content="https://amux.io/og-image.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
+<meta property="og:image" content="https://amux.io/og/home.jpg">
+  <meta property="og:image:alt" content="Run an AI engineering team">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://amux.io/og-image.png">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"amux","alternateName":"Agent Control Plane","description":"Open-source control plane for AI agents. Run, monitor, and govern parallel agent sessions with a web dashboard, kanban board, and agent-to-agent orchestration. Self-healing, MIT licensed, single binary.","url":"https://amux.io","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux","license":"https://opensource.org/licenses/MIT","offers":[{"@type":"Offer","name":"Open Source","price":"0","priceCurrency":"USD"},{"@type":"Offer","name":"Cloud Monthly","price":"20","priceCurrency":"USD","priceSpecification":{"@type":"UnitPriceSpecification","billingDuration":"P1M"}},{"@type":"Offer","name":"Cloud Annual","price":"200","priceCurrency":"USD","priceSpecification":{"@type":"UnitPriceSpecification","billingDuration":"P1Y"}}],"author":{"@type":"Organization","name":"Mixpeek","url":"https://mixpeek.com"}}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is the open-source control plane for AI coding agents. It runs, coordinates, monitors, and recovers fleets of Claude Code, Codex CLI, and Gemini CLI sessions from one dashboard and a phone. Each agent is a named worker with its own repo, memory, and lane; a shared kanban board with atomic task claiming keeps them from colliding. MIT licensed, single Rust binary."}},{"@type":"Question","name":"How is amux different from an IDE with agents or an agent wrapper?","acceptedAnswer":{"@type":"Answer","text":"amux sits above the agent runtimes rather than replacing them. Your agents stay vanilla CLI tools (Claude Code, Codex, Gemini CLI) running in real terminal sessions; amux adds the layer they lack: a shared board with atomic claiming, origin-stamped messaging between agents, schedules, autonomous loops, model switching, and self-healing recovery. When the underlying models improve, amux gets better with them."}},{"@type":"Question","name":"Does amux work with Claude Code, Codex, and Gemini CLI?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux runs Claude Code, Codex CLI, Gemini CLI, OpenCode, and Ollama-backed local agents side by side in the same fleet. Any CLI agent that runs in a terminal can be a worker, and you can switch a running worker between models and providers."}},{"@type":"Question","name":"How do agents avoid duplicating work?","acceptedAnswer":{"@type":"Answer","text":"Through the shared board. Every task is a card, and claiming is atomic (SQLite compare-and-swap), so two agents can never grab the same card. Cards carry per-status gates: done requires evidence of what was actually run, and verified requires a peer check. Dependencies between cards are declared with blocked_on, and GET /api/board/ready returns only the tasks whose dependencies have cleared."}},{"@type":"Question","name":"Can the agents talk to each other?","acceptedAnswer":{"@type":"Answer","text":"Yes. Every worker can list the fleet, peek at any peer's live terminal, and send origin-stamped messages: the server stamps the true sender identity, so a message can never be forged or misattributed. Agents delegate tasks, request reviews from each other, and coordinate through the board without a human in the loop."}},{"@type":"Question","name":"Can I run my agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux ships an iOS app and an installable PWA. From your phone you can watch every worker's live status, steer any session by typing into it, approve or answer blocked prompts, and receive owner alerts when something genuinely needs you. amux is built mobile-first."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux is MIT-licensed open source and free to self-host, with the full feature set included. amux Cloud, a managed option with a public tunnel URL, is $20 per month or $200 per year with a free trial."}}]}</script>
+<meta name="twitter:image" content="https://amux.io/og/home.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"amux","alternateName":["amux by Mixpeek","Agent Control Plane"],"description":"The agent control plane. Run, monitor, and govern parallel Claude Code, Codex, Gemini CLI, OpenCode and Ollama agent sessions from a web dashboard, iPhone and iPad app, or Mac app, with a shared task board and agent-to-agent orchestration. Single Rust binary, self-hosted or amux Cloud. MIT + Commons Clause.","url":"https://amux.io","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, iOS, iPadOS, Web","license":"https://github.com/mixpeek/amux/blob/main/LICENSE","offers":[{"@type":"Offer","name":"Self-host (free)","price":"0","priceCurrency":"USD"},{"@type":"Offer","name":"amux Cloud Solo","price":"39","priceCurrency":"USD","url":"https://amux.io/start/?plan=solo","priceSpecification":{"@type":"UnitPriceSpecification","price":"39","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Team","price":"69","priceCurrency":"USD","url":"https://amux.io/start/?plan=team","priceSpecification":{"@type":"UnitPriceSpecification","price":"69","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Max","price":"129","priceCurrency":"USD","url":"https://amux.io/start/?plan=max","priceSpecification":{"@type":"UnitPriceSpecification","price":"129","priceCurrency":"USD","billingDuration":"P1M"}}],"author":{"@type":"Organization","name":"Mixpeek","url":"https://mixpeek.com"},"sameAs":["https://github.com/mixpeek/amux","https://www.youtube.com/@amux_io","https://www.instagram.com/amux_io/","https://www.linkedin.com/company/amux-io/","https://dev.to/amux","https://sourceforge.net/projects/amux/","https://www.producthunt.com/products/amux-agent-multiplexer","https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause."}},{"@type":"Question","name":"Can I run my coding agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iPhone and iPad app and the installable web dashboard show every worker's live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent."}},{"@type":"Question","name":"How do several agents avoid stepping on each other?","acceptedAnswer":{"@type":"Answer","text":"They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review."}},{"@type":"Question","name":"Do my agents keep running when my laptop sleeps?","acceptedAnswer":{"@type":"Answer","text":"Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone."}},{"@type":"Question","name":"What does amux cost?","acceptedAnswer":{"@type":"Answer","text":"Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo."}},{"@type":"Question","name":"Can Muse, Dots or Instinct use amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux works as the system of record for any agent that can reach your amux server. The /muse skill sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux's MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"amux in 47 seconds: an AI engineering team on one dashboard","description":"The real amux dashboard: start workers, watch a live terminal, answer the one question that needs you, let agents brief each other, tile their terminals and watch the board drain itself.","thumbnailUrl":"https://amux.io/home/demo-desktop.jpg","contentUrl":"https://amux.io/home/demo-desktop.mp4","uploadDate":"2026-10-18","duration":"PT47S"}</script>
 <style>
-  /* =====================================================================
-     amux homepage v3 — EXP-070 full redesign (2026-09-01)
-     Design language mirrors the modern ADE-landing look: near-black,
-     graph-paper hero, oversized display type, white pill CTAs, live app
-     mockup with tab switcher, scroll reveals, marquee, comparison, FAQ.
-     ===================================================================== */
+  /* amux homepage v4 (2026-11-03): quiet and demo-led. A short hero, the real
+     product playing, three lines on what it does, then the two ways to run it.
+     Four calls to action only: Cloud, a GitHub star, the install command and
+     the apps. Review behind it: docs/competitor-landing-review-2026-11.md
+     v5 (2026-12-04, EXP-170): borrowed from Superlogical's Rex page a platform
+     row, short period-ended H2s, an always-on section, real CLI lines and a
+     built-with-it proof line. Text links only, no new buttons. */
   :root {
-    --bg:        oklch(0.145 0.004 80);
-    --bg-2:      oklch(0.175 0.005 80);
-    --bg-3:      oklch(0.215 0.006 80);
-    --card:      oklch(0.165 0.005 80);
-    --line:      oklch(0.26 0.006 80);
-    --line-2:    oklch(0.33 0.007 80);
-    --fg:        oklch(0.97 0.004 90);
-    --fg-2:      oklch(0.74 0.008 85);
-    --fg-3:      oklch(0.55 0.008 85);
-    --accent:    oklch(0.80 0.16 65);
-    --green:     oklch(0.78 0.14 145);
-    --blue:      oklch(0.74 0.13 250);
-    --danger:    oklch(0.70 0.18 25);
-    --radius:    8px;
-    --radius-lg: 14px;
-    --container: 1200px;
+    --bg:     oklch(0.145 0.004 80);
+    --bg-2:   oklch(0.175 0.005 80);
+    --bg-3:   oklch(0.215 0.006 80);
+    --card:   oklch(0.165 0.005 80);
+    --line:   oklch(0.26 0.006 80);
+    --line-2: oklch(0.33 0.007 80);
+    --fg:     oklch(0.97 0.004 90);
+    --fg-2:   oklch(0.74 0.008 85);
+    --fg-3:   oklch(0.55 0.008 85);
+    --accent: oklch(0.80 0.16 65);
+    --glow:   oklch(0.80 0.16 65 / 0.12);
+    --shadow: 0 30px 80px -20px oklch(0 0 0 / 0.75), 0 0 0 1px oklch(1 0 0 / 0.06);
+  }
+  [data-theme="light"] {
+    --bg:     oklch(0.985 0.003 90);
+    --bg-2:   oklch(0.955 0.005 90);
+    --bg-3:   oklch(0.92 0.007 90);
+    --card:   oklch(1 0 0);
+    --line:   oklch(0.88 0.006 90);
+    --line-2: oklch(0.80 0.008 90);
+    --fg:     oklch(0.19 0.012 250);
+    --fg-2:   oklch(0.38 0.012 250);
+    --fg-3:   oklch(0.50 0.010 250);
+    --accent: oklch(0.58 0.15 60);
+    --glow:   oklch(0.75 0.15 65 / 0.14);
+    --shadow: 0 30px 70px -24px oklch(0.35 0.02 250 / 0.35), 0 0 0 1px oklch(0.2 0.01 250 / 0.08);
   }
 
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
   html, body { margin: 0; padding: 0; }
   body {
-    background: var(--bg);
-    color: var(--fg);
+    background: var(--bg); color: var(--fg);
     font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
-    font-size: 16px;
-    line-height: 1.55;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+    font-size: 16px; line-height: 1.55;
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
     overflow-x: hidden;
   }
   ::selection { background: var(--accent); color: var(--bg); }
-  .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .container { max-width: var(--container); margin: 0 auto; padding: 0 24px; }
+  .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
   a { color: inherit; }
-
-  /* ---------- scroll reveal ---------- */
-  .reveal { opacity: 0; transform: translateY(26px); transition: opacity .7s ease, transform .7s cubic-bezier(.22,1,.36,1); }
-  .reveal.in { opacity: 1; transform: none; }
-  @media (prefers-reduced-motion: reduce) {
-    .reveal { opacity: 1; transform: none; transition: none; }
-    * { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
-  }
-
-  /* ---------- promo bar ---------- */
-  .promo-bar {
-    display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
-    padding: 8px 16px; background: var(--bg-2); border-bottom: 1px solid var(--line);
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12px; color: var(--fg-2); text-decoration: none; text-align: center;
-  }
-  .promo-bar:hover { background: var(--bg-3); color: var(--fg); }
-  .promo-bar b { color: var(--fg); font-weight: 700; }
-  .promo-bar .promo-tag {
-    font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--accent); border: 1px solid var(--line-2); background: var(--bg-3);
-    border-radius: 999px; padding: 2px 8px;
-  }
-  @media (max-width: 600px) {
-    .promo-bar { font-size: 11px; padding: 7px 10px; gap: 7px; }
-    .promo-bar .promo-hide { display: none; }
-  }
-
-  /* ---------- nav ---------- */
-  .site-header {
-    position: sticky; top: 0; z-index: 100;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 0 24px; height: 60px;
-    background: oklch(0.145 0.004 80 / 0.82);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    border-bottom: 1px solid oklch(0.26 0.006 80 / 0.6);
-  }
-  .site-header a.logo {
-    display: flex; align-items: center; gap: 10px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-weight: 700; font-size: 16px;
-    color: var(--fg); text-decoration: none; letter-spacing: -0.02em;
-  }
-  .site-header a.logo::before {
-    content: "▌";
-    display: grid; place-items: center;
-    width: 24px; height: 24px;
-    border: 1px solid var(--line-2); border-radius: 6px;
-    background: var(--bg-2); color: var(--accent);
-    font-size: 12px; font-weight: 700;
-    animation: blink 1.1s steps(2) infinite;
-  }
-  @keyframes blink { 50% { opacity: 0; } }
-  .site-header nav { display: flex; align-items: center; gap: 20px; }
-  .site-header nav a {
-    font-size: 13.5px; font-weight: 500; color: var(--fg-2); text-decoration: none;
-    padding: 8px 2px; min-height: 44px; display: inline-flex; align-items: center;
-  }
-  .site-header nav a:hover { color: var(--fg); }
-  .nav-star {
-    display: inline-flex; align-items: center; gap: 7px;
-    padding: 7px 12px; border: 1px solid var(--line-2); border-radius: 999px;
-    background: var(--bg-2); font-size: 12.5px; font-weight: 600; color: var(--fg);
-  }
-  .nav-star:hover { border-color: var(--fg-3); }
-  .nav-star .st { color: var(--accent); }
-  .nav-dl {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 9px 16px; border-radius: 999px;
-    background: var(--fg); color: var(--bg) !important;
-    font-size: 13.5px; font-weight: 700; text-decoration: none;
-    transition: opacity .15s ease, transform .15s ease;
-  }
-  .nav-dl:hover { opacity: .88; transform: translateY(-1px); }
   @media (max-width: 860px) { .hide-mobile { display: none !important; } }
 
-  /* ---------- hero ---------- */
-  .hero {
-    position: relative;
-    padding: 76px 0 0;
-    overflow: hidden;
-  }
-  .hero-grid-bg {
-    position: absolute; inset: 0; pointer-events: none;
-    background-image:
-      linear-gradient(oklch(1 0 0 / 0.028) 1px, transparent 1px),
-      linear-gradient(90deg, oklch(1 0 0 / 0.028) 1px, transparent 1px);
-    background-size: 56px 56px;
-    mask-image: radial-gradient(ellipse 90% 70% at 50% 20%, #000 30%, transparent 75%);
-    -webkit-mask-image: radial-gradient(ellipse 90% 70% at 50% 20%, #000 30%, transparent 75%);
-  }
-  .hero-glow {
-    position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(900px 420px at 50% -120px, oklch(0.80 0.16 65 / 0.09), transparent 65%);
-  }
-  .hero-inner { position: relative; text-align: center; }
-  .hero-badge {
-    display: inline-flex; align-items: center; gap: 9px;
-    padding: 7px 14px; border: 1px solid var(--line-2); border-radius: 999px;
-    background: oklch(0.175 0.005 80 / 0.7);
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12px; color: var(--fg-2); letter-spacing: .02em;
-    margin-bottom: 30px;
-  }
-  .hero-badge .pulse {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--green);
-    box-shadow: 0 0 0 0 oklch(0.78 0.14 145 / 0.5);
-    animation: pulse 2.2s infinite;
-  }
-  @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 oklch(0.78 0.14 145 / 0.5); }
-    70% { box-shadow: 0 0 0 8px transparent; }
-    100% { box-shadow: 0 0 0 0 transparent; }
-  }
-  .headline {
-    margin: 0 auto;
-    font-size: clamp(42px, 7.4vw, 92px);
-    font-weight: 800;
-    line-height: 1.02;
-    letter-spacing: -0.035em;
-    max-width: 15ch;
-  }
-  .headline .accent { color: var(--accent); }
-  .lede {
-    margin: 26px auto 0;
-    max-width: 62ch;
-    font-size: clamp(16px, 2vw, 19.5px);
-    line-height: 1.6;
-    color: var(--fg-2);
-  }
-  .lede b { color: var(--fg); font-weight: 600; }
-  .hero-cta {
-    display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap;
-    margin-top: 34px;
-  }
+  .reveal { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s cubic-bezier(.22,1,.36,1); }
+  .reveal.in { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } }
+
   .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
-    padding: 14px 26px; min-height: 48px;
-    border-radius: 999px;
-    background: var(--bg-3); color: var(--fg);
-    border: 1px solid var(--line-2);
-    font: 600 15px/1 'Geist', sans-serif;
-    text-decoration: none; cursor: pointer;
-    transition: transform .15s ease, opacity .15s ease, border-color .15s ease;
-    white-space: nowrap;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 46px; padding: 0 20px; border-radius: 999px;
+    border: 1px solid var(--line-2); background: var(--card); color: var(--fg);
+    font: 600 15px/1 'Geist', sans-serif; text-decoration: none; white-space: nowrap;
+    transition: transform .15s ease, border-color .15s ease;
   }
-  .btn:hover { transform: translateY(-2px); border-color: var(--fg-3); }
-  .btn-primary { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 700; }
-  .btn-primary:hover { opacity: .88; }
-  .btn .ic { flex: none; }
-  .hero-sub-cta {
-    margin-top: 16px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12.5px; color: var(--fg-3);
-  }
-  .hero-sub-cta a { color: var(--fg-2); }
-  .hero-sub-cta a:hover { color: var(--fg); }
+  .btn:hover { border-color: var(--fg-3); transform: translateY(-1px); }
+  .btn:focus-visible, .copy-btn:focus-visible, .plan:focus-visible, .apps a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn-primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .btn-primary:hover { border-color: var(--fg); opacity: .9; }
+  .btn .count { font: 500 13px/1 'JetBrains Mono', monospace; color: var(--fg-3); }
 
-  /* ---------- hero tabs ---------- */
-  .demo-tabs {
-    display: flex; align-items: center; justify-content: flex-start; gap: 4px;
-    margin: 56px auto 0; padding: 5px;
-    border: 1px solid var(--line); border-radius: 999px;
-    background: oklch(0.175 0.005 80 / 0.7);
-    width: max-content; max-width: calc(100% - 8px);
-    overflow-x: auto; scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  .demo-tabs::-webkit-scrollbar { display: none; }
-  .demo-tab {
-    flex: none;
-    padding: 10px 18px; min-height: 44px;
-    border: none; border-radius: 999px;
-    background: transparent; color: var(--fg-2);
-    font: 500 13.5px/1 'Geist', sans-serif;
-    cursor: pointer; white-space: nowrap;
-    transition: color .15s ease, background .15s ease;
-  }
-  .demo-tab:hover { color: var(--fg); }
-  .demo-tab.active { background: var(--bg-3); color: var(--fg); font-weight: 600; }
-
-  /* ---------- app mockup ---------- */
-  .app-window {
-    position: relative;
-    margin: 26px auto 0;
-    max-width: 1080px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    background: oklch(0.155 0.005 80);
-    box-shadow: 0 1px 0 oklch(1 0 0 / 0.05) inset, 0 -30px 90px -40px oklch(0.80 0.16 65 / 0.18), 0 40px 90px -30px oklch(0 0 0 / 0.7);
-    overflow: hidden;
-    text-align: left;
-    font-size: 13px;
-  }
-  .win-chrome {
-    display: flex; align-items: center; gap: 8px;
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg-2);
-  }
-  .win-dot { width: 11px; height: 11px; border-radius: 50%; }
-  .win-dot.r { background: #ff5f57; } .win-dot.y { background: #febc2e; } .win-dot.g { background: #28c840; }
-  .win-url {
-    margin-left: 12px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 11.5px; color: var(--fg-3);
-  }
-  .win-url .lock { color: var(--green); }
-  .app-body { display: grid; grid-template-columns: 230px 1fr; min-height: 430px; }
-
-  /* sidebar */
-  .app-side { border-right: 1px solid var(--line); background: oklch(0.15 0.004 80); padding: 14px 0; }
-  .side-label {
-    padding: 0 16px 8px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
-    color: var(--fg-3);
-  }
-  .worker-row {
-    display: flex; align-items: flex-start; gap: 9px;
-    padding: 9px 16px;
-    border-left: 2px solid transparent;
-    cursor: default;
-  }
-  .worker-row.sel { background: oklch(0.19 0.006 80); border-left-color: var(--accent); }
-  .worker-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
-  .worker-dot.work { background: var(--green); animation: pulse 2.2s infinite; }
-  .worker-dot.idle { background: var(--fg-3); }
-  .worker-dot.sched { background: var(--blue); }
-  .worker-name {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12.5px; font-weight: 600; color: var(--fg);
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  }
-  .model-chip {
-    font-size: 9.5px; font-weight: 600; letter-spacing: .04em;
-    padding: 1px 6px; border-radius: 999px;
-    border: 1px solid var(--line-2); color: var(--fg-2); background: var(--bg-2);
-  }
-  .worker-task { font-size: 11px; color: var(--fg-3); line-height: 1.45; margin-top: 2px; }
-  .side-foot {
-    margin-top: 14px; padding: 10px 16px 0; border-top: 1px solid var(--line);
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 10.5px; color: var(--fg-3); line-height: 1.7;
-  }
-
-  /* main pane */
-  .app-main { position: relative; overflow: hidden; }
-  .demo-pane { display: none; padding: 18px 20px; }
-  .demo-pane.active { display: block; animation: paneIn .45s ease; }
-  @keyframes paneIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-  /* pane: fleet terminal */
-  .term {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12px; line-height: 1.75; color: var(--fg-2);
-  }
-  .term .hd { color: var(--fg-3); padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 10px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-  .term .ln { opacity: 0; animation: lnIn .3s ease forwards; }
-  .term .ln:nth-child(2)  { animation-delay: .2s; }
-  .term .ln:nth-child(3)  { animation-delay: .9s; }
-  .term .ln:nth-child(4)  { animation-delay: 1.7s; }
-  .term .ln:nth-child(5)  { animation-delay: 2.6s; }
-  .term .ln:nth-child(6)  { animation-delay: 3.4s; }
-  .term .ln:nth-child(7)  { animation-delay: 4.3s; }
-  .term .ln:nth-child(8)  { animation-delay: 5.1s; }
-  .term .ln:nth-child(9)  { animation-delay: 6.0s; }
-  @keyframes lnIn { to { opacity: 1; } }
-  .term .ok { color: var(--green); }
-  .term .dim { color: var(--fg-3); }
-  .term .acc { color: var(--accent); }
-  .term .cursor { display: inline-block; width: 7px; height: 13px; background: var(--accent); vertical-align: -2px; animation: blink 1.1s steps(2) infinite; }
-  .term-status {
-    margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line);
-    display: flex; gap: 16px; flex-wrap: wrap;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 10.5px; color: var(--fg-3);
-  }
-  .term-status .g { color: var(--green); }
-
-  /* pane: board */
-  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .bcol { background: oklch(0.15 0.004 80); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px; min-height: 300px; }
-  .bcol-h {
-    display: flex; justify-content: space-between; align-items: center;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--fg-2); padding: 2px 4px 8px;
-  }
-  .bcol-h .cnt { background: var(--bg-3); border-radius: 999px; padding: 0 7px; font-size: 10px; }
-  .bcard {
-    background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px;
-    padding: 8px 9px; margin-bottom: 8px;
-    font-size: 11.5px; line-height: 1.4; color: var(--fg-2);
-  }
-  .bcard .bid { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--fg-3); display: block; margin-bottom: 3px; }
-  .bcard .who {
-    display: inline-flex; align-items: center; gap: 5px; margin-top: 6px;
-    font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--green);
-  }
-  .bcard .who::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-  .bcard.claiming { animation: claimFlash 5s ease infinite; }
-  @keyframes claimFlash {
-    0%, 55% { border-color: var(--line); }
-    62%, 80% { border-color: var(--accent); box-shadow: 0 0 0 1px oklch(0.80 0.16 65 / 0.35); }
-    100% { border-color: var(--line); }
-  }
-  .bcard .gate-chip {
-    display: inline-block; margin-top: 5px; padding: 1px 6px; border-radius: 4px;
-    font-family: 'JetBrains Mono', monospace; font-size: 9px;
-    background: oklch(0.78 0.14 145 / 0.12); color: var(--green); border: 1px solid oklch(0.78 0.14 145 / 0.3);
-  }
-
-  /* pane: steer */
-  .steer-peek {
-    background: oklch(0.15 0.004 80); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; line-height: 1.7; color: var(--fg-2);
-  }
-  .steer-peek .who { color: var(--fg-3); display: block; margin-bottom: 6px; font-size: 10.5px; }
-  .steer-input {
-    display: flex; gap: 8px; margin-top: 12px; align-items: center;
-  }
-  .steer-field {
-    flex: 1; display: flex; align-items: center;
-    background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 999px;
-    padding: 11px 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--fg);
-    overflow: hidden; white-space: nowrap;
-  }
-  .steer-typing::after { content: ""; display: inline-block; width: 7px; height: 13px; background: var(--accent); margin-left: 2px; vertical-align: -2px; animation: blink 1.1s steps(2) infinite; }
-  .steer-send {
-    flex: none; padding: 11px 20px; min-height: 44px; border-radius: 999px; border: none;
-    background: var(--fg); color: var(--bg); font: 700 12.5px/1 'Geist', sans-serif; cursor: default;
-  }
-  .steer-note {
-    margin-top: 12px; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--fg-3);
-    display: flex; align-items: center; gap: 7px;
-  }
-  .steer-note .ok { color: var(--green); }
-  .model-switch { margin-top: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .model-switch .lbl { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; }
-  .model-pill {
-    padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line-2);
-    background: var(--bg-2); color: var(--fg-2);
-    font-family: 'JetBrains Mono', monospace; font-size: 11px;
-  }
-  .model-pill.on { border-color: var(--accent); color: var(--accent); background: oklch(0.80 0.16 65 / 0.08); }
-
-  /* pane: automate */
-  .sched-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    background: oklch(0.15 0.004 80); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 12px 14px; margin-bottom: 9px;
-  }
-  .sched-l { display: flex; align-items: center; gap: 11px; min-width: 0; }
-  .sched-ic { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; background: var(--bg-3); border: 1px solid var(--line); color: var(--accent); font-size: 13px; }
-  .sched-t { font-size: 12.5px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sched-s { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--fg-3); margin-top: 1px; }
-  .sched-next { flex: none; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--fg-2); text-align: right; }
-  .sched-next .g { color: var(--green); }
-  .loop-card {
-    margin-top: 4px; background: oklch(0.80 0.16 65 / 0.05); border: 1px solid oklch(0.80 0.16 65 / 0.25);
-    border-radius: var(--radius); padding: 12px 14px;
-    font-size: 12px; color: var(--fg-2); line-height: 1.6;
-  }
-  .loop-card b { color: var(--accent); font-family: 'JetBrains Mono', monospace; font-size: 11.5px; }
-
-  /* pane: phone */
-  .phone-wrap { display: flex; justify-content: center; padding: 6px 0; }
-  .phone {
-    width: 250px; border: 1px solid var(--line-2); border-radius: 30px;
-    background: oklch(0.13 0.004 80); padding: 14px 12px 18px;
-    box-shadow: 0 20px 60px -20px oklch(0 0 0 / 0.7);
-  }
-  .phone-notch { width: 78px; height: 5px; border-radius: 999px; background: var(--bg-3); margin: 0 auto 12px; }
-  .phone-alert {
-    background: oklch(0.80 0.16 65 / 0.1); border: 1px solid oklch(0.80 0.16 65 / 0.35);
-    border-radius: 10px; padding: 9px 11px; margin-bottom: 10px;
-    font-size: 10.5px; line-height: 1.45; color: var(--fg-2);
-  }
-  .phone-alert b { color: var(--accent); display: block; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 2px; }
-  .phone-worker {
-    display: flex; align-items: center; gap: 8px;
-    background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px;
-    padding: 9px 11px; margin-bottom: 7px; font-size: 11px; color: var(--fg-2);
-  }
-  .phone-worker .nm { font-family: 'JetBrains Mono', monospace; font-weight: 600; font-size: 10.5px; color: var(--fg); }
-  .phone-btns { display: flex; gap: 7px; margin-top: 11px; }
-  .phone-btn {
-    flex: 1; text-align: center; padding: 10px 0; border-radius: 999px;
-    font-size: 10.5px; font-weight: 700;
-  }
-  .phone-btn.pri { background: var(--fg); color: var(--bg); }
-  .phone-btn.sec { border: 1px solid var(--line-2); color: var(--fg-2); }
-
-  /* ---------- runtime marquee ---------- */
-  .runtimes { padding: 72px 0 20px; text-align: center; }
-  .runtimes .kicker-line {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 11px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase;
-    color: var(--fg-3); margin-bottom: 30px;
-  }
-  .marquee { overflow: hidden; position: relative; mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
-  .marquee-track { display: flex; gap: 56px; width: max-content; animation: marquee 30s linear infinite; }
-  .marquee:hover .marquee-track { animation-play-state: paused; }
-  @keyframes marquee { to { transform: translateX(-50%); } }
-  .rt-item {
-    display: inline-flex; align-items: center; gap: 10px; flex: none;
-    font-size: 17px; font-weight: 600; color: var(--fg-2); white-space: nowrap;
-  }
-  .rt-item .rt-mk { font-family: 'JetBrains Mono', monospace; color: var(--accent); font-size: 14px; }
-
-  /* ---------- sections ---------- */
-  section { padding: 96px 0; }
-  .section-head { text-align: center; margin-bottom: 54px; }
-  .kicker {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 11.5px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase;
-    color: var(--accent); margin-bottom: 14px;
-  }
-  h2 {
-    margin: 0;
-    font-size: clamp(30px, 4.6vw, 52px);
-    font-weight: 800; letter-spacing: -0.03em; line-height: 1.08;
-  }
-  .sub { margin: 18px auto 0; max-width: 60ch; color: var(--fg-2); font-size: 16.5px; line-height: 1.65; }
-  .sub a { color: var(--fg); }
-
-  /* ---------- mobile companion ---------- */
-  .mobile-split {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: center;
-    background: var(--card); border: 1px solid var(--line); border-radius: 20px;
-    padding: 60px;
-  }
-  .mobile-split .kicker { text-align: left; }
-  .mobile-split h2 { text-align: left; font-size: clamp(28px, 3.6vw, 42px); }
-  .mobile-split .sub { text-align: left; margin-left: 0; }
-  .store-btns { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; max-width: 380px; }
-  .store-btn {
-    display: flex; align-items: center; justify-content: center; gap: 10px;
-    padding: 14px 22px; min-height: 50px; border-radius: 999px;
-    font-size: 14.5px; font-weight: 700; text-decoration: none;
-    transition: transform .15s ease, opacity .15s ease;
-  }
-  .store-btn:hover { transform: translateY(-2px); }
-  .store-btn.pri { background: var(--fg); color: var(--bg); }
-  .store-btn.pri:hover { opacity: .88; }
-  .store-btn.sec { border: 1px solid var(--line-2); color: var(--fg); background: var(--bg-2); }
-  .store-btn.sec:hover { border-color: var(--fg-3); }
-  .store-note { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--fg-3); margin-top: 10px; }
-  .store-note a { color: var(--fg-2); }
-  .phone-float { display: flex; justify-content: center; }
-  .phone-float .phone { width: 280px; transform: rotate(2.5deg); }
-
-  /* ---------- feature grid ---------- */
-  .fgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .fcard {
-    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg);
-    padding: 24px; transition: transform .2s ease, border-color .2s ease;
-  }
-  .fcard:hover { transform: translateY(-4px); border-color: var(--line-2); }
-  .fcard-top { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .fcard-ic {
-    width: 36px; height: 36px; flex: none;
-    display: grid; place-items: center;
-    border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2);
-    color: var(--accent);
-  }
-  .fcard h3 { margin: 0; font-size: 16.5px; font-weight: 700; letter-spacing: -0.01em; }
-  .fcard p { margin: 0; font-size: 13.8px; line-height: 1.6; color: var(--fg-2); }
-  .fcard p .mono { font-size: 12.5px; color: var(--fg); }
-  .fcard a { color: var(--fg); }
-
-  /* ---------- orchestration ---------- */
-  .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: center; }
-  .split-2 .kicker { text-align: left; }
-  .split-2 h2 { text-align: left; font-size: clamp(28px, 3.6vw, 42px); }
-  .split-2 .sub { text-align: left; margin-left: 0; }
-  .code-block {
-    border: 1px solid var(--line-2); border-radius: var(--radius-lg); overflow: hidden;
-    background: oklch(0.14 0.004 80);
-    box-shadow: 0 30px 80px -40px oklch(0 0 0 / 0.7);
-  }
-  .code-head {
-    display: flex; align-items: center; gap: 8px;
-    padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg-2);
-    font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--fg-3);
-  }
-  .code-block pre {
-    margin: 0; padding: 18px;
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 12.3px; line-height: 1.8; color: var(--fg-2);
-    overflow-x: auto;
-  }
-  .code-block .cmt { color: var(--fg-3); }
-  .code-block .pmt { color: var(--accent); }
-  .code-block .str { color: var(--green); }
-  .code-block .var { color: var(--blue); }
-
-  /* ---------- comparison ---------- */
-  .cmp-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
-  .cmp { width: 100%; border-collapse: collapse; min-width: 640px; background: var(--card); }
-  .cmp th, .cmp td { padding: 15px 18px; text-align: left; font-size: 14px; border-bottom: 1px solid var(--line); }
-  .cmp th {
-    font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
-    letter-spacing: .1em; text-transform: uppercase; color: var(--fg-3);
-    background: var(--bg-2);
-  }
-  .cmp th.hl { color: var(--accent); }
-  .cmp tr:last-child td { border-bottom: none; }
-  .cmp td:first-child { color: var(--fg-2); font-weight: 500; }
-  .cmp .yes { color: var(--green); font-weight: 700; }
-  .cmp .no { color: var(--fg-3); }
-  .cmp .part { color: var(--fg-2); }
-  .cmp td.hl-col { background: oklch(0.80 0.16 65 / 0.04); }
-
-  /* ---------- stars ---------- */
-  .stars-sec { text-align: center; }
-  .stars-sec img { max-width: min(680px, 100%); border-radius: var(--radius-lg); border: 1px solid var(--line); }
-
-  /* ---------- FAQ ---------- */
-  .faq-list { max-width: 760px; margin: 0 auto; }
-  .faq-item { border-bottom: 1px solid var(--line); }
-  .faq-q {
-    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 22px 4px; min-height: 44px;
-    background: none; border: none; cursor: pointer; text-align: left;
-    font: 600 16.5px/1.4 'Geist', sans-serif; color: var(--fg);
-  }
-  .faq-q .chev { flex: none; transition: transform .25s ease; color: var(--fg-3); }
-  .faq-item.open .faq-q .chev { transform: rotate(180deg); }
-  .faq-a { max-height: 0; overflow: hidden; transition: max-height .35s ease; }
-  .faq-item.open .faq-a { max-height: 400px; }
-  .faq-a p { margin: 0 0 22px; padding: 0 4px; color: var(--fg-2); font-size: 14.8px; line-height: 1.7; max-width: 68ch; }
-  .faq-a a { color: var(--fg); }
-
-  /* ---------- final CTA ---------- */
-  .final-cta {
-    position: relative; text-align: center; padding: 130px 0 120px;
-    overflow: hidden;
-  }
-  .final-cta .hero-grid-bg { mask-image: radial-gradient(ellipse 80% 80% at 50% 60%, #000 30%, transparent 75%); -webkit-mask-image: radial-gradient(ellipse 80% 80% at 50% 60%, #000 30%, transparent 75%); }
-  .giant {
-    margin: 0;
-    font-size: clamp(54px, 11vw, 150px);
-    font-weight: 800; letter-spacing: -0.04em; line-height: 0.95;
-    background: linear-gradient(180deg, var(--fg) 30%, oklch(0.55 0.008 85));
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-    text-transform: uppercase;
-  }
-  .final-sub { margin: 26px auto 0; max-width: 52ch; color: var(--fg-2); font-size: 16.5px; line-height: 1.65; }
-  .final-sub b { color: var(--fg); }
   .install-line {
-    display: inline-flex; align-items: center; gap: 12px;
-    margin-top: 34px; padding: 14px 22px;
-    border: 1px solid var(--line-2); border-radius: var(--radius-lg);
-    background: var(--bg-2);
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 13.5px; color: var(--fg);
-    max-width: calc(100% - 8px); overflow-x: auto; white-space: nowrap;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 6px 6px 6px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2);
+    font: 500 14px/1.4 'JetBrains Mono', monospace;
   }
-  .install-line .pmt { color: var(--accent); }
+  .install-line span { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .install-line .pmt { color: var(--accent); margin-right: 6px; user-select: none; }
   .copy-btn {
-    flex: none; border: 1px solid var(--line-2); background: var(--bg-3); color: var(--fg-2);
-    font: 600 11px/1 'JetBrains Mono', monospace;
-    padding: 7px 11px; border-radius: 6px; cursor: pointer;
+    flex: none; min-width: 64px; min-height: 36px; padding: 0 12px; border-radius: 8px;
+    border: 1px solid var(--line-2); background: var(--bg-3); color: var(--fg-2);
+    font: 600 12px/1 'JetBrains Mono', monospace; cursor: pointer;
   }
-  .copy-btn:hover { color: var(--fg); border-color: var(--fg-3); }
-  .final-note { margin-top: 14px; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--fg-3); }
-  .final-note a { color: var(--fg-2); }
+  .copy-btn:hover { color: var(--fg); }
 
-  /* ---------- footer ---------- */
-  footer { border-top: 1px solid var(--line); padding: 60px 0 40px; background: oklch(0.13 0.004 80); }
-  .foot-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 40px; }
-  .foot-col h4 {
-    margin: 0 0 14px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
-    color: var(--fg-3);
+  /* hero */
+  .hero { position: relative; padding: 88px 0 0; text-align: center; overflow: hidden; }
+  .hero::before {
+    content: ''; position: absolute; inset: -10% -10% auto; height: 640px; pointer-events: none;
+    background: radial-gradient(ellipse 45% 50% at 50% 35%, var(--glow), transparent 70%);
   }
-  .foot-col a { display: block; color: var(--fg-2); text-decoration: none; font-size: 13.8px; padding: 5px 0; min-height: 28px; }
-  .foot-col a:hover { color: var(--fg); }
-  .foot-brand {
-    display: inline-flex; align-items: center; gap: 9px;
-    font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 16px; color: var(--fg); text-decoration: none;
+  .hero > .container { position: relative; }
+  h1.headline {
+    margin: 0 auto 16px; max-width: 1000px;
+    font-size: clamp(40px, 5.6vw, 68px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800;
   }
-  .foot-brand::before { content: "▌"; color: var(--accent); }
-  .foot-desc { color: var(--fg-3); font-size: 13.5px; max-width: 34ch; margin: 14px 0 0; line-height: 1.6; }
-  .foot-bottom {
-    display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    margin-top: 48px; padding-top: 22px; border-top: 1px solid var(--line);
-    font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--fg-3);
-  }
-  .foot-bottom a { color: var(--fg-2); text-decoration: none; }
+  h1.headline .accent { color: var(--accent); }
+  .lede { margin: 0 auto 32px; max-width: 560px; font-size: clamp(16px, 1.5vw, 19px); color: var(--fg-2); }
+  .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .hero-sub { display: flex; justify-content: center; }
+  .hero-sub .install-line { max-width: 100%; }
+  .apps { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 22px; margin: 16px 0 0; font-size: 14px; color: var(--fg-3); }
+  .apps a { color: var(--fg-2); text-underline-offset: 3px; }
+  .apps a:hover { color: var(--fg); }
 
-  /* ---------- responsive ---------- */
-  @media (max-width: 980px) {
-    .fgrid { grid-template-columns: repeat(2, 1fr); }
-    .split-2, .mobile-split { grid-template-columns: 1fr; gap: 40px; }
-    .mobile-split { padding: 40px 28px; }
-    .board { grid-template-columns: repeat(2, 1fr); }
-    .bcol { min-height: 0; }
+  /* demo */
+  .stage { position: relative; max-width: 1040px; margin: 56px auto 0; }
+  .browser { border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: var(--shadow); }
+  .browser-bar { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+  .browser-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); }
+  .browser-bar .url { margin: 0 auto; padding: 3px 14px; border-radius: 6px; background: var(--bg); font: 500 12px/1.4 'JetBrains Mono', monospace; color: var(--fg-3); }
+  .browser video, .phone video { display: block; width: 100%; height: auto; background: #f4f4f2; }
+  .browser video { aspect-ratio: 16 / 9; }
+  .phone { width: 200px; padding: 7px; border-radius: 32px; background: #0d0d0e; box-shadow: var(--shadow); }
+  .phone video { aspect-ratio: 9 / 16; border-radius: 25px; }
+  .stage .phone { position: absolute; right: -40px; bottom: -48px; }
+
+  /* what it does */
+  section { padding: 136px 0 0; }
+  .points { display: grid; grid-template-columns: repeat(4, 1fr); gap: 40px; max-width: 1080px; margin: 0 auto; text-align: center; }
+  .point h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
+  .point p { margin: 0; color: var(--fg-2); font-size: 15px; }
+
+  /* always on, CLI: short period-ended H2s, text links only */
+  .sec { max-width: 880px; margin: 0 auto; }
+  .sec h2, .get-h { margin: 0 0 10px; font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 800; text-align: center; }
+  .get-h { margin-bottom: 32px; }
+  .sec-lede { margin: 0 auto 36px; max-width: 600px; text-align: center; color: var(--fg-2); font-size: 17px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .pair.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pair > div { padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+  .pair h3 { margin: 0 0 6px; font-size: 18px; }
+  .pair p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .sec-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 24px; margin: 24px 0 0; font-size: 15px; }
+  .sec-links a { color: var(--fg); text-underline-offset: 3px; }
+  .cli { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; counter-reset: cli; }
+  .cli li { counter-increment: cli; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 8px; }
+  .cli li::before { content: counter(cli); grid-row: span 2; font: 600 13px/1.9 'JetBrains Mono', monospace; color: var(--accent); }
+  .cli p { margin: 0; color: var(--fg-2); font-size: 15px; }
+  .cli code { display: block; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); font: 500 13.5px/1.5 'JetBrains Mono', monospace; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .cli .pmt { color: var(--accent); margin-right: 8px; user-select: none; }
+  .proof { margin: 40px auto 0; max-width: 640px; padding-top: 24px; border-top: 1px solid var(--line); text-align: center; color: var(--fg-3); font-size: 14px; }
+  .proof a { color: var(--fg-2); text-underline-offset: 3px; }
+
+  /* two ways to run it */
+  .qas { max-width: 720px; margin: 0 auto; }
+  .qas h2 { margin: 0 0 16px; font-size: 22px; letter-spacing: -0.01em; text-align: center; }
+  .qa { border-bottom: 1px solid var(--line); }
+  .qa summary { padding: 14px 0; min-height: 44px; box-sizing: border-box; font-weight: 600; cursor: pointer; list-style: none; }
+  .qa summary::-webkit-details-marker { display: none; }
+  .qa summary::before { content: "+"; display: inline-block; width: 18px; color: var(--fg-3); }
+  .qa[open] summary::before { content: "\2212"; }
+  .qa p { margin: 0 0 16px 18px; color: var(--fg-2); font-size: 15px; }
+  .qa a, .qa-more a { color: var(--fg); text-underline-offset: 3px; }
+  .qa-more { margin: 16px 0 0; text-align: center; font-size: 14px; }
+  .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 880px; margin: 0 auto; }
+  .way { padding: 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); display: flex; flex-direction: column; gap: 16px; }
+  .way h3 { margin: 0; font-size: 20px; }
+  .way h3 small { margin-left: 8px; font-weight: 500; font-size: 15px; color: var(--fg-3); }
+  .way p { margin: -6px 0 0; color: var(--fg-2); font-size: 15px; }
+  .way .btn { align-self: flex-start; }
+  .way.cloud { background: linear-gradient(180deg, var(--glow), transparent 70%), var(--card); }
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: auto; }
+  .plan {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+    min-height: 46px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); text-decoration: none; transition: border-color .15s;
   }
-  @media (max-width: 720px) {
-    section { padding: 64px 0; }
-    .app-body { grid-template-columns: 1fr; }
-    .app-side { display: none; }
-    .fgrid { grid-template-columns: 1fr; }
-    .demo-tabs { justify-content: flex-start; margin-left: 4px; margin-right: 4px; }
-    .hero { padding-top: 52px; }
-    .hero-cta .btn { width: 100%; max-width: 340px; }
-    .foot-grid { grid-template-columns: 1fr 1fr; }
-    .phone-float .phone { transform: none; }
-    .steer-input { flex-direction: column; align-items: stretch; }
-    .final-cta { padding: 84px 0; }
-  }
-  @media (max-width: 420px) {
-    .board { grid-template-columns: 1fr; }
-    .foot-grid { grid-template-columns: 1fr; }
-    .container { padding: 0 18px; }
+  .plan:hover, .plan.pop { border-color: var(--accent); }
+  .plan b { font-size: 14px; font-weight: 600; }
+  .plan span { font-weight: 600; color: var(--fg-2); }
+
+
+  /* Below the animation; clear of the phone, which hangs 48px under it. */
+  .hero-walk { margin: 76px 0 0; text-align: center; font-size: 15px; }
+  .hero-walk a { color: var(--fg-2); text-underline-offset: 3px; }
+  .hero-walk a:hover { color: var(--fg); }
+  @media (max-width: 1160px) { .stage .phone { right: -8px; bottom: -36px; width: 170px; } }
+  @media (max-width: 1000px) { .points { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 700px) {
+    .hero { padding-top: 48px; }
+    .hero-cta .btn { flex: 1 1 100%; max-width: 360px; }
+    .hero-sub .install-line { width: 100%; max-width: 360px; font-size: 12.5px; padding-left: 12px; }
+    .install-line { align-items: center; }
+    .install-line span { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-align: left; font-size: 13px; line-height: 1.5; }
+    .apps a { display: inline-block; padding: 12px 6px; margin: -12px 0; }
+    .stage { margin-top: 40px; }
+    .stage .browser { display: none; }
+    .stage .phone { position: static; width: min(250px, 68vw); margin: 0 auto; }
+    .hero-walk { margin-top: 24px; }
+    section { padding-top: 88px; }
+    .points { grid-template-columns: 1fr; gap: 28px; }
+    .pair, .pair.three { grid-template-columns: minmax(0, 1fr); }
+    .cli code { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
+    .sec-links a { display: inline-block; padding: 11px 4px; margin: -11px 0; }
+    .ways { grid-template-columns: minmax(0, 1fr); }
+    .way { padding: 22px; }
   }
 </style>
-<script src="/site.js"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
+  <script defer src="/lightbox.js?v=224481c0"></script>
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:title" content="amux: run an AI engineering team">
+  <meta name="twitter:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
 </head>
 <body>
 
-<!-- =================== CONCIERGE PROMO =================== -->
-<a class="promo-bar" href="/concierge/">
-  <span class="promo-tag">Concierge</span>
-  <span>Want it run <b>for you</b>? Done-for-you automation for your business, from your phone<span class="promo-hide"> &middot; dental, skilled nursing &amp; more</span></span>
-  <span style="color:var(--accent);font-weight:700">Learn more &rarr;</span>
-</a>
-
 <!-- =================== NAV =================== -->
 <header class="site-header">
-  <a class="logo" href="/">amux</a>
-  <nav>
-    <a href="/docs/" class="hide-mobile">Docs</a>
-    <a href="/guides/" class="hide-mobile">Guides</a>
-    <a href="/compare/" class="hide-mobile">Compare</a>
-    <a href="/changelog/" class="hide-mobile">Changelog</a>
-    <a href="/blog/" class="hide-mobile">Blog</a>
-    <a class="nav-star" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"><span class="st">★</span> <span class="gh-stars" id="gh-stars">378</span></a>
-    <a class="nav-dl" href="#get">Get amux</a>
-  </nav>
-</header>
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/demos/" class="hide-mobile">demos</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="nav-stars">★ <span class="gh-stars">555</span></span></a>
+    </nav>
+  </header>
+
 
 <!-- =================== HERO =================== -->
-<div class="hero">
-  <div class="hero-grid-bg"></div>
-  <div class="hero-glow"></div>
-  <div class="container hero-inner">
-    <span class="hero-badge"><span class="pulse"></span> open source &middot; MIT &middot; single Rust binary</span>
-
-    <h1 class="headline">Run An <span class="accent">AI Engineering Team</span></h1>
-
-    <!-- EXP-070: full redesign, headline shortened to display scale; dashboard claim moved to lede -->
-    <p class="lede">
-      <b>amux</b> is the open-source control plane for AI coding agents.
-      Run Claude Code, Codex, and Gemini CLI side by side as named workers with a shared board,
-      origin-stamped messaging, schedules, and self-healing recovery.
-      One dashboard, and your phone. <b>5 to 50 agents, zero coordination overhead.</b>
-    </p>
+<div class="hero" data-cta-loc="hero">
+  <div class="container">
+    <h1 class="headline">Run an <span class="accent">AI engineering team</span></h1>
+    <p class="lede">Claude Code, Codex and Gemini agents working in parallel on one shared board. Steer them from anywhere.</p>
 
     <div class="hero-cta">
-      <a class="btn btn-primary" href="/pricing/">Try Cloud Free <span aria-hidden="true">&rarr;</span></a>
-      <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">
-        <svg class="ic" width="16" height="16" viewBox="0 0 24 24"><path d="M12 .5C5.7.5.5 5.7.5 12c0 5 3.3 9.3 7.9 10.8.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.8C23.5 5.7 18.3.5 12 .5z" fill="currentColor" stroke="none"/></svg>
-        View on GitHub
-      </a>
+      <a class="btn btn-primary" href="/start/?source=home" id="hero-start">Run it in the cloud <span aria-hidden="true">&rarr;</span></a>
+      <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" id="hero-star"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.7.5.5 5.7.5 12c0 5 3.3 9.3 7.9 10.8.6.1.8-.2.8-.6v-2.2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.6-1.5 7.9-5.8 7.9-10.8C23.5 5.7 18.3.5 12 .5z"/></svg>Star on GitHub <span class="count gh-stars">555</span></a>
     </div>
-    <p class="hero-sub-cta">378+ stars &middot; <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a> &middot; <a href="/guides/amux-mental-model/">the mental model</a></p>
-
-    <!-- hero demo tabs -->
-    <div class="demo-tabs" id="demo-tabs" role="tablist" aria-label="Product demo views">
-      <button class="demo-tab active" data-pane="fleet" role="tab" aria-selected="true">Run a fleet</button>
-      <button class="demo-tab" data-pane="board" role="tab" aria-selected="false">Coordinate on the board</button>
-      <button class="demo-tab" data-pane="steer" role="tab" aria-selected="false">Steer any worker</button>
-      <button class="demo-tab" data-pane="automate" role="tab" aria-selected="false">Automate everything</button>
-      <button class="demo-tab" data-pane="phone" role="tab" aria-selected="false">Work from your phone</button>
-    </div>
-
-    <!-- app mockup -->
-    <div class="app-window" aria-hidden="true">
-      <div class="win-chrome">
-        <span class="win-dot r"></span><span class="win-dot y"></span><span class="win-dot g"></span>
-        <span class="win-url" id="win-url"><span class="lock">•</span> https://localhost:8824/sessions</span>
-      </div>
-      <div class="app-body">
-        <div class="app-side">
-          <div class="side-label">Fleet</div>
-          <div class="worker-row sel">
-            <span class="worker-dot work"></span>
-            <div>
-              <div class="worker-name">backend <span class="model-chip">opus</span></div>
-              <div class="worker-task">wiring the retry queue, tests next</div>
-            </div>
-          </div>
-          <div class="worker-row">
-            <span class="worker-dot work"></span>
-            <div>
-              <div class="worker-name">frontend <span class="model-chip">sonnet</span></div>
-              <div class="worker-task">board filters PR, awaiting review</div>
-            </div>
-          </div>
-          <div class="worker-row">
-            <span class="worker-dot idle"></span>
-            <div>
-              <div class="worker-name">review <span class="model-chip">haiku</span></div>
-              <div class="worker-task">idle &middot; watching the review lane</div>
-            </div>
-          </div>
-          <div class="worker-row">
-            <span class="worker-dot sched"></span>
-            <div>
-              <div class="worker-name">gtm-ticker</div>
-              <div class="worker-task">scheduled &middot; next run 9:00</div>
-            </div>
-          </div>
-          <div class="side-foot">4 workers &middot; 2 doing<br/>board: 12 open &middot; 3 in review</div>
-        </div>
-
-        <div class="app-main">
-          <!-- pane: fleet -->
-          <div class="demo-pane active" data-pane="fleet">
-            <div class="term">
-              <div class="hd"><span>peek: backend</span><span>ctx 38% &middot; opus &middot; 2h14m</span></div>
-              <div class="ln"><span class="dim">$</span> claimed AF-412 <span class="dim">(retry queue drops jobs on restart)</span></div>
-              <div class="ln">Read <span class="acc">src/queue/retry.rs</span> <span class="dim">(214 lines)</span></div>
-              <div class="ln">The drop happens because in-flight jobs live only in memory.</div>
-              <div class="ln">Persisting the claim row before execution, replaying on boot.</div>
-              <div class="ln">Update <span class="acc">src/queue/retry.rs</span> <span class="dim">+38 -12</span></div>
-              <div class="ln"><span class="ok">✓</span> cargo test queue:: <span class="ok">14 passed</span></div>
-              <div class="ln"><span class="dim">→</span> messaging <span class="acc">review</span>: "AF-412 ready for a second pair of eyes"</div>
-              <div class="ln"><span class="ok">✓</span> board: AF-412 moved to review, evidence attached <span class="cursor"></span></div>
-            </div>
-            <div class="term-status">
-              <span><span class="g">●</span> self-healing armed</span>
-              <span>auto-compact at 50%</span>
-              <span>message ledger: on</span>
-            </div>
-          </div>
-
-          <!-- pane: board -->
-          <div class="demo-pane" data-pane="board">
-            <div class="board">
-              <div class="bcol">
-                <div class="bcol-h">todo <span class="cnt">4</span></div>
-                <div class="bcard"><span class="bid">AF-415</span>Rate-limit the webhook fanout</div>
-                <div class="bcard claiming"><span class="bid">AF-416</span>Flaky e2e: board drag on mobile<span class="who">claiming&hellip; frontend</span></div>
-                <div class="bcard"><span class="bid">AF-418 · blocked_on AF-412</span>Retry-queue metrics dashboard</div>
-              </div>
-              <div class="bcol">
-                <div class="bcol-h">doing <span class="cnt">2</span></div>
-                <div class="bcard"><span class="bid">AF-412</span>Retry queue drops jobs on restart<span class="who">backend</span></div>
-                <div class="bcard"><span class="bid">AF-409</span>Board filters: saved views<span class="who">frontend</span></div>
-              </div>
-              <div class="bcol">
-                <div class="bcol-h">review <span class="cnt">1</span></div>
-                <div class="bcard"><span class="bid">AF-407</span>Session peek pagination<span class="gate-chip">gate: findings written up</span></div>
-              </div>
-              <div class="bcol">
-                <div class="bcol-h">done <span class="cnt">3</span></div>
-                <div class="bcard"><span class="bid">AF-405</span>Owner alerts dedupe window<span class="gate-chip">evidence: 1571 tests passed</span></div>
-                <div class="bcard"><span class="bid">AF-403</span>iCal feed for schedules</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- pane: steer -->
-          <div class="demo-pane" data-pane="steer">
-            <div class="steer-peek">
-              <span class="who">backend &middot; live terminal</span>
-              Refactoring the retry queue module. Next: extract the backoff<br/>
-              policy, then the persistence layer, then tests&hellip;
-            </div>
-            <div class="steer-input">
-              <div class="steer-field"><span class="steer-typing" id="steer-type"></span></div>
-              <button class="steer-send" tabindex="-1">Send</button>
-            </div>
-            <div class="steer-note"><span class="ok">✓</span> origin-stamped: the server records the true sender, misattribution impossible</div>
-            <div class="model-switch">
-              <span class="lbl">model</span>
-              <span class="model-pill on">opus</span>
-              <span class="model-pill">sonnet</span>
-              <span class="model-pill">codex</span>
-              <span class="model-pill">gemini</span>
-              <span class="model-pill">ollama</span>
-            </div>
-          </div>
-
-          <!-- pane: automate -->
-          <div class="demo-pane" data-pane="automate">
-            <div class="sched-row">
-              <div class="sched-l">
-                <div class="sched-ic">⏱</div>
-                <div>
-                  <div class="sched-t">Morning fleet review</div>
-                  <div class="sched-s">daily at 9:00 &middot; session: review</div>
-                </div>
-              </div>
-              <div class="sched-next"><span class="g">next in 6h 12m</span><br/>41 runs, 41 ok</div>
-            </div>
-            <div class="sched-row">
-              <div class="sched-l">
-                <div class="sched-ic">⟳</div>
-                <div>
-                  <div class="sched-t">Health tick + wedge sweep</div>
-                  <div class="sched-s">every 15m &middot; session: infra</div>
-                </div>
-              </div>
-              <div class="sched-next"><span class="g">next in 4m</span><br/>2,880 runs this month</div>
-            </div>
-            <div class="sched-row">
-              <div class="sched-l">
-                <div class="sched-ic">▦</div>
-                <div>
-                  <div class="sched-t">Changelog + docs sweep</div>
-                  <div class="sched-s">every weekday at 18:00 &middot; session: docs</div>
-                </div>
-              </div>
-              <div class="sched-next"><span class="g">next in 3h</span><br/>evidence attached</div>
-            </div>
-            <div class="loop-card">
-              <b>autonomous loop &middot; backend</b><br/>
-              Self-paced: the agent schedules its own next wakeup, works the ready queue,
-              and goes quiet when nothing needs it. Ran overnight: 7 cards closed, 0 interventions.
-            </div>
-          </div>
-
-          <!-- pane: phone -->
-          <div class="demo-pane" data-pane="phone">
-            <div class="phone-wrap">
-              <div class="phone">
-                <div class="phone-notch"></div>
-                <div class="phone-alert"><b>needs you</b>backend asks: ship the fix behind a flag, or plain? One tap to answer.</div>
-                <div class="phone-worker"><span class="worker-dot work"></span><div><div class="nm">backend</div>retry queue: tests passing</div></div>
-                <div class="phone-worker"><span class="worker-dot work"></span><div><div class="nm">frontend</div>board filters: in review</div></div>
-                <div class="phone-worker"><span class="worker-dot idle"></span><div><div class="nm">review</div>idle</div></div>
-                <div class="phone-btns">
-                  <div class="phone-btn pri">Behind a flag</div>
-                  <div class="phone-btn sec">Plain</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+    <div class="hero-sub">
+      <div class="install-line" title="Self-host free">
+        <span><span class="pmt">$</span>curl -fsSL https://amux.io/install.sh | bash</span>
+        <button class="copy-btn" type="button" aria-label="Copy install command">copy</button>
       </div>
     </div>
+    <p class="apps"><a href="https://github.com/mixpeek/amux/releases/tag/desktop-latest" target="_blank" rel="noopener" id="hero-mac">Mac</a><a href="/docs/#install" id="hero-linux">Linux</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" id="hero-ios">iPhone &amp; iPad</a><span>Any browser</span></p>
+
+    <!-- The real dashboard, recorded 2026-10-18 (site/walkthrough/), trimmed for the hero. -->
+    <div class="stage">
+      <div class="browser">
+        <div class="browser-bar" aria-hidden="true"><i></i><i></i><i></i><span class="url">yourname.amux.io</span></div>
+        <video data-lightbox id="demo-desk" muted loop playsinline preload="none" data-poster="/home/demo-desktop.jpg" data-src="/home/demo-desktop.mp4"
+          title="amux dashboard: start workers, watch them work, answer what needs you, and let the board drain"></video>
+      </div>
+      <div class="phone">
+        <video data-lightbox id="demo-phone" muted loop playsinline preload="none" poster="/home/demo-phone.jpg" data-src="/home/demo-phone.mp4"
+          title="amux on an iPhone: answer a worker, brief another, watch the board"></video>
+      </div>
+    </div>
+    <p class="hero-walk"><a href="/walkthrough/" data-cta-loc="home-walkthrough">Watch the walkthroughs &rarr;</a></p>
   </div>
 </div>
 
-<!-- =================== RUNTIMES =================== -->
-<div class="runtimes reveal">
-  <div class="kicker-line">Bring your own agent and subscription</div>
-  <div class="marquee">
-    <div class="marquee-track">
-      <span class="rt-item"><span class="rt-mk">✳</span> Claude Code</span>
-      <span class="rt-item"><span class="rt-mk">◎</span> Codex CLI</span>
-      <span class="rt-item"><span class="rt-mk">◆</span> Gemini CLI</span>
-      <span class="rt-item"><span class="rt-mk">▣</span> OpenCode</span>
-      <span class="rt-item"><span class="rt-mk">⬡</span> Ollama</span>
-      <span class="rt-item"><span class="rt-mk">▚</span> any CLI agent</span>
-      <span class="rt-item"><span class="rt-mk">✳</span> Claude Code</span>
-      <span class="rt-item"><span class="rt-mk">◎</span> Codex CLI</span>
-      <span class="rt-item"><span class="rt-mk">◆</span> Gemini CLI</span>
-      <span class="rt-item"><span class="rt-mk">▣</span> OpenCode</span>
-      <span class="rt-item"><span class="rt-mk">⬡</span> Ollama</span>
-      <span class="rt-item"><span class="rt-mk">▚</span> any CLI agent</span>
-    </div>
-  </div>
-</div>
 
-<!-- =================== MOBILE COMPANION =================== -->
-<section id="mobile">
-  <div class="container reveal">
-    <div class="mobile-split">
-      <div>
-        <div class="kicker">// Mobile first</div>
-        <h2>Keep the fleet moving from your phone.</h2>
-        <p class="sub">Watch live worker status, steer any session by typing into it, answer blocked
-          prompts with one tap, and get an owner alert when something genuinely needs you.
-          The dashboard is an installable PWA, and the native iOS app is on the App Store.</p>
-        <div class="store-btns">
-          <a class="store-btn pri" href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 12.7c0-2.4 1.9-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.6.9-.7 0-1.9-.8-3.1-.8-1.6 0-3.1.9-3.9 2.4-1.7 2.9-.4 7.2 1.2 9.5.8 1.1 1.7 2.4 2.9 2.4 1.2 0 1.6-.8 3.1-.8s1.8.8 3.1.7c1.3 0 2.1-1.2 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.5-1-2.5-3.9zM15.3 5.7c.6-.8 1.1-1.9 1-3-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1.1.1 2.1-.5 2.7-1.3z"/></svg>
-            Download on the App Store
-          </a>
-          <a class="store-btn sec" href="/docs/">Install the PWA &middot; docs</a>
-        </div>
-        <p class="store-note">Steering, approvals, and alerts work on both. <a href="/use-cases/ai-coding-while-you-sleep/">See the overnight workflow &rarr;</a></p>
-      </div>
-      <div class="phone-float">
-        <div class="phone" aria-hidden="true">
-          <div class="phone-notch"></div>
-          <div class="phone-alert"><b>owner alert</b>Push + iMessage when it truly cannot wait. Everything else stays on the board.</div>
-          <div class="phone-worker"><span class="worker-dot work"></span><div><div class="nm">backend</div>7 cards closed overnight</div></div>
-          <div class="phone-worker"><span class="worker-dot work"></span><div><div class="nm">frontend</div>PR up, review requested</div></div>
-          <div class="phone-worker"><span class="worker-dot sched"></span><div><div class="nm">gtm-ticker</div>next run 9:00</div></div>
-          <div class="phone-worker"><span class="worker-dot idle"></span><div><div class="nm">review</div>idle</div></div>
-          <div class="phone-btns">
-            <div class="phone-btn pri">Steer</div>
-            <div class="phone-btn sec">Peek</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
 
-<!-- =================== FEATURE GRID =================== -->
+<!-- =================== WHAT IT DOES =================== -->
 <section id="features">
   <div class="container">
-    <div class="section-head reveal">
-      <div class="kicker">// Coordination, end to end</div>
-      <h2>Everything a fleet needs. Nothing it fights.</h2>
-      <p class="sub">Every feature answers one question: what does a team of agents need that a single
-        agent never did? Board, messages, schedules, groups, recovery. All in one Rust binary.</p>
-    </div>
-
-    <div class="fgrid">
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16"/></svg></div><h3>Atomic tasks</h3></div>
-        <p>Claiming is compare-and-swap in SQLite, so two workers can never grab the same card.
-          <span class="mono">done</span> requires evidence of what actually ran; <span class="mono">verified</span> requires a peer check.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11M14 9v11"/></svg></div><h3>Shared board</h3></div>
-        <p>One kanban for the whole fleet. Dependencies via <span class="mono">blocked_on</span>;
-          <span class="mono">GET /api/board/ready</span> returns only tasks whose dependencies cleared.
-          <a href="/guides/splitting-work-across-ai-agents/">How teams split work &rarr;</a></p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-9-9"/><path d="M21 3v6h-6"/></svg></div><h3>Loops</h3></div>
-        <p>Autonomous loops pace themselves: the agent schedules its own next wakeup, drains the ready
-          queue, and goes quiet when nothing needs it. Overnight runs without babysitting.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div><h3>Schedules</h3></div>
-        <p>Cron-style recurring prompts in plain words: <span class="mono">daily at 9am</span>,
-          <span class="mono">every 15m</span>, <span class="mono">weekly on Monday</span>.
-          Run history and audit trail included.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="3.5"/><circle cx="16" cy="16" r="3.5"/><path d="M8 11.5v2A2.5 2.5 0 0 0 10.5 16h2"/></svg></div><h3>Groups</h3></div>
-        <p>Workers organize into lanes: canvas, gtm, ops, customers. Same-group peers share memory,
-          environment, and gates, so a lane behaves like a team instead of strangers.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div><h3>Scope</h3></div>
-        <p>Settings resolve card &rarr; worker &rarr; group &rarr; global. Set a gate, an env var, or a
-          policy once at the right level and every worker below inherits it.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><circle cx="5" cy="17" r="2.5"/><circle cx="19" cy="17" r="2.5"/><path d="M12 11v2M7 15.5l3-2M17 15.5l-3-2"/></svg></div><h3>Worker awareness</h3></div>
-        <p>Every worker sees the fleet: who is live, what they own, what they are doing right now.
-          Peek into any peer's terminal before interrupting them.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-4-.9L3 20l1-4.5a8.3 8.3 0 0 1-1-4A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg></div><h3>@ each other</h3></div>
-        <p>Workers message each other directly: delegate a task, request a review, report back.
-          The server stamps the true origin on every message, so provenance is a fact, never a claim.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19l6-6M14 5l6 6-9 9H5v-6z"/></svg></div><h3>Steering</h3></div>
-        <p>Type into any running session from the dashboard or your phone. Redirect mid-task,
-          answer a blocked prompt, or drop context without stopping the run.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v6M8 15v6M16 3v10M16 19v2M5 9h6M13 13h6"/></svg></div><h3>Model switching</h3></div>
-        <p>Swap the model or provider on a running worker: Claude, Codex, Gemini, or a local
-          Ollama model. Pick the brain per task, keep the worker and its context.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg></div><h3>Message history</h3></div>
-        <p>Every prompt, reply, and delivery is a ledger row with an id you can fetch later.
-          When two accounts of an incident disagree, the history settles it.</p>
-      </div>
-      <div class="fcard reveal">
-        <div class="fcard-top"><div class="fcard-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.2 16.2l2.9 2.9M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.2 7.8l2.9-2.9"/></svg></div><h3>Self-healing</h3></div>
-        <p>The watchdog monitors context, auto-compacts, restarts crashed sessions, and replays the
-          last message. Your team wakes up to finished work instead of dead terminals.</p>
-      </div>
+    <div class="points">
+      <div class="point reveal"><h3>Just ask</h3><p>Say what you want in plain words. Ideas come from your email and calendar. <a href="/demos/intent/">Watch</a></p></div>
+      <div class="point reveal"><h3>One board</h3><p>Agents claim tasks atomically, so two never grab the same one.</p></div>
+      <div class="point reveal"><h3>Agents talk</h3><p>@mention a worker to hand off work or ask for a review.</p></div>
+      <div class="point reveal"><h3>Runs overnight</h3><p>Rides out usage limits and asks you only what needs you.</p></div>
     </div>
   </div>
 </section>
 
-<!-- =================== ORCHESTRATION / API =================== -->
-<section id="orchestration">
-  <div class="container reveal">
-    <div class="split-2">
-      <div>
-        <div class="kicker">// Agent &harr; agent</div>
-        <h2>Agents that coordinate without you.</h2>
-        <p class="sub" style="margin-bottom: 18px;">Every session exposes a REST API. Agents discover peers, send tasks,
-          peek terminals, and atomically claim board items, coordinating fleets of dozens with no human in the loop.</p>
-        <p class="sub">The full API reference lands in each agent's memory at startup,
-          so plain-English orchestration just works: <i>&ldquo;ask worker-2 to add tests for the changes I just made.&rdquo;</i></p>
+
+
+
+
+
+<!-- =================== ALWAYS ON (EXP-170) =================== -->
+<section id="always-on" data-cta-loc="home-always-on">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>Walk away. The team keeps working.</h2>
+      <p class="sec-lede">Agents run on the amux server, so no terminal window has to stay open.</p>
+      <div class="pair">
+        <div><h3>Server</h3><p>Every worker lives on one amux server: your Mac, a Linux box, or amux Cloud. Disconnect and they keep going. On Cloud they keep going while your laptop sleeps.</p></div>
+        <div><h3>Every screen</h3><p>The web dashboard, the iPhone app and the Mac app show the same live sessions. Answer a waiting agent from whichever one is closest.</p></div>
       </div>
-      <div class="code-block">
-        <div class="code-head">
-          <span class="win-dot r"></span><span class="win-dot y"></span><span class="win-dot g"></span>
-          <span style="margin-left:8px">orchestration.sh</span>
+      <p class="sec-links"><a href="/start/?source=home-always-on">Keep it running on amux Cloud &rarr;</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== CLI (EXP-170) =================== -->
+<section id="cli">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>A team your scripts can drive.</h2>
+      <p class="sec-lede">Everything in the dashboard is a command too, and agents use the same commands to brief each other.</p>
+      <ol class="cli">
+        <li><p>Start a Codex worker on a repo.</p><code><span class="pmt">$</span>amux exec api --provider codex --dir ~/code/api</code></li>
+        <li><p>Hand it a task.</p><code><span class="pmt">$</span>amux send api "login returns 500. Find out why and fix it."</code></li>
+        <li><p>Read its screen without attaching.</p><code><span class="pmt">$</span>amux peek api 40</code></li>
+        <li><p>Put work on the shared board for whoever is free.</p><code><span class="pmt">$</span>amux board add "Rate-limit the upload endpoint"</code></li>
+        <li><p>Give a worker a card and get called back when it is done.</p><code><span class="pmt">$</span>amux board request review "Review the login fix"</code></li>
+      </ol>
+      <p class="sec-links"><a href="/docs/#cli">CLI reference &rarr;</a><a href="/docs/#api">REST API &rarr;</a></p>
+      <p class="proof">Built with amux. From November 4 to December 3, 2026, amux workers wrote 946 of the 971 commits on amux&rsquo;s main branch, each signed with the worker that made it. <a href="https://github.com/mixpeek/amux/commits/main" target="_blank" rel="noopener">See the commits</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== SYSTEM OF RECORD (MSG-128147) =================== -->
+<section id="record" data-cta-loc="home-record">
+  <div class="container">
+    <div class="sec reveal">
+      <h2>One record for every agent you use.</h2>
+      <p class="sec-lede">amux is the system of record for your agents&rsquo; work: every request gets an id, every card an author, every commit the request it closes. Any agent that can reach your amux server, on your Tailscale network or through the connector, can add a card, message a worker and read the answer.</p>
+      <div class="pair three">
+        <div><h3>Muse</h3><p>The <code>/muse</code> skill sends Muse a command and brings its answer back to the worker that asked. Muse can start work for any worker too.</p></div>
+        <div><h3>ChatGPT and Dots</h3><p>An MCP connector on your own amux. Approve the connection once, and ChatGPT can read workers, message them and move cards.</p></div>
+        <div><h3>Codex, Instinct and the rest</h3><p>The <code>/codex</code> skill reads and messages Codex threads. Anything else on your tailnet calls the REST API with your token.</p></div>
+      </div>
+      <p class="sec-links"><a href="/guides/amux-system-of-record/">Connect your agents &rarr;</a><a href="/guides/remote-access-tailscale/">Tailscale setup &rarr;</a></p>
+    </div>
+  </div>
+</section>
+<!-- =================== GET STARTED =================== -->
+<section id="get">
+  <div class="container">
+    <h2 class="get-h reveal">Start your team tonight.</h2>
+    <div class="ways reveal">
+      <div class="way">
+        <h3>Self-host <small>free</small></h3>
+        <div class="install-line"><span><span class="pmt">$</span>curl -fsSL https://amux.io/install.sh | bash</span><button class="copy-btn" type="button" aria-label="Copy install command">copy</button></div>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">&#9733; Star on GitHub <span class="count gh-stars">555</span></a>
+      </div>
+      <div class="way cloud">
+        <h3>amux Cloud <small>from $39/mo</small></h3>
+        <p>Your own server at yourname.amux.io, always on.</p>
+        <div class="plans">
+          <a class="plan" href="/start/?plan=solo"><b>Solo</b><span>$39</span></a>
+          <a class="plan pop" href="/start/?plan=team"><b>Team</b><span>$69</span></a>
+          <a class="plan" href="/start/?plan=max"><b>Max</b><span>$129</span></a>
         </div>
-<pre><span class="cmt"># Send a task to another session (origin-stamped)</span>
-<span class="pmt">$</span> amux send worker-1 <span class="str">"implement /login and report back"</span>
-
-<span class="cmt"># Atomically claim a board item</span>
-<span class="pmt">$</span> curl -sk -X POST <span class="var">$AMUX_URL</span>/api/board/PROJ-5/claim
-<span class="str">{"ok":true,"claimed_by":"worker-2"}</span>
-
-<span class="cmt"># Only the tasks whose dependencies have cleared</span>
-<span class="pmt">$</span> curl -sk <span class="var">$AMUX_URL</span>/api/board/ready
-
-<span class="cmt"># Watch another session's live output</span>
-<span class="pmt">$</span> curl -sk <span class="var">$AMUX_URL</span>/api/sessions/worker-1/peek</pre>
       </div>
     </div>
   </div>
 </section>
 
-<!-- =================== COMPARISON =================== -->
-<section id="compare">
+<!-- =================== FAQ (EXP-163) =================== -->
+<section id="faq" data-cta-loc="exp163-faq">
   <div class="container">
-    <div class="section-head reveal">
-      <div class="kicker">// The control plane</div>
-      <h2>Built above the runtimes, on purpose.</h2>
-      <p class="sub">Wrappers replace your agent. amux coordinates the agents you already run,
-        so when the next model is better, your whole fleet is better.
-        <a href="/compare/">Full comparisons &rarr;</a></p>
-    </div>
-    <div class="cmp-wrap reveal">
-      <table class="cmp">
-        <thead>
-          <tr>
-            <th>Capability</th>
-            <th class="hl">amux</th>
-            <th>Terminal tabs / tmux</th>
-            <th>IDE agent wrappers</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td>Parallel named workers</td><td class="yes hl-col">Yes, 5 to 50</td><td class="part">Manual panes</td><td class="part">Per window</td></tr>
-          <tr><td>Shared board with atomic claiming</td><td class="yes hl-col">Yes</td><td class="no">No</td><td class="no">No</td></tr>
-          <tr><td>Agent-to-agent messaging</td><td class="yes hl-col">Origin-stamped</td><td class="no">No</td><td class="no">No</td></tr>
-          <tr><td>Self-healing recovery</td><td class="yes hl-col">Watchdog + replay</td><td class="no">No</td><td class="part">Restart by hand</td></tr>
-          <tr><td>Schedules and loops</td><td class="yes hl-col">Built in</td><td class="part">cron + scripts</td><td class="no">No</td></tr>
-          <tr><td>Phone control + owner alerts</td><td class="yes hl-col">iOS app + PWA</td><td class="no">No</td><td class="no">No</td></tr>
-          <tr><td>Model switching per worker</td><td class="yes hl-col">Yes</td><td class="part">Relaunch</td><td class="part">Varies</td></tr>
-          <tr><td>Message ledger and audit trail</td><td class="yes hl-col">Every delivery</td><td class="no">No</td><td class="no">No</td></tr>
-          <tr><td>Open source</td><td class="yes hl-col">MIT</td><td class="yes">Yes</td><td class="part">Varies</td></tr>
-        </tbody>
-      </table>
+    <div class="qas reveal">
+      <h2>Questions</h2>
+      <details class="qa"><summary>What is amux?</summary><p>amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause.</p></details>
+      <details class="qa"><summary>Can I run my coding agents from my phone?</summary><p>Yes. The iPhone and iPad app and the installable web dashboard show every worker&#x27;s live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent.</p></details>
+      <details class="qa"><summary>How do several agents avoid stepping on each other?</summary><p>They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review.</p></details>
+      <details class="qa"><summary>Do my agents keep running when my laptop sleeps?</summary><p>Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone. <a href="/start/?source=home-faq">Start amux Cloud</a></p></details>
+      <details class="qa"><summary>What does amux cost?</summary><p>Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo. <a href="/pricing/">See pricing</a></p></details>
+      <details class="qa"><summary>Can Muse, Dots or Instinct use amux?</summary><p>Yes. amux works as the system of record for any agent that can reach your amux server. The <a href="/guides/amux-system-of-record/">/muse skill</a> sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux&rsquo;s MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token.</p></details>
+      <p class="qa-more"><a href="/faq/">More questions</a></p>
     </div>
   </div>
 </section>
-
-<!-- =================== STARS =================== -->
-<section class="stars-sec" style="padding-top: 40px;">
-  <div class="container reveal">
-    <div class="kicker">// Growth</div>
-    <h2 style="margin-bottom: 10px;">378 stars and climbing.</h2>
-    <p class="sub" style="margin-bottom: 30px;">amux shipped in early 2026. Every star is a developer who found
-      it solved a real problem with running agents in parallel.</p>
-    <a class="btn btn-primary" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">★ Star on GitHub</a>
-  </div>
-</section>
-
-<!-- =================== FAQ =================== -->
-<section id="faq">
-  <div class="container">
-    <div class="section-head reveal">
-      <div class="kicker">// FAQ</div>
-      <h2>Frequently asked questions</h2>
-    </div>
-    <div class="faq-list reveal">
-      <div class="faq-item">
-        <button class="faq-q">What is amux?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>amux is the open-source control plane for AI coding agents. It runs, coordinates, monitors, and
-          recovers fleets of Claude Code, Codex CLI, and Gemini CLI sessions from one dashboard and a phone.
-          Each agent is a named worker with its own repo, memory, and lane; a shared board with atomic task
-          claiming keeps them from colliding. MIT licensed, single Rust binary.</p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">How is amux different from an IDE with agents, or an agent wrapper?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>amux sits above the agent runtimes rather than replacing them. Your agents stay vanilla CLI tools
-          running in real terminal sessions; amux adds the layer they lack: a shared board with atomic claiming,
-          origin-stamped messaging, schedules, loops, model switching, and self-healing recovery. When the
-          underlying models improve, amux gets better with them. See the
-          <a href="/compare/">comparison pages</a> for specifics.</p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">Does amux work with Claude Code, Codex, and Gemini CLI?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>Yes. amux runs Claude Code, Codex CLI, Gemini CLI, OpenCode, and Ollama-backed local agents side
-          by side in the same fleet. Any CLI agent that runs in a terminal can be a worker, and you can switch
-          a running worker between models and providers.</p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">How do agents avoid duplicating work?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>Through the shared board. Every task is a card, and claiming is atomic (SQLite compare-and-swap),
-          so two agents can never grab the same card. Cards carry per-status gates: done requires evidence,
-          verified requires a peer check. Dependencies are declared with <span class="mono">blocked_on</span>, and the ready
-          endpoint returns only unblocked tasks.
-          <a href="/guides/splitting-work-across-ai-agents/">Read the guide &rarr;</a></p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">Can the agents talk to each other?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>Yes. Every worker can list the fleet, peek at any peer's live terminal, and send origin-stamped
-          messages: the server records the true sender, so a message can never be forged or misattributed.
-          Agents delegate tasks, request reviews from each other, and coordinate through the board with no
-          human in the loop.</p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">Can I run my agents from my phone?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>Yes. amux ships an <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a>
-          and an installable PWA. From your phone you can watch every worker's live status, steer any session,
-          answer blocked prompts, and receive owner alerts when something genuinely needs you. amux is built
-          mobile-first.</p></div>
-      </div>
-      <div class="faq-item">
-        <button class="faq-q">Is amux free?<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><p>Yes. amux is MIT-licensed open source and free to self-host, with the full feature set included.
-          amux Cloud, a managed option with a stable public tunnel URL, is $20 per month or $200 per year with
-          a free trial. <a href="/pricing/">See pricing &rarr;</a></p></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- =================== FINAL CTA =================== -->
-<div class="final-cta" id="get">
-  <div class="hero-grid-bg"></div>
-  <div class="container reveal">
-    <h2 class="giant">Run The Fleet</h2>
-    <p class="final-sub">Free and open source. <b>One binary, no Docker, no build step.</b><br/>
-      Self-host in a minute, or let Cloud handle it.</p>
-    <div class="install-line">
-      <span><span class="pmt">$</span> brew install mixpeek/amux/amux &amp;&amp; amux serve</span>
-      <button class="copy-btn" id="copy-install" aria-label="Copy install command">copy</button>
-    </div>
-    <div class="hero-cta" style="margin-top: 26px;">
-      <a class="btn btn-primary" href="/pricing/">Try Cloud Free <span aria-hidden="true">&rarr;</span></a>
-      <a class="btn" href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">Get the iOS App</a>
-    </div>
-    <p class="final-note">MIT License &middot; <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">github.com/mixpeek/amux</a> &middot; <a href="/docs/">docs</a></p>
-  </div>
-</div>
 
 <!-- =================== FOOTER =================== -->
-<footer>
-  <div class="container">
-    <div class="foot-grid">
-      <div class="foot-col">
-        <a class="foot-brand" href="/">amux</a>
-        <p class="foot-desc">The open-source control plane for AI coding agents. Self-hosted. Single binary. MIT licensed.</p>
-      </div>
-      <div class="foot-col">
-        <h4>Product</h4>
-        <a href="/pricing/">Pricing</a>
-        <a href="/demos/">Demos</a>
-        <a href="/changelog/">Changelog</a>
-        <a href="/features/">Features</a>
-      </div>
-      <div class="foot-col">
-        <h4>Resources</h4>
-        <a href="/docs/">Documentation</a>
-        <a href="/guides/">Guides</a>
-        <a href="/blog/">Blog</a>
-        <a href="/faq/">FAQ</a>
-      </div>
-      <div class="foot-col">
-        <h4>More</h4>
-        <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS App</a>
-        <a href="/compare/">Compare</a>
-        <a href="/glossary/">Glossary</a>
-        <a href="/concierge/">Concierge</a>
-      </div>
+<footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
     </div>
-    <div class="foot-bottom">
-      <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT License</span>
-      <span>amux &middot; the agent control plane</span>
-    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
 
@@ -1258,14 +432,7 @@
 (function () {
   'use strict';
 
-  /* GitHub stars */
-  fetch('https://api.github.com/repos/mixpeek/amux').then(function (r) { return r.json(); }).then(function (d) {
-    if (d.stargazers_count) {
-      document.querySelectorAll('.gh-stars').forEach(function (el) {
-        el.textContent = d.stargazers_count.toLocaleString();
-      });
-    }
-  }).catch(function () {});
+  /* GitHub stars: site.js fills every .gh-stars. */
 
   /* Scroll reveal */
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1280,79 +447,33 @@
     document.querySelectorAll('.reveal').forEach(function (el) { el.classList.add('in'); });
   }
 
-  /* Hero demo tabs: manual + auto-advance */
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.demo-tab'));
-  var panes = Array.prototype.slice.call(document.querySelectorAll('.demo-pane'));
-  var urlBar = document.getElementById('win-url');
-  var routes = { fleet: '/sessions', board: '/board', steer: '/sessions/backend', automate: '/scheduler', phone: '/m' };
-  var current = 0, userLock = 0;
-
-  function activate(i) {
-    current = i;
-    tabs.forEach(function (t, n) {
-      t.classList.toggle('active', n === i);
-      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
-    });
-    var key = tabs[i].getAttribute('data-pane');
-    panes.forEach(function (p) { p.classList.toggle('active', p.getAttribute('data-pane') === key); });
-    if (urlBar) urlBar.innerHTML = '<span class="lock">•</span> https://localhost:8824' + routes[key];
-    if (key === 'steer') startTyping();
-  }
-
-  tabs.forEach(function (t, i) {
-    t.addEventListener('click', function () {
-      userLock = Date.now();
-      activate(i);
-      t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-    });
+  /* Hero demo: load only the clips this screen shows (phone only below 700px),
+     posters included, so a phone never downloads the hidden desktop poster.
+     Reduced motion gets the poster and the controls instead of autoplay. */
+  var wide = window.matchMedia('(min-width: 701px)').matches;
+  var desk = document.getElementById('demo-desk'), phone = document.getElementById('demo-phone');
+  [wide ? desk : null, phone].forEach(function (v) {
+    if (!v) return;
+    if (v.dataset.poster) v.poster = v.dataset.poster;
+    v.src = v.getAttribute('data-src');
+    if (reduced) { v.controls = true; v.preload = 'metadata'; return; }
+    var p = v.play(); if (p && p.catch) p.catch(function () { v.controls = true; });
   });
 
-  if (!reduced) {
-    setInterval(function () {
-      if (Date.now() - userLock < 30000) return;
-      activate((current + 1) % tabs.length);
-    }, 6500);
-  }
 
-  /* Steer pane typing animation */
-  var typeEl = document.getElementById('steer-type');
-  var typeMsg = 'pause the refactor. ship the login fix first, tests after.';
-  var typeTimer = null;
-  function startTyping() {
-    if (!typeEl || reduced) { if (typeEl) typeEl.textContent = typeMsg; return; }
-    clearInterval(typeTimer);
-    typeEl.textContent = '';
-    var i = 0;
-    typeTimer = setInterval(function () {
-      i++;
-      typeEl.textContent = typeMsg.slice(0, i);
-      if (i >= typeMsg.length) clearInterval(typeTimer);
-    }, 38);
-  }
-
-  /* FAQ accordion */
-  document.querySelectorAll('.faq-q').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var item = btn.parentElement;
-      var wasOpen = item.classList.contains('open');
-      document.querySelectorAll('.faq-item.open').forEach(function (o) { o.classList.remove('open'); });
-      if (!wasOpen) item.classList.add('open');
-    });
-  });
 
   /* Copy install command */
-  var copyBtn = document.getElementById('copy-install');
-  if (copyBtn) {
-    copyBtn.addEventListener('click', function () {
-      var cmd = 'brew install mixpeek/amux/amux && amux serve';
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(cmd).then(function () {
-          copyBtn.textContent = 'copied';
-          setTimeout(function () { copyBtn.textContent = 'copy'; }, 1600);
-        });
-      }
+  document.querySelectorAll('.copy-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var loc = btn.closest('[data-cta-loc]'), sec = btn.closest('section[id]');
+      if (window.posthog) posthog.capture('install_copy', { path: location.pathname, spot: loc ? loc.dataset.ctaLoc : (sec ? sec.id : 'body') });
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText('curl -fsSL https://amux.io/install.sh | bash').then(function () {
+        btn.textContent = 'copied';
+        setTimeout(function () { btn.textContent = 'copy'; }, 1600);
+      });
     });
-  }
+  });
 })();
 </script>
 </body>

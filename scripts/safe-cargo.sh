@@ -68,6 +68,42 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # `_TC_RECEIPT` is set by test-contended.sh, which writes its own receipt at the
 # end of its run. Two identical receipts would be harmless and confusing.
 
+# --- LIB TESTS FIRST (family RCA 20261201-142110) ----------------------------
+# A workspace test build (`test --workspace`, and `nextest run --workspace`,
+# which runs `cargo test --no-run --workspace`) compiles amux-server's library
+# and its library test harness side by side, each near 9 GB: 17.3 GB in one
+# process family on the Mac, over the cleanup tick's 15% share, twice in a
+# week (20261127-110050, 20261201-142110). No job count separates them. So a
+# workspace test build first runs `cargo test --no-run --workspace --lib`,
+# which builds the library test harnesses alone; the full build then reuses
+# them and compiles the plain library, so at most one heavy compile runs at a
+# time (measured 2026-12-01: step 2 compiled lib and bins, and lib --test was
+# fresh). Its own call through this script holds and releases its own slot.
+# On by default when two ~10 GB compiles would pass 15% of this host's RAM
+# (under 133 GB); AMUX_CARGO_SPLIT_LIB_TESTS=1 forces it, 0 turns it off.
+_split="${AMUX_CARGO_SPLIT_LIB_TESTS:-auto}"
+if [ "$_split" != 0 ]; then
+  _sub=""; _ws=0; _lib=0
+  for _a in "$@"; do
+    case "$_a" in
+      --workspace|--all) _ws=1 ;;
+      --lib|--no-run=lib) _lib=1 ;;
+    esac
+  done
+  case "${1:-}" in test) _sub=test ;; nextest) [ "${2:-}" = run ] && _sub=nextest ;; esac
+  if [ "$_split" = auto ]; then
+    _hm="${AMUX_CARGO_HOST_MB:-$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || awk '/^MemTotal:/ {print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) / 1048576 ))}"
+    case "$_hm" in ''|*[!0-9]*) _hm=0 ;; esac
+    [ "$_hm" -gt 0 ] && [ "$_hm" -lt 136192 ] || _sub=""
+  fi
+  if [ -n "$_sub" ] && [ "$_ws" = 1 ] && [ "$_lib" = 0 ]; then
+    _t0=$(date +%s)
+    _src=0
+    AMUX_CARGO_SPLIT_LIB_TESTS=0 bash "$0" test --no-run --workspace --lib --quiet >/dev/null 2>&1 || _src=$?
+    echo "safe-cargo.sh: built the library test harnesses first in $(( $(date +%s) - _t0 ))s (rc $_src), so one heavy compile runs at a time (verdict=cargo_lib_tests_first)" >&2
+  fi
+fi
+
 # --- CONCURRENCY THROTTLE (AMUX-4288, 2026-09-09) ---------------------------
 # Confirmed live: enough lanes invoking this wrapper AT ONCE (each a full
 # workspace check/clippy/test) pinned every core on this 4-thread box and ran
@@ -91,6 +127,70 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 # exists to contain) -- unlike flock, the kernel does not clean it up. Each
 # slot records its holder's pid; a blocked acquirer that finds a dead pid
 # reclaims the slot instead of queuing behind a lock nobody will ever release.
+# --- SIZED TO THE HOST (2026-10-27) -------------------------------------------
+# The defaults below were sized for the 64 GB Mac: two builds at once, each
+# allowed 12 GB. On a 7.7 GB amux Cloud server that budget is larger than the
+# machine. Measured on the sandbox: the builder's deploy build, a worker's
+# clippy and a cargo test ran together, the box hit memory pressure level 4
+# with load 54 and 18 MB free, the kernel OOM-killed three compilers, and
+# amux-server stopped answering so nobody could reach their workers.
+#
+# So a host under 16 GB runs one build at a time, and every build is capped at
+# 70% of the host's RAM (never above 12 GB), with swap up to half the cap. The
+# sandbox's deploy build of amux-server peaks at 4.3-5.8 GB (budget log), so
+# 5.4 GB of RAM plus 2.7 GB of swap fits it and still leaves 2.3 GB of RAM for
+# the server and workers.
+#
+# On systemd the kernel enforces it on the build's own scope, at 85% of the
+# host rather than the 70% budget. At 70% (MemoryMax until 2026-10-28) the
+# sandbox's deploy build failed every time for a day: the final link of
+# amux-server is ONE rustc process at 5.5 GB anon RSS, the cgroup OOM-killed it
+# at 5.4 GB (kernel log, task=rustc), and the box stayed on an old build.
+# MemoryHigh was tried instead and is wrong here: it throttles rather than
+# kills, so a runaway build crawls until the hour-long timeout. Above the
+# line the build is killed, and it is the kernel's first choice under host
+# pressure anyway (cargo-budget.py sets its oom_score_adj to 900). AMUX_CARGO_HOST_MB
+# stands in for the measured size (tests, and hosts that cannot report one).
+_host_mb="${AMUX_CARGO_HOST_MB:-}"
+if [ -z "$_host_mb" ]; then
+  if [ -r /proc/meminfo ]; then
+    _host_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || true)
+  else
+    # Absolute path: the builder's PATH omits /usr/sbin, so a bare `sysctl`
+    # read nothing and every deploy build fell back to the fixed 12 GB cap
+    # (64 of 64 runs logged cargo_host_sized measured=false, 2026-12-04). The
+    # deploy build peaked at 12.0-13.2 GB and was killed each time, so nothing
+    # newer than 8991a0fce could activate while main was green.
+    _host_mb=$(( $( { /usr/sbin/sysctl -n hw.memsize || sysctl -n hw.memsize; } 2>/dev/null || echo 0) / 1048576 ))
+  fi
+fi
+case "$_host_mb" in ''|*[!0-9]*) _host_mb=0 ;; esac
+if [ "$_host_mb" -gt 0 ]; then
+  # The ceiling scales with the host: 12 GB is right for the 16 GB sandbox, and
+  # on a 96 GB Mac a warm-cache `cargo check --workspace --all-targets` peaked at
+  # 12.9 GB and was killed (pre-commit, 2026-11-17), refusing three commits as
+  # an unattributable "clippy failure". A sixth of the host, two builds at a
+  # time, is a third of RAM at most.
+  #
+  # A QUARTER, not a sixth (12-05): an amux-server test build now peaks at
+  # 17-20 GB by this budget's count, so the sixth (16 GB on this Mac) stopped
+  # every amux-server land gate as rust_unmeasured (14 receipts since 11-24,
+  # "cargo_budget_stopped" reason=memory), and no amux-server change could be
+  # judged. Two builds at a time are now half of RAM at most.
+  _ceil=$(( _host_mb / 4 )); [ "$_ceil" -ge 12288 ] || _ceil=12288
+  _host_cap=$(( _host_mb * 70 / 100 ))
+  [ "$_host_cap" -le "$_ceil" ] || _host_cap=$_ceil
+  export AMUX_CARGO_MAX_RSS_MB="${AMUX_CARGO_MAX_RSS_MB:-$_host_cap}"
+  if [ "$_host_mb" -lt 16384 ]; then
+    export AMUX_CARGO_MAX_CONCURRENT="${AMUX_CARGO_MAX_CONCURRENT:-1}"
+  fi
+  echo "safe-cargo.sh: host ${_host_mb} MB: ${AMUX_CARGO_MAX_CONCURRENT:-2} build(s) at a time," \
+       "each capped at ${AMUX_CARGO_MAX_RSS_MB} MB (verdict=cargo_host_sized measured=true)" >&2
+else
+  echo "safe-cargo.sh: host memory unreadable; using the fixed defaults" \
+       "(verdict=cargo_host_sized measured=false)" >&2
+fi
+
 _throttle_max="${AMUX_CARGO_MAX_CONCURRENT:-2}"
 case "$_throttle_max" in
   ''|*[!0-9]*|0) echo 'cargo_budget_refused: AMUX_CARGO_MAX_CONCURRENT must be positive' >&2; exit 75 ;;
@@ -138,19 +238,54 @@ done
 # silent no-op forever -- confirmed live in testing before this shipped, the
 # exact bug this comment is here to stop someone re-introducing.
 echo $$ > "$_throttle_slot.pid" 2>/dev/null || true
-_throttle_release() { rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; }
+_throttle_release() { rm -f "${_SC_SOURCE_SNAPSHOT:-}"; rmdir "$_throttle_slot" 2>/dev/null || true; rm -f "$_throttle_slot.pid" 2>/dev/null || true; _tmux_release; }
+_tmux_release() { :; }
 trap '_throttle_release' EXIT
+
+# TESTS GET A PRIVATE TMUX SERVER, NEVER THE FLEET'S (cpu RCA 2026-12-03).
+# A test run inherits the pane's $TMUX and the default socket, so any test that
+# lists sessions through the real router reached the LIVE fleet server: land
+# gates running worker_types_e2e and trailing_slash_roots spawned 13 tmux
+# capture-pane shims at a time, each ~75% of a core, one per real worker, and
+# the server's own fleet build went from 20 s to 241 s while the 1-minute load
+# reached 141 on 28 cores. A test that wants a server of its own still sets
+# TMUX_TMPDIR itself and wins; AMUX_TEST_LIVE_TMUX=1 keeps the caller's.
+case "${1:-}" in
+  test|nextest)
+    if [ "${AMUX_TEST_LIVE_TMUX:-0}" != 1 ]; then
+      _SC_TMUX_DIR=$(mktemp -d "${TMPDIR:-/tmp}/safe-cargo-tmux.XXXXXX") || _SC_TMUX_DIR=""
+      if [ -n "$_SC_TMUX_DIR" ]; then
+        unset TMUX TMUX_PANE
+        export TMUX_TMPDIR="$_SC_TMUX_DIR"
+        # A test that started a server on this socket and never killed it would
+        # otherwise outlive the run as an orphan (25 found on 2026-12-01).
+        _tmux_release() {
+          [ -n "${_SC_TMUX_DIR:-}" ] || return 0
+          TMUX_TMPDIR="$_SC_TMUX_DIR" tmux kill-server >/dev/null 2>&1 || true
+          rm -rf -- "$_SC_TMUX_DIR"
+        }
+        echo "safe-cargo.sh: tests use a private tmux server in $_SC_TMUX_DIR, not the fleet's (verdict=cargo_test_tmux_isolated)" >&2
+      fi
+    fi
+    ;;
+esac
 
 _receipt=""
 if [ "${1:-}" = "test" ] && [ -z "${_TC_RECEIPT:-}" ]; then
   _receipt="$(cd "$(dirname "$0")" && pwd)/write-test-receipt.sh"
   [ -x "$_receipt" ] || _receipt=""
+  if [ -n "$_receipt" ]; then
+    _SC_SOURCE_SNAPSHOT=$(mktemp) || _SC_SOURCE_SNAPSHOT=""
+    if [ -n "$_SC_SOURCE_SNAPSHOT" ]; then "$_receipt" --snapshot "$_SC_SOURCE_SNAPSHOT"; fi
+    export AMUX_TEST_SOURCE_SNAPSHOT="$_SC_SOURCE_SNAPSHOT"
+  fi
 fi
 
 _target_guard="$(cd "$(dirname "$0")" && pwd)/cargo-target-guard.py"
 _budget="$(cd "$(dirname "$0")" && pwd)/cargo-budget.py"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}"
 _guard_cmd=(python3 "$_target_guard" run --target "$CARGO_TARGET_DIR")
+if [ "${1:-}" = "clean" ]; then _guard_cmd+=(--exclusive-run); fi
 # Cargo's explicit --target-dir wins over the environment. Lease both roots.
 _next_target=0
 for _arg in "$@"; do
@@ -167,7 +302,24 @@ if [ -d /run/systemd/system ]; then
          "Offload remotely instead, or run systemd-run --user --scope by hand." >&2
     exit 1
   fi
-  CMD=(systemd-run --user --scope --quiet
+  _scope_limits=()
+  if [ -n "${AMUX_CARGO_MAX_RSS_MB:-}" ]; then
+    # The budget's sampled RSS check can overshoot between probes; the cgroup
+    # cannot. Swap is held to half the cap: room for a deploy build's peak,
+    # bounded so a capped build cannot thrash the disk everyone pages from.
+    _scope_max=$(( _host_mb > 0 ? _host_mb * 85 / 100 : AMUX_CARGO_MAX_RSS_MB ))
+    [ "$_scope_max" -ge "$AMUX_CARGO_MAX_RSS_MB" ] || _scope_max=$AMUX_CARGO_MAX_RSS_MB
+    _scope_limits=(-p "MemoryMax=${_scope_max}M"
+                   -p "MemorySwapMax=$(( AMUX_CARGO_MAX_RSS_MB / 2 ))M")
+    # With the kernel holding RAM to the cap, the budget's sampled check is
+    # only a backstop. It sums RSS over the build's processes, which counts
+    # shared pages twice (the deploy build has read 5.8 GB that way), so at
+    # the same number it would stop builds the cgroup lets finish.
+    echo "safe-cargo.sh: kernel stops the build at ${_scope_max} MB RAM + $(( AMUX_CARGO_MAX_RSS_MB / 2 )) MB swap" \
+         "(verdict=cargo_scope_capped)" >&2
+    export AMUX_CARGO_MAX_RSS_MB=$(( AMUX_CARGO_MAX_RSS_MB * 3 / 2 ))
+  fi
+  CMD=(systemd-run --user --scope --quiet ${_scope_limits[@]+"${_scope_limits[@]}"}
        --working-directory="$(pwd)"
        --setenv=CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}"
        --setenv=PATH="$PATH"
@@ -178,6 +330,50 @@ else
        "There is no pane scope for an OOM to cascade into here." >&2
   CMD=("${_guard_cmd[@]}" -- python3 "$_budget" -- cargo "$@")
 fi
+
+# CARGO RUNS AT NICE 10 (cpu RCA 20261201-111538). Every lane's commit hook
+# runs a workspace clippy and check through this script, and lanes build and
+# test through it too, all at normal priority: the amux lane alone held 236%
+# of the Mac's CPU at full priority while the 15-minute load stood at 141% of
+# 28 cores. The deploy builder and the land gate already run at nice 10; a
+# build here now yields the same way. AMUX_CARGO_NICE sets the target
+# niceness (0 keeps the caller's); a caller already at or above it is left
+# alone, so a land gate's nice 10 is not pushed to 20.
+_want="${AMUX_CARGO_NICE:-10}"
+case "$_want" in ''|*[!0-9]*) _want=10 ;; esac
+_have="$(ps -o nice= -p $$ 2>/dev/null | tr -d ' ')"
+case "$_have" in ''|*[!0-9-]*) _have=0 ;; esac
+if [ "$_want" -gt "$_have" ]; then
+  CMD=(nice -n "$(( _want - _have ))" "${CMD[@]}")
+  echo "safe-cargo.sh: cargo runs at nice $_want (was $_have; AMUX_CARGO_NICE=0 keeps the caller's) (verdict=cargo_niced)" >&2
+fi
+
+# TESTS RUN WITHOUT THE LANE'S AMUX SCOPE ENV, AS CI DOES (12-05). A lane's
+# scoped switches reach the tests through the process env: the amux lane runs
+# with its board off (AMUX_DISPATCH_BACKLOG_WHEN_IDLE=0, AMUX_BOARD_*=0,
+# AMUX_TASK_GUARD*), and 29 board and session tests failed in its land gates
+# (receipts 16045d64, 5dd30da7, 93e64388), passed in CI, and failed the same
+# way on origin/main here. Every AMUX_* is dropped for test and nextest except
+# this script's own (AMUX_CARGO_*, AMUX_TEST_*) and the target guard's
+# (AMUX_CLEANUP_SUPERSEDED_KEEP, AMUX_RS_DISK_CLEAR_ONLY).
+# AMUX_TEST_KEEP_ENV=1 keeps them all.
+case "${1:-}" in
+  test|nextest)
+    if [ "${AMUX_TEST_KEEP_ENV:-0}" != 1 ]; then
+      _sc_drop=()
+      while IFS= read -r _k; do
+        case "$_k" in
+          AMUX_CARGO_*|AMUX_TEST_*|AMUX_CLEANUP_SUPERSEDED_KEEP|AMUX_RS_DISK_CLEAR_ONLY) ;;
+          AMUX_*) _sc_drop+=(-u "$_k") ;;
+        esac
+      done < <(env | sed -n 's/^\(AMUX_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u)
+      if [ "${#_sc_drop[@]}" -gt 0 ]; then
+        CMD=(env "${_sc_drop[@]}" "${CMD[@]}")
+        echo "safe-cargo.sh: tests run without $(( ${#_sc_drop[@]} / 2 )) AMUX_* variable(s) of the caller's scope, as CI does (AMUX_TEST_KEEP_ENV=1 keeps them) (verdict=cargo_test_env_scrubbed n=$(( ${#_sc_drop[@]} / 2 )))" >&2
+      fi
+    fi
+    ;;
+esac
 
 # No more `exec` here (see the throttle comment above) -- the EXIT trap that
 # releases this invocation's concurrency slot has to actually run, and `exec`

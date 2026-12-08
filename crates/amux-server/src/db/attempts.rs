@@ -9,16 +9,11 @@
 //! attempt log and the lease can only disagree when a path bypasses both.
 //! [`reconcile_orphans`] closes those.
 //!
-//! WHY THE TABLE IS ENSURED HERE AND NOT IN A NUMBERED MIGRATION. On
-//! 2026-09-14 the live database recorded migration 69 as
-//! `0069_worker_lifecycle`, applied by a dirty build from the shared checkout
-//! while origin/main registered only 68 (AMUX-4533). `migrate.rs` skips a
-//! version it has already applied without reading the name, so a
-//! `0069_task_attempts` landing on origin would boot green on that box and
-//! never create this table, and every lease change would then fail its write
-//! transaction. `CREATE TABLE IF NOT EXISTS` at the point of use cannot be
-//! skipped that way. Move it into a migration once the version collision is
-//! resolved on origin.
+//! The table is created by migration 0176. It used to be ensured here, at the
+//! point of use, because `migrate.rs` skipped a version it had already applied
+//! without reading the name (AMUX-4533: a dirty build recorded 69 as
+//! `0069_worker_lifecycle`). The runner now detects that mismatch and applies
+//! the registered migration, so the workaround is gone.
 //!
 //! Outcome vocabulary (NULL while the attempt runs):
 //! done | review | blocked | parked | needs_input | failed | discarded |
@@ -33,29 +28,6 @@ use std::collections::HashMap;
 
 /// The actor the lease reaper advances as. An attempt it ends is `abandoned`.
 pub const LEASE_REAPER_ACTOR: &str = "amux:lease-reaper";
-
-/// Create the table and its indexes if absent. Cheap (a no-op parse once the
-/// table exists) and only called on lease changes, which are rare next to reads.
-pub fn ensure_table(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS task_attempts (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            card        TEXT    NOT NULL,
-            attempt     INTEGER NOT NULL,
-            worker      TEXT    NOT NULL,
-            generation  INTEGER NOT NULL,
-            started_at  INTEGER NOT NULL,
-            ended_at    INTEGER,
-            outcome     TEXT,
-            to_status   TEXT,
-            ended_by    TEXT,
-            reason      TEXT
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_task_attempts_card_attempt ON task_attempts(card, attempt);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_task_attempts_running ON task_attempts(card) WHERE ended_at IS NULL;
-        CREATE INDEX IF NOT EXISTS idx_task_attempts_worker ON task_attempts(worker, started_at);",
-    )
-}
 
 /// A read against a database where no lease has changed since this shipped has
 /// no table yet. That is "no attempts", not an error.
@@ -138,7 +110,6 @@ pub fn record_lease_change(
     if prev_holder == new_holder {
         return Ok(());
     }
-    ensure_table(conn)?;
     if prev_holder.is_some() {
         let outcome = outcome_for(to_status, actor, new_holder.is_some());
         close_running(conn, card, outcome, to_status, actor, reason, now)?;
@@ -146,7 +117,15 @@ pub fn record_lease_change(
     if let Some(worker) = new_holder {
         // A running attempt left by a bypass path would violate the one-running
         // index; close it honestly as orphaned rather than failing the claim.
-        close_running(conn, card, "orphaned", to_status, actor, Some("superseded by a new lease"), now)?;
+        close_running(
+            conn,
+            card,
+            "orphaned",
+            to_status,
+            actor,
+            Some("superseded by a new lease"),
+            now,
+        )?;
         let next: i64 = conn.query_row(
             "SELECT COALESCE(MAX(attempt), 0) + 1 FROM task_attempts WHERE card = ?1",
             [card],
@@ -193,7 +172,8 @@ fn list_for_card_inner(conn: &Connection, card: &str) -> rusqlite::Result<Vec<At
 /// set, which is bounded by the number of leased cards, not the board size.
 pub fn running_attempt_numbers(conn: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
     let inner = || -> rusqlite::Result<HashMap<String, i64>> {
-        let mut st = conn.prepare("SELECT card, attempt FROM task_attempts WHERE ended_at IS NULL")?;
+        let mut st =
+            conn.prepare("SELECT card, attempt FROM task_attempts WHERE ended_at IS NULL")?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
         rows.collect()
     };
@@ -261,7 +241,6 @@ pub fn open_holds_for_worker(conn: &Connection, worker: &str) -> rusqlite::Resul
 /// Returns how many were closed, which the reaper publishes: a steady nonzero
 /// count names a bypass path worth routing through `advance`.
 pub fn reconcile_orphans(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
-    ensure_table(conn)?;
     conn.execute(
         "UPDATE task_attempts SET ended_at = ?1, outcome = 'orphaned', ended_by = 'amux:attempt-reconcile', \
              to_status = (SELECT status FROM issues i WHERE i.id = task_attempts.card), \
@@ -305,7 +284,18 @@ mod tests {
         assert_eq!(running_attempt_numbers(&conn).unwrap().get("C"), Some(&1));
 
         // Reaper reclaims: attempt 1 abandoned, nothing running.
-        record_lease_change(&conn, "C", Some("a"), None, 2, "todo", LEASE_REAPER_ACTOR, Some("silent"), 200).unwrap();
+        record_lease_change(
+            &conn,
+            "C",
+            Some("a"),
+            None,
+            2,
+            "todo",
+            LEASE_REAPER_ACTOR,
+            Some("silent"),
+            200,
+        )
+        .unwrap();
         assert!(running_attempt_numbers(&conn).unwrap().is_empty());
 
         // Re-claimed by b, then b hands it to c mid-doing.
@@ -315,11 +305,17 @@ mod tests {
         record_lease_change(&conn, "C", Some("c"), None, 5, "review", "c", None, 500).unwrap();
 
         let all = list_for_card(&conn, "C").unwrap();
-        let got: Vec<(i64, &str, Option<&str>)> =
-            all.iter().map(|a| (a.attempt, a.worker.as_str(), a.outcome.as_deref())).collect();
+        let got: Vec<(i64, &str, Option<&str>)> = all
+            .iter()
+            .map(|a| (a.attempt, a.worker.as_str(), a.outcome.as_deref()))
+            .collect();
         assert_eq!(
             got,
-            vec![(1, "a", Some("abandoned")), (2, "b", Some("reassigned")), (3, "c", Some("review"))]
+            vec![
+                (1, "a", Some("abandoned")),
+                (2, "b", Some("reassigned")),
+                (3, "c", Some("review"))
+            ]
         );
         assert_eq!(all[0].reason.as_deref(), Some("silent"));
     }
@@ -343,11 +339,32 @@ mod tests {
         record_lease_change(&conn, "KEEP", None, Some("a"), 1, "doing", "a", None, 1).unwrap();
         record_lease_change(&conn, "GONE", None, Some("a"), 1, "doing", "a", None, 1).unwrap();
         // A raw UPDATE, the way board hygiene discards: no choke point sees it.
-        conn.execute("UPDATE issues SET status='discarded', lease_owner=NULL WHERE id='GONE'", []).unwrap();
+        conn.execute(
+            "UPDATE issues SET status='discarded', lease_owner=NULL WHERE id='GONE'",
+            [],
+        )
+        .unwrap();
         assert_eq!(reconcile_orphans(&conn, 9).unwrap(), 1);
         let gone = list_for_card(&conn, "GONE").unwrap();
         assert_eq!(gone[0].outcome.as_deref(), Some("orphaned"));
         assert_eq!(gone[0].to_status.as_deref(), Some("discarded"));
-        assert_eq!(running_attempt_numbers(&conn).unwrap().get("KEEP"), Some(&1));
+        assert_eq!(
+            running_attempt_numbers(&conn).unwrap().get("KEEP"),
+            Some(&1)
+        );
+    }
+}
+
+#[cfg(test)]
+mod schema_at_boot {
+    /// AMUX-5374: the table must exist straight after migrations, not only once
+    /// a runtime job first touches it, or a re-open changes the table set.
+    #[test]
+    fn task_attempts_exists_after_apply_all() {
+        let conn = crate::db::migrate::test_memdb();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='task_attempts'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "task_attempts must be created by apply_all");
     }
 }

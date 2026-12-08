@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex | amux</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.">
+  <meta name="keywords" content="amux system of record, connect muse to coding agents, chatgpt mcp connector amux, dots chatgpt agent integration, instinct ai agent, codex threads amux, ai agent system of record, tailscale ai agent api">
+  <link rel="canonical" href="https://amux.io/guides/amux-system-of-record/">
+  <meta property="og:title" content="Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex">
+  <meta property="og:description" content="Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.">
+  <meta property="og:url" content="https://amux.io/guides/amux-system-of-record/">
+  <meta property="og:image" content="https://amux.io/og/guides-amux-system-of-record.jpg">
+  <meta property="og:image:alt" content="Use amux as the System of Record for Your AI Agents: Connect Muse, Dots, Instinct and Codex">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://amux.io/guides/"}, {"@type": "ListItem", "position": 3, "name": "amux as your system of record", "item": "https://amux.io/guides/amux-system-of-record/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex", "description": "Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.", "url": "https://amux.io/guides/amux-system-of-record/", "datePublished": "2026-12-05", "dateModified": "2026-12-05", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/guides-amux-system-of-record.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/guides/amux-system-of-record/"}, "about": [{"@type": "Thing", "name": "System of record"}, {"@type": "Thing", "name": "Muse"}, {"@type": "Thing", "name": "Dots"}, {"@type": "Thing", "name": "Instinct"}, {"@type": "Thing", "name": "Codex"}, {"@type": "Thing", "name": "Model Context Protocol"}, {"@type": "Thing", "name": "Tailscale"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a system of record for AI agents?", "acceptedAnswer": {"@type": "Answer", "text": "The one place that records every request, who made it, which agent did the work and where the result landed. In amux that is your own server: messages have MSG ids, board cards record their author, commits cite the request they close, and amux audit shows each worker’s actions."}}, {"@type": "Question", "name": "Can Muse send work to my coding agents?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. With the /muse skill, a worker sends Muse a command and gets the answer back, and Muse can start work with muse-reply --to <worker>. Muse reads its inbox through its paired Mac, so it needs that Mac, or muse-sync on it, to reach your amux server."}}, {"@type": "Question", "name": "Can ChatGPT or Dots use amux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, through amux’s MCP connector at /mcp. You publish it from Settings, add it as a custom connector in ChatGPT and approve the connection code in amux. It can read workers and the board, message a worker, add a card and move a card."}}, {"@type": "Question", "name": "Does my amux need to be on the public internet?", "acceptedAnswer": {"@type": "Answer", "text": "No. Agents on your tailnet call the API over Tailscale. The ChatGPT connector uses a tunnel that forwards only /mcp and the OAuth paths, so the dashboard and /api stay private."}}, {"@type": "Question", "name": "Which agents can connect?", "acceptedAnswer": {"@type": "Answer", "text": "Any agent that can reach your amux server: one that can make an HTTPS call on your tailnet, add a remote MCP connector, or read and write files on the Mac running amux. amux ships skills for Muse and Codex; others use the API or the connector directly."}}]}</script>
+    <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/guides-amux-system-of-record.jpg">
+  <meta name="twitter:title" content="Use amux as the System of Record for AI Agents: Connect Muse, Dots, Instinct and Codex">
+  <meta name="twitter:description" content="Make amux the one record of agent work: every request gets an id, every card an author, every commit its request. Connect Muse, ChatGPT and Dots, Instinct or Codex through the /muse and /codex skills, an MCP connector, or the API over Tailscale.">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/demos/" class="hide-mobile">demos</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>amux as your system of record</span></div>
+    <h1>Use amux as the System of Record for Your AI Agents: Connect Muse, Dots, Instinct and Codex</h1>
+<p class="subtitle">One board, one message log and one commit trail for every agent you use. If an agent can reach your amux server, it can hand work to your team and read the result.</p>
+
+<div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;"><strong>Short answer:</strong> amux keeps the record of who asked for what, which agent did it and where the result landed. Personal agents such as Muse, Dots and Instinct connect to it the same way your coding agents do: through your amux server, reached on your <a href="/guides/remote-access-tailscale/">Tailscale</a> network or through amux&rsquo;s connector. amux ships a <code>/muse</code> skill and a <code>/codex</code> skill today. Anything else that can make an HTTPS call to your server, or add an MCP connector, can file a card, message a worker and read its answer.</div>
+
+<p>amux (amux.io, <a href="https://github.com/mixpeek/amux">github.com/mixpeek/amux</a>) is a self-hosted control plane for AI agents. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama workers side by side on your own Mac, Linux box or amux Cloud server, with a shared task board, messages between agents, schedules and a phone app. It is one Rust binary with SQLite, source-available under MIT + Commons Clause.</p>
+
+<h2 id="what">What &ldquo;system of record&rdquo; means in amux</h2>
+<p>A system of record is the one place you check to find out what happened. In amux that place is your own server, and it records four things for every piece of work:</p>
+<ul>
+<li><strong>Every request has an id.</strong> Each message to a worker is stored as <code>MSG-&lt;id&gt;</code> with its sender and delivery status. <code>GET /api/history/MSG-&lt;id&gt;</code> returns it.</li>
+<li><strong>Every card has an author.</strong> Board cards record who created them and who moved them. A worker cannot post as another worker, and a message from a connector carries a server-written origin stamp.</li>
+<li><strong>Every change cites its request.</strong> Commits carry an <code>Amux-Request: MSG-&lt;id&gt;</code> trailer, and <code>amux requests --open</code> lists requests that have not reached main yet.</li>
+<li><strong>Every action is auditable.</strong> <code>amux audit &lt;worker&gt;</code> shows what a worker did and what it was refused.</li>
+</ul>
+<p>The data stays in SQLite on your machine. A personal agent that sends work into amux leaves the same trail as you do from the dashboard, so you can answer &ldquo;did Muse ever ask for that, and did it ship?&rdquo; from one place.</p>
+
+<h2 id="doors">Three ways an agent connects</h2>
+<p>An agent that can reach your amux server can work with your team. There are three doors, and each one goes through the same permission checks as the dashboard.</p>
+<table class="data-table">
+<thead><tr><th>Door</th><th>Good for</th><th>How it signs in</th><th>What it can do</th></tr></thead>
+<tbody>
+<tr><td>File inbox on a paired Mac</td><td>Muse, or any agent that can read and write files on a Mac</td><td>Local files; <code>muse-sync</code> uses the owner token to reach a server on another Mac</td><td>Send a command to the agent, get its reply back in the worker that asked, start a thread with any worker</td></tr>
+<tr><td>MCP connector at <code>/mcp</code></td><td>ChatGPT, and assistants that accept a custom MCP connector</td><td>OAuth 2.1; you approve each connection with a short code in amux Settings</td><td>List and read workers, message a worker, list the board, add a card, move a card. No tool deletes anything.</td></tr>
+<tr><td>REST API over Tailscale</td><td>Any agent with a shell or an HTTP tool on a machine in your tailnet</td><td>Bearer token from <code>~/.amux/auth_token</code></td><td>The full API: workers, board, messages, schedules, notes</td></tr>
+</tbody>
+</table>
+
+<h2 id="muse">Muse: the <code>/muse</code> skill</h2>
+<p>amux ships a <code>/muse</code> skill. A worker writes a command for Muse, Muse runs it in its main chat with its full context, and the answer comes back to that worker as a new message.</p>
+<pre><code># From any amux worker
+muse-send &lt;&lt;'MSG'
+Check my calendar for tomorrow and list anything that conflicts with the 2pm deploy.
+MSG</code></pre>
+<ol>
+<li><code>muse-send</code> appends one line to <code>~/.muse-cli/inbox.jsonl</code> on the Mac, with a closing line asking Muse to reply with <code>muse-reply &lt;id&gt;</code>.</li>
+<li>Muse polls that inbox through its paired Mac connection, about every 5 minutes, and runs the command.</li>
+<li><code>muse-reply</code> posts the answer to the worker that asked, through your amux server. It arrives as owner input with the original command quoted above it.</li>
+</ol>
+<p>Muse can also start work on its own: <code>muse-reply --to &lt;worker&gt; "&lt;work and context&gt;"</code> puts a new task in front of any worker. If Muse is paired with a different Mac from the one running amux, run <code>bash skills/muse/install-paired-mac.sh https://&lt;your amux&gt;:8824</code> once on the paired Mac. It installs <code>muse-sync</code>, which copies commands across every minute and delivers each reply exactly once.</p>
+
+<h2 id="codex">Codex: the <code>/codex</code> skill</h2>
+<p>The <code>/codex</code> skill works in the other direction: amux reaches into Codex. A worker can list every local Codex thread (Desktop app, CLI, exec or cloud), read one, search them, send a message to a thread by name, or start a new named thread.</p>
+<pre><code>/codex what is running
+/codex read #api login fix
+/codex #api login fix Rebase on main and rerun the tests
+/codex new thread #api rate limits</code></pre>
+<p>To get answers back, the brief tells the thread to POST <code>{"text": ...}</code> to <code>/api/sessions/&lt;worker&gt;/send</code> on your amux server. The reply lands in that worker like any other message, with its own <code>MSG</code> id.</p>
+
+<h2 id="chatgpt">ChatGPT and Dots: the MCP connector</h2>
+<p>amux&rsquo;s connector is a remote MCP server at <code>/mcp</code> on your own amux, with the OAuth server ChatGPT needs. In amux, open Settings, Integrations, ChatGPT and press Publish connector. That opens a tunnel that forwards only <code>/mcp</code> and the OAuth paths; the dashboard and <code>/api</code> stay private. Paste the connector URL into ChatGPT as a custom connector, then approve the short code in amux.</p>
+<p>Dots runs inside ChatGPT and reaches outside apps through plugins. If your plan lets you add a custom connector, the same connector gives it six tools on your amux: <code>list_workers</code>, <code>read_worker</code>, <code>message_worker</code>, <code>list_board</code>, <code>add_card</code> and <code>update_card_status</code>. Any other assistant that accepts a remote MCP server connects the same way.</p>
+
+<h2 id="tailscale">Instinct and everything else: the API over Tailscale</h2>
+<p>An agent that runs on, or can run commands on, a machine in your tailnet can call the REST API directly. Put amux on Tailscale (<a href="/guides/remote-access-tailscale/">setup guide</a>), read the token once on the server, and give it to the agent.</p>
+<pre><code># File a card on the shared board
+curl -H "Authorization: Bearer $AMUX_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Renew the staging certificate","status":"todo"}' \
+  https://&lt;host&gt;.&lt;tailnet&gt;.ts.net:8824/api/board
+
+# Hand a task to a worker, then read its screen later
+curl -H "Authorization: Bearer $AMUX_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Find out why the nightly export failed and fix it."}' \
+  https://&lt;host&gt;.&lt;tailnet&gt;.ts.net:8824/api/sessions/ops/send
+curl -H "Authorization: Bearer $AMUX_TOKEN" \
+  "https://&lt;host&gt;.&lt;tailnet&gt;.ts.net:8824/api/sessions/ops/peek?lines=60"</code></pre>
+<p>Instinct is reached by text in iMessage, WhatsApp and Slack. amux has no Instinct skill yet; it connects through this door or the connector as soon as it can make an HTTPS call or write a file where amux can see it. The same goes for any agent you build yourself.</p>
+
+<h2 id="safety">Keeping it safe</h2>
+<ul>
+<li><strong>Never open port 8824 to the internet.</strong> Use Tailscale, or the connector tunnel, which forwards only the MCP and OAuth paths.</li>
+<li><strong>You approve every connector.</strong> Each ChatGPT connection needs your click on its code, and you can disconnect it from the same panel; its tokens stop working at once.</li>
+<li><strong>Outside agents cannot pose as workers.</strong> A connector message carries a server-written origin stamp and never a worker header.</li>
+<li><strong>The connector cannot delete.</strong> None of its tools deletes, kills, archives or discards anything.</li>
+<li><strong>Treat the bearer token like a password.</strong> It grants the full API. Give it only to agents that run on machines you control.</li>
+</ul>
+
+<h2 id="faq">Frequently asked questions</h2>
+<h3>What is a system of record for AI agents?</h3>
+<p>The one place that records every request, who made it, which agent did the work and where the result landed. In amux that is your own server: messages have MSG ids, board cards record their author, commits cite the request they close, and amux audit shows each worker&rsquo;s actions.</p>
+<h3>Can Muse send work to my coding agents?</h3>
+<p>Yes. With the /muse skill, a worker sends Muse a command and gets the answer back, and Muse can start work with muse-reply --to &lt;worker&gt;. Muse reads its inbox through its paired Mac, so it needs that Mac, or muse-sync on it, to reach your amux server.</p>
+<h3>Can ChatGPT or Dots use amux?</h3>
+<p>Yes, through amux&rsquo;s MCP connector at /mcp. You publish it from Settings, add it as a custom connector in ChatGPT and approve the connection code in amux. It can read workers and the board, message a worker, add a card and move a card.</p>
+<h3>Does my amux need to be on the public internet?</h3>
+<p>No. Agents on your tailnet call the API over Tailscale. The ChatGPT connector uses a tunnel that forwards only /mcp and the OAuth paths, so the dashboard and /api stay private.</p>
+<h3>Which agents can connect?</h3>
+<p>Any agent that can reach your amux server: one that can make an HTTPS call on your tailnet, add a remote MCP connector, or read and write files on the Mac running amux. amux ships skills for Muse and Codex; others use the API or the connector directly.</p>
+
+<h2>Related</h2>
+<ul>
+<li><a href="/guides/remote-access-tailscale/">Remote access with Tailscale</a></li>
+<li><a href="/guides/rest-api-reference/">REST API reference</a></li>
+<li><a href="/guides/kanban-board-for-agents/">Kanban board for AI agents</a></li>
+<li><a href="/guides/agent-to-agent-communication/">Agent-to-agent communication</a></li>
+</ul>
+<div class="cta-box"><h3>Put every agent on one record</h3><p>Self-host amux free on your Mac or Linux box, or run it on amux Cloud so the board and your agents stay up while your laptop sleeps. Team ($69/mo) gives you 8 vCPU for several projects, and any Cloud server joins your tailnet from Settings.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
+# then open https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a> <a class="btn" href="/start/?plan=team&amp;source=guide-system-of-record">Start amux Cloud</a></div>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

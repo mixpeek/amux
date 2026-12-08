@@ -38,6 +38,41 @@ set -e
 ROOT="$(git rev-parse --show-toplevel)"
 STAGED=$(git diff --cached --name-only --diff-filter=ACM)
 
+# EVERYTHING ON MAIN: refuse a commit onto a fork (Ethan, 2026-10-24: "no
+# branches, no forks, everything main"). The shared checkout's main forked from
+# origin on 2026-10-07 and took ~90 commits over two weeks, 1300 behind origin,
+# none pushable and none reaching anyone; a server hand-built from it then ran
+# the Mac. Being ahead (commits not pushed yet) or a little behind (a race) is
+# normal. Being far behind while also ahead means these commits will never
+# fast-forward onto main, so stop here, where the fix is one rebase.
+# AMUX_FORK_BEHIND_MAX (default 30) is the "far" line; AMUX_ALLOW_FORK_COMMIT=<why>
+# commits anyway and logs the reason.
+if git rev-parse --verify -q origin/main >/dev/null 2>&1 && git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  _fk_behind=$(git rev-list --count HEAD..origin/main 2>/dev/null || echo 0)
+  _fk_ahead=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
+  _fk_max=${AMUX_FORK_BEHIND_MAX:-30}
+  if [ "$_fk_behind" -gt "$_fk_max" ] && [ "$_fk_ahead" -gt 0 ]; then
+    _fk_base=$(git merge-base HEAD origin/main 2>/dev/null)
+    _fk_when=$(git log -1 --format=%cd --date=short "$_fk_base" 2>/dev/null)
+    if [ -n "${AMUX_ALLOW_FORK_COMMIT:-}" ]; then
+      echo "amux: WARN fork_commit_allowed behind=$_fk_behind ahead=$_fk_ahead reason=${AMUX_ALLOW_FORK_COMMIT} measured=true" >&2
+    else
+      cat >&2 <<EOF_FORK
+amux: REFUSED fork_commit behind=$_fk_behind ahead=$_fk_ahead measured=true
+This branch forked from origin/main on ${_fk_when:-?} ($_fk_base): it has $_fk_ahead commit(s)
+origin lacks and lacks $_fk_behind of origin's. A commit here cannot reach main and
+cannot deploy (the Mac's builder deploys origin/main only).
+Put the work on main instead:
+  git fetch origin main
+  git worktree add --detach /tmp/onmain-\$\$ origin/main   # or rebase this branch onto origin/main
+  # re-apply your change there, commit, then: git push origin HEAD:main
+Commit here anyway: AMUX_ALLOW_FORK_COMMIT="<why>" git commit ...
+EOF_FORK
+      exit 1
+    fi
+  fi
+fi
+
 # ── RECORD WHAT THIS COMMIT IS SUPPOSED TO CONTAIN (AF-565) ──────────────────
 #
 # For a pathspec commit (`git commit -- <paths>`) git builds a TEMPORARY index
@@ -327,6 +362,41 @@ if [ -n "$STAGED_RS" ]; then
   fi
 fi
 
+# ── 2b. A migration number another migration already holds (2026-10-24) ──────
+#
+# de0259901 was committed from a checkout 1250 commits behind origin and named
+# its migration 0116, which 0116_issues_updated_integer already held. Its own
+# tree had no 0116 yet, so its build was green; CI went red on every migration
+# test (UNIQUE constraint failed: _amux_migrations.version) and held all
+# deploys for 10 hours. The registration test only runs in CI, after the push.
+# This compares against the index AND the local origin/main ref (no fetch), so
+# a stale checkout is caught by what it already fetched.
+MIG_DIR=crates/amux-server/migrations
+STAGED_MIG=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null | grep -E "^$MIG_DIR/[0-9]{4}_[^/]*\.sql$" || true)
+if [ -n "$STAGED_MIG" ]; then
+  _mig_index=$(git ls-files -- "$MIG_DIR" 2>/dev/null | grep -E '/[0-9]{4}_[^/]*\.sql$' || true)
+  _mig_origin=$(git ls-tree --name-only origin/main -- "$MIG_DIR/" 2>/dev/null | grep -E '/[0-9]{4}_[^/]*\.sql$' || true)
+  _mig_bad=""
+  for f in $STAGED_MIG; do
+    n=$(basename "$f" | cut -c1-4)
+    for other in $(printf '%s\n%s\n' "$_mig_index" "$_mig_origin" | sort -u); do
+      [ "$other" = "$f" ] && continue
+      [ "$(basename "$other" | cut -c1-4)" = "$n" ] && _mig_bad="$_mig_bad$f (version $n is held by $(basename "$other"))\n"
+    done
+  done
+  if [ -n "$_mig_bad" ]; then
+    _mig_max=$(printf '%s\n%s\n' "$_mig_index" "$_mig_origin" | sed -n 's#.*/\([0-9]\{4\}\)_.*#\1#p' | sort -n | tail -1)
+    _mig_next=$(printf '%04d' $((10#${_mig_max:-0} + 1)))
+    echo "" >&2
+    echo "amux: verdict=migration_number_taken: a staged migration reuses a version number" >&2
+    printf "  %b" "$_mig_bad" | sed '/^  $/d' >&2
+    echo "  The next free number (index and origin/main) is $_mig_next. Rename the file," >&2
+    echo "  then set its version and name in crates/amux-server/src/db/migrate.rs." >&2
+    echo "  origin/main is read as last fetched; run git fetch origin main if it is old." >&2
+    exit 1
+  fi
+fi
+
 # ONE IMPLEMENTATION FOR BOTH BUILD GATES (AMUX-3726).
 #
 # The clippy branch and the clippy-absent `cargo check` fallback had the same
@@ -402,10 +472,23 @@ _amux_staged_recheck() {
   fi
   # No `timeout` on macOS by default, so bound it with a watchdog: a wedged
   # build must cost 5 minutes, not the session.
+  # THE BUILD IS ITS OWN PROCESS GROUP, AND THE WATCHDOG KILLS THE GROUP (cpu
+  # RCA 20261201-111538). It killed only the subshell, so a timed-out cargo
+  # was reparented to launchd and kept running, at full priority, in the
+  # worktree the trap had just deleted: one such clippy held ~80% of a core
+  # with no commit left to answer. perl's setpgrp makes the build's pid its
+  # group id, so `kill -- -pid` reaches cargo and every rustc under it. The
+  # build runs at nice 10 (AMUX_STAGED_RECHECK_NICE), like the builder and
+  # the land gate. AMUX_STAGED_RECHECK_TIMEOUT_S bounds it (default 300).
   ( cd "$_sw" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.amux/rust-build-target}" \
-      eval "$_cmd" >/dev/null 2>&1 ) &
+      exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' nice -n "${AMUX_STAGED_RECHECK_NICE:-10}" \
+      bash -c "$_cmd" >/dev/null 2>&1 ) &
   _bpid=$!
-  ( sleep 300; kill -9 "$_bpid" >/dev/null 2>&1 ) & _wpid=$!
+  ( sleep "${AMUX_STAGED_RECHECK_TIMEOUT_S:-300}"
+    if kill -0 "$_bpid" 2>/dev/null; then
+      echo "amux: the staged re-check ran past ${AMUX_STAGED_RECHECK_TIMEOUT_S:-300}s; stopping it and every process under it (verdict=staged_recheck_timed_out)" >&2
+      kill -9 -- "-$_bpid" >/dev/null 2>&1 || kill -9 "$_bpid" >/dev/null 2>&1
+    fi ) & _wpid=$!
   # `disown` the watchdog: killing it below is the NORMAL path (the build
   # finished first), and without this bash prints "Terminated: 15" to the
   # committer's terminal every single time. A gate that cries wolf on its happy
@@ -595,6 +678,50 @@ if [ -n "$JS_STAGED" ]; then
     node --check "$ROOT/$f"
   done
   echo "JS syntax checks passed."
+fi
+
+# ── 3b. Interaction registry matches the STAGED app.js (2026-09-27) ──────────
+#
+# state/control-registry.json and state/kernel.js are generated from app.js by
+# scripts/build-state.mjs. Only CI's e2e lint checked them, so an app.js commit
+# that skipped `npm run build:state` failed all four e2e shards on every later
+# push. It happened three times in one day (fixed by hand in 2e34c96b and
+# 528bde4b, stale again after 28ba6174/d534f9d6).
+#
+# Checked against the STAGED bytes in a scratch export, never the worktree: on
+# this shared checkout the worktree app.js can hold a peer's unsaved draft,
+# which must not decide whether YOUR commit is consistent.
+REG_STAGED=$(echo "$STAGED" | grep -E '^(crates/amux-dashboard/static/(app\.js|state/.*)|scripts/build-state\.mjs)$' || true)
+if [ -n "$REG_STAGED" ]; then
+  _nm=""
+  for _cand in "$ROOT/node_modules" "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/node_modules"; do
+    [ -d "$_cand/espree" ] && [ -d "$_cand/esbuild" ] && { _nm="$_cand"; break; }
+  done
+  if [ -z "$_nm" ]; then
+    echo "WARN registry_check_skipped: no node_modules with espree+esbuild (run npm ci); CI's e2e lint will still check it" >&2
+  else
+    _reg_tmp=$(mktemp -d "${TMPDIR:-/tmp}/amux-reg-check.XXXXXX")
+    git ls-files -z -- crates/amux-dashboard/static/app.js crates/amux-dashboard/static/state scripts/build-state.mjs \
+      | xargs -0 git checkout-index --prefix="$_reg_tmp/" --
+    ln -s "$_nm" "$_reg_tmp/node_modules"
+    if _reg_out=$(cd "$_reg_tmp" && node scripts/build-state.mjs --check 2>&1); then
+      echo "Interaction registry matches staged app.js."
+    elif ! echo "$_reg_out" | grep -q 'is stale'; then
+      # The checker itself crashed (2026-09-30: an arm64-only esbuild in the
+      # shared node_modules under an x64 node). That is not evidence the
+      # registry is stale, and printing BLOCKED registry_stale for it sent the
+      # committer to regenerate a registry that was already correct.
+      echo "WARN registry_check_crashed: build-state --check did not run ($(echo "$_reg_out" | grep -m1 -E 'Error|error' | cut -c1-160)); node_modules=$_nm. CI's e2e lint will still check it" >&2
+    else
+      echo "$_reg_out" | grep -E 'stale|Error' | head -3 >&2
+      echo "BLOCKED registry_stale: the staged app.js no longer matches the generated interaction registry." >&2
+      echo "  Fix: node scripts/build-state.mjs && git add crates/amux-dashboard/static/state/control-registry.json crates/amux-dashboard/static/state/kernel.js" >&2
+      echo "  (It regenerates from the working-tree app.js; if a peer has unsaved edits there, regenerate in a detached worktree instead.)" >&2
+      rm -rf "${_reg_tmp:?}"
+      exit 1
+    fi
+    rm -rf "${_reg_tmp:?}"
+  fi
 fi
 
 # ── 4. frustrations.md structural audit (AF-120) ─────────────────────────────

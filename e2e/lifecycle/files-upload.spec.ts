@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures';
+import { answerConfirm, answerPrompt } from '../app-dialogs';
 import { boot, auth, checkpoint } from './evidence';
 import { cleanup } from '../teardown';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -9,12 +10,17 @@ test('LC-FILES-UPLOAD: upload, preview, rename, download exact bytes, and delete
   test.setTimeout(90_000);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'amux-lc-files-'));
   await boot(page);
-  const headers = await auth(page);
-  const prior = await (await request.get('/api/prefs?key=files_cwd', { headers })).json();
+  await auth(page);
   const filename = 'résumé fruit counts.csv', renamed = 'reviewed fruit counts.csv';
   const bytes = Buffer.from('fruit,count\napples,2\npears,4\n');
   try {
-    expect((await request.post('/api/prefs', { headers, data: { key: 'files_cwd', value: dir } })).ok()).toBeTruthy();
+    // Files opens the saved folder (files_cwd). That pref is server-wide, and
+    // four other specs set and restore it in parallel workers on this same
+    // server, so writing it here raced them: the page opened another test's
+    // folder, or "/" after one restored an empty value (main CI 40874475222).
+    // This page alone reads this test's folder; nobody else's is touched.
+    await page.route(u => u.pathname === '/api/prefs' && u.searchParams.get('key') === 'files_cwd',
+      route => route.request().method() === 'GET' ? route.fulfill({ json: { key: 'files_cwd', value: dir } }) : route.continue());
     await page.reload();
     await page.locator('#tab-files').click();
     await expect(page.locator('#files-breadcrumb')).toContainText(path.basename(dir));
@@ -33,10 +39,10 @@ test('LC-FILES-UPLOAD: upload, preview, rename, download exact bytes, and delete
     else await row(filename).dblclick();
     await expect(page.locator('#file-body')).toContainText('apples');
     await checkpoint(page, info, 'uploaded-csv-preview');
-    await page.locator('[onclick="closeFilePreview()"]').click();
+    await page.locator('[onclick="dismissFilePreview()"]').click();
     await row(filename).getByTitle('Options', { exact: true }).click();
-    page.once('dialog', dialog => dialog.accept(renamed));
     await page.locator('.explore-menu-popup').getByRole('button', { name: 'Rename', exact: true }).click();
+    await answerPrompt(page, renamed);
     await expect(row(renamed)).toBeVisible();
     await expect(row(filename)).toHaveCount(0);
     await row(renamed).getByTitle('Options', { exact: true }).click();
@@ -47,19 +53,17 @@ test('LC-FILES-UPLOAD: upload, preview, rename, download exact bytes, and delete
     expect(await readFile((await downloaded.path())!)).toEqual(bytes);
     await checkpoint(page, info, 'uploaded-csv-renamed');
     await row(renamed).getByTitle('Options', { exact: true }).click();
-    page.once('dialog', dialog => dialog.accept());
     await page.locator('.explore-menu-popup').getByRole('button', { name: 'Delete file', exact: true }).click();
+    await answerConfirm(page, true);
     await expect(row(renamed)).toHaveCount(0);
     await expect(readFile(path.join(dir, renamed))).rejects.toThrow(/ENOENT/);
   } finally {
-    // AMUX-4737. Both of these can throw AFTER the body has already failed, and
+    // AMUX-4737. A teardown can throw AFTER the body has already failed, and
     // a throwing `finally` DISCARDS the body's error. This spec is the recorded
     // specimen: AMUX-4643 was titled "request context closed", which is what
     // this POST raises once a 90s timeout has killed the context, while the
     // step that actually broke was line 35. The card sat two days wearing its
     // teardown's error.
-    await cleanup('restore files_cwd', () =>
-      request.post('/api/prefs', { headers, data: { key: 'files_cwd', value: prior.value || '' } }), info);
     await cleanup('remove the temp dir', () => rm(dir, { recursive: true, force: true }), info);
   }
 });

@@ -1,0 +1,16 @@
+WEBVTT
+
+00:00:00.400 --> 00:00:02.920
+A broker submission, from your phone.
+
+00:00:03.122 --> 00:00:06.892
+When an offer is ready, amux asks the underwriter first.
+
+00:00:12.612 --> 00:00:14.062
+Tap Approve.
+
+00:00:15.194 --> 00:00:18.424
+It replies to the broker and logs it in Salesforce.
+
+00:00:20.324 --> 00:00:22.294
+The deal file is right there.

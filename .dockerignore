@@ -20,8 +20,23 @@ desktop/
 Amux.app/
 site/
 e2e/
-docs/
 skills/
+# api/skills.rs include_str!s this one (2fcc84d97); Dockerfile COPYs skills.
+!skills/amux-contribute.md
+!skills/slop.md
+!skills/iterate.md
+!skills/codex.md
+!skills/muse.md
+!skills/imessage.md
+!skills/pr-merge.md
+!skills/e2e-test.md
+!skills/worker-audit.md
+!skills/big-goal.md
+!skills/goal-accelerator.md
+!skills/compliance.md
+!skills/socratic-tutor.md
+!skills/amux-publish.md
+!skills/google-notebook.md
 assets/
 templates/
 integrations/

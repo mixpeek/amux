@@ -64,11 +64,13 @@ c.executemany(
     [(f"PERF-{i}", text(6), text(60), random.choice(("todo","doing","done")),
       f"lane-{i % 40}", "seed", now - i, now - i, f"`09:{i%60:02d}` seeded {text(4)}\n")
      for i in range(cards)])
+# Messages are cmd_history rows (the MSG-<n> record) since b99c30583 dropped
+# _amux_messages; a `user` row is indexed by search_prompt_ai. Seeding the
+# dropped table failed every nightly from 2026-11-26 ("no such table").
 c.executemany(
-    "INSERT INTO _amux_messages (id, from_actor, target, body, created_at, delivery)"
-    " VALUES (?,?,?,?,?,?)",
-    [(f"msg_perf_{i}", '{"id":"lane-a"}', '{"id":"lane-b"}', text(40),
-      "2026-08-09T00:00:00+00:00", "{}") for i in range(msgs)])
+    "INSERT INTO cmd_history (text, type, session, ts, origin) VALUES (?,?,?,?,?)",
+    [(text(40), "user", f"lane-{i % 40}", (now - i) * 1000, "lane-a")
+     for i in range(msgs)])
 c.commit()
 n_docs = c.execute("SELECT COUNT(*) FROM search_docs").fetchone()[0]
 n_fts  = c.execute("SELECT COUNT(*) FROM search_fts").fetchone()[0]
@@ -131,19 +133,35 @@ DOCS=$(printf '%s' "$STATUS_JSON" | python3 -c 'import json,sys;print(json.load(
 echo "   index holds $DOCS docs" >&2
 
 total=0; worst=0
-for term in deploy migration quokka "index gateway" regression; do
-  t=$(curl -sk -o /dev/null -w '%{time_total}' -H "Authorization: Bearer $TOKEN" \
+# Each term also prints the server's own took_ms beside the client time
+# (AMUX-5712): search_avg_ms sat at 54-57 against a 50 ceiling while SQL timed
+# at ~12ms on the same corpus, and a single cold first query was 80ms locally.
+# Without the split, a miss cannot say whether it was the handler, a cold
+# first query, or connection setup.
+SEARCH_BODY="$WORK/search-body.json"
+# Two passes over the five terms: ten samples, judged on the median like
+# perf-baseline.sh (AMUX-5712); the average is still reported.
+search_samples=""; n_search=0
+for term in deploy migration quokka "index gateway" regression deploy migration quokka "index gateway" regression; do
+  t=$(curl -sk -o "$SEARCH_BODY" -w '%{time_appconnect} %{time_total}' -H "Authorization: Bearer $TOKEN" \
       --get --data-urlencode "q=$term" "https://localhost:$PORT/api/search")
-  ms=$(python3 -c "print(int(float('$t')*1000))")
+  read -r t_tls t_total <<<"$t"
+  ms=$(python3 -c "print(int(float('$t_total')*1000))")
+  took=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('took_ms','?'))" "$SEARCH_BODY" 2>/dev/null || echo '?')
+  tls=$(python3 -c "print(int(float('$t_tls')*1000))")
+  echo "   search q=\"$term\": client ${ms}ms (tls done at ${tls}ms), server took_ms=${took}" >&2
   total=$((total + ms)); [ "$ms" -gt "$worst" ] && worst=$ms
+  search_samples="$search_samples $ms"; n_search=$((n_search + 1))
 done
-SEARCH_AVG=$((total / 5))
+SEARCH_AVG=$((total / n_search))
+SEARCH_MEDIAN=$(printf '%s\n' $search_samples | sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}')
 BINARY_BYTES=$(wc -c < "$BIN" | tr -d ' ')
 
-python3 - "$BASE_JSON" "$SEARCH_AVG" "$worst" "$BINARY_BYTES" "$DOCS" "$OUT" <<'PY'
+python3 - "$BASE_JSON" "$SEARCH_AVG" "$worst" "$BINARY_BYTES" "$DOCS" "$OUT" "$SEARCH_MEDIAN" <<'PY'
 import json, sys
 base = json.loads(sys.argv[1])
 base["search_avg_ms"] = int(sys.argv[2])
+base["search_median_ms"] = int(sys.argv[7])
 base["search_worst_ms"] = int(sys.argv[3])
 base["binary_bytes"] = int(sys.argv[4])
 base["_corpus"] = {

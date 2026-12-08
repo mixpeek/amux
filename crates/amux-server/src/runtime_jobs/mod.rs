@@ -25,21 +25,17 @@
 //! DB row. If you find yourself wanting a hybrid, one of the two lists above
 //! tells you which properties your job actually needs.
 //!
-//! # DUAL-SCHEDULER SAFETY (critical while the strangler fig is live)
+//! # Firing and shadow mode
 //!
-//! The Python server on :8822 keeps running and OWNS schedule firing. Both
-//! servers read/write the SAME `schedules` / `schedule_runs` rows, so two
-//! live firing loops would double-deliver every schedule. Therefore:
+//! The Python server that once owned schedule firing is gone (792ce1f), so
+//! the Rust firing loop is ON by default. `AMUX_RS_SCHEDULER=0` (or
+//! `false`/`off`/`no`) selects SHADOW MODE:
 //!
-//! - The Rust firing loop ships DISABLED. `AMUX_RS_SCHEDULER=1` in the
-//!   environment enables real firing; anything else means SHADOW MODE.
 //! - In shadow mode [`scheduler::run_scheduler`] still computes next-run
 //!   times and, for every schedule that comes due, records what it WOULD
 //!   have fired as an `_amux_state_events` row with entity type
 //!   `Other("schedule_shadow")` — one event per (schedule, occurrence),
-//!   deduped in memory. It touches NEITHER `schedules` nor `schedule_runs`,
-//!   so Python's loop is entirely undisturbed. Phase 11 validation compares
-//!   these shadow events against Python's actual `schedule_runs` fires.
+//!   deduped in memory. It touches NEITHER `schedules` nor `schedule_runs`.
 //! - The CRUD API (`api::schedules`) is always live — creates, edits,
 //!   deletes and audit rows are shared state both servers agree on. The ONE
 //!   exception is run-now: with firing disabled it answers 409
@@ -49,36 +45,84 @@
 
 pub mod autofix;
 pub mod board_drain;
+pub mod pickup_admission;
 pub mod board_drive;
 pub mod board_hygiene;
-pub mod message_capture;
+pub mod browser_login_sync;
+pub mod connector_maintenance;
+pub mod social_metrics;
+pub mod social_publish;
 pub mod browser_reaper;
+pub mod search_ingest;
+pub mod computer_reaper;
+pub mod zombie_reaper;
+pub mod capture_reconcile;
 pub mod cdc_poller;
 pub mod codex_ledger;
-pub mod gemini_ledger;
 pub mod commit_mention_notes;
 pub mod context_health;
-pub mod status_history;
+pub mod subscription_relaunch;
+pub mod converse_retention;
+pub mod contract_watch;
+pub mod land_queue;
+pub mod deploy_wake;
+pub mod memory_dream;
 pub mod disk_watch;
+pub mod decision_digest;
+pub mod directive;
+pub mod digest_clock;
+pub mod email_approval_digest;
+pub mod email_scheduled_send;
+pub mod needs_input_auto;
 pub(crate) mod executor;
+pub mod gemini_ledger;
 pub mod heartbeat;
+pub mod goal_check;
+pub mod goal_keeper;
+pub mod task_titles;
+pub mod desc_refresh;
+pub mod email_events;
+pub mod linkedin_events;
+pub mod crm_sender;
+pub mod outbound_sender;
+pub mod crm_watch;
+pub mod event_dispatch;
+pub mod host_guard;
+pub mod clipboard;
 pub mod host_metrics;
+mod log_retention;
 pub mod mac_health;
 mod memory_consumers;
+pub mod message_capture;
+pub mod model_catalog_refresh;
 pub mod pane_size;
+pub mod worktree_hygiene;
+mod poll_watch;
 /// The live registry of the jobs below — see [`registry`] for why it is
 /// derived from the spawn sites rather than declared alongside them.
+pub mod receipts;
 pub mod recordings_transcribe;
+pub mod recordings_live;
 pub mod registry;
-mod poll_watch;
 pub mod scheduler;
+pub mod shell_detached;
+pub mod schedule_failure;
+pub mod schedule_wake;
+/// Owner card for queued messages held behind a composer draft (called from
+/// the steering loop, not a periodic job of its own).
+pub mod draft_hold;
+pub mod schedule_check;
+pub mod schedule_lifecycle;
+pub mod episodes;
+pub mod status_history;
 pub mod storage;
-mod log_retention;
+pub mod trace_archive;
+pub mod ledger_checkpoint;
 pub mod tailnet_watch;
 pub mod telegram_poll;
-pub mod telegram_relay;
-pub mod tunnel;
 pub mod token_ledger;
+pub mod tunnel;
+pub mod worker_resources;
 
 pub use scheduler::{
     firing_enabled, run_scheduler, scheduler_tick, DueRuns, DurableSchedule, ExprParseError,
@@ -87,6 +131,66 @@ pub use scheduler::{
 
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
+
+// STARTUP STAGGER (hog RCA 20261129-140149, the desktop lane's Mac-cleanup
+// escalation). Every deploy restarts the server in place, and every startup
+// job used to run its first pass at once: about 90 s at up to 400% CPU, which
+// the hourly hog tick read as a runaway process. These jobs are not needed at
+// boot, so their first pass waits, spread over minutes. Later passes keep
+// their own interval. AMUX_BOOT_STAGGER=0 turns it off; a manual run (the
+// registry's trigger) is never held.
+const BOOT_STAGGER: &[(&str, u64)] = &[
+    // The invariant monitor's section 1a route window (route-shape scoring).
+    (BOOT_ROUTE_WINDOW, 120),
+    // Status history's PRUNE only: its tick is the live status heartbeat and
+    // replays native-status events, so the tick itself runs from boot (holding
+    // it reddened restart_persistence on 82ed8066d: no status for 3 minutes).
+    (BOOT_STATUS_PRUNE, 180),
+    // The Codex rollout scan inside the token ledger's tick.
+    (BOOT_CODEX_LEDGER, 240),
+    // The storage sweep, which runs log retention and its reference scan.
+    ("storage", 300),
+];
+pub(crate) const BOOT_ROUTE_WINDOW: &str = "route-window";
+pub(crate) const BOOT_CODEX_LEDGER: &str = "codex-ledger";
+pub(crate) const BOOT_STATUS_PRUNE: &str = "status-history-prune";
+
+fn boot_instant() -> std::time::Instant {
+    static BOOT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(std::time::Instant::now)
+}
+
+/// Start the stagger's clock. Called once at startup, before any job spawns,
+/// so the delays count from the process start rather than from first use.
+pub fn mark_boot() {
+    boot_instant();
+}
+
+/// How much longer `name`'s first pass waits, given the time since start.
+/// Pure, so the table and the switch are testable without the process env.
+pub(crate) fn boot_hold_at<F: Fn(&str) -> Option<String>>(name: &str, since_boot: Duration, get: F) -> Option<Duration> {
+    if get("AMUX_BOOT_STAGGER").as_deref().map(str::trim) == Some("0") {
+        return None;
+    }
+    let secs = BOOT_STAGGER.iter().find(|(n, _)| *n == name)?.1;
+    Duration::from_secs(secs).checked_sub(since_boot).filter(|d| !d.is_zero())
+}
+
+/// `Some(remaining)` while `name`'s first pass is held after a restart. The
+/// first hold of each name is logged (verdict=startup_job_staggered), so a
+/// sweep can see which jobs waited and for how long.
+pub(crate) fn boot_hold(name: &str) -> Option<Duration> {
+    let hold = boot_hold_at(name, boot_instant().elapsed(), |k| std::env::var(k).ok())?;
+    static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(|p| p.into_inner());
+    if !logged.iter().any(|n| n == name) {
+        logged.push(name.to_string());
+        tracing::info!(job = name, hold_s = hold.as_secs(), measured = true, n_considered = BOOT_STAGGER.len(),
+            verdict = "startup_job_staggered",
+            "a startup job's first pass waits after the restart, so the boot warm-up does not run all at once");
+    }
+    Some(hold)
+}
 
 /// An internal, ephemeral periodic job. See the module docs for why this is
 /// a different type from [`scheduler::DurableSchedule`] and must stay one:
@@ -194,7 +298,11 @@ pub(crate) fn fleet_isolation_reason(name: &str) -> Option<String> {
 /// [`spawn_periodic`] with a raw `Duration`, for sub-second internal ticks
 /// (and for tests, which drive real ~tens-of-ms intervals — the workspace
 /// tokio has no `test-util`, so there is no paused clock to lean on).
-pub fn spawn_periodic_every<F, Fut>(name: impl Into<String>, interval: Duration, mut f: F) -> PeriodicTask
+pub fn spawn_periodic_every<F, Fut>(
+    name: impl Into<String>,
+    interval: Duration,
+    mut f: F,
+) -> PeriodicTask
 where
     F: FnMut() -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -225,7 +333,11 @@ where
         // makes the job visible. Kept as a completed handle so PeriodicTask's
         // shape is unchanged for callers.
         let handle = tokio::spawn(async {});
-        return PeriodicTask { name, interval, handle };
+        return PeriodicTask {
+            name,
+            interval,
+            handle,
+        };
     }
 
     // VISIBILITY IS NOT OPTIONAL, and it is not the job's responsibility.
@@ -237,9 +349,14 @@ where
     // recorded by the SPAWNER: a job cannot forget to report, and cannot
     // report a tick it did not run. See registry's docs for the three loops
     // that were dead for hours with nothing visible anywhere.
+    registry::register(&name, "periodic", Some(interval), None);
     let job_id = name.clone();
-    let handle = executor::spawn(async move {
-        let mut tick = tokio::time::interval(interval);
+    let hold = boot_hold(&name);
+    let handle = executor::spawn_for(&name, async move {
+        let mut tick = match hold {
+            Some(d) => tokio::time::interval_at(tokio::time::Instant::now() + d, interval),
+            None => tokio::time::interval(interval),
+        };
         // Delay, not Burst: a run that overshoots must not be "paid back"
         // with a rapid-fire catch-up volley (the spin-catcher lesson — a
         // detector/maintainer must not amplify the load it exists to manage).
@@ -269,11 +386,15 @@ where
                 }
             }
             registry::tick_start(&job_id);
-            poll_watch::watch(&job_id, f()).await;
-            registry::tick_end(&job_id);
+            if registry::guard_job(&job_id, async { poll_watch::watch(&job_id, f()).await }).await {
+                registry::tick_end(&job_id);
+            } else {
+                let failures = registry::snapshot().iter().find(|j| j.id == job_id).map(|j| j.consecutive_failures).unwrap_or(1);
+                tokio::time::sleep(registry::recovery_delay(interval, failures)).await;
+            }
         }
     });
-    registry::register(&name, "periodic", Some(interval), Some(handle.abort_handle()));
+    registry::set_abort(&name, handle.abort_handle());
     PeriodicTask {
         name,
         interval,
@@ -284,6 +405,76 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_boot_staggered_job_waits_its_turn_and_the_switch_turns_it_off() {
+        let env = |_: &str| None;
+        let at = |name: &str, s: u64| boot_hold_at(name, Duration::from_secs(s), env);
+        // Each named job waits a different time, so the first passes spread out.
+        let holds: Vec<u64> = BOOT_STAGGER.iter().map(|(n, _)| at(n, 0).unwrap().as_secs()).collect();
+        let mut distinct = holds.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), holds.len(), "two jobs share a slot: {holds:?}");
+        assert_eq!(at(BOOT_STATUS_PRUNE, 100), Some(Duration::from_secs(80)));
+        assert_eq!(at(BOOT_STATUS_PRUNE, 180), None, "the hold ends on time");
+        // The status heartbeat itself is needed at boot.
+        assert_eq!(at(registry::ids::STATUS_HISTORY, 0), None);
+        assert_eq!(at("storage", 10), Some(Duration::from_secs(290)));
+        assert_eq!(at(BOOT_CODEX_LEDGER, 0), Some(Duration::from_secs(240)));
+        assert_eq!(at(BOOT_ROUTE_WINDOW, 0), Some(Duration::from_secs(120)));
+        // A job that is needed at boot is never held.
+        assert_eq!(at(registry::ids::TOKEN_LEDGER, 0), None);
+        assert_eq!(at(registry::ids::INVARIANTS, 0), None);
+        let off = |k: &str| (k == "AMUX_BOOT_STAGGER").then(|| "0".to_string());
+        assert_eq!(boot_hold_at("storage", Duration::ZERO, off), None);
+    }
+
+    #[tokio::test]
+    async fn a_held_periodic_job_first_runs_after_its_hold_not_at_spawn() {
+        // The spawner applies the hold: a job named in the table does not tick
+        // at spawn. "storage" is held 300 s from the test process's start.
+        mark_boot();
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = calls.clone();
+        let held = spawn_periodic_every("storage", Duration::from_millis(20), move || {
+            let c = c.clone();
+            async move { c.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+        });
+        let free_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let f = free_calls.clone();
+        let free = spawn_periodic_every("boot-stagger-control", Duration::from_millis(20), move || {
+            let f = f.clone();
+            async move { f.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        held.abort();
+        free.abort();
+        assert!(free_calls.load(std::sync::atomic::Ordering::SeqCst) > 0, "the control job never ran, so this test cannot fail");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "the held job ran during its hold");
+    }
+
+    #[tokio::test]
+    async fn periodic_consumer_recovers_constructor_and_poll_panics_without_losing_its_registry() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let job = spawn_periodic_every("supervision-periodic-test", Duration::from_millis(20), move || {
+            let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_ne!(n, 0, "injected constructor failure");
+            async move { assert_ne!(n, 1, "injected poll failure"); }
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if registry::snapshot().iter().any(|r| r.id == "supervision-periodic-test" && r.recoveries == 1) { break; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let row = registry::snapshot().into_iter().find(|r| r.id == "supervision-periodic-test").unwrap();
+        assert_eq!((row.failures, row.consecutive_failures, row.recoveries), (2, 0, 1));
+        assert!(!job.is_finished());
+        job.abort();
+    }
+
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -343,8 +534,14 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         let nf = fast.load(Ordering::SeqCst);
         let ns = slow.load(Ordering::SeqCst);
-        assert!(nf >= 8, "fast task starved by slow one: {nf} ticks in 400ms");
-        assert!((1..=2).contains(&ns), "slow task should be mid-first-run: {ns}");
+        assert!(
+            nf >= 8,
+            "fast task starved by slow one: {nf} ticks in 400ms"
+        );
+        assert!(
+            (1..=2).contains(&ns),
+            "slow task should be mid-first-run: {ns}"
+        );
         tf.abort();
         ts.abort();
     }
@@ -376,6 +573,9 @@ mod tests {
             ("heartbeat.rs", include_str!("heartbeat.rs")),
             ("status_history.rs", include_str!("status_history.rs")),
             ("board_hygiene.rs", include_str!("board_hygiene.rs")),
+            ("email_events.rs", include_str!("email_events.rs")),
+            ("linkedin_events.rs", include_str!("linkedin_events.rs")),
+            ("crm_sender.rs", include_str!("crm_sender.rs")),
         ];
         // The control first: this cell is worthless unless the literal it looks
         // for is one these files COULD contain, so prove the deriver produces
@@ -389,8 +589,10 @@ mod tests {
                 continue;
             }
             let stem = name.trim_end_matches(".rs");
-            let mut cands: Vec<String> =
-                vec![per_job_disable_var(&stem.replace('_', "-")), per_job_disable_var(stem)];
+            let mut cands: Vec<String> = vec![
+                per_job_disable_var(&stem.replace('_', "-")),
+                per_job_disable_var(stem),
+            ];
             cands.sort();
             cands.dedup();
             for cand in cands {
@@ -412,7 +614,10 @@ mod tests {
         // with '-' turned into '_'. These two are the fleet-driving jobs AF-69
         // exists to keep a test server from running.
         assert_eq!(per_job_disable_var("pane_size"), "AMUX_PANE_SIZE_SECS");
-        assert_eq!(per_job_disable_var("ghost-rescue"), "AMUX_GHOST_RESCUE_SECS");
+        assert_eq!(
+            per_job_disable_var("ghost-rescue"),
+            "AMUX_GHOST_RESCUE_SECS"
+        );
     }
 
     /// The isolation predicate WITH its negative controls, exercised without
@@ -448,7 +653,8 @@ mod tests {
         // is "off", not "on"), and a non-0 interval must NOT disable - otherwise
         // AMUX_BOARD_DRIVE_SECS=20 would silently kill a healthy loop.
         assert_eq!(
-            isolation_reason_with("pane_size", |k| (k == "AMUX_ISOLATED").then(|| "0".to_string())),
+            isolation_reason_with("pane_size", |k| (k == "AMUX_ISOLATED")
+                .then(|| "0".to_string())),
             None
         );
         assert_eq!(
@@ -517,7 +723,10 @@ mod tests {
             .find(|s| s.id == name)
             .expect("an isolated job must still appear in /api/system-jobs");
         assert_eq!(row.ticks, 0);
-        assert_eq!(row.disabled_reason.as_deref(), Some("AMUX_AF69_ISOLATED_PROBE_SECS=0"));
+        assert_eq!(
+            row.disabled_reason.as_deref(),
+            Some("AMUX_AF69_ISOLATED_PROBE_SECS=0")
+        );
 
         iso.abort();
         std::env::remove_var(&var);

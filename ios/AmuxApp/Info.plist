@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>amux</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key>
@@ -18,12 +20,49 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.amux.link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>amux</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>amux uses the front camera to record you while the teleprompter scrolls your script.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Used to protect access to your amux dashboard</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Allow Always so amux can keep your location history while the app is closed. Points are saved only on your own amux server.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>history</key>
+		<string>Location history needs precise location to show the streets and paths you took.</string>
+	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>amux records your location history (where you go, and whether you walk, cycle, drive or ride a train) and saves it on your own amux server, so you can see it on the Map.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>amux uses the microphone for recordings you start, your voice in teleprompter recordings, and dictation.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>amux uses motion activity to label your location history as walking, cycling, driving or train. It stays with your history on your own amux server.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>amux saves your teleprompter recordings to Photos.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>audio</string>
+	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

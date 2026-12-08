@@ -1,9 +1,12 @@
-//! `/api/tunnel` — the client controls for the cloud tunnel relay (AMUX-2888).
+//! `/api/tunnel` — the controls for the ChatGPT app's relay (AMUX-2888,
+//! AMUX-5396).
 //!
-//! The relay itself is `runtime_jobs::tunnel`. This module is the HTTP surface
-//! the dashboard's tunnel panel (`app.js` `_tunnelStatus` /
-//! `_tunnelSettingsStart` / `_tunnelSettingsStop`) and the `amux tunnel` CLI
-//! (`cmd_tunnel`) already call.
+//! The relay itself is `runtime_jobs::tunnel`. The dashboard's ChatGPT app
+//! panel (`app.js` `_chatgptPublish`) starts it with `{"mcp":true}`.
+//!
+//! Publishing an arbitrary local port through this route is retired with the
+//! Proxies tab and `/proxy` (MSG-95893). A start without `mcp` answers 410
+//! and names the Apps tab, so an old caller learns where the feature went.
 //!
 //! HISTORY, because the shape of this file is the argument. The routes were
 //! never mounted while the callers stayed, so `GET /api/tunnel/status` 404'd
@@ -12,10 +15,8 @@
 //! them with an honest 501 on the actions and a real 200 on status; this
 //! commit replaces the 501s with the ported relay.
 //!
-//! `start` is the one route here with a REFUSAL rather than a failure:
-//! tunnelling amux's own port publishes an unauthenticated control plane, so it
-//! answers 400 with the override named. That is a 400 and not a 500 because
-//! nothing is broken — amux is declining.
+//! A missing token is a REFUSAL rather than a failure, so it answers 400:
+//! nothing is broken, amux is declining with a remedy.
 
 use super::AppState;
 use axum::extract::State;
@@ -46,10 +47,23 @@ async fn status(State(_state): State<AppState>) -> Response {
 /// `running: false` with `configured: false` and `running: false` with a token
 /// set are different situations, so both facts ship together — the 404 this
 /// module replaced could express neither.
+/// Whether the relay can be reached, which `running` alone does not say: the
+/// loop runs while every registration fails, and then no URL exists (AF-1634).
+fn relay_verdict(running: bool, url: Option<&str>) -> &'static str {
+    match (running, url) {
+        (false, _) => "relay_stopped",
+        (true, None) => "relay_unregistered",
+        (true, Some(_)) => "relay_serving",
+    }
+}
+
 fn status_body() -> Value {
     let s = tun::snapshot();
+    let verdict = relay_verdict(s.running, s.url.as_deref());
     json!({
         "ok": true,
+        "verdict": verdict,
+        "reachable": verdict == "relay_serving",
         "running": s.running,
         "url": s.url,
         "tid": s.tid,
@@ -57,7 +71,9 @@ fn status_body() -> Value {
         "requests": s.requests,
         "dropped": tun::dropped(),
         "error": s.error,
-        "proxy_id": s.proxy_id,
+        "mcp_only": true,
+        "mcp_url": s.url.as_deref().map(|u| format!("{}/mcp", u.trim_end_matches('/'))),
+        "mcp_paths_refused": tun::mcp_refused(),
         "configured": tun::configured(),
         "gateway": tun::gateway(),
         "rate_per_min": tun::rate_per_min(),
@@ -69,13 +85,23 @@ fn status_body() -> Value {
     })
 }
 
+/// What a start without `mcp` answers: the general relay is gone.
+const RETIRED: &str = "publishing a local port is retired: add the app on the Apps tab instead";
+
 async fn start(State(_state): State<AppState>, body: Option<Json<Value>>) -> Response {
-    let port = body
-        .as_ref()
-        .and_then(|Json(b)| b.get("port").cloned())
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
-        .and_then(|p| u16::try_from(p).ok());
-    match tun::start(port).await {
+    let mcp = body.as_ref().and_then(|Json(b)| b.get("mcp")).and_then(Value::as_bool).unwrap_or(false);
+    if !mcp {
+        tracing::info!(verdict = "tunnel_port_start_retired", "tunnel: refused a general start (retired, see the Apps tab)");
+        return (StatusCode::GONE, Json(json!({ "ok": false, "error": RETIRED, "use": "/#view=apps" }))).into_response();
+    }
+    let started = tun::start_mcp().await;
+    if started.is_ok() {
+        // Survive restarts: maybe_boot_start reads this (see the marker's doc).
+        if let Err(e) = std::fs::write(tun::mcp_published_marker(), b"1\n") {
+            tracing::warn!(error = %e, verdict = "tunnel_mcp_marker_unwritten", "tunnel: connector published but will not survive a restart");
+        }
+    }
+    match started {
         Ok(s) => (
             StatusCode::OK,
             Json(json!({
@@ -86,14 +112,22 @@ async fn start(State(_state): State<AppState>, body: Option<Json<Value>>) -> Res
         // 400, not 500: the self-port case and the missing-token case are both
         // amux DECLINING with a stated remedy, and a 5xx would file them as
         // faults with the automated detector.
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": e })),
+        )
+            .into_response(),
     }
 }
 
 async fn stop(State(_state): State<AppState>) -> Response {
     tun::stop();
-    tun::set_proxy_id(None);
-    (StatusCode::OK, Json(json!({ "ok": true, "running": false }))).into_response()
+    let _ = std::fs::remove_file(tun::mcp_published_marker());
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "running": false })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -108,10 +142,17 @@ mod tests {
         let b = status_body();
         assert_eq!(b["ok"], json!(true));
         assert_eq!(b["running"], json!(false), "nothing started in a unit test");
-        assert!(b["configured"].is_boolean(), "configured must be a measurement: {b}");
-        assert_eq!(b["ported"], json!(true), "the relay is ported now (AMUX-2888)");
-        // The policy the Proxies tab renders must come from the same place the
-        // limiter reads, or the UI shows a cap the relay does not enforce.
+        assert!(
+            b["configured"].is_boolean(),
+            "configured must be a measurement: {b}"
+        );
+        assert_eq!(
+            b["ported"],
+            json!(true),
+            "the relay is ported now (AMUX-2888)"
+        );
+        // The policy reported must come from the same place the limiter
+        // reads, or the report shows a cap the relay does not enforce.
         assert_eq!(b["rate_per_min"], json!(tun::rate_per_min()));
         assert_eq!(b["max_concurrent"], json!(tun::max_concurrent()));
         assert_eq!(b["gateway"], json!(tun::gateway()));
@@ -120,6 +161,17 @@ mod tests {
         // nothing" indistinguishable from "up and shedding everything".
         assert_eq!(b["requests"], json!(0));
         assert!(b["dropped"].is_number(), "{b}");
+    }
+
+    /// AF-1634: a relay that runs but never registered is not reachable, and the
+    /// status says so instead of reading like a working connector.
+    #[test]
+    fn a_running_relay_with_no_url_is_unregistered_and_unreachable() {
+        assert_eq!(relay_verdict(true, None), "relay_unregistered");
+        assert_eq!(relay_verdict(true, Some("https://g/t/x")), "relay_serving");
+        assert_eq!(relay_verdict(false, Some("https://g/t/x")), "relay_stopped");
+        let b = status_body();
+        assert_eq!(b["reachable"], json!(b["verdict"] == json!("relay_serving")), "{b}");
     }
 
     /// Starting without a token is a REFUSAL with a remedy, not a fault. The
@@ -134,7 +186,9 @@ mod tests {
             eprintln!("AMUX_TUNNEL_TOKEN is set here; the no-token arm is not exercised");
             return;
         }
-        let e = tun::start(Some(3000)).await.expect_err("no token must refuse");
+        let e = tun::start_mcp()
+            .await
+            .expect_err("no token must refuse");
         assert!(e.contains("AMUX_TUNNEL_TOKEN"), "name the var to set: {e}");
     }
 }

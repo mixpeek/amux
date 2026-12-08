@@ -136,7 +136,23 @@ curl -sk $AMUX_URL/api/schedules/runs | python3 -m json.tool
 curl -sk -X POST $AMUX_URL/api/schedules/SCHED_ID/run
 ```
 
-**Fields:** `title`, `session` (target session name), `command` (text sent to session), `kind` (`tmux`), `sched_type` (`once`|`recurring`), `schedule_expr` (cron: `min hour dom month dow`), `run_at` (ISO datetime for one-time), `watch` (0/1 — watch output after send), `watch_timeout` (seconds), `done_pattern` (regex to detect completion), `done_action` (`disable`|`reschedule`)
+**Fields:** `title`, `session` (target session name), `command` (text sent to session), `kind` (`tmux`), `sched_type` (`once`|`recurring`), `schedule_expr` (cron: `min hour dom month dow`), `run_at` (ISO datetime for one-time), `watch` (0/1: watch output after send), `watch_timeout` (seconds), `done_pattern` (regex to detect completion), `done_action` (`disable`|`reschedule`), `once` (fire one time: a local `YYYY-MM-DDTHH:MM`, RFC 3339, or a delay like `in 20m`, `+90s`, `1h30m`; delays round UP to the next minute), `when` (a shell check run before each scheduled fire of a tmux schedule: exit 0 delivers, anything else skips the fire without spending `max_runs`), `when_once` (default true: disable after the first fire whose check passed).
+
+### Wake yourself later: `amux wake`
+
+Use this instead of Claude Code's ScheduleWakeup, `/loop` and Monitor until-loops.
+It creates a tmux schedule for `$AMUX_SESSION`; the prompt is read from stdin and never shell-evaluated.
+
+| Claude tool | amux equivalent |
+|---|---|
+| `ScheduleWakeup(1200, prompt)` | `amux wake 20m --stdin` |
+| `/loop 5m prompt` | `amux wake --every 5m --stdin` |
+| self-paced loop | end each turn with `amux wake <next delay> --stdin` |
+| Monitor until-loop, "wake me when X" | `amux wake --when '<check>' --stdin` (checks every 2m, fires once, stops after 24h unless `--until`) |
+| wake on a file or CI run | `amux watch add file\|ci ...` |
+| list / cancel wakeups | `amux wake --list`, `amux wake --cancel SCHED-N` |
+
+A busy worker gets the prompt at its next turn boundary. A `when` check that fails wakes nobody and costs nothing; Run now in the dashboard skips the check. `amux wake help` has the flags.
 
 ---
 
@@ -311,14 +327,15 @@ last-poll time/error and routing counts), **outbound** via
 - From Telegram itself: send `/link <session-name>` to the bot in that chat.
   The bot validates the session exists (against the live lane list) and
   confirms in-chat.
-- From the API — e.g. pre-linking a `chat_id` found via Telegram's own
-  `getUpdates` before the bot has received anything from it:
-  `POST /api/telegram/mappings`.
+- From the API (owner only), e.g. pre-linking a `chat_id` found via
+  Telegram's own `getUpdates` before the bot has received anything from it:
+  `POST /api/bridge/links` with `{"platform":"telegram","conversation":"<chat_id>","target":"<worker>"}`.
 
-Once linked, any other text sent to the bot in that chat is routed into the
-mapped session, stamped `[from Telegram @username]: ...` so the session can
-tell a Telegram message apart from other input arriving in its pane. A chat
-that sends text before linking gets a one-line nudge back (`/link
+A link is a chat bridge link (`bridge_links`, the same table every chat
+platform uses; `GET /api/bridge` lists them). Once linked, any other text
+sent to the bot in that chat is posted in the worker's thread, which
+delivers it, and the worker's answer is sent back to the chat. A chat that
+sends text before linking gets a one-line nudge back (`/link
 <session-name>` first), never silently dropped.
 
 **Routing to a specific lane from Telegram** — start a message with `@lane_name` to
@@ -332,12 +349,12 @@ rather than silently landing in the wrong place with no signal (fixed 2026-08-30
 found via a real typo'd message during testing).
 
 ```bash
-curl -sk $AMUX_URL/api/telegram/status                          # bot_token_set, mapping_count, last_poll_at, last_error, messages_routed/unlinked
-curl -sk $AMUX_URL/api/telegram/mappings                        # list chat<->session links
+curl -sk $AMUX_URL/api/telegram/status                          # bot_token_set, mapping_count (Telegram links), last_poll_at, last_error, messages_routed/unlinked
+curl -sk $AMUX_URL/api/bridge                                   # every chat link, Telegram's included
 curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"chat_id":123456,"session":"SESSION_NAME"}' \
-  $AMUX_URL/api/telegram/mappings                                # manually link a chat_id to a session
-curl -sk -X DELETE $AMUX_URL/api/telegram/mappings/CHAT_ID        # unlink
+  -d '{"platform":"telegram","conversation":"123456","target":"SESSION_NAME"}' \
+  $AMUX_URL/api/bridge/links                                     # manually link a chat_id to a session (owner only)
+curl -sk -X DELETE $AMUX_URL/api/bridge/links/telegram/CHAT_ID    # unlink (owner only)
 
 # Outbound: session -> Telegram. Exactly one of session (resolved to its
 # most-recently-linked chat) or chat_id.
@@ -352,10 +369,9 @@ if two chats `/link` the same session, the newer link wins for
 regardless). Pass `chat_id` directly in `/send` to disambiguate or to reach
 a chat that never linked a session at all.
 
-There is no automatic "every session message also goes to Telegram" wiring —
-`POST /api/telegram/send` is an explicit call a session or hook makes, not a
-background forwarder (ethos rule 8: which events go to which chat is the
-operator's call, not a default this connector should assume).
+The worker's answer to a message from a linked chat goes back by the chat
+bridge on its own. `POST /api/telegram/send` is for anything else a session
+or hook chooses to send.
 
 **Any worker can reply to Telegram** — the connector is available to all sessions
 equally. If you want your session to send replies back to Telegram (e.g., in response
@@ -394,52 +410,31 @@ permanently and cannot legitimately succeed on retry where it just failed.
 
 ## Browser Automation
 
-**Live backend** — same verbs, executed in YOUR real Chrome (real logins, real IP). Opens a NEW tab (never touches existing tabs); first use needs one "Allow debugging?" click. Use when acting-as-you matters (SSO dashboards, bot-walled sites); the default profile backend is for parallel/unattended work.
+Start with `amux browser profiles` (or `--all` for synthetic QA and deprecated
+profiles). Every row explains identity, role, purpose, scope and cookie evidence.
+Choose the account matching the task, not merely the profile with the most cookies.
+Work, personal, customer and restricted identities are not interchangeable. QA
+personas are for testing; deprecated profiles are for recovery.
+
+`amux browser for https://example.com` recommends a profile and explains why.
+For a required account, query `/api/browser/profile-for?url=...&identity=...&role=...`
+with `X-Amux-Session: $AMUX_SESSION`. The response includes `selection` and `choices`
+so the worker can make the final choice. Unexpired cookies do not prove live auth;
+verify the account on the opened page before acting.
 
 ```bash
-curl -sk -X POST -H 'Content-Type: application/json' -d '{"backend":"live","url":"https://example.com"}' $AMUX_URL/api/browser/start
-# navigate/screenshot/state/action/stop then work identically; live click takes {"selector":"..."} or x,y.
+amux browser route start '{"profile":"<chosen-name>","url":"https://example.com"}'
+amux browser route state
+amux browser route shot  # inspect the PNG
+amux browser route action '{"action":"click","selector":"<observed-selector>"}'
+amux browser route stop
 ```
 
-Shared Playwright instance with saved auth profiles.
-
-```bash
-# Start browser
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"profile":"default","url":"https://example.com"}' \
-  $AMUX_URL/api/browser/start
-
-# Navigate
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"url":"https://example.com"}' $AMUX_URL/api/browser/navigate
-
-# Screenshot (returns JSON with path — use Read tool to view)
-curl -sk $AMUX_URL/api/browser/screenshot
-
-# Actions: click, type, key, scroll, eval
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"action":"click","x":640,"y":400}' $AMUX_URL/api/browser/action
-
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"action":"type","text":"hello"}' $AMUX_URL/api/browser/action
-
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"action":"key","key":"Enter"}' $AMUX_URL/api/browser/action
-
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"action":"eval","script":"document.title"}' $AMUX_URL/api/browser/action
-
-# AI agent — autonomous browser task
-curl -sk -X POST -H 'Content-Type: application/json' \
-  -d '{"task":"Find the latest invoice","profile":"default"}' \
-  $AMUX_URL/api/browser/agent
-
-# List auth profiles
-curl -sk $AMUX_URL/api/browser/profiles
-
-# Stop browser
-curl -sk -X POST $AMUX_URL/api/browser/stop
-```
+The shared route uses Amux, then direct CDP with the Chrome identity preselected
+in Browser → Browser route settings, then CUA if enabled. Replies identify the
+actual backend/profile and attempted routes. A failed mutation is never replayed
+on a fallback: observe again before retrying. Scope refusals stay refusals. An occupied native profile uses the configured isolated CDP copy; its current worker keeps its browser and tabs. CUA currently transfers cookies; localStorage and IndexedDB stay in
+full Chrome snapshots. A worker owns its tab, never an arbitrary existing tab.
 
 ---
 
@@ -504,26 +499,30 @@ curl -sk -X DELETE $AMUX_URL/api/journal/media/MEDIA_ID     # hard delete (file 
 
 ---
 
-## Files — two DIFFERENT contracts, both intentionally mounted
+## Files — one browse API, one upload path
 
-`/api/fs/*` and `/api/files/*` are NOT duplicates — different roots,
-different upload shapes, kept side by side on purpose
-(`docs/rust-migration/server-boundary.md`). Pick by shape, not habit.
+Browse with `/api/fs` (absolute paths, deny-set checked) and fetch bytes with
+`/api/file/raw`. Upload with the chunked `/api/upload` protocol, which streams,
+resumes and never overwrites. The `.mdai` engine lives at `/api/mdai`.
 
 ```bash
-# /api/fs — Python-parity, path-containment-checked, MULTIPART upload
-curl -sk "$AMUX_URL/api/fs/list?path=."
+curl -sk "$AMUX_URL/api/fs/list?path=$HOME/some/dir"
+curl -sk "$AMUX_URL/api/file/raw?path=$HOME/some/file&download=1" -o out
 curl -sk -X POST -H 'Content-Type: application/json' -d '{"path":"..."}' $AMUX_URL/api/fs/mkdir
-curl -sk -X POST -F "file=@local.txt" -F "dir=/some/dir" $AMUX_URL/api/fs/upload
-curl -sk -X POST -H 'Content-Type: application/json' -d '{"path":"..."}' $AMUX_URL/api/fs/open
 curl -sk -X POST -H 'Content-Type: application/json' -d '{"from":"a","to":"b"}' $AMUX_URL/api/fs/rename
 
-# /api/files — rooted at $HOME (override AMUX_FILES_ROOT), RAW BODY upload,
-# 50MB cap both ways (413 beyond)
-curl -sk "$AMUX_URL/api/files?path=some/dir"                       # listing
-curl -sk "$AMUX_URL/api/files/download?path=some/file" -o out      # raw bytes
-curl -sk -X POST --data-binary @local.txt "$AMUX_URL/api/files/upload?path=dir/file"
+# Upload: start, PUT each 5 MB chunk, finish into a folder
+id=$(curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"local.txt","size":'"$(wc -c < local.txt)"',"chunks":1}' $AMUX_URL/api/upload/start | jq -r .id)
+curl -sk -X PUT --data-binary @local.txt "$AMUX_URL/api/upload/$id/chunk/0"
+curl -sk -X POST "$AMUX_URL/api/upload/$id/finish?dir=$HOME/some/dir&name=local.txt"   # -> {path, name, url}
 ```
+
+Retired spellings still answer and are counted (`GET /api/debug/legacy-routes`
+says who still calls them): `/api/files?path=` (= `/api/fs/list`),
+`/api/files/download` (= `/api/file/raw?download=1`), `/api/files/upload` and
+`/api/fs/upload` (written by the chunked path's writer), `/api/files/mdai/*`
+(= `/api/mdai/*`). Do not write new callers against them.
 
 ---
 
@@ -706,7 +705,7 @@ Parse the arguments to determine what the user wants:
 - **`calendar`** or **`cal`** → list/create/update/delete a standalone event via `/api/cal-events`
 - **`telegram`** → Telegram bot status / link a chat to a session / send a message via `/api/telegram`
 - **`journal`** → journal entries via `/api/journal`
-- **`files`** → browse/upload/download via `/api/fs` or `/api/files` (see Files section for which)
+- **`files`** → browse via `/api/fs`, download via `/api/file/raw`, upload via chunked `/api/upload` (see Files section)
 - **`org`** → org/team/members/invites via `/api/org`
 - **`groups`** → fleet group list/config via `/api/groups`
 - **`torrents`** → torrent status/add/control via `/api/torrents` (needs aria2c running)

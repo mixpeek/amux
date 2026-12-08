@@ -41,7 +41,7 @@ _curl() {
     for mode, expected, attempts in [('outage', 1, 3), ('recovered', 0, 3), ('refused', 1, 1)]:
         for name in ['requests', 'tmux', 'logs/send-failures.jsonl']:
             (folder / name).unlink(missing_ok=True)
-        result = subprocess.run(['bash', str(harness)], env={**os.environ, 'MODE':mode, 'TEST_DIR':temp}, capture_output=True, text=True)
+        result = subprocess.run(['bash', str(harness)], env={**os.environ, 'MODE':mode, 'TEST_DIR':temp, 'AMUX_SEND_SETTLE_S':'0'}, capture_output=True, text=True)
         assert result.returncode == expected, (mode, result.stdout, result.stderr)
         requests = [json.loads(line) for line in (folder / 'requests').read_text().splitlines()]
         assert len(requests) == attempts, requests
@@ -52,4 +52,5 @@ _curl() {
         if mode == 'outage':
             row = json.loads((folder / 'logs/send-failures.jsonl').read_text())
             assert row['verdict'] == 'send_delivery_unknown' and row['raw_fallback'] is False
+            assert row['attempts'] == attempts and 'waited_s' in row, row
         print(f'PASS {mode}: {attempts} request(s), stable identity, no terminal injection')

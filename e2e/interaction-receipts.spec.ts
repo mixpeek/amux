@@ -204,6 +204,47 @@ test('a command control is immediately busy and its durable feedback survives re
   await expect(page.locator(`article[data-interaction-id="${id}"] .interaction-status`)).toHaveText('Completed');
 });
 
+test('a background read that lands right after a press is not that press\'s receipt', async ({ page }) => {
+  // CI runs 38944452996 and 38947919221: a fetchBoard continuation issued
+  // GET /api/board/changes in the gap between a click and the press layer's
+  // setTimeout(0) clear, and the Save button read data-interaction-kind
+  // "board.get". A window capture listener schedules the read before the press
+  // layer schedules its clear, which puts that read in the gap every time.
+  await boot(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/prefs', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await pending;
+    return route.fulfill({json:{ok:true,applied:true}});
+  });
+  const beacons: any[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/client-debug')) { try { beacons.push(request.postDataJSON()); } catch {} }
+  });
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.id='receipt-gap-save'; button.textContent='Save';
+    button.onclick=() => { void fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"key":"state-gap","value":"1"}'}); };
+    document.querySelector('.header-row')!.append(button);
+    window.addEventListener('click', event => {
+      if ((event.target as Element).id !== 'receipt-gap-save') return;
+      setTimeout(() => { void fetch('/api/board/changes?since_seq=0&limit=1'); }, 0);
+    }, true);
+  });
+  const save=page.locator('#receipt-gap-save');
+  const gapRead=page.waitForRequest(request => request.url().includes('/api/board/changes?since_seq=0&limit=1'));
+  await save.click();
+  await gapRead;
+  await expect(save).toHaveAttribute('aria-busy','true');
+  // The gap read has been issued, so a binding it was going to steal has
+  // happened: the kind must still be the press's own write.
+  expect(await save.getAttribute('data-interaction-kind')).toBe('environment.post');
+  await expect.poll(() => beacons.some(b => b.verdict === 'press_bind_skipped_foreign_task' && b.action === 'receipt-gap-save')).toBe(true);
+  release();
+  await expect(save).toHaveAttribute('aria-busy','false');
+});
+
 test('nonqueueable command reports server failure and sends a diagnostic', async ({page})=>{
   await boot(page);
   let failed=false;
@@ -211,10 +252,10 @@ test('nonqueueable command reports server failure and sends a diagnostic', async
     if(route.request().postDataJSON()?.verdict==='failed') failed=true;
     return route.fulfill({json:{ok:true}});
   });
-  await page.route('**/api/files/mdai/run',route=>route.fulfill({status:500,json:{error:'Execution failed'}}));
+  await page.route('**/api/mdai/run',route=>route.fulfill({status:500,json:{error:'Execution failed'}}));
   const receipt=await page.evaluate(async()=>{
-    await fetch('/api/files/mdai/run',{method:'POST',body:'{}'});
-    return (window as any).__amuxInteractions.recent(200).find((r:any)=>r.request.path==='/api/files/mdai/run');
+    await fetch('/api/mdai/run',{method:'POST',body:'{}'});
+    return (window as any).__amuxInteractions.recent(200).find((r:any)=>r.request.path==='/api/mdai/run');
   });
   expect(receipt.phase).toBe('failed');
   await expect.poll(()=>failed).toBe(true);
@@ -272,6 +313,11 @@ test('Request and URL inputs receive correlation without losing response bodies'
 
 test('reachable controls have feedback declarations and missing declarations fail the inventory',async({page},testInfo)=>{
   await boot(page);
+  // Declarations are stamped by a pass that runs after boot's readiness hook;
+  // a slow runner read coverage before it ran (run 39968514404, mobile: 0).
+  // Waiting for it still fails when nothing is ever declared.
+  await expect.poll(()=>page.evaluate(()=>(window as any).__amuxState.coverage().declared_command_controls),
+    {message:'command controls are declared after boot'}).toBeGreaterThan(0);
   const coverage=await page.evaluate(()=>(window as any).__amuxState.coverage());
   expect(coverage.measured).toBe(true);
   expect(coverage.n_considered).toBeGreaterThan(10);
@@ -440,4 +486,33 @@ test('Notifications exposes scrollable receipts without adding a header control 
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect(beacons.filter(b => b.verdict === 'interaction_inspector_clipped'), 'a dismissed panel is not a clipped inspector').toEqual([]);
   expect(writes, 'opening, inspecting and dismissing receipts must not resend their commands').toBe(0);
+});
+
+test('a receipt control that loses focus to the page, with no press behind it, names where focus went', async ({page}) => {
+  const beacons: any[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/client-debug' && request.method() === 'POST') beacons.push(request.postDataJSON());
+  });
+  const taken = () => beacons.filter(b => b.verdict === 'interaction_focus_taken');
+  await seedReviewReceipts(page, ['int_taken_0', 'int_taken_1']);
+  await boot(page);
+  await openRecentActions(page);
+  const summary = page.locator('#notif-panel .interaction-list article').first().locator('details > summary');
+  // A re-render replaces the focused control and restores it: not a thief.
+  await summary.focus();
+  await page.waitForTimeout(600);
+  await page.evaluate(() => (window as any)._interactionReconcile('int_taken_0'));
+  await expect.poll(() => beacons.some(b => b.verdict === 'interaction_focus_restored')).toBe(true);
+  expect(taken(), 'a render is not a focus thief').toEqual([]);
+  // The page moving focus on its own is named.
+  await summary.focus();
+  await page.waitForTimeout(600);
+  await page.evaluate(() => (document.getElementById('settings-btn') as HTMLElement).focus());
+  await expect.poll(() => taken().length).toBe(1);
+  expect(taken()[0]).toMatchObject({measured:true, n_considered:1, to:expect.stringMatching(/^button#settings-btn/)});
+  // A key the person pressed moved it: no report.
+  await summary.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForTimeout(300);
+  expect(taken().length, 'focus a person moved is not reported').toBe(1);
 });

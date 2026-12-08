@@ -1,18 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e2330">
-  <title>Solutions — amux</title>
+  <title>Solutions: done-for-you business automation by industry | amux</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="How amux fits different teams, roles, and project types.">
-  <meta name="keywords" content="amux, solutions, claude code, AI coding">
+  <meta name="description" content="Done-for-you automation for accounting firms, skilled nursing, healthcare recruiting, dental practices, MCA funders and property managers, use cases by team, plus amux for software teams.">
+  <meta name="keywords" content="amux, solutions, business automation, done for you, concierge, accounting, skilled nursing, healthcare recruiting, dental, merchant cash advance, property management, use cases by team">
   <link rel="canonical" href="https://amux.io/solutions/">
-  <meta property="og:title" content="Solutions — amux">
-  <meta property="og:description" content="How amux fits different teams, roles, and project types.">
+  <meta property="og:title" content="Solutions: done-for-you business automation by industry | amux">
+  <meta property="og:description" content="Done-for-you automation for accounting firms, skilled nursing, healthcare recruiting, dental practices, MCA funders and property managers, use cases by team, plus amux for software teams.">
   <meta property="og:url" content="https://amux.io/solutions/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/solutions.jpg">
+  <meta property="og:image:alt" content="Automation for your business, built and run for you.">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="article">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -20,24 +23,118 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <script src="/site.js"></script>
-  </head>
-<body>
+    <link rel="stylesheet" href="/nav.css?v=20261108">
+  <style>
+    .sol main { max-width: 860px; }
+    .sol-eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 .75rem; }
+    .sol h1 { font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.1; letter-spacing: -.03em; margin: 0 0 1rem; }
+    .sol-lede { font-size: 1.12rem; line-height: 1.65; color: var(--fg-dim); max-width: 640px; margin: 0 0 1.75rem; }
+    .sol-btn { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; padding: 0 1.4rem; border-radius: 999px; background: var(--fg); color: var(--bg); font-weight: 600; text-decoration: none; }
+    .sol-btn:hover { opacity: .88; }
+    .sol-note { font-size: .85rem; color: var(--fg-mute); margin-top: .75rem; }
+    .sol h2 { font-size: 1.45rem; letter-spacing: -.02em; margin: 3.5rem 0 1.25rem; border: 0; padding: 0; }
+    .sol-outcomes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+    .sol-outcome { border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.35rem; background: var(--bg-2); }
+    .sol-outcome strong { display: block; font-size: 1.08rem; line-height: 1.35; margin-bottom: .4rem; color: var(--fg); }
+    .sol-outcome span { color: var(--fg-dim); font-size: .95rem; line-height: 1.55; }
+    .sol-flows { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+    .sol-flows li { padding: 1rem 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    .sol-flows .w { color: var(--fg); font-weight: 600; line-height: 1.45; }
+    .sol-flows .o { color: var(--fg-dim); line-height: 1.5; }
+    .sol-flows .o::before { content: "\2192\00a0"; color: var(--accent); }
+    .sol-tools { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; margin: 0; list-style: none; }
+    .sol-tools li { border: 1px solid var(--line-2); border-radius: 999px; padding: .35rem .85rem; font-size: .88rem; color: var(--fg-dim); }
+    .sol-steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: .9rem; }
+    .sol-steps li { counter-increment: s; display: grid; grid-template-columns: 2rem 1fr; gap: .75rem; color: var(--fg-dim); line-height: 1.55; }
+    .sol-steps li::before { content: counter(s); font-weight: 700; color: var(--accent); }
+    .sol-steps b { color: var(--fg); }
+    .sol-price { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+    .sol-price > div { border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.25rem; }
+    .sol-price .n { font-size: 1.6rem; font-weight: 700; letter-spacing: -.02em; color: var(--fg); }
+    .sol-price .n small { font-size: .9rem; font-weight: 400; color: var(--fg-mute); }
+    .sol-price .l { font-size: .88rem; color: var(--fg-dim); margin-top: .25rem; line-height: 1.45; }
+    .sol p.sol-body { color: var(--fg-dim); line-height: 1.65; margin-top: 1rem; }
+    .sol details { border-bottom: 1px solid var(--line); padding: .9rem 0; }
+    .sol summary { cursor: pointer; font-weight: 600; color: var(--fg); min-height: 28px; }
+    .sol details p { color: var(--fg-dim); line-height: 1.6; margin: .6rem 0 0; }
+    .sol-end { margin: 4rem 0 1rem; padding: 2rem; border-radius: 18px; background: var(--bg-2); border: 1px solid var(--line); text-align: center; }
+    .sol-end h2 { margin: 0 0 .6rem; }
+    .sol-end p { color: var(--fg-dim); margin: 0 0 1.25rem; }
+    .sol-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+    .sol-card { display: block; border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.35rem; text-decoration: none; background: var(--bg-2); }
+    .sol-card:hover { border-color: var(--accent); }
+    .sol-card strong { display: block; color: var(--fg); font-size: 1.08rem; margin-bottom: .35rem; }
+    .sol-card span { color: var(--fg-dim); font-size: .95rem; line-height: 1.5; }
+    @media (max-width: 640px) {
+      .sol-outcomes, .sol-price, .sol-cards { grid-template-columns: 1fr; }
+      .sol-flows li { grid-template-columns: 1fr; gap: .35rem; }
+      .sol-btn { width: 100%; justify-content: center; }
+    }
+  </style>
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/solutions.jpg">
+  <meta name="twitter:title" content="Solutions: done-for-you business automation by industry | amux">
+  <meta name="twitter:description" content="Done-for-you automation for accounting firms, skilled nursing, healthcare recruiting, dental practices, MCA funders and property managers, use cases by team, plus amux for software teams.">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Solutions: done-for-you business automation by industry | amux", "description": "Done-for-you automation for accounting firms, skilled nursing, healthcare recruiting, dental practices, MCA funders and property managers, use cases by team, plus amux for software teams.", "url": "https://amux.io/solutions/", "image": "https://amux.io/og/solutions.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
+</head>
+<body class="sol">
   <header class="site-header">
     <a class="logo" href="/">amux</a>
-    <nav>
-      <a href="/docs/" class="hide-mobile">docs</a>
-      <a href="/guides/" class="hide-mobile">guides</a>
-      <a href="/compare/" class="hide-mobile">compare</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
       <a href="/demos/" class="hide-mobile">demos</a>
-      <a href="/blog/" class="hide-mobile">blog</a>
-      <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" class="nav-cta-primary nav-cta">iOS app</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta">GitHub <span class="gh-stars" id="gh-stars"></span></a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
     </nav>
   </header>
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <span>Solutions</span></div>
-    <h1>Solutions</h1><p class="subtitle">How amux fits different teams, roles, and project types.</p><ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/solutions/solo-developers/" style="font-weight:500">amux for Solo Developers</a><br><span style="color:var(--muted);font-size:0.85rem">How solo developers use amux to multiply their output with parallel AI coding agents.</span></li>
+    <p class="sol-eyebrow">amux Concierge · done for you</p>
+    <h1>Automation for your business, built and run for you.</h1>
+    <p class="sol-lede">Tell us the work that eats your week. We automate it on a computer you own, under your own logins, and you approve what matters from your phone. No technical skills needed.</p>
+    <h2>By industry</h2>
+    <div class="sol-cards">
+      <a class="sol-card" href="/solutions/accounting-firms/"><strong>Accounting firms</strong><span>Close the books faster, and stop chasing clients for documents.</span></a>
+      <a class="sol-card" href="/solutions/skilled-nursing-facilities/"><strong>Skilled nursing facilities</strong><span>Protect reimbursable days, admit faster, and see your building from your phone.</span></a>
+      <a class="sol-card" href="/solutions/healthcare-recruiting/"><strong>Healthcare recruiting firms</strong><span>More placements per recruiter hour, and a steady flow of new clients.</span></a>
+      <a class="sol-card" href="/solutions/dental-practices/"><strong>Dental practices</strong><span>Get insurance answers before the patient sits down.</span></a>
+      <a class="sol-card" href="/solutions/merchant-cash-advance/"><strong>Merchant cash advance funders</strong><span>Triage every broker submission in minutes and decide the same day.</span></a>
+      <a class="sol-card" href="/solutions/property-management/"><strong>Property management</strong><span>One front door for your portfolio, and a worker for each part of the job.</span></a>
+      <a class="sol-card" href="/solutions/home-services/"><strong>HVAC and home services</strong><span>Stop revenue leakage: prices that follow supplier costs, every part billed, every invoice collected.</span></a>
+    </div>
+    <p class="sol-note">Another kind of business? If the work happens on a screen, with a login and a routine, we can probably automate it. <a href="/concierge/?source=solutions-index">See amux Concierge</a> or <a href="/pricing/">pricing</a>.</p>
+    <h2>By team</h2>
+    <div class="sol-cards">
+      <a class="sol-card" href="/solutions/by-team/"><strong>Use cases by team</strong><span>Jobs amux workers can be set up to do for finance, fund admin, data, healthcare revenue cycle, operations, sales and marketing, HR and IT, legal and leadership.</span></a>
+    </div>
+    <h2>For software teams</h2>
+    <p class="sol-body">Running coding agents yourself? amux is free to self-host, or runs on your own Cloud server.</p>
+    <ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/solutions/solo-developers/" style="font-weight:500">amux for Solo Developers</a><br><span style="color:var(--muted);font-size:0.85rem">How solo developers use amux to multiply their output with parallel AI coding agents.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/engineering-managers/" style="font-weight:500">amux for Engineering Managers</a><br><span style="color:var(--muted);font-size:0.85rem">How engineering managers use amux to augment their team's velocity with AI agents.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/startup-ctos/" style="font-weight:500">amux for Startup CTOs</a><br><span style="color:var(--muted);font-size:0.85rem">How startup CTOs use amux to ship faster with parallel AI coding agents.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/open-source-maintainers/" style="font-weight:500">amux for Open Source Maintainers</a><br><span style="color:var(--muted);font-size:0.85rem">How open source maintainers use amux to manage contributions, triage issues, and ship releases.</span></li>
@@ -48,56 +145,29 @@
 <li style="margin-bottom:1rem"><a href="/solutions/freelance-developers/" style="font-weight:500">amux for Freelance Developers</a><br><span style="color:var(--muted);font-size:0.85rem">How freelancers use amux to handle multiple client projects with parallel AI agents.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/ai-ml-engineers/" style="font-weight:500">amux for AI/ML Engineers</a><br><span style="color:var(--muted);font-size:0.85rem">How AI/ML engineers use amux for parallel experiment running and model evaluation.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/bootstrapped-founders/" style="font-weight:500">amux for Bootstrapped Founders</a><br><span style="color:var(--muted);font-size:0.85rem">Ship a full product with one engineer's time and a fleet of AI agents.</span></li>
-<li style="margin-bottom:1rem"><a href="/solutions/agency-developers/" style="font-weight:500">amux for Agency Developers</a><br><span style="color:var(--muted);font-size:0.85rem">Handle more client projects simultaneously — parallel agents for parallel clients.</span></li>
+<li style="margin-bottom:1rem"><a href="/solutions/agency-developers/" style="font-weight:500">amux for Agency Developers</a><br><span style="color:var(--muted);font-size:0.85rem">Handle more client projects simultaneously, with parallel agents for parallel clients.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/senior-engineers/" style="font-weight:500">amux for Senior Engineers</a><br><span style="color:var(--muted);font-size:0.85rem">Spend your time on architecture and decisions. Delegate implementation to agent fleets.</span></li>
-<li style="margin-bottom:1rem"><a href="/solutions/hackathon-teams/" style="font-weight:500">amux for Hackathon Teams</a><br><span style="color:var(--muted);font-size:0.85rem">Win hackathons by running parallel agents — one per feature, one for tests, one for docs.</span></li>
+<li style="margin-bottom:1rem"><a href="/solutions/hackathon-teams/" style="font-weight:500">amux for Hackathon Teams</a><br><span style="color:var(--muted);font-size:0.85rem">Win hackathons by running parallel agents: one per feature, one for tests, one for docs.</span></li>
 <li style="margin-bottom:1rem"><a href="/solutions/research-engineers/" style="font-weight:500">amux for Research Engineers</a><br><span style="color:var(--muted);font-size:0.85rem">Run experiments, generate implementations of papers, and prototype ideas in parallel.</span></li></ul>
   </main>
-  <footer class="sub-footer">
-    <div class="footer-inner">
-      <div class="footer-top">
-        <div class="footer-brand-col">
-          <a href="/" class="footer-logo">amux</a>
-          <p>Open-source control plane for AI agents.</p>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Resources</div>
-          <ul>
-            <li><a href="/guides/">Guides</a></li>
-            <li><a href="/blog/">Blog</a></li>
-            <li><a href="/demos/">Demos</a></li>
-            <li><a href="/glossary/">Glossary</a></li>
-            <li><a href="/faq/">FAQ</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Compare</div>
-          <ul>
-            <li><a href="/compare/amux-vs-cursor/">vs Cursor</a></li>
-            <li><a href="/compare/amux-vs-devin/">vs Devin</a></li>
-            <li><a href="/compare/amux-vs-cline/">vs Cline</a></li>
-            <li><a href="/compare/">All comparisons</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">More</div>
-          <ul>
-            <li><a href="/use-cases/">Use Cases</a></li>
-            <li><a href="/solutions/">Solutions</a></li>
-            <li><a href="/for/">For your stack</a></li>
-            <li><a href="/changelog/">Changelog</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <span>MIT License. Built by <a href="https://mixpeek.com">Mixpeek</a></span>
-        <div class="footer-bottom-links">
-          <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS App</a>
-          <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>
-        </div>
-      </div>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
     </div>
-  </footer>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
 
 <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
 </body>

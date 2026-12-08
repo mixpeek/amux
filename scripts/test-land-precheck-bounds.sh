@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# The land precheck's three machine bounds (mixpeek-meta-worker, 12-07): a
+# machine-wide slot count, a bounded wait while the boundary guard reads the
+# machine critical, and an RSS cap that stops the precheck and leaves its
+# ticket unjudged. Temp dirs and local processes only.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$ROOT/amux"
+set +e
+pass=0; fail=0
+ok() { if eval "$2"; then echo "  PASS  $1"; pass=$((pass+1)); else echo "  FAIL  $1"; fail=$((fail+1)); fi; }
+TMP=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$TMP"' EXIT
+export HOME="$TMP/home" AMUX_LAND_PRECHECK_POLL_S=1
+mkdir -p "$HOME"
+ok "with no guard installed the level reads unknown, never a wait" '[ "$(AMUX_LAND_GUARD_LEVEL_CMD= _land_guard_level)" = unknown ]'
+log="$TMP/land.log"; : > "$log"
+D="$(_land_pc_slot_dir)"
+admit_bg() { # <out file>: a separate process asks for a slot, says what it got, then holds it 3 s
+  bash -c 'source "$1"; set +e; _land_precheck_admit me "$2" enqueue; echo "got=$_LAND_PC_SLOT" > "$3"; sleep 3; _land_precheck_release' _ "$ROOT/amux" "$log" "$1" &
+}
+
+echo "1. a precheck waits while every slot is held by a live process, then takes the freed one"
+export AMUX_LAND_PRECHECK_SLOTS=1 AMUX_LAND_PRECHECK_MEM_WAIT_S=0
+mkdir -p "$D"; sleep 60 & holder=$!
+ln -s "$holder@$(_land_pstart $holder)" "$D/slot-1"
+admit_bg "$TMP/got1"; w=$!
+sleep 3
+ok "it has not run while the slot is held" '[ ! -s "$TMP/got1" ]'
+ok "it says why (verdict=land_precheck_slot_wait, naming the holder)" "grep -q 'verdict=land_precheck_slot_wait' \"\$log\" && grep -q 'pid(s) $holder' \"\$log\""
+kill "$holder"; wait "$holder" 2>/dev/null
+for _ in $(seq 1 10); do [ -s "$TMP/got1" ] && break; sleep 1; done
+ok "it takes the slot once the holder is gone" 'grep -q "got=$D/slot-1" "$TMP/got1"'
+wait "$w"
+ok "and gives it back when done" '[ ! -e "$D/slot-1" ]'
+
+echo "2. a slot named by a dead or reused pid is reclaimed at once"
+sleep 0.1 & dead=$!; wait "$dead"
+ln -s "$dead@x" "$D/slot-1"
+t0=$(date +%s); admit_bg "$TMP/got2"; w=$!
+for _ in $(seq 1 10); do [ -s "$TMP/got2" ] && break; sleep 0.5; done
+ok "a dead holder's slot is taken without waiting" '[ -s "$TMP/got2" ] && [ $(( $(date +%s) - t0 )) -le 3 ]'
+wait "$w"
+sleep 60 & live=$!
+ln -s "$live@not-its-start-time" "$D/slot-1"
+admit_bg "$TMP/got2b"; w=$!
+for _ in $(seq 1 10); do [ -s "$TMP/got2b" ] && break; sleep 0.5; done
+ok "a live pid with another start time (reused) does not hold it" '[ -s "$TMP/got2b" ]'
+wait "$w"; kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+
+echo "3. N slots admit N at once"
+export AMUX_LAND_PRECHECK_SLOTS=2
+admit_bg "$TMP/g3a"; a=$!; admit_bg "$TMP/g3b"; b=$!
+for _ in $(seq 1 10); do [ -s "$TMP/g3a" ] && [ -s "$TMP/g3b" ] && break; sleep 0.5; done
+ok "two slots run two prechecks together" '[ -s "$TMP/g3a" ] && [ -s "$TMP/g3b" ] && [ "$(cat "$TMP/g3a")" != "$(cat "$TMP/g3b")" ]'
+wait "$a" "$b"
+
+echo "4. a critical machine holds a precheck to its bound, and a recovery lets it go early"
+export AMUX_LAND_PRECHECK_SLOTS=0
+: > "$log"
+AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=3 _land_precheck_admit me "$log" enqueue
+ok "it waited (verdict=land_precheck_mem_wait)" 'grep -q "verdict=land_precheck_mem_wait" "$log"'
+ok "then ran past the bound (verdict=land_precheck_mem_bound_passed)" 'grep -q "verdict=land_precheck_mem_bound_passed" "$log"'
+: > "$log"; echo critical > "$TMP/level"
+( sleep 2; echo ok > "$TMP/level" ) &
+t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="cat $TMP/level" AMUX_LAND_PRECHECK_MEM_WAIT_S=60 _land_precheck_admit me "$log" enqueue
+ok "a machine that leaves critical releases it before the bound" '[ $(( $(date +%s) - t0 )) -lt 10 ] && ! grep -q mem_bound_passed "$log"'
+: > "$log"
+AMUX_LAND_GUARD_LEVEL_CMD="echo strained" AMUX_LAND_PRECHECK_MEM_WAIT_S=60 _land_precheck_admit me "$log" enqueue
+ok "strained is not a wait" '[ ! -s "$log" ]'
+
+echo "5. a precheck past its RSS cap is stopped and left unjudged"
+t0=$(date +%s)
+out="$(AMUX_LAND_PRECHECK_MAX_RSS_MB=40 AMUX_LAND_PRECHECK_RSS_POLL_S=1 perl -e "$_LAND_PC_TIMEOUT_PL" 120 \
+  python3 -c 'import time,sys; print("land-precheck: gate secrets FAIL"); sys.stdout.flush(); a=bytearray(200*1024*1024); time.sleep(60)' 2>&1)"; rc=$?
+ok "stopped (rc 144) well before its 60 s run" '[ "$rc" = 144 ] && [ $(( $(date +%s) - t0 )) -lt 30 ]'
+ok "it says so (verdict=land_precheck_rss_stopped with the MB)" 'printf "%s" "$out" | grep -q "verdict=land_precheck_rss_stopped rss_mb=[0-9]* cap_mb=40"'
+ok "and reads as unjudged, not refused, though a leg printed FAIL" '[ "$(_land_precheck_verdict "$rc" "$out")" = unmeasured ]'
+out="$(AMUX_LAND_PRECHECK_MAX_RSS_MB=0 AMUX_LAND_PRECHECK_RSS_POLL_S=1 perl -e "$_LAND_PC_TIMEOUT_PL" 60 \
+  python3 -c 'import time; a=bytearray(100*1024*1024); time.sleep(2); print("land-precheck: passed")' 2>&1)"; rc=$?
+ok "cap 0 turns the watch off" '[ "$rc" = 0 ] && ! printf "%s" "$out" | grep -q rss_stopped'
+
+echo "5b. the queue's head never waits: it takes the lock next (12-07: a waiting head stalled mixpeek's queue 25 min)"
+export AMUX_LAND_PRECHECK_SLOTS=1
+q="$TMP/land-x.q"; mkdir -p "$q"; tname="100000000001-$$"; echo lane > "$q/$tname"
+sleep 60 & h5=$!; rm -f "$D/slot-1"; ln -s "$h5@$(_land_pstart $h5)" "$D/slot-1"
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=60 _land_precheck_admit me "$log" recheck
+ok "a head ticket runs at once though every slot is held and the machine is critical" '[ $(( $(date +%s) - t0 )) -le 2 ] && [ -z "$_LAND_PC_SLOT" ] && grep -q "verdict=land_precheck_head_runs" "$log"'
+echo lane > "$q/000000000001-1"; sleep 30 & other=$!; mv "$q/000000000001-1" "$q/000000000001-$other"
+( sleep 3; rm -f "$q/000000000001-$other" ) &
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck
+ok "a waiter that becomes the head mid-wait stops waiting" '[ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "stops waiting for a slot: this ticket now heads" "$log"'
+kill "$h5" "$other" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
+
+echo "5d. an enqueue to a repository with no holder and an empty queue runs at once"
+export AMUX_LAND_PRECHECK_SLOTS=1
+sleep 60 & h7=$!; rm -f "$D/slot-1"; ln -s "$h7@$(_land_pstart $h7)" "$D/slot-1"
+lock="$TMP/land-z"; mkdir -p "$lock.q"
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue
+ok "it takes no slot and does not wait" '[ $(( $(date +%s) - t0 )) -le 2 ] && [ -z "$_LAND_PC_SLOT" ] && grep -q "verdict=land_precheck_head_runs" "$log"'
+echo lane > "$lock.q/100000000009-$h7"
+( sleep 3; rm -f "$D/slot-1" ) &
+: > "$log"; t0=$(date +%s)
+AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue
+ok "with someone queued it waits for a slot like any other" '[ $(( $(date +%s) - t0 )) -ge 2 ] && grep -q "verdict=land_precheck_slot_wait" "$log"'
+rm -f "$lock.q"/*
+git init -q "$TMP/r5d"; git -C "$TMP/r5d" remote add origin "https://example.invalid/r5d.git"
+lock="$HOME/.amux/locks/land-$(printf '%s %s' "https://example.invalid/r5d.git" main | shasum | cut -c1-16)"; mkdir -p "$lock.q"
+echo lane > "$lock.q/100000000010-$h7"; ln -s "$h7@$(_land_pstart $h7)" "$D/slot-1" 2>/dev/null
+( cd "$TMP/r5d" && remote=origin branch=main; unset lock; : > "$log"; t0=$(date +%s)
+  AMUX_LAND_GUARD_LEVEL_CMD="echo ok" AMUX_LAND_PRECHECK_POLL_S=1 timeout 20 bash -c 'source "$1"; set +e; remote=origin branch=main; _land_precheck_admit me "$2" enqueue' _ "$ROOT/amux" "$log"; true )
+ok "before lock is set, a busy queue is found from the remote and the enqueue waits" 'grep -q "verdict=land_precheck_slot_wait" "$log"'
+rm -f "$lock.q"/*; : > "$log"
+( cd "$TMP/r5d" && AMUX_LAND_GUARD_LEVEL_CMD="echo ok" timeout 20 bash -c 'source "$1"; set +e; remote=origin branch=main; _land_precheck_admit me "$2" enqueue' _ "$ROOT/amux" "$log"; true )
+ok "and an idle one found that way runs at once" 'grep -q "verdict=land_precheck_head_runs" "$log"'
+_land_precheck_release; kill "$h7" 2>/dev/null; rm -f "$D/slot-1"; unset lock
+
+echo "5e. slots go to waiters in arrival order, not to whoever polls first"
+export AMUX_LAND_PRECHECK_SLOTS=1
+sleep 60 & h8=$!; rm -f "$D/slot-1" "$D"/wait-*; ln -s "$h8@$(_land_pstart $h8)" "$D/slot-1"
+admit_bg "$TMP/fifo-a"; fa=$!; sleep 2
+admit_bg "$TMP/fifo-b"; fb=$!; sleep 2
+ok "both wait with a ticket each, in order" '[ "$(ls "$D" | grep -c "^wait-")" = 2 ]'
+kill "$h8" 2>/dev/null; wait "$h8" 2>/dev/null
+for _ in $(seq 1 15); do [ -s "$TMP/fifo-a" ] && break; sleep 0.5; done
+ok "the first to arrive takes the freed slot" '[ -s "$TMP/fifo-a" ] && [ ! -s "$TMP/fifo-b" ]'
+wait "$fa" "$fb"
+ok "and the second follows once it is free, leaving no ticket behind" '[ -s "$TMP/fifo-b" ] && [ -z "$(ls "$D" | grep "^wait-")" ]'
+grep -q "at place [0-9]* of [0-9]* in line (verdict=land_precheck_slot_taken)" "$log" && ok "the take names its place in line" true || ok "the take names its place in line" false
+sleep 30 & h9=$!; ln -sfn "$h9@gone" "$D/wait-000000000001-1"
+ok "a dead waiter's ticket is no obstacle" 'AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" enqueue; [ -n "$_LAND_PC_SLOT" ] && [ ! -e "$D/wait-000000000001-1" ]'
+_land_precheck_release; kill "$h9" 2>/dev/null; rm -f "$D/slot-1"
+sleep 30 & h10=$!; ln -sfn "$h10@$(_land_pstart $h10)" "$D/wait-000000000001-$h10"
+admit_bg "$TMP/fifo-c"; fc=$!; sleep 3
+ok "with a slot free, a newcomer behind an older live waiter does not take it" '[ ! -s "$TMP/fifo-c" ] && [ ! -e "$D/slot-1" ]'
+rm -f "$D/wait-000000000001-$h10"; kill "$h10" 2>/dev/null
+for _ in $(seq 1 10); do [ -s "$TMP/fifo-c" ] && break; sleep 0.5; done
+ok "and takes it once the older waiter is gone" '[ -s "$TMP/fifo-c" ]'
+wait "$fc"
+
+echo "5c. a waiter in a slot wait leaves it when new land code is installed"
+export AMUX_LAND_PRECHECK_SLOTS=1
+q="$TMP/land-y.q"; mkdir -p "$q"; echo lane > "$q/000000000001-1"; sleep 30 & hd=$!; mv "$q/000000000001-1" "$q/000000000001-$hd"
+tname="100000000002-$$"; echo lane > "$q/$tname"
+sleep 60 & h6=$!; rm -f "$D/slot-1"; ln -s "$h6@$(_land_pstart $h6)" "$D/slot-1"
+printf 'LAND_BEHAVIOR_VERSION="%s"\n' "$LAND_BEHAVIOR_VERSION" > "$TMP/self"
+( sleep 3; printf 'LAND_BEHAVIOR_VERSION="9999-new"\n' > "$TMP/self" ) &
+: > "$log"; t0=$(date +%s); arc=0
+AMUX_LAND_SELF_FILE="$TMP/self" AMUX_LAND_GUARD_LEVEL_CMD="echo ok" _land_precheck_admit me "$log" recheck || arc=$?
+ok "it stops waiting with rc 3 soon after the install" '[ "$arc" = 3 ] && [ $(( $(date +%s) - t0 )) -le 8 ] && grep -q "verdict=land_precheck_wait_upgraded" "$log"'
+ok "with no slot taken" '[ -z "$_LAND_PC_SLOT" ]'
+kill "$h6" "$hd" 2>/dev/null; rm -f "$D/slot-1"; unset q tname
+
+echo "6. the holder's batch precheck takes no slot and waits on no memory"
+ok "_land_precheck_exec does not admit" '! declare -f _land_precheck_exec | grep -q _land_precheck_admit'
+ok "_land_precheck does" 'declare -f _land_precheck | grep -q _land_precheck_admit'
+
+echo "test-land-precheck-bounds: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

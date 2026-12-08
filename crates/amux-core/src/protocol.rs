@@ -5,9 +5,9 @@
 //! plane. The orchestrator speaks [`WorkerCommand`] down and [`WorkerEvent`]
 //! up; whether an event came from a structured hook or a terminal scrape is
 //! the adapter's secret, and the consumer never knows. Note
-//! `DeliverMessage(MessageId)`, NOT `Steer(String)`: messages are durable
+//! `DeliverMessage(HistoryId)`, NOT `Steer(String)`: messages are durable
 //! entities (Invariant 29), so the command carries a reference to the durable
-//! row, never the payload — the Python system lost pending steering text on
+//! `cmd_history` row, never the payload — the Python system lost pending steering text on
 //! every restart precisely because the text lived in the command.
 //!
 //! Invariant 34: every queue has an explicit delivery contract. Everything
@@ -24,7 +24,7 @@
 //! the transport wraps events in its own envelope. Core defines what
 //! happened, not how it travelled.
 
-use crate::ids::{CommandId, MessageId, TaskId, TurnId, WorkerId};
+use crate::ids::{CommandId, HistoryId, TaskId, TurnId, WorkerId};
 use crate::provider::ProviderId;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -44,8 +44,8 @@ pub enum WorkerCommand {
     /// Resume/continue whatever the worker was doing.
     Continue,
     /// Deliver a durable message by reference (Invariant 29 — never the
-    /// text itself; the text survives restarts in the message store).
-    DeliverMessage(MessageId),
+    /// text itself; the text survives restarts in its `cmd_history` row).
+    DeliverMessage(HistoryId),
     /// Run verification for a task (Invariant 7: done != verified).
     Verify(TaskId),
     /// Review a task (peer review, distinct from verification).
@@ -57,6 +57,25 @@ pub enum WorkerCommand {
     Pause,
     /// Unsuspend the worker. Immediate.
     Resume,
+    /// Re-supply durable memories as a bounded prompt turn (#73). The
+    /// command carries only the trigger reason (Invariant 29): visible
+    /// memories are resolved live at delivery from the canonical store,
+    /// so a queued resupply can never deliver a stale copy.
+    MemoryResupply { reason: MemoryResupplyReason },
+}
+
+/// Why a memory re-supply was requested. Recorded on the command for
+/// observability and idempotency scoping. Delivery behaves the same
+/// for every reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryResupplyReason {
+    /// Fresh agent start with no provider conversation to continue.
+    SessionStart,
+    /// Resume whose conversation ref was lost (restart, dropped ref).
+    Resume,
+    /// Re-assert durable facts after provider-managed compaction.
+    PostCompaction,
 }
 
 // ---------------------------------------------------------------------------
@@ -575,9 +594,7 @@ mod tests {
                 CommandTransition::Dispatch,
                 CommandTransition::Deliver,
                 CommandTransition::Confirm,
-                CommandTransition::Fail {
-                    reason: "x".into(),
-                },
+                CommandTransition::Fail { reason: "x".into() },
                 CommandTransition::Retry,
             ] {
                 assert!(
@@ -641,7 +658,11 @@ mod tests {
             assert_eq!(c.attempts, round);
             c.apply(CommandTransition::Retry, 3).unwrap();
             if round < 3 {
-                assert_eq!(c.state, CommandState::Queued, "round {round} should requeue");
+                assert_eq!(
+                    c.state,
+                    CommandState::Queued,
+                    "round {round} should requeue"
+                );
             }
         }
         assert_eq!(
@@ -663,7 +684,9 @@ mod tests {
         let mut q = vec![a.clone(), c.clone(), b.clone()];
         fifo_sort(&mut q);
         assert_eq!(
-            q.iter().map(|x| x.idempotency_key.as_str()).collect::<Vec<_>>(),
+            q.iter()
+                .map(|x| x.idempotency_key.as_str())
+                .collect::<Vec<_>>(),
             vec!["kb", "kc", "ka"]
         );
     }
@@ -674,9 +697,7 @@ mod tests {
         oldest.apply(CommandTransition::Dispatch, 3).unwrap(); // in flight
         let mut dead = cmd("01JGXV0000000000000000BBBB", "kb", t(1));
         dead.apply(
-            CommandTransition::Fail {
-                reason: "x".into(),
-            },
+            CommandTransition::Fail { reason: "x".into() },
             0, // budget already spent -> retry dead-letters
         )
         .unwrap();
@@ -769,9 +790,8 @@ mod tests {
 
     #[test]
     fn command_and_event_serialize_tagged() {
-        let cmd = WorkerCommand::DeliverMessage(MessageId::from_ulid(ulid(
-            "01JGXV0000000000000000TEST",
-        )));
+        let cmd =
+            WorkerCommand::DeliverMessage(HistoryId(42));
         let json = serde_json::to_string(&cmd).unwrap();
         assert!(json.contains("\"kind\":\"deliver_message\""), "{json}");
         let back: WorkerCommand = serde_json::from_str(&json).unwrap();

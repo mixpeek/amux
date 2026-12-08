@@ -1,18 +1,21 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e2330">
   <title>Press Kit — amux (AI Agent Orchestration)</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="Press kit for amux — open-source control plane for AI coding agents. Product description, boilerplate copy, key stats, screenshots, and media contact.">
+  <meta name="description" content="Press kit for amux — self-hosted control plane for AI coding agents. Product description, boilerplate copy, key stats, screenshots, and media contact.">
   <meta name="keywords" content="amux press kit, amux media kit, amux AI agent press, amux press contact, AI coding agent press">
   <link rel="canonical" href="https://amux.io/press/">
   <meta property="og:title" content="Press Kit — amux (AI Agent Orchestration)">
   <meta property="og:description" content="Official press kit for amux: boilerplate, key stats, screenshots, and media contact for journalists and writers covering AI developer tools.">
   <meta property="og:url" content="https://amux.io/press/">
-  <meta property="og:image" content="https://amux.io/og-image.png">
+  <meta property="og:image" content="https://amux.io/og/press.jpg">
+  <meta property="og:image:alt" content="Press Kit">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
@@ -20,28 +23,54 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <script src="/site.js"></script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Press Kit","item":"https://amux.io/press/"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What problem does amux solve?","acceptedAnswer":{"@type":"Answer","text":"Developers using AI coding agents like Claude Code face three problems: agents crash overnight from context exhaustion, there is no way to run more than one agent at a time without writing custom scripts, and there is no dashboard to monitor what multiple agents are doing. amux solves all three: a self-healing watchdog keeps agents running unattended, parallel session management runs 10-50 agents simultaneously, and a web dashboard (plus native iOS app) gives real-time visibility into every session's output and token spend."}},{"@type":"Question","name":"Who built amux?","acceptedAnswer":{"@type":"Answer","text":"amux is built by Mixpeek, a developer tools company founded by Ethan Steininger. The project is open source (MIT + Commons Clause) and actively maintained. Commercial support and managed deployment are available via the amux Concierge service at amux.io/concierge/."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux itself is free and open source under MIT + Commons Clause. You pay only for the API tokens consumed by your AI agents (Claude Code, OpenAI Codex, or Gemini CLI). There is no subscription fee, no per-seat charge, and no usage cap on the open-source version. Commercial resale of amux as a managed service requires a separate license."}},{"@type":"Question","name":"What makes amux different from Cursor or Devin?","acceptedAnswer":{"@type":"Answer","text":"Cursor is an IDE — a single-developer coding assistant inside an editor. Devin is a cloud-based autonomous agent. amux is neither: it is an orchestration layer that runs on your own machine and manages a fleet of AI coding agents (Claude Code, Codex, Gemini CLI) working in parallel on different tasks. Where Cursor helps one developer write code faster, amux lets one developer run 10-50 coding agents simultaneously — effectively multiplying their output by running agents overnight while they sleep."}}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What problem does amux solve?","acceptedAnswer":{"@type":"Answer","text":"Developers using AI coding agents like Claude Code face three problems: agents crash overnight from context exhaustion, there is no way to run more than one agent at a time without writing custom scripts, and there is no dashboard to monitor what multiple agents are doing. amux solves all three: agents resume on their own after usage limits and stall detection alerts you, parallel session management runs 10-50 agents simultaneously, and a web dashboard (plus native iOS app) gives real-time visibility into every session's output and token spend."}},{"@type":"Question","name":"Who built amux?","acceptedAnswer":{"@type":"Answer","text":"amux is built by Mixpeek, a developer tools company founded by Ethan Steininger. The project is source-available (MIT + Commons Clause) and actively maintained. Commercial support and managed deployment are available via the amux Concierge service at amux.io/concierge/."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux itself is free and source-available under MIT + Commons Clause. You pay only for the API tokens consumed by your AI agents (Claude Code, OpenAI Codex, or Gemini CLI). There is no subscription fee, no per-seat charge, and no usage cap on the self-hosted version. Commercial resale of amux as a managed service requires a separate license."}},{"@type":"Question","name":"What makes amux different from Cursor or Devin?","acceptedAnswer":{"@type":"Answer","text":"Cursor is an IDE — a single-developer coding assistant inside an editor. Devin is a cloud-based autonomous agent. amux is neither: it is an orchestration layer that runs on your own machine and manages a fleet of AI coding agents (Claude Code, Codex, Gemini CLI) working in parallel on different tasks. Where Cursor helps one developer write code faster, amux lets one developer run 10-50 coding agents simultaneously — effectively multiplying their output by running agents overnight while they sleep."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/press.jpg">
+  <meta name="twitter:title" content="Press Kit — amux (AI Agent Orchestration)">
+  <meta name="twitter:description" content="Official press kit for amux: boilerplate, key stats, screenshots, and media contact for journalists and writers covering AI developer tools.">
 </head>
 <body>
   <header class="site-header">
     <a class="logo" href="/">amux</a>
-    <nav>
-      <a href="/docs/" class="hide-mobile">docs</a>
-      <a href="/guides/" class="hide-mobile">guides</a>
-      <a href="/compare/" class="hide-mobile">compare</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
       <a href="/demos/" class="hide-mobile">demos</a>
-      <a href="/blog/" class="hide-mobile">blog</a>
-      <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener" class="nav-cta-primary nav-cta">iOS app</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta">GitHub <span class="gh-stars" id="gh-stars"></span></a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
     </nav>
   </header>
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <span>Press Kit</span></div>
 
     <h1>Press Kit</h1>
-    <p class="subtitle">Open-source control plane for AI coding agents. Last updated: August 10, 2026.</p>
+    <p class="subtitle">Self-hosted control plane for AI coding agents. Last updated: August 10, 2026.</p>
 
     <div style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:1.5rem;margin:2rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem;">
       <div><div style="font-family:var(--font-mono);font-size:11px;color:var(--fg-dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px">License</div><div style="font-weight:600">MIT + Commons Clause</div></div>
@@ -54,9 +83,9 @@
 
     <h2>Product description</h2>
 
-    <p>amux is an open-source control plane for AI coding agents. It lets developers run dozens of parallel Claude Code, Codex, or Gemini CLI sessions simultaneously from a single web dashboard or mobile app — with built-in self-healing, a shared kanban board for task coordination, and zero external dependencies.</p>
+    <p>amux is a self-hosted control plane for AI coding agents. It lets developers run dozens of parallel Claude Code, Codex, or Gemini CLI sessions simultaneously from a single web dashboard or mobile app — with usage-limit resume, a shared kanban board for task coordination, and zero external dependencies.</p>
 
-    <p>The core problem amux solves: AI coding agents are powerful but fragile. They crash overnight from context exhaustion, they can only run one at a time, and there is no shared view of what multiple agents are doing. amux adds a self-healing watchdog that automatically compacts context, restarts crashed sessions, and replays the last message — so agents keep working while the developer sleeps. A shared kanban board with atomic task claiming (SQLite compare-and-swap) prevents duplicate work when multiple agents pull from the same queue.</p>
+    <p>The core problem amux solves: AI coding agents are powerful but fragile. They crash overnight from context exhaustion, they can only run one at a time, and there is no shared view of what multiple agents are doing. amux holds delivery through usage limits and resumes agents at the provider's reset, brings every worker back after a macOS reboot, and flags stalled work, so agents keep working while the developer sleeps. A shared kanban board with atomic task claiming (SQLite compare-and-swap) prevents duplicate work when multiple agents pull from the same queue.</p>
 
     <p>amux is distributed as a single Rust binary with zero external dependencies — no build step, no Docker, no microservices. It deploys on any Linux or macOS machine. A native iOS app and installable PWA let developers monitor their agent fleet and approve pull requests from a phone. The project is MIT + Commons Clause licensed and built by Mixpeek.</p>
 
@@ -76,7 +105,7 @@
     <p style="color:var(--fg-dim);font-size:14px;margin-bottom:.5rem">Copy-paste ready for articles, podcasts, and show notes:</p>
 
     <div style="background:var(--bg-3);border:1px solid var(--line);border-radius:6px;padding:1.25rem 1.5rem;font-family:var(--font-mono);font-size:13px;line-height:1.65;color:var(--fg);">
-      amux is an open-source control plane for AI coding agents. It lets developers run dozens of parallel Claude Code, Codex, or Gemini CLI sessions simultaneously from a web dashboard or mobile app, with built-in self-healing, a kanban board for task coordination, and zero external dependencies. MIT licensed, single Rust binary, 428+ GitHub stars, available at amux.io.
+      amux is a self-hosted control plane for AI coding agents. It lets developers run dozens of parallel Claude Code, Codex, or Gemini CLI sessions simultaneously from a web dashboard or mobile app, with usage-limit resume, a kanban board for task coordination, account rotation for uninterrupted overnight runs, and zero external dependencies. MIT + Commons Clause, single Rust binary, 525+ GitHub stars, available at amux.io.
     </div>
 
     <h2>Screenshots &amp; assets</h2>
@@ -101,13 +130,13 @@
     <h2>Frequently asked questions from journalists</h2>
 
     <h3>What problem does amux solve?</h3>
-    <p>Developers using AI coding agents like Claude Code face three problems: agents crash overnight from context exhaustion, there is no way to run more than one agent at a time without writing custom scripts, and there is no dashboard to monitor what multiple agents are doing. amux solves all three. A self-healing watchdog keeps agents running unattended. Parallel session management runs 10–50 agents simultaneously. A web dashboard and native iOS app give real-time visibility into every session's output and token spend.</p>
+    <p>Developers using AI coding agents like Claude Code face three problems: agents crash overnight from context exhaustion, there is no way to run more than one agent at a time without writing custom scripts, and there is no dashboard to monitor what multiple agents are doing. amux solves all three. Agents resume on their own after usage limits, and stall detection alerts you when work stops. Parallel session management runs 10–50 agents simultaneously. A web dashboard and native iOS app give real-time visibility into every session's output and token spend.</p>
 
     <h3>Who built amux?</h3>
     <p>amux is built by <a href="https://mixpeek.com" target="_blank" rel="noopener">Mixpeek</a>, a developer tools company. The project is open source and actively maintained. Commercial support and managed deployment are available via the <a href="https://amux.io/concierge/">amux Concierge</a> service.</p>
 
     <h3>Is it free?</h3>
-    <p>Yes. amux itself is free and open source under MIT + Commons Clause. You pay only for API tokens consumed by your agents (Claude, Codex, or Gemini). No subscription, no per-seat fee, no usage cap on the self-hosted version.</p>
+    <p>Yes. amux itself is free and source-available under MIT + Commons Clause. You pay only for API tokens consumed by your agents (Claude, Codex, or Gemini). No subscription, no per-seat fee, no usage cap on the self-hosted version.</p>
 
     <h3>What makes amux different from Cursor or Devin?</h3>
     <p>Cursor is an IDE — a single-developer coding assistant inside an editor. Devin is a cloud-based autonomous agent. amux is an orchestration layer that runs on your own machine and manages a fleet of AI coding agents working in parallel on different tasks. Where Cursor helps one developer write code faster, amux lets one developer run 10–50 coding agents simultaneously, effectively multiplying output by running agents overnight while they sleep. See the full comparisons at <a href="https://amux.io/compare/">/compare/</a>.</p>
@@ -115,58 +144,31 @@
     <div class="cta-box">
       <h3>Get started with amux</h3>
       <p>Run your first parallel agent fleet in under 5 minutes.</p>
-      <pre><code>brew install mixpeek/amux/amux
+      <pre><code>curl -fsSL https://amux.io/install.sh | bash
 amux register myproject --dir ~/Dev/myproject --yolo
 amux start myproject
 amux serve  # → https://localhost:8824</code></pre>
       <a class="btn btn-primary" href="https://github.com/mixpeek/amux">View on GitHub</a>
     </div>
   </main>
-  <footer class="sub-footer">
-    <div class="footer-inner">
-      <div class="footer-top">
-        <div class="footer-brand-col">
-          <a href="/" class="footer-logo">amux</a>
-          <p>Open-source control plane for AI agents.</p>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Resources</div>
-          <ul>
-            <li><a href="/guides/">Guides</a></li>
-            <li><a href="/blog/">Blog</a></li>
-            <li><a href="/demos/">Demos</a></li>
-            <li><a href="/glossary/">Glossary</a></li>
-            <li><a href="/faq/">FAQ</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">Compare</div>
-          <ul>
-            <li><a href="/compare/amux-vs-cursor/">vs Cursor</a></li>
-            <li><a href="/compare/amux-vs-devin/">vs Devin</a></li>
-            <li><a href="/compare/amux-vs-cline/">vs Cline</a></li>
-            <li><a href="/compare/">All comparisons</a></li>
-          </ul>
-        </div>
-        <div class="footer-col">
-          <div class="footer-col-label">More</div>
-          <ul>
-            <li><a href="/use-cases/">Use Cases</a></li>
-            <li><a href="/solutions/">Solutions</a></li>
-            <li><a href="/for/">For your stack</a></li>
-            <li><a href="/changelog/">Changelog</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer-bottom">
-        <span>MIT License. Built by <a href="https://mixpeek.com">Mixpeek</a></span>
-        <div class="footer-bottom-links">
-          <a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS App</a>
-          <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>
-        </div>
-      </div>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
     </div>
-  </footer>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
 <script>
 fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){
   var s=d.stargazers_count;

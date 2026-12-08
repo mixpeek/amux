@@ -18,11 +18,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Build and deploy are separate jobs, as in GitHub's own Pages workflow.
+  # deploy-pages looks the artifact up by run; in the same job it ran 0.5s
+  # after the upload finished and, on 2026-12-07, found "0 artifact(s)" on two
+  # runs in a row while the artifact was there a minute later. A second job
+  # starts only after the first has finished, so the upload is visible to it.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,13 +36,19 @@ jobs:
           import json, subprocess, re, os
           from datetime import datetime
 
-          # Load manual enrichments (descriptions, tags, videos) keyed by hash
+          # Load manual enrichments (descriptions, tags, videos) keyed by hash.
+          # Two files carry them: docs/release-notes/notes.json (to 2026-11-08)
+          # and site/changelog/notes.json, where the daily AEO run writes its
+          # entries. This step overwrites the second, so read it first; before
+          # 2026-12-07 its curated titles and descriptions never reached the site.
           enrichments = {}
-          manual_path = "docs/release-notes/notes.json"
-          if os.path.exists(manual_path):
-              with open(manual_path) as f:
-                  for e in json.load(f):
-                      enrichments[e["hash"]] = e
+          for manual_path in ("docs/release-notes/notes.json", "site/changelog/notes.json"):
+              if os.path.exists(manual_path):
+                  with open(manual_path) as f:
+                      for e in json.load(f):
+                          if e.get("hash") and (e.get("description") or e.get("tags")):
+                              enrichments[e["hash"]] = e
+          print(f"Loaded {len(enrichments)} curated changelog entries")
 
           # Parse git log
           result = subprocess.run(
@@ -104,6 +112,13 @@ jobs:
         with:
           path: ./site
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

@@ -1,10 +1,78 @@
-const CACHE = 'amux-v0.9.992';
-const SHELL_URLS = ['/', '/state/kernel.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'amux-v__AMUX_ASSET_VER__';   // same derived hash as APP_VER, stamped at serve time
+// The shell's own script and stylesheet, by the versioned URLs index.html asks
+// for. Without them a page loaded before this worker took control (the first
+// load after every deploy) had nothing to start from when the SERVER was down
+// and the browser was online: the cached '/' came back, app.js and app.css did
+// not, and the page read "Failed to load", so the unsent messages in its
+// outbox could not be resent until a reload after the server was back (Ethan,
+// 2026-11-28: "anything that weren't sent ... automatically resent").
+const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-notification-192.png', '/icon-badge-96.png'];
 
-// Install: pre-cache entire app shell
+// Every CDN library and stylesheet index.html loads. Pre-cached one by one at
+// install so the WHOLE app works offline, including features not opened yet
+// (2026-10-01: an offline start with the browser HTTP cache evicted had no
+// editor, charts, workspace grid, terminal, map, calendar or drag-sort, because
+// only 3 of 23 CDN files were ever in this cache). Each needs
+// crossorigin="anonymous" in index.html so the response is CORS, not opaque;
+// tests/dashboard_assets.rs keeps the two lists in step.
+const CDN_URLS = [
+  'https://cdn.jsdelivr.net/npm/gridstack@7/dist/gridstack.min.css',
+  'https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css',
+  'https://cdn.jsdelivr.net/npm/quilljs-markdown@latest/dist/quilljs-markdown-common-style.css',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+  'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
+  'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css',
+  'https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css',
+  'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css',
+  'https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js',
+  'https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js',
+  'https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+  'https://cdn.jsdelivr.net/npm/motion@11.11.17/dist/motion.min.js',
+  'https://cdn.jsdelivr.net/npm/gridstack@7/dist/gridstack-all.js',
+  'https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js',
+  'https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js',
+  'https://cdn.jsdelivr.net/npm/@xterm/addon-web-links@0.11.0/lib/addon-web-links.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+  'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
+  'https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js',
+  // Office viewers (app.js _LAZY_LIBS docx, pptx, jszip).
+  'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
+  'https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js',
+  'https://cdn.jsdelivr.net/npm/pptx-preview@1.0.7/dist/pptx-preview.umd.js',
+];
+
+// Install: pre-cache the app shell (atomic), then the CDN libraries (best
+// effort: a CDN hiccup must not block the install, so a miss is counted and
+// reported instead).
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(SHELL_URLS))
+    caches.open(CACHE).then(async c => {
+      await c.addAll(SHELL_URLS);
+      const results = await Promise.allSettled(CDN_URLS.map(u => c.add(new Request(u, { mode: 'cors' }))));
+      const failed = CDN_URLS.filter((u, i) => results[i].status !== 'fulfilled');
+      // The Draw tab's editor is vendored under /vendor/draw/ with hashed chunk
+      // names, so its core file list comes from the manifest the build writes
+      // (scripts/build-draw.mjs). Best effort, like the CDN list: the tab
+      // still loads online, and lazy chunks are cached on first use below.
+      let drawTotal = 0, drawFailed = [];
+      try {
+        const m = await (await fetch('/vendor/draw/precache.json')).json();
+        const files = Array.isArray(m.files) ? m.files : [];
+        drawTotal = files.length;
+        const r = await Promise.allSettled(files.map(u => c.add(u)));
+        drawFailed = files.filter((u, i) => r[i].status !== 'fulfilled');
+      } catch (_) { drawFailed = ['/vendor/draw/precache.json']; }
+      // Log signal: a sweep can see an install that left libraries uncached.
+      try {
+        await fetch('/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'sw-precache', cache: CACHE, cdn_total: CDN_URLS.length,
+            cdn_cached: CDN_URLS.length - failed.length, cdn_failed: failed.slice(0, 5),
+            draw_total: drawTotal, draw_cached: drawTotal - drawFailed.length, draw_failed: drawFailed.slice(0, 5),
+            verdict: failed.length || drawFailed.length ? 'cdn_precache_partial' : 'cdn_precache_complete', measured: true }) });
+      } catch (_) {}
+    })
   );
   self.skipWaiting();
 });
@@ -21,29 +89,69 @@ self.addEventListener('activate', e => {
 // Web Push: a push message from the server arrives here even when the PWA is
 // fully closed. We MUST call showNotification (userVisibleOnly), or the browser
 // penalises the subscription.
+// A push carries no content, only a single-use token (push/mod.rs): its
+// encryption is P-256, which a quantum computer could read later, while this
+// fetch runs over post-quantum TLS. If the fetch fails (offline, server
+// restarted) a generic notification still shows, so no alert is lost.
+const _PUSH_GENERIC = { title: 'amux', body: 'Something needs you. Open amux to see it.', tag: 'amux-push' };
+async function _pushContent(d) {
+  if (!d || d.title) return d || {};
+  if (!d.id) return d.v === 2 ? _PUSH_GENERIC : d;
+  try {
+    const r = await fetch('/api/share/push/' + encodeURIComponent(d.id), { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    if (r.ok) return await r.json();
+    console.warn('[sw] push content not fetched', r.status);
+  } catch (err) { console.warn('[sw] push content fetch failed', err); }
+  return _PUSH_GENERIC;
+}
 self.addEventListener('push', e => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch(_) { d = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  let raw = {};
+  try { raw = e.data ? e.data.json() : {}; } catch(_) { raw = { title: 'amux', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(_pushContent(raw).then(d => _pushShow(d)));
+});
+function _pushShow(d) {
   const title = d.title || 'amux';
-  e.waitUntil(self.registration.showNotification(title, {
+  const tag = d.tag || 'amux-push';
+  // The page may already have shown this goal under the same tag (a desktop
+  // tab in the background sees a goal met before the server's push lands):
+  // replace it without a second alert. A notification must still be shown.
+  // ONLY the same goal: every other tag (urgent, goal-stall) is shared by
+  // separate events, and each of those must alert.
+  const start = t => Array.from(String(t || '')).slice(0, 180).join('');   // goal_keeper sends 180 chars
+  const repeat = n => tag.startsWith('goal-met:') && start(n.body) === start(d.body);
+  return self.registration.getNotifications({ tag }).catch(() => []).then(shown => self.registration.showNotification(title, {
     body: d.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: d.tag || 'amux-push',
-    renotify: true,
+    // The mark without its app-icon background, and a one-colour badge
+    // (Android draws the badge from its alpha only, so the full-colour square
+    // icon showed as a blank square). iOS ignores both and uses the app icon.
+    icon: '/icon-notification-192.png',
+    badge: '/icon-badge-96.png',
+    tag,
+    renotify: !shown.some(repeat),
     requireInteraction: true,
     data: { url: d.url || '/', session: d.session || '' },
   }));
-});
+}
 
 // Focus the app (or open it) when a notification is tapped — required for the
 // click to do anything on iOS, where notifications are shown via the SW.
+// The notification's own url wins: a card notification carries /#issue=<id>,
+// a worker one /#peek=<name>. An open window is focused and told to go there
+// (a hash change, no reload); with none, a window opens at the url.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  const d = e.notification.data || {};
+  let url = d.url && d.url !== '/' ? d.url : (d.card ? '/#issue=' + encodeURIComponent(d.card)
+    : (d.session ? '/#peek=' + encodeURIComponent(d.session) : '/'));
   e.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cl => {
-      for (const c of cl) { if ('focus' in c) return c.focus(); }
-      if (clients.openWindow) return clients.openWindow('/');
+      for (const c of cl) {
+        if ('focus' in c) {
+          if (url !== '/') c.postMessage({ type: 'amux-open-url', url });
+          return c.focus();
+        }
+      }
+      if (clients.openWindow) return clients.openWindow(url);
     })
   );
 });
@@ -75,6 +183,7 @@ self.addEventListener('fetch', e => {
   // API requests: network only (app JS handles offline queue)
   if (url.pathname.startsWith('/api/')) return;
 
+
   // Main HTML (SPA): network-first, always cache as canonical '/' key
   // Hash fragments (#path=...) are client-side only — SW sees bare '/' regardless
   if (url.pathname === '/') {
@@ -97,7 +206,7 @@ self.addEventListener('fetch', e => {
     // produced a "Loading amux..." wait on a local app.
     //
     // Cached shell is served IMMEDIATELY and the update is fetched in the
-    // background. Staleness is bounded: CACHE is versioned with APP_VER, so a
+    // background. Staleness is bounded: CACHE carries the derived APP_VER, so a
     // real deploy installs a new SW, whose activate wipes the old cache and
     // whose install re-fetches '/' fresh, then controllerchange reloads. The
     // worst case is being one load behind within a single version.

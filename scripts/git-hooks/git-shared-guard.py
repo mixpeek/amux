@@ -575,6 +575,63 @@ def _lock_holder(lock):
         return ("unmeasured", f"holder probe failed: {e}")
 
 
+def _stale_lock_threshold():
+    try:
+        return int(os.environ.get("AMUX_INDEX_LOCK_STALE_S", "1800") or "1800")
+    except ValueError:
+        return 1800
+
+
+def _recover_stale_lock(lock, st, age):
+    """Remove an index.lock nobody holds once it is past the threshold.
+
+    Returns the one-line note to print when it removed the lock, else "".
+    Every removal (and every refusal to remove on a changed file) is a line in
+    ~/.amux/logs/git-guard-lock-recovery.log with the verdict, the age, the
+    size and the inode, so a sweep can count them.
+    """
+    threshold = _stale_lock_threshold()
+    if threshold <= 0 or age <= threshold:
+        return ""
+    rec = {"ts": round(time.time(), 3), "session": os.environ.get("AMUX_SESSION", ""),
+           "lock": lock, "age_s": age, "size": st.st_size, "inode": st.st_ino,
+           "threshold_s": threshold, "measured": True, "n_considered": 1}
+    try:
+        now = os.stat(lock)
+    except FileNotFoundError:
+        return ""  # someone else cleared it between the stat and here
+    except Exception:
+        return ""
+    if (now.st_ino, now.st_mtime, now.st_size) != (st.st_ino, st.st_mtime, st.st_size):
+        rec["verdict"] = "index_lock_changed_not_removed"
+        _lock_recovery_log(rec)
+        return ""
+    try:
+        os.unlink(lock)
+    except FileNotFoundError:
+        return ""
+    except Exception as e:
+        rec["verdict"] = "index_lock_remove_failed"
+        rec["error"] = str(e)[:200]
+        _lock_recovery_log(rec)
+        return ""
+    rec["verdict"] = "index_lock_stale_removed"
+    _lock_recovery_log(rec)
+    return (f"amux guard: removed a stale {lock} (age {age}s, {st.st_size} bytes, no process "
+            f"held it; threshold {threshold}s, AMUX_INDEX_LOCK_STALE_S). Logged to "
+            "~/.amux/logs/git-guard-lock-recovery.log (verdict=index_lock_stale_removed).\n")
+
+
+def _lock_recovery_log(rec):
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".amux", "logs")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "git-guard-lock-recovery.log"), "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
+
+
 def _index_lock_note(cmd, run_dir):
     """A verdict on .git/index.lock for a command that would take it."""
     if not re.search(r"\bgit\s+" + GIT_GLOBALS + r"(?:" + "|".join(_INDEX_WRITERS) + r")\b", cmd):
@@ -601,12 +658,31 @@ def _index_lock_note(cmd, run_dir):
              if st.st_size == 0 else f"{st.st_size} bytes, so a writer has been filling it")
     head = ("amux guard: NOTE — .git/index.lock exists and your command writes the index.\n")
     body = (f"  age {age}s · {shape} · holder: {verdict} ({detail})\n")
+    # STALE-LOCK RECOVERY (mxp-gs12 review, 2026-10-18). This note used to stop
+    # at "removing it is YOUR call", and on ~/Dev/mixpeek a lock 290 hours old
+    # was reported 3,482 times (1.7 MB of context across one worker and its
+    # subagents) and never removed: every reader was told it was somebody
+    # else's decision. A lock that no process holds open, past
+    # AMUX_INDEX_LOCK_STALE_S (default 1800; 0 turns removal off), is now
+    # removed here and the removal is logged. A held or UNMEASURED lock is never
+    # touched: `unheld` comes only from an lsof that passed its positive
+    # control. While the stale file exists git's O_EXCL create fails for every
+    # writer, so no live git can own a lock with the same inode we stat'd; the
+    # inode and mtime are re-checked right before the unlink.
+    if verdict == "unheld":
+        removed = _recover_stale_lock(lock, st, age)
+        if removed:
+            return removed
     if verdict == "held":
         tail = "  A live writer holds it. Wait; it will clear when their command finishes.\n"
     elif verdict == "unheld" and age > 900:
-        tail = ("  Older than 15m with no holder: this looks STALE, not contention. Removing it\n"
-                "  is destructive on a shared checkout and is YOUR call, not this guard's:\n"
-                f"    ls -l {lock}   # confirm the mtime is still not advancing\n"
+        _thr = _stale_lock_threshold()
+        tail = ("  Older than 15m with no holder: this looks STALE, not contention. "
+                + (f"The guard removes it\n  itself once it is {_thr}s old and still unheld "
+                   "(AMUX_INDEX_LOCK_STALE_S). Removing it sooner is YOUR call:\n"
+                   if _thr > 0 else
+                   "Automatic removal is off\n  (AMUX_INDEX_LOCK_STALE_S=0), so removing it is YOUR call:\n")
+                + f"    ls -l {lock}   # confirm the mtime is still not advancing\n"
                 f"    rm {lock}\n")
     elif verdict == "unmeasured":
         tail = ("  The holder probe did NOT run, so this is unknown rather than unheld.\n"
@@ -1489,6 +1565,27 @@ def _linked_worktree_main(run_dir):
     return os.path.dirname(common)
 
 
+def _log_rule4_skip(guard, where):
+    """Record that a shared-checkout guard stood down on a rule-4 lane, at most
+    once per guard, lane and hour, in the server log the rule counters read
+    (contract rule 14). Never raises."""
+    try:
+        home = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
+        lane = os.environ.get("AMUX_SESSION") or "-"
+        bucket = int(time.time() // 3600)
+        mark = os.path.join(home, "state", f"rule4-skip-{guard}-{lane}-{bucket}")
+        if os.path.exists(mark):
+            return
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        open(mark, "w").close()
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(os.path.join(home, "logs", "server-rs.log"), "a") as f:
+            f.write(f'{ts}  INFO amux::hook: verdict="shared_guard_skipped_isolated" '
+                    f'guard={guard} session={lane} worktree={where} measured=true n_considered=1\n')
+    except Exception:
+        pass
+
+
 def _worktree_config_verdict(cmd, scrubbed, run_dir):
     toks = _config_write_tokens(scrubbed)
     if not toks:
@@ -1701,8 +1798,12 @@ def _expanding_remove_word(raw):
     return "".join(out)
 
 
-def _dynamic_remove_operands(command):
-    """Recognize unchecked variable directory prefixes in direct rm/rmdir calls.
+def _scan_remove_operands(command, every=None):
+    """Recognize unchecked variable prefixes and cd-relative globs in direct rm/rmdir calls.
+
+    Returns (variable_operands, cd_glob_operands). The second list holds a relative
+    glob (./* or *) removed after a cd: Claude's native check refuses to auto-allow
+    it too, because it cannot resolve where the glob points.
 
     Scan real command positions, including loops and common command wrappers.
     Inert quoted arguments, comments and document heredocs are not invocations.
@@ -1713,7 +1814,7 @@ def _dynamic_remove_operands(command):
     import shlex
     tokens = _REMOVE_TOKENS.findall(_strip_heredoc_bodies(command.replace("\\\n", "")))
     start, removing, redirect, comment = True, False, False, False
-    matched, parents = [], []
+    matched, cd_globs, parents, changed_dir = [], [], [], False
     for raw in tokens:
         if raw == "\n":
             start, removing, redirect, comment = True, False, False, False
@@ -1752,24 +1853,183 @@ def _dynamic_remove_operands(command):
                 continue
             if word == "--":
                 continue
+            if word in ("cd", "pushd"):
+                changed_dir = True
             removing = word in ("rm", "/bin/rm", "/usr/bin/rm", "rmdir", "/bin/rmdir", "/usr/bin/rmdir")
             start = False
             continue
         if removing:
             operand = _expanding_remove_word(raw)
+            if every is not None and not operand.startswith("-"):
+                every.append(operand)
             match = _REMOVE_PREFIX.match(operand)
-            if match and not re.match(r'^[A-Za-z_][A-Za-z_0-9]*:\?', match.group(1) or ""):
+            # ${1:?} guards a positional the same way ${NAME:?} guards a name.
+            if match and not re.match(r'^(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]):\?', match.group(1) or ""):
                 matched.append(raw)
-    return matched
+            elif (changed_dir and re.search(r"(?:^|/)\*+$", operand)
+                  and not operand.startswith(("/", "~", "$", "\0"))):
+                cd_globs.append(raw)
+    return matched, cd_globs
+
+
+def _dynamic_remove_operands(command):
+    """Variable-prefix operands only (callers and tests that predate the cd-glob finding)."""
+    return _scan_remove_operands(command)[0]
+
+
+def _worker_identity():
+    """Name the amux worker running this hook, or "" when not inside amux.
+
+    An ISOLATED lane is spawned without AMUX_SESSION/AMUX_WORKER (AMUX-3232), so
+    testing the environment alone switched this correction OFF for exactly the lanes
+    that have no harness and nobody watching to answer Claude's native "explicit
+    approval" prompt: every unguarded rm parked an isolated worker on a dialog until
+    the owner found it (eight goal-spec workers, 2026-09-21). Such a lane still runs
+    in tmux session amux-<name> and still carries CC_ISOLATED, so recognise it by
+    either. tmux is asked only after a removal was found, so an ordinary Bash call
+    pays nothing.
+    """
+    name = os.environ.get("AMUX_SESSION") or os.environ.get("AMUX_WORKER")
+    if name:
+        return name
+    pane = os.environ.get("TMUX_PANE")
+    if pane:
+        import subprocess
+        try:
+            session = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#S"],
+                                     capture_output=True, text=True, timeout=2).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            session = ""
+        if session.startswith("amux-"):
+            return session[len("amux-"):]
+    return "isolated" if os.environ.get("CC_ISOLATED") == "1" else ""
+
+
+def _live_workers():
+    """Names of running amux workers (tmux sessions amux-<name>), or None if unknown."""
+    forced = os.environ.get("AMUX_GUARD_LIVE_WORKERS")
+    if forced is not None:  # tests
+        return {w for w in forced.split(",") if w}
+    import subprocess
+    try:
+        out = subprocess.run(["tmux", "list-sessions", "-F", "#S"], capture_output=True,
+                             text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {s[len("amux-"):] for s in out.split() if s.startswith("amux-")}
+
+
+def _live_scratch_verdict(command):
+    """Refuse rm of a RUNNING worker's ~/.amux/tmp/<worker> (or the whole tmp root).
+
+    2026-10-20 18:45Z: a disk cleanup ("use the amux metrics to clean up my disk")
+    ran rm -rf ~/.amux/tmp/mxp-gs12 while mxp-gs12 was mid-run. 31.6 GB of its
+    scripts, state and clones went; amux-admin restored the 03:03 snapshot and the
+    rest was rebuilt by hand. Disk metrics name a big directory; nothing said its
+    owner was alive. The owner itself, or anyone once the worker is stopped, passes.
+    """
+    words = []
+    _scan_remove_operands(command, every=words)
+    home = str(pathlib.Path.home())
+    root = os.path.normpath(os.path.join(os.environ.get("AMUX_HOME") or os.path.join(home, ".amux"), "tmp"))
+    hits = []
+    for w in words:
+        w = w.replace("\0", "$")
+        if w.startswith("~/") or w == "~":
+            w = home + w[1:]
+        w = re.sub(r'^\$(?:HOME\b|\{HOME(?::\?[^}]*)?\})', lambda m: home, w)
+        if "$" in w or not w.startswith("/"):
+            continue
+        rel = os.path.relpath(os.path.normpath(w), root)
+        if rel.startswith(".."):
+            continue
+        hits.append(rel.split(os.sep)[0])  # "." = the root itself
+    if not hits:
+        return None
+    live = _live_workers()
+    if not live:
+        return None
+    me = _worker_identity()
+    import fnmatch
+    owners = set()
+    for first in hits:
+        owners |= {n for n in live if first in (".", "*") or fnmatch.fnmatchcase(n, first)}
+    owners.discard(me)
+    if not owners:
+        return None
+    names = ", ".join(sorted(owners)[:5]) + (" and %d more" % (len(owners) - 5) if len(owners) > 5 else "")
+    try:
+        log = pathlib.Path(os.environ.get("AMUX_HOME") or pathlib.Path.home() / ".amux") / "logs/tool-corrections.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as stream:
+            stream.write(json.dumps({"ts": time.time(), "event": "live_scratch_remove", "verdict": "deny",
+                                     "session": me or "unmanaged", "owners": sorted(owners),
+                                     "measured": True, "n_considered": len(words)}) + "\n")
+    except OSError:
+        pass
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": (
+            "amux: this rm deletes the scratch directory of running worker(s) %s under %s. "
+            "It holds their in-flight scripts, state and clones; deleting it mid-run broke mxp-gs12 on "
+            "2026-10-20. None of this Bash call ran. To free disk: ask the owner (amux send <worker>) to "
+            "delete what it no longer needs, or stop the worker first, then delete." % (names, root))}}
+
+
+_REMOVE_VAR_REASON = (
+    "amux: rm/rmdir has an unchecked variable directory prefix (for example $WT/$f). "
+    "An empty prefix changes the deletion target; Claude may demand interactive approval even in bypass mode. "
+    "This entire Bash call was rejected before execution: none of its commands ran. "
+    'Fastest fix: guard each variable, as rm -P "${D:?}/${f:?}" (the shell stops with an error '
+    "when D or f is empty), or use a literal path. "
+    "Inspect the resolved targets first, verify they stay inside your intended worktree and belong to this task, "
+    "then retry only necessary deletions with explicit literal paths. For already-landed files, compare exact "
+    "contents with the intended commit; git cat-file -e proves existence, not equality. Preserve differing or "
+    "peer-owned work, or use a fresh isolated worktree. Correct the command and continue; do not wait for "
+    "a human to approve this form or switch tools to evade the native deletion check."
+)
+_REMOVE_GLOB_REASON = (
+    "amux: rm has a relative glob target (./* or *) after a cd. Claude cannot resolve where that glob points "
+    "and demands interactive approval even in bypass mode. This entire Bash call was rejected before execution: "
+    "none of its commands ran. For a directory you created and own, clear it without a cd: "
+    'find "${DIR:?}" -mindepth 1 -delete, or rm -rf "${DIR:?}"/* (both accepted by the native check). '
+    "Never point either at a directory that holds another lane's work. Correct the command and continue; "
+    "do not wait for a human to approve this form."
+)
+
+
+_LEADING_VAR = re.compile(r'^(["\']?)\$(?:\{([A-Za-z_][A-Za-z_0-9]*|[0-9])[^}]*\}|([A-Za-z_][A-Za-z_0-9]*|[0-9]))')
+
+
+def _guarded_operand(raw):
+    """The same operand with its leading variable guarded as ${NAME:?}.
+
+    The refusal used to explain the rule and leave the model to find the
+    operand: 306 whole Bash calls were rejected in one lane (gs12 review), and
+    each retry had to re-derive which word tripped it. Naming the operand and
+    its accepted form makes the retry a one-word edit. Only the leading
+    variable decides (`"${WT:?}/$f"` already passes), so only it is rewritten.
+    """
+    return _LEADING_VAR.sub(lambda m: m.group(1) + "${" + (m.group(2) or m.group(3)) + ":?}", raw, count=1)
+
+
+def _operand_fixes(operands, limit=5):
+    shown = []
+    for raw in operands[:limit]:
+        raw = raw if len(raw) <= 160 else raw[:157] + "..."
+        shown.append("%s -> %s" % (raw, _guarded_operand(raw)))
+    more = len(operands) - len(shown)
+    return "Rejected operand%s: %s%s. " % ("" if len(operands) == 1 else "s", "; ".join(shown),
+                                          " (and %d more)" % more if more > 0 else "")
 
 
 def _remove_correction(command):
     """Return a deny decision to the model before native interactive approval."""
-    worker = os.environ.get("AMUX_SESSION") or os.environ.get("AMUX_WORKER")
-    if not worker:
+    operands, cd_globs = _scan_remove_operands(command)
+    if not operands and not cd_globs:
         return None
-    operands = _dynamic_remove_operands(command)
-    if not operands:
+    worker = _worker_identity()
+    if not worker:
         return None
     # Only hashes/counts reach the audit: commands and paths may contain secrets.
     import hashlib
@@ -1779,24 +2039,203 @@ def _remove_correction(command):
         if log.exists() and log.stat().st_size > 4 * 1024 * 1024:
             log.replace(log.with_suffix(".jsonl.1"))
         with log.open("a") as stream:
-            stream.write(json.dumps({"ts": time.time(), "event": "unsafe_remove_operand",
+            stream.write(json.dumps({"ts": time.time(),
+                                    "event": "unsafe_remove_operand" if operands else "unsafe_remove_glob",
                                     "session": worker, "verdict": "deny", "measured": True,
-                                    "n_considered": len(operands),
+                                    "n_considered": len(operands) + len(cd_globs),
                                     "command_sha256": hashlib.sha256(command.encode()).hexdigest()}) + "\n")
     except OSError:
         pass  # unavailable telemetry must not defeat the correction
+    var_part = (_operand_fixes(operands) + _REMOVE_VAR_REASON) if operands else ""
+    glob_part = ("Rejected glob%s: %s. " % ("" if len(cd_globs) == 1 else "s", "; ".join(cd_globs[:5]))
+                 + _REMOVE_GLOB_REASON) if cd_globs else ""
+    reason = var_part + (" " if var_part and glob_part else "") + glob_part
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": (
-            "amux: rm/rmdir has an unchecked variable directory prefix (for example $WT/$f). "
-            "An empty prefix changes the deletion target; Claude may demand interactive approval even in bypass mode. "
-            "This entire Bash call was rejected before execution: none of its commands ran. "
-            "Inspect the resolved targets first, verify they stay inside your intended worktree and belong to this task, "
-            "then retry only necessary deletions with explicit literal paths. For already-landed files, compare exact "
-            "contents with the intended commit; git cat-file -e proves existence, not equality. Preserve differing or "
-            "peer-owned work, or use a fresh isolated worktree. Correct the command and continue; do not wait for "
-            "a human to approve this form or switch tools to evade the native deletion check."
-        )}}
+        "permissionDecisionReason": reason}}
+
+
+# GITHUB APP TOKEN, NEVER INTO TOOL OUTPUT (mixpeek-security, 2026-10-27).
+# get-token.sh writes a live installation token to stdout. Inside eval "$(...)"
+# or GH_TOKEN=$(...) that stdout is consumed; called bare from a tool call it
+# lands in the transcript. The script cannot tell the two apart (both are a
+# pipe), so the check sits here. A mxp-gs12 subagent printed one on
+# 2026-10-27 ~15:2xZ, and get-token.sh's own comments record two earlier ones.
+_TOKEN_SCRIPT = re.compile(r'get-token\.sh\b')
+_TOKEN_SAFE_FLAGS = re.compile(r'^\s*(--expires-in|--help|-h)\b')
+# Commands that put what they read on the terminal. A pipe into anything else
+# (sed, jq, a credential helper) consumes the token.
+_DISPLAY_CMDS = {"cat", "tee", "head", "tail", "less", "more", "bat", "strings",
+                 "xxd", "od", "nl", "echo", "printf"}
+_TOKEN_CACHE_READ = re.compile(
+    r'(?:^|[\s;&|(`])(?:\S*/)?(cat|head|tail|less|more|bat|strings|xxd|od|nl|tac)\b[^;&|\n]*\.token-cache\b')
+
+
+def _enclosing_substitution(cmd, i):
+    """Index of the unmatched `$(` that contains position i, or -1."""
+    depth = 0
+    j = i - 1
+    while j >= 0:
+        c = cmd[j]
+        if c == ')':
+            depth += 1
+        elif c == '(':
+            if depth == 0:
+                return j - 1 if j > 0 and cmd[j - 1] == '$' else -1
+            depth -= 1
+        j -= 1
+    return -1
+
+
+_RUNNER_WORDS = {"bash", "sh", "zsh", "exec", "command", "env", "time", "nohup", "sudo", "-c"}
+
+
+def _token_invocations(cmd):
+    """get-token.sh matches that sit in command position (it is RUN, not named)."""
+    out = []
+    for m in _TOKEN_SCRIPT.finditer(cmd):
+        start = m.start()
+        while start > 0 and not cmd[start - 1].isspace() and cmd[start - 1] not in ';|&()`{':
+            start -= 1
+        before = cmd[:start].rstrip()
+        while before.endswith(('"', "'")):
+            before = before[:-1].rstrip()
+        if not before or before[-1] in ';|&(`{\n' or before.endswith("$("):
+            out.append(m)
+            continue
+        words = before.split()
+        prev = words[-1]
+        # Skip prefix assignments (GH_TOKEN= cmd) and timeout's duration.
+        k = len(words) - 1
+        while k >= 0 and (re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', words[k]) or re.match(r'^\d+[smh]?$', words[k])):
+            k -= 1
+        prev = words[k] if k >= 0 else ""
+        if k < 0 or prev in _RUNNER_WORDS or prev in ("timeout", "then", "do", "else", "!") or prev.endswith((";", "|", "&", "(")):
+            out.append(m)
+    return out
+
+
+def _token_call_is_consumed(cmd, m):
+    """True when this get-token.sh call cannot print the token to the terminal."""
+    rest = cmd[m.end():]
+    if _TOKEN_SAFE_FLAGS.match(rest):
+        return True
+    sub = _enclosing_substitution(cmd, m.start())
+    if sub >= 0:
+        before = cmd[:sub].rstrip().rstrip('"').rstrip()
+        # eval "$(...)", NAME=$(...), NAME="$(...)" (also behind export/local).
+        return bool(re.search(r'(?:\beval|\b[A-Za-z_][A-Za-z0-9_]*=)$', before))
+    seg = re.split(r'\|\||&&|;|\n', rest, maxsplit=1)[0]
+    pipe = re.search(r'(?<!\|)\|(?!\|)\s*(?:\S*/)?([A-Za-z0-9_.-]+)', seg)
+    if pipe:
+        return pipe.group(1) not in _DISPLAY_CMDS
+    redir = re.search(r'(?<![0-9&])>>?\s*(\S+)', seg)
+    if redir:
+        return redir.group(1) not in ("/dev/stdout", "/dev/stderr", "/dev/tty")
+    return False
+
+
+def _token_print_verdict(command):
+    """Deny a Bash call that would print the GitHub App token into tool output."""
+    try:
+        cmd = _strip_heredoc_bodies(command)
+    except Exception:
+        cmd = command
+    calls = _token_invocations(cmd)
+    leaks = [m for m in calls if not _token_call_is_consumed(cmd, m)]
+    cache = _TOKEN_CACHE_READ.search(cmd)
+    if not leaks and not cache:
+        return None
+    import hashlib
+    try:
+        log = pathlib.Path(os.environ.get("AMUX_HOME") or pathlib.Path.home() / ".amux") / "logs/tool-corrections.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as stream:
+            stream.write(json.dumps({"ts": time.time(),
+                                    "event": "token_cache_read" if cache and not leaks else "token_print",
+                                    "session": os.environ.get("AMUX_SESSION", ""), "verdict": "deny",
+                                    "measured": True, "n_considered": len(calls) + (1 if cache else 0),
+                                    "command_sha256": hashlib.sha256(command.encode()).hexdigest()}) + "\n")
+    except OSError:
+        pass  # unavailable telemetry must not defeat the refusal
+    what = ("reads ~/.amux/github-app/.token-cache with a display command" if cache and not leaks
+            else "runs get-token.sh where its stdout, a live GitHub App token, would reach the tool output")
+    reason = ("amux: this command %s. Consume the token instead: "
+              "eval \"$(~/.amux/github-app/get-token.sh)\" or GH_TOKEN=$(~/.amux/github-app/get-token.sh --raw), "
+              "or pipe it into the command that uses it. For the remaining lifetime use "
+              "get-token.sh --expires-in, which prints seconds and never the token. "
+              "Nothing ran." % what)
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _land_queue_push_verdict(scrubbed, cwd=None):
+    """Contract rule 5 (AH-380): on a lane whose landing the server owns, a
+    worker push to main is refused and pointed at `amux land`.
+
+    Matches `git push ...` naming main (main, HEAD:main, :refs/heads/main) and
+    scripts/graft-push.sh. Asks GET /api/land/policy?lane=<AMUX_SESSION>&push=1,
+    which logs worker_push_refused when it answers queue=true. The checkout goes
+    with it (tree=), because a repository's own queue declaration covers every
+    lane in it. Fail-OPEN: no
+    session, no server or no answer allows the push, because a wrong refusal
+    here would wedge every lane on a server restart. Not covered: a push run
+    outside a Claude Bash call (a script started some other way, a terminal)."""
+    lane = os.environ.get("AMUX_SESSION", "").strip()
+    if not lane:
+        return None
+    pushes_main = re.search(r'\bgit\s+' + GIT_GLOBALS + r'push\b[^;&|\n]*(\bmain\b|refs/heads/main)', scrubbed)
+    graft = re.search(r'(^|[\s/;&|])graft-push\.sh\b', scrubbed)
+    if not (pushes_main or graft):
+        return None
+    # The repository is the one the push runs in: `git -C <dir> push` names it,
+    # and otherwise the hook's cwd. Sending the session's cwd alone refused
+    # `git -C ~/Dev/mixpeek-public/mvs-format push origin main` from a lane in
+    # ~/Dev/mixpeek, a repo with no land.conf, under mixpeek's enforce
+    # (mixpeek-research, 2026-12-03). A -C path with a shell variable cannot be
+    # read before expansion, so it falls back to the cwd, as the rest of this
+    # guard does (AMUX-3462).
+    tree = os.path.realpath(cwd or os.getcwd())
+    # The scrubbed text proves a real `git -C ... push` (not one inside a
+    # string); the path is read from the raw command, since scrubbing blanks a
+    # quoted one.
+    shape = r'\bgit\s+' + GIT_GLOBALS_NOT_C + r'-C\s+%s\s*' + GIT_GLOBALS + r'push\b'
+    mC = (pushes_main and re.search(shape % r'\S*', scrubbed)
+          and re.search(shape % r"""(?:'([^']*)'|"([^"]*)"|(\S+))""", _LAST_CMD or scrubbed))
+    via = "cwd"
+    if mC:
+        raw = next(g for g in mC.groups() if g is not None)
+        if raw and not re.search(r'[$`]', raw):
+            tree = os.path.realpath(os.path.join(os.path.realpath(cwd or os.getcwd()), os.path.expanduser(raw)))
+            via = "git_c"
+    try:
+        import urllib.request, urllib.parse, ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        url = amux_base_url() + "/api/land/policy?" + urllib.parse.urlencode({"lane": lane, "push": "1", "tree": tree})
+        res = json.load(urllib.request.urlopen(url, timeout=3, context=ctx))
+    except Exception:
+        return None
+    if res.get("queue"):
+        reason = ("BLOCKED by contract rule 5 (AH-380): the server lands this lane's commits; "
+                  "workers do not push to main. Run `amux land` (or `amux land --sha <commit>`): "
+                  "the server composes queued commits onto origin/main, runs the land gate and the "
+                  "repository's pre-push hook, pushes, and messages you the result.")
+    elif res.get("push_refused"):
+        # The repository's land.conf sets landMergeQueue = enforce: main moves
+        # only through `amux land`'s merge queue, so a push or graft skips it.
+        reason = ("BLOCKED by contract rule 5 (AH-380): this repository (%s, read from %s) lands "
+                  "through its merge queue (landMergeQueue = enforce in .amux/land.conf), and a push "
+                  "or graft-push.sh to main skips it. Run `amux land` from a detached worktree at "
+                  "origin/main. A push to a different repository names it with a literal "
+                  "`git -C <path> push`." % (tree, "git -C" if via == "git_c" else "the working directory"))
+    else:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
 
 def main():
     data = json.load(sys.stdin)
@@ -1805,11 +2244,15 @@ def main():
     cmd = (data.get("tool_input") or {}).get("command", "") or ""
     global _LAST_CMD
     _LAST_CMD = cmd
-    correction = _remove_correction(cmd)
+    correction = _token_print_verdict(cmd) or _remove_correction(cmd) or _live_scratch_verdict(cmd)
     if correction:
         print(json.dumps(correction))
         return 0  # hook JSON deny cancels the call and feeds the reason to Claude
     scrubbed = _scrub(cmd)                       # match only real invocations
+    land_deny = _land_queue_push_verdict(scrubbed, data.get("cwd"))
+    if land_deny:
+        print(json.dumps(land_deny))
+        return 0
     cwd = data.get("cwd") or os.getcwd()
     shared = [os.path.realpath(os.path.expanduser(p)) for p in
               os.environ.get("AMUX_SHARED_CHECKOUTS", "~/Dev/mixpeek").split(":") if p.strip()]
@@ -1888,6 +2331,13 @@ def main():
     # paths -> allow. In a genuinely private repo it costs one rev-parse and one
     # localhost POST on `git checkout -- <paths>` / `git restore <paths>`, and nothing
     # at all on any other command.
+    # CONTRACT RULE 4 (AH-381): on a lane launched into its own worktree
+    # (AMUX_RULE4_ISOLATED=1, exported by the server only for rule-4 lanes)
+    # and running inside a linked worktree, there is no other writer for the
+    # tree-wide checks to protect. They stand down; the config-write check
+    # below still runs, because a linked worktree's config IS the shared file.
+    _rule4_skip = (os.environ.get("AMUX_RULE4_ISOLATED") == "1"
+                   and _linked_worktree_main(run_dir) is not None)
     discard_why = None
     _dv_err = None
     # RETRY BEFORE REFUSING (AC-287). The amux server re-execs on every save of
@@ -1897,7 +2347,7 @@ def main():
     # caught by a control in review: the guard blocked with a reachable server
     # purely because the call landed in a reload window. Three tries over ~6s costs
     # nothing on an operation this rare and removes that whole false-refusal class.
-    for _dv_try in range(3):
+    for _dv_try in range(0 if _rule4_skip else 3):
         try:
             discard_why = _discard_verdict(cmd, scrubbed, run_dir)
             _dv_err = None
@@ -2005,6 +2455,10 @@ def main():
                 f"OWNER-AUTHORIZED one-off: write the exact command to ~/.amux/guard-allow-once "
                 f"and re-run (consumed once, audit-logged).\n")
             return 2
+    if _rule4_skip:
+        if re.search(r'\bgit\b', scrubbed):
+            _log_rule4_skip("git-shared-guard", run_dir)
+        return 0
     if not any(d == s or d.startswith(s + os.sep) for d in _scope_dirs for s in shared):
         if not _has_cotenants(run_dir):
             return 0
@@ -2018,9 +2472,11 @@ def main():
     # anyone understood the cause. Routing around a blockage is rational and it is
     # also how a 15-minute fleet stall produces no report.
     #
-    # This REPORTS and never blocks or removes. Removing a lock is destructive on
-    # a shared checkout and is the human's call (ethos rule 8); what the guard can
-    # do is turn a generic message into a verdict, which costs one stat.
+    # This REPORTS and never blocks. It removes a lock only when lsof (with its
+    # positive control) says no process holds it and it is past
+    # AMUX_INDEX_LOCK_STALE_S (see _recover_stale_lock): leaving that to "the
+    # human" left a 290-hour lock in place while 3,482 notices said so
+    # (mxp-gs12 review, 2026-10-18). A held or unmeasured lock is never touched.
     try:
         sys.stderr.write(_index_lock_note(cmd, run_dir))
     except Exception:

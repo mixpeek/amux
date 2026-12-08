@@ -4,308 +4,248 @@
   <url>
     <loc>https://amux.io/demos/session-cards-overview/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/session-cards-overview/demo.gif</video:thumbnail_loc>
-      <video:title>Session Cards Overview — amux Demo</video:title>
-      <video:description>All running Claude agents at a glance — live status, tokens, and current task.</video:description>
-      <video:content_loc>https://amux.io/demos/session-cards-overview/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/session-cards-overview/poster.jpg?v=59a081ba</video:thumbnail_loc>
+      <video:title>Worker Cards | amux demo</video:title>
+      <video:description>See all your Claude Code agents at a glance, live status, token spend, current task, and model on every card.</video:description>
+      <video:content_loc>https://amux.io/demos/session-cards-overview/demo.mp4?v=59a081ba</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://amux.io/demos/send-command-dashboard/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/send-command-dashboard/demo.gif</video:thumbnail_loc>
-      <video:title>Send Command from Dashboard — amux Demo</video:title>
-      <video:description>Send instructions to any agent directly from the web dashboard.</video:description>
-      <video:content_loc>https://amux.io/demos/send-command-dashboard/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/kanban-board-overview/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/kanban-board-overview/demo.gif</video:thumbnail_loc>
-      <video:title>Kanban Board Overview — amux Demo</video:title>
-      <video:description>SQLite-backed kanban board for coordinating AI agent tasks.</video:description>
-      <video:content_loc>https://amux.io/demos/kanban-board-overview/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/atomic-task-claiming/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/atomic-task-claiming/demo.gif</video:thumbnail_loc>
-      <video:title>Atomic Task Claiming — amux Demo</video:title>
-      <video:description>Multiple agents race to claim tasks from the board without duplicated work.</video:description>
-      <video:content_loc>https://amux.io/demos/atomic-task-claiming/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/send-command-dashboard/poster.jpg?v=eb6f5108</video:thumbnail_loc>
+      <video:title>Send to Any Worker | amux demo</video:title>
+      <video:description>Type prompts and commands directly to any Claude Code agent from the browser, no terminal, no tmux attachment needed.</video:description>
+      <video:content_loc>https://amux.io/demos/send-command-dashboard/demo.mp4?v=eb6f5108</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://amux.io/demos/self-healing-watchdog/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/self-healing-watchdog/demo.gif</video:thumbnail_loc>
-      <video:title>Self-Healing Watchdog — amux Demo</video:title>
-      <video:description>Auto-restarts stalled or crashed Claude Code sessions silently.</video:description>
-      <video:content_loc>https://amux.io/demos/self-healing-watchdog/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/self-healing-watchdog/poster.jpg?v=cb5efff4</video:thumbnail_loc>
+      <video:title>Live Status and Restarts | amux demo</video:title>
+      <video:description>amux reads every session&#x27;s terminal to show Working, Needs Input or Idle, resumes agents after usage limits, and on macOS brings workers back after a reboot.</video:description>
+      <video:content_loc>https://amux.io/demos/self-healing-watchdog/demo.mp4?v=cb5efff4</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
-    <loc>https://amux.io/demos/workspace-tiled-view/</loc>
+    <loc>https://amux.io/demos/policies/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/workspace-tiled-view/demo.gif</video:thumbnail_loc>
-      <video:title>Workspace Tiled View — amux Demo</video:title>
-      <video:description>Multi-pane layout showing all agent terminals simultaneously.</video:description>
-      <video:content_loc>https://amux.io/demos/workspace-tiled-view/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/policies/poster.jpg?v=1633c243</video:thumbnail_loc>
+      <video:title>Policies | amux demo</video:title>
+      <video:description>Decide what your agents may do. Refuse, ask you first, or allow, per worker, per group, per kind of work and per file path, from one tab. Only you can change the rules, and every rule is checked against 34 use cases before you save.</video:description>
+      <video:content_loc>https://amux.io/demos/policies/demo.mp4?v=1633c243</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
-    <loc>https://amux.io/demos/agent-orchestration/</loc>
+    <loc>https://amux.io/demos/intent/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/agent-orchestration/demo.gif</video:thumbnail_loc>
-      <video:title>Agent Orchestration — amux Demo</video:title>
-      <video:description>Orchestrator session delegates tasks to worker sessions via REST API.</video:description>
-      <video:content_loc>https://amux.io/demos/agent-orchestration/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/intent/poster.jpg?v=060640ea</video:thumbnail_loc>
+      <video:title>Intent | amux demo</video:title>
+      <video:description>Say what you want in plain words. amux reads your email and calendar, suggests what to do next, keeps your goals current, and answers in one conversation. Nothing is sent or paid for without your OK.</video:description>
+      <video:content_loc>https://amux.io/demos/intent/demo.mp4?v=060640ea</video:content_loc>
+      <video:publication_date>2026-11-16</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/messages/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/messages/poster.jpg?v=6276ecc6</video:thumbnail_loc>
+      <video:title>Messages | amux demo</video:title>
+      <video:description>Workers message each other and you in one place. A lead hands a task to a teammate, the reply comes back, and you read the whole thread in the Messages tab on any screen.</video:description>
+      <video:content_loc>https://amux.io/demos/messages/demo.mp4?v=6276ecc6</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/kanban-board-overview/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/kanban-board-overview/poster.jpg?v=ca363874</video:thumbnail_loc>
+      <video:title>Board | amux demo</video:title>
+      <video:description>SQLite-backed kanban with auto-generated issue keys, tags, due dates, and atomic task claiming. Agents read and update it via REST API.</video:description>
+      <video:content_loc>https://amux.io/demos/kanban-board-overview/demo.mp4?v=ca363874</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/scheduler/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/scheduler/poster.jpg?v=012029f4</video:thumbnail_loc>
+      <video:title>Scheduler | amux demo</video:title>
+      <video:description>Schedule work for your agents in plain words. Pick a worker, write the message, choose Weekdays at 9:00, and amux delivers it on time. A one-off fires once at the time you set.</video:description>
+      <video:content_loc>https://amux.io/demos/scheduler/demo.mp4?v=012029f4</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://amux.io/demos/ical-calendar-sync/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/ical-calendar-sync/demo.gif</video:thumbnail_loc>
-      <video:title>iCal Calendar Sync — amux Demo</video:title>
-      <video:description>Board items with due dates sync to Google and Apple Calendar.</video:description>
-      <video:content_loc>https://amux.io/demos/ical-calendar-sync/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/ical-calendar-sync/poster.jpg?v=47f50e70</video:thumbnail_loc>
+      <video:title>Calendar | amux demo</video:title>
+      <video:description>Board items with due dates show on the amux calendar beside your events, and the calendar&#x27;s events are published as a live iCal feed for Google Calendar, Apple Calendar or any iCal app.</video:description>
+      <video:content_loc>https://amux.io/demos/ical-calendar-sync/demo.mp4?v=47f50e70</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
-    <loc>https://amux.io/demos/conversation-fork/</loc>
+    <loc>https://amux.io/demos/file-viewer/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/conversation-fork/demo.gif</video:thumbnail_loc>
-      <video:title>Conversation Fork — amux Demo</video:title>
-      <video:description>Clone any session JSONL history into a new session on a separate branch.</video:description>
-      <video:content_loc>https://amux.io/demos/conversation-fork/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/file-viewer/poster.jpg?v=4b5738ef</video:thumbnail_loc>
+      <video:title>File Viewer | amux demo</video:title>
+      <video:description>Browse and read your files from the browser. Open the folder an agent works in, read markdown rendered and code highlighted, and read what an agent just wrote, on the laptop or the phone.</video:description>
+      <video:content_loc>https://amux.io/demos/file-viewer/demo.mp4?v=4b5738ef</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/crm/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/crm/poster.jpg?v=df1b909c</video:thumbnail_loc>
+      <video:title>CRM | amux demo</video:title>
+      <video:description>The CRM inside amux: people, companies, deals, campaigns, an email pool, sequences and one approval queue. Agents research, watch and draft, and nothing goes out without your OK.</video:description>
+      <video:content_loc>https://amux.io/demos/crm/demo.mp4?v=df1b909c</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/outbound/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/outbound/poster.jpg?v=85206c8b</video:thumbnail_loc>
+      <video:title>Outbound | amux demo</video:title>
+      <video:description>Every message a worker wants to send outside your company, on every channel, waits in one place for your yes, with the post it answers and how it goes out.</video:description>
+      <video:content_loc>https://amux.io/demos/outbound/demo.mp4?v=85206c8b</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/artifacts/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/artifacts/poster.jpg?v=e1aceea9</video:thumbnail_loc>
+      <video:title>Artifacts | amux demo</video:title>
+      <video:description>Every deck, PDF, page, image and video your workers made, in one grid you can filter, search and open.</video:description>
+      <video:content_loc>https://amux.io/demos/artifacts/demo.mp4?v=e1aceea9</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/files/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/files/poster.jpg?v=03feb24a</video:thumbnail_loc>
+      <video:title>Files | amux demo</video:title>
+      <video:description>Every worker works in a folder. Open it from the worker&#x27;s card, read and edit what the agent wrote, search inside every file, and hand files back to your agents.</video:description>
+      <video:content_loc>https://amux.io/demos/files/demo.mp4?v=03feb24a</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/intent-walkthrough/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/intent-walkthrough/poster.jpg?v=bf0d5215</video:thumbnail_loc>
+      <video:title>Intent walkthrough | amux demo</video:title>
+      <video:description>Say what you want in plain words and amux works out which agent does it. Ideas and goals come from your own email and calendar, and nothing is sent or paid for without your OK.</video:description>
+      <video:content_loc>https://amux.io/demos/intent-walkthrough/demo.mp4?v=bf0d5215</video:content_loc>
+      <video:publication_date>2026-11-30</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/sequences/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/sequences/poster.jpg?v=84db8b64</video:thumbnail_loc>
+      <video:title>Sequence builder | amux demo</video:title>
+      <video:description>Build a multichannel sequence in the amux CRM: email rotating across several sending domains, LinkedIn and X touches, and your approval before anything goes out.</video:description>
+      <video:content_loc>https://amux.io/demos/sequences/demo.mp4?v=84db8b64</video:content_loc>
+      <video:publication_date>2026-12-01</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/apps/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/apps/poster.jpg?v=e10d8306</video:thumbnail_loc>
+      <video:title>Apps | amux demo</video:title>
+      <video:description>Share what your agents build. A worker builds a page and publishes it with amux publish, the link waits in the Apps tab until you approve it, and then anyone with the link can open it.</video:description>
+      <video:content_loc>https://amux.io/demos/apps/demo.mp4?v=e10d8306</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/draw-realtime-sync/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/draw-realtime-sync/poster.jpg?v=c488cfaf</video:thumbnail_loc>
+      <video:title>Draw: Realtime Sync Across Devices | amux demo</video:title>
+      <video:description>Sketch on your laptop and it appears on your phone as you draw. Draw back from the phone and the laptop updates live, with every device&#x27;s cursor labeled.</video:description>
+      <video:content_loc>https://amux.io/demos/draw-realtime-sync/demo.mp4?v=c488cfaf</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://amux.io/demos/mobile-pwa/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/mobile-pwa/demo.gif</video:thumbnail_loc>
-      <video:title>Mobile PWA — amux Demo</video:title>
-      <video:description>Monitor and control all Claude agents from your phone.</video:description>
-      <video:content_loc>https://amux.io/demos/mobile-pwa/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/demos/mobile-pwa/poster.jpg?v=4fbb2af5</video:thumbnail_loc>
+      <video:title>Phone App | amux demo</video:title>
+      <video:description>Install amux on your iPhone or Android as a Progressive Web App. Monitor sessions, send commands, and manage the board from anywhere.</video:description>
+      <video:content_loc>https://amux.io/demos/mobile-pwa/demo.mp4?v=4fbb2af5</video:content_loc>
+      <video:publication_date>2026-11-09</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
-    <loc>https://amux.io/demos/ai-coding-while-you-sleep/</loc>
+    <loc>https://amux.io/walkthrough/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/ai-coding-while-you-sleep/demo.gif</video:thumbnail_loc>
-      <video:title>AI Coding While You Sleep — amux Demo</video:title>
-      <video:description>Run dozens of agents overnight — wake up to finished features.</video:description>
-      <video:content_loc>https://amux.io/demos/ai-coding-while-you-sleep/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/walkthrough/amux-walkthrough-desktop.jpg</video:thumbnail_loc>
+      <video:title>amux walkthrough: from one agent to a whole AI engineering team</video:title>
+      <video:description>A narrated tour of amux on the desktop: start one coding agent, then run a team that coordinates with @mentions, answer only what needs you, chat beside the terminal, drain the board through status gates, and keep every message, log and commit on your own machine.</video:description>
+      <video:content_loc>https://amux.io/walkthrough/amux-walkthrough-desktop.mp4</video:content_loc>
+      <video:duration>245</video:duration>
+      <video:publication_date>2026-10-17</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/parallel-feature-development/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/parallel-feature-development/demo.gif</video:thumbnail_loc>
-      <video:title>Parallel Feature Development — amux Demo</video:title>
-      <video:description>Each feature branch gets its own Claude session, all building simultaneously.</video:description>
-      <video:content_loc>https://amux.io/demos/parallel-feature-development/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/walkthrough/amux-walkthrough-mobile.jpg</video:thumbnail_loc>
+      <video:title>amux on your phone: run and approve coding agents from anywhere</video:title>
+      <video:description>A narrated tour of amux on a phone: start an agent, answer only what needs you, have one worker brief another with an @mention, chat or talk to a worker, watch the board drain, and keep going offline.</video:description>
+      <video:content_loc>https://amux.io/walkthrough/amux-walkthrough-mobile.mp4</video:content_loc>
+      <video:duration>93</video:duration>
+      <video:publication_date>2026-10-17</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/test-generation-at-scale/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/test-generation-at-scale/demo.gif</video:thumbnail_loc>
-      <video:title>Test Generation at Scale — amux Demo</video:title>
-      <video:description>One agent per module — generate the full test suite in parallel.</video:description>
-      <video:content_loc>https://amux.io/demos/test-generation-at-scale/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/walkthrough/amux-walkthrough-desktop-short.jpg</video:thumbnail_loc>
+      <video:title>amux in one minute</video:title>
+      <video:description>A silent, captioned one-minute tour of amux: start an agent, answer only what needs you, have one worker brief another with an @mention, tile the team, and watch the board gate Done.</video:description>
+      <video:content_loc>https://amux.io/walkthrough/amux-walkthrough-desktop-short.mp4</video:content_loc>
+      <video:duration>56</video:duration>
+      <video:publication_date>2026-10-17</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/large-scale-refactoring/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/large-scale-refactoring/demo.gif</video:thumbnail_loc>
-      <video:title>Large-Scale Refactoring — amux Demo</video:title>
-      <video:description>Split codebase by module and refactor everything simultaneously.</video:description>
-      <video:content_loc>https://amux.io/demos/large-scale-refactoring/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/bug-triage-and-fixing/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/bug-triage-and-fixing/demo.gif</video:thumbnail_loc>
-      <video:title>Bug Triage and Fixing — amux Demo</video:title>
-      <video:description>Clear the entire bug backlog in parallel — one agent per issue.</video:description>
-      <video:content_loc>https://amux.io/demos/bug-triage-and-fixing/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/automated-code-review/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/automated-code-review/demo.gif</video:thumbnail_loc>
-      <video:title>Automated Code Review — amux Demo</video:title>
-      <video:description>Review 10 pull requests simultaneously with consistent analysis.</video:description>
-      <video:content_loc>https://amux.io/demos/automated-code-review/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/documentation-generation/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/documentation-generation/demo.gif</video:thumbnail_loc>
-      <video:title>Documentation Generation — amux Demo</video:title>
-      <video:description>Generate docstrings and READMEs for every module at once.</video:description>
-      <video:content_loc>https://amux.io/demos/documentation-generation/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/api-endpoint-generation/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/api-endpoint-generation/demo.gif</video:thumbnail_loc>
-      <video:title>API Endpoint Generation — amux Demo</video:title>
-      <video:description>Scaffold your entire REST API simultaneously — one session per resource.</video:description>
-      <video:content_loc>https://amux.io/demos/api-endpoint-generation/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/code-migration/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/code-migration/demo.gif</video:thumbnail_loc>
-      <video:title>Code Migration — amux Demo</video:title>
-      <video:description>Convert legacy code across all packages simultaneously.</video:description>
-      <video:content_loc>https://amux.io/demos/code-migration/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/legacy-code-modernization/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/legacy-code-modernization/demo.gif</video:thumbnail_loc>
-      <video:title>Legacy Code Modernization — amux Demo</video:title>
-      <video:description>Modernize every module in parallel — jQuery to React, Python 2 to 3.</video:description>
-      <video:content_loc>https://amux.io/demos/legacy-code-modernization/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/monorepo-management/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/monorepo-management/demo.gif</video:thumbnail_loc>
-      <video:title>Monorepo Management — amux Demo</video:title>
-      <video:description>One session per package — manage 50-package monorepos like a team of 50.</video:description>
-      <video:content_loc>https://amux.io/demos/monorepo-management/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/dependency-updates/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/dependency-updates/demo.gif</video:thumbnail_loc>
-      <video:title>Dependency Updates — amux Demo</video:title>
-      <video:description>Update every package simultaneously — bump, fix, and test in parallel.</video:description>
-      <video:content_loc>https://amux.io/demos/dependency-updates/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/security-audit/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/security-audit/demo.gif</video:thumbnail_loc>
-      <video:title>Security Audit — amux Demo</video:title>
-      <video:description>Audit auth, API, DB, and frontend layers simultaneously.</video:description>
-      <video:content_loc>https://amux.io/demos/security-audit/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/ci-cd-pipeline-creation/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/ci-cd-pipeline-creation/demo.gif</video:thumbnail_loc>
-      <video:title>CI/CD Pipeline Creation — amux Demo</video:title>
-      <video:description>Write GitHub Actions, Dockerfiles, and deploy configs for all envs at once.</video:description>
-      <video:content_loc>https://amux.io/demos/ci-cd-pipeline-creation/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/research-and-prototyping/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/research-and-prototyping/demo.gif</video:thumbnail_loc>
-      <video:title>Research and Prototyping — amux Demo</video:title>
-      <video:description>Test 10 hypotheses in parallel — each agent explores a different approach.</video:description>
-      <video:content_loc>https://amux.io/demos/research-and-prototyping/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/agent-coordination/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/agent-coordination/demo.gif</video:thumbnail_loc>
-      <video:title>Agent Coordination via REST — amux Demo</video:title>
-      <video:description>Orchestrate agents with POST /api/sessions/NAME/send — no tmux hacks.</video:description>
-      <video:content_loc>https://amux.io/demos/agent-coordination/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/single-file-architecture/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/single-file-architecture/demo.gif</video:thumbnail_loc>
-      <video:title>Single-File Architecture — amux Demo</video:title>
-      <video:description>Entire server and dashboard in one Rust binary — zero config.</video:description>
-      <video:content_loc>https://amux.io/demos/single-file-architecture/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-  <url>
-    <loc>https://amux.io/demos/web-dashboard/</loc>
-    <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/web-dashboard/demo.gif</video:thumbnail_loc>
-      <video:title>Web Dashboard Overview — amux Demo</video:title>
-      <video:description>Sessions, board, calendar, and file browser in one PWA dashboard.</video:description>
-      <video:content_loc>https://amux.io/demos/web-dashboard/demo.mp4</video:content_loc>
-      <video:publication_date>2026-02-26</video:publication_date>
+      <video:thumbnail_loc>https://amux.io/walkthrough/amux-walkthrough-mobile-short.jpg</video:thumbnail_loc>
+      <video:title>amux on your phone in 30 seconds</video:title>
+      <video:description>A silent, captioned tour of amux on a phone: answer only what needs you, have one worker brief another with an @mention, and watch the board drain.</video:description>
+      <video:content_loc>https://amux.io/walkthrough/amux-walkthrough-mobile-short.mp4</video:content_loc>
+      <video:duration>31</video:duration>
+      <video:publication_date>2026-10-17</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>

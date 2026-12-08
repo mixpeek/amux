@@ -51,8 +51,206 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// An approval not consumed within this window expires (autodesk's sketch:
-/// "an hour seems right").
+/// "an hour seems right"). Outbound email is EXEMPT since AMUX-5240: see
+/// [`never_expires`].
 pub const APPROVAL_TTL_S: f64 = 3600.0;
+
+/// Does this approval stay pending until a human acts on it? (AMUX-5240)
+///
+/// Outbound email (`send` / `reply`) does. The 1h TTL was sized for a human
+/// sitting at the dashboard while an interactive lane waited, and the parked
+/// drafts that matter come from SCHEDULED lanes: gtm-ticker's SCHED-498 drafts
+/// replies and parks each one, the owner reads the queue hours later, the
+/// draft has expired, and the next fire re-requests it under a new id. Four
+/// drafts (Rami, Abraham, John, AssemblyAI) expired twice that way in the
+/// 2026-09-26 fleet review. Expiry protected nothing: an expired draft was
+/// simply asked for again, so the only thing the TTL did was throw away the
+/// owner's place in the queue. Now it stays until approved or discarded, and
+/// a re-request reuses it ([`request_approval`]).
+///
+/// Any other kind, if one is ever frozen here, keeps the TTL.
+pub fn never_expires(doc: &Value) -> bool {
+    matches!(
+        doc.get("endpoint").and_then(Value::as_str),
+        Some("send") | Some("reply")
+    )
+}
+
+fn expired(doc: &Value, now: f64) -> bool {
+    let created = doc.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+    !never_expires(doc) && now - created > APPROVAL_TTL_S
+}
+
+/// The identity of a DRAFT for dedupe (AMUX-5240): the requesting lane, the
+/// resolved recipients (to + cc, lowercased, sorted) and the subject with
+/// reply/forward prefixes stripped, so "Re: Pilot" on the thread and "Pilot"
+/// to the same person are one draft. A reply with no subject falls back to
+/// its anchor message id. `None` when there are no recipients: nothing to
+/// match on, so never dedupe.
+///
+/// The lane is part of the key on purpose. Two lanes writing to the same
+/// person about the same thing are two drafts a human should see; one lane
+/// asking again on its next schedule fire is the same draft.
+pub fn draft_key(session: &str, preview: &Value, payload: &Value) -> Option<String> {
+    let field = |k: &str| {
+        preview
+            .get(k)
+            .and_then(Value::as_str)
+            .or_else(|| payload.get(k).and_then(Value::as_str))
+            .unwrap_or("")
+    };
+    let mut rcpts: Vec<String> = format!("{},{}", field("to"), field("cc"))
+        .split(',')
+        .map(|a| a.trim().to_lowercase())
+        .filter(|a| a.contains('@'))
+        .collect();
+    rcpts.sort();
+    rcpts.dedup();
+    if rcpts.is_empty() {
+        return None;
+    }
+    let mut subject = field("subject").trim().to_lowercase();
+    loop {
+        let before = subject.len();
+        for pre in ["re:", "fwd:", "fw:"] {
+            if let Some(rest) = subject.strip_prefix(pre) {
+                subject = rest.trim_start().to_string();
+            }
+        }
+        if subject.len() == before {
+            break;
+        }
+    }
+    let thread = if subject.is_empty() {
+        format!(
+            "msg:{}",
+            preview
+                .get("in_reply_to")
+                .or_else(|| payload.get("message_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        )
+    } else {
+        format!("subj:{subject}")
+    };
+    Some(format!("{}|{}|{thread}", session.trim().to_lowercase(), rcpts.join(",")))
+}
+
+/// Result of [`request_approval`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requested {
+    pub id: String,
+    /// True when an existing pending approval for the same draft was returned.
+    pub reused: bool,
+    /// How many times this draft has now been requested (1 on creation).
+    pub requests: u64,
+    /// The re-request's body differs from the frozen one. The FROZEN draft is
+    /// what a human approves; the caller is told so rather than having the
+    /// draft swapped under a reviewer who may already have it open.
+    pub draft_changed: bool,
+}
+
+fn requests_sidecar(home: &Path, id: &str) -> PathBuf {
+    approvals_dir(home).join(format!("{id}.requests.json"))
+}
+
+fn read_requests(home: &Path, id: &str) -> (u64, f64) {
+    std::fs::read_to_string(requests_sidecar(home, id))
+        .ok()
+        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+        .map(|v| {
+            (
+                v.get("requests").and_then(Value::as_u64).unwrap_or(1),
+                v.get("last_requested").and_then(Value::as_f64).unwrap_or(0.0),
+            )
+        })
+        .unwrap_or((1, 0.0))
+}
+
+/// Freeze a refused request, or return the pending approval that already
+/// holds the same draft (AMUX-5240). Handlers call this; `create_approval`
+/// stays the raw primitive.
+///
+/// The re-request count lives in a SIDECAR (`<id>.requests.json`), never in
+/// the approval file itself. Rewriting `<id>.json` could race `consume`'s
+/// rename and resurrect a draft a human just released, which would send it
+/// twice. The sidecar is not an id-shaped `.json` name, so `list_pending`
+/// never mistakes it for an approval.
+pub fn request_approval(
+    home: &Path,
+    session: &str,
+    endpoint: &str,
+    payload: Value,
+    preview: Value,
+) -> std::io::Result<Requested> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(key) = draft_key(session, &preview, &payload) {
+        if let Some(existing) = find_pending_draft(home, &key) {
+            let id = existing
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let (prior, _) = read_requests(home, &id);
+            let requests = prior + 1;
+            let frozen_body = existing
+                .pointer("/payload/body")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let new_body = payload.get("body").and_then(Value::as_str).unwrap_or("");
+            let draft_changed = frozen_body.trim() != new_body.trim();
+            let _ = std::fs::write(
+                requests_sidecar(home, &id),
+                json!({"requests": requests, "last_requested": now_f64(),
+                       "last_draft_changed": draft_changed})
+                .to_string(),
+            );
+            return Ok(Requested {
+                id,
+                reused: true,
+                requests,
+                draft_changed,
+            });
+        }
+    }
+    let id = create_approval(home, session, endpoint, payload, preview)?;
+    Ok(Requested {
+        id,
+        reused: false,
+        requests: 1,
+        draft_changed: false,
+    })
+}
+
+/// The pending, unexpired approval whose draft key is `key`, oldest first.
+fn find_pending_draft(home: &Path, key: &str) -> Option<Value> {
+    let dir = approvals_dir(home);
+    let now = now_f64();
+    let mut hits: Vec<Value> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".json")?;
+            if !valid_id(id) {
+                return None;
+            }
+            let doc: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            let session = doc.get("session").and_then(Value::as_str).unwrap_or("");
+            let preview = doc.get("preview").cloned().unwrap_or(Value::Null);
+            let payload = doc.get("payload").cloned().unwrap_or(Value::Null);
+            (!expired(&doc, now) && draft_key(session, &preview, &payload).as_deref() == Some(key))
+                .then_some(doc)
+        })
+        .collect();
+    hits.sort_by(|a, b| {
+        let ka = a.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+        let kb = b.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+        ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    hits.into_iter().next()
+}
 
 fn env_list(home: &Path, key: &str) -> Vec<String> {
     crate::api::settings::effective_env(home, key)
@@ -86,18 +284,8 @@ pub fn exempt_sessions(home: &Path) -> Vec<String> {
 /// changed for one worker from the Configurations UI and can be explicitly
 /// denied at a more-specific layer.
 pub fn external_email_allowed(home: &Path, session: &str) -> bool {
-    let scoped = crate::api::session_verbs::scoped_setting_in(
-        home,
-        session,
-        "AMUX_EMAIL_EXTERNAL_ALLOW",
-    );
-    if let Some(value) = scoped {
-        return matches!(
-            value.trim().trim_matches('"').to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        );
-    }
-    exempt_sessions(home).contains(&session.trim().to_lowercase())
+    // One resolver (A10): the same function names the rule in the receipt.
+    crate::api::email_scope::bypass_rule(home, session).is_some()
 }
 
 /// The classifier, pure so every cell is testable: which of these addresses
@@ -133,7 +321,9 @@ pub fn approvals_dir(home: &Path) -> PathBuf {
 pub fn valid_id(id: &str) -> bool {
     id.len() == 20
         && id.starts_with("apr_")
-        && id[4..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        && id[4..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// Freeze a refused request to disk; returns the approval id.
@@ -157,7 +347,10 @@ pub fn create_approval(
         "payload": payload,
         "preview": preview,
     });
-    std::fs::write(approvals_dir(home).join(format!("{id}.json")), doc.to_string())?;
+    std::fs::write(
+        approvals_dir(home).join(format!("{id}.json")),
+        doc.to_string(),
+    )?;
     Ok(id)
 }
 
@@ -212,17 +405,100 @@ pub fn consume(home: &Path, id: &str) -> Consume {
     }
     let dir = approvals_dir(home);
     let live = dir.join(format!("{id}.json"));
-    let Ok(raw) = std::fs::read_to_string(&live) else { return Consume::Gone };
-    let Ok(doc) = serde_json::from_str::<Value>(&raw) else { return Consume::Gone };
-    let created = doc.get("created").and_then(Value::as_f64).unwrap_or(0.0);
-    if now_f64() - created > APPROVAL_TTL_S {
+    let Ok(raw) = std::fs::read_to_string(&live) else {
+        return Consume::Gone;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        return Consume::Gone;
+    };
+    if expired(&doc, now_f64()) {
         let _ = std::fs::rename(&live, dir.join(format!("{id}.expired.json")));
         return Consume::Expired;
     }
-    if std::fs::rename(&live, dir.join(format!("{id}.approved.json"))).is_err() {
+    let claimed = dir.join(format!("{id}.approved.json"));
+    if std::fs::rename(&live, &claimed).is_err() {
         return Consume::Gone; // raced: the other approver's rename won
     }
-    Consume::Ready(doc)
+    // Return the bytes the rename claimed, not the ones read above: an edit
+    // that replaced the live file in between is what the caller now holds.
+    match std::fs::read_to_string(&claimed).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+        Some(now) => Consume::Ready(now),
+        None => Consume::Ready(doc),
+    }
+}
+
+/// Put a just-consumed draft back to pending, untouched: the release was
+/// refused after the claim (the worker edited it after the approver opened it).
+pub fn unconsume(home: &Path, id: &str) -> bool {
+    if !valid_id(id) {
+        return false;
+    }
+    let dir = approvals_dir(home);
+    let ok = std::fs::rename(dir.join(format!("{id}.approved.json")), dir.join(format!("{id}.json"))).is_ok();
+    if !ok {
+        tracing::warn!(approval = %id, measured = true, n_considered = 1, verdict = "email_approval_unconsume_failed",
+            "[email] a refused release could not be put back to pending");
+    }
+    ok
+}
+
+/// A consumed approval whose send did not happen goes back to pending, with
+/// the failure recorded on it, so the approver can release it again.
+///
+/// `consume` renames to `.approved.json` BEFORE the send is tried, and the
+/// handler can still fail after it (an attachment that will not parse, an
+/// unknown endpoint, Gmail refusing). Left `.approved.json`, `fate` called the
+/// draft RELEASED and a retry with the `approval_id` the error handed back got
+/// Gone: an unsent email read as sent (implicit state machines, 2026-11-06).
+/// Returns false when there was no consumed file to reopen.
+pub fn reopen_after_failed_send(home: &Path, id: &str, error: &str) -> bool {
+    if !valid_id(id) {
+        return false;
+    }
+    let dir = approvals_dir(home);
+    let consumed = dir.join(format!("{id}.approved.json"));
+    let Ok(raw) = std::fs::read_to_string(&consumed) else {
+        return false;
+    };
+    let Ok(mut doc) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    if let Some(obj) = doc.as_object_mut() {
+        // A scheduled release that failed waits for a human again: left
+        // scheduled, the job would retry it every tick.
+        // The approver's edit becomes the draft, so Send now sends their words
+        // rather than the original (land review, 2026-11-08).
+        if let Some(mut sched) = obj.remove("scheduled") {
+            if let Some(Value::String(b)) = sched.as_object_mut().and_then(|m| m.remove("body")) {
+                if let Some(payload) = obj.get_mut("payload").and_then(Value::as_object_mut) {
+                    payload.insert("body".into(), json!(b));
+                }
+                sched["edit_kept"] = json!(true);
+            }
+            obj.insert("schedule_failed".into(), sched);
+        }
+        let failures = obj.entry("failed_releases").or_insert_with(|| json!([]));
+        if let Some(list) = failures.as_array_mut() {
+            list.push(json!({ "at": now_f64(), "error": error.chars().take(400).collect::<String>() }));
+        }
+    }
+    // Write the pending file whole, then drop the consumed one: a crash between
+    // the two leaves both, and `consume` reads the pending one first.
+    let tmp = dir.join(format!(".{id}.reopen.tmp"));
+    if std::fs::write(&tmp, doc.to_string()).is_err()
+        || std::fs::rename(&tmp, dir.join(format!("{id}.json"))).is_err()
+    {
+        tracing::warn!(approval = %id, measured = false, verdict = "email_approval_reopen_failed",
+            "[email] a failed release could not be put back to pending; it reads as released");
+        return false;
+    }
+    if let Err(e) = std::fs::remove_file(&consumed) {
+        tracing::warn!(approval = %id, error = %e, "[email] reopened approval kept its consumed file");
+    }
+    tracing::warn!(approval = %id, measured = true, n_considered = 1,
+        verdict = "email_approval_reopened_after_failed_send",
+        "[email] the release failed before anything was sent; the approval is pending again");
+    true
 }
 
 /// What actually became of an approval id, read off the directory.
@@ -261,7 +537,11 @@ pub fn fate(home: &Path, id: &str) -> String {
         let by = std::fs::read_to_string(&rejected)
             .ok()
             .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-            .and_then(|d| d.get("rejected_by").and_then(Value::as_str).map(str::to_string))
+            .and_then(|d| {
+                d.get("rejected_by")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         return match by.as_str() {
             "" | "unidentified" => "this approval was DISCARDED and never sent. The caller did \
@@ -275,7 +555,8 @@ pub fn fate(home: &Path, id: &str) -> String {
         };
     }
     if dir.join(format!("{id}.expired.json")).exists() {
-        return "this approval EXPIRED unreleased (1h TTL) — the worker must request the send again"
+        return "this approval EXPIRED unreleased under the old 1h TTL (email approvals no longer \
+                expire, AMUX-5240); the worker must request the send again"
             .into();
     }
     "no approval with that id is pending, and the directory holds no record of one".into()
@@ -313,51 +594,340 @@ pub fn discard(home: &Path, id: &str, by: &str) -> Option<Value> {
     Some(doc)
 }
 
+/// The draft's revision: 0 as parked, +1 for every edit by the lane that queued
+/// it. The dashboard sends the revision it is showing with Approve, so a draft
+/// the worker changed after the owner opened it is refused rather than released
+/// unseen (see `approve`).
+pub fn revision(doc: &Value) -> u64 {
+    doc.get("rev").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Result of [`edit_body`].
+#[derive(Debug, PartialEq)]
+pub enum Edit {
+    /// Applied, or nothing to apply when `unchanged`. `rev` is the revision now.
+    Done { rev: u64, unchanged: bool, before_bytes: usize, after_bytes: usize },
+    /// The owner already scheduled this draft: they decided on its words, so
+    /// the lane may not change them under that decision.
+    Scheduled,
+    /// No pending draft with that id (released, discarded, or never existed).
+    Gone(String),
+}
+
+/// The lane that queued a held email rewrites its body before anyone approves
+/// it (Ethan, 2026-12-02: "the worker responsible for an outbound message can
+/// edit something before it's approved").
+///
+/// Before this the frozen draft could only be discarded, and asking again for
+/// the same recipient and subject returned the old draft with
+/// `draft_changed: true`. So a worker that spotted a wrong link in its own
+/// parked reply had to withdraw it and park a new one.
+///
+/// Only the body changes, as with the owner's own edit on Approve: recipients,
+/// subject and attachments are what the gate protects, so a change there is a
+/// different message. The edit bumps `rev`, keeps the previous body in `edits`
+/// for the audit, and updates `preview.body` so the banner shows the new words.
+///
+/// The doc is claimed by a rename first, the same as `schedule`: a racing
+/// Approve finds no live file and loses cleanly instead of sending the old body
+/// while this one writes the new one back as pending (a double send).
+pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
+    if !valid_id(id) {
+        return Edit::Gone(fate(home, id));
+    }
+    let dir = approvals_dir(home);
+    let live = dir.join(format!("{id}.json"));
+    let claim = dir.join(format!("{id}.editing.json"));
+    if std::fs::rename(&live, &claim).is_err() {
+        return Edit::Gone(fate(home, id));
+    }
+    let restore = || fs_logged("restore_edit_claim", id, std::fs::rename(&claim, &live));
+    let Some(mut doc) = std::fs::read_to_string(&claim).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        restore();
+        return Edit::Gone(fate(home, id));
+    };
+    if is_scheduled(&doc) {
+        restore();
+        return Edit::Scheduled;
+    }
+    let before = doc.pointer("/payload/body").and_then(Value::as_str).unwrap_or("").to_string();
+    let rev = revision(&doc);
+    if before == new_body {
+        restore();
+        return Edit::Done { rev, unchanged: true, before_bytes: before.len(), after_bytes: before.len() };
+    }
+    let now = now_f64();
+    if let Some(o) = doc.as_object_mut() {
+        if let Some(p) = o.get_mut("payload").and_then(Value::as_object_mut) {
+            p.insert("body".into(), json!(new_body));
+        }
+        if let Some(p) = o.get_mut("preview").and_then(Value::as_object_mut) {
+            p.insert("body".into(), json!(new_body.chars().take(2000).collect::<String>()));
+        }
+        o.insert("rev".into(), json!(rev + 1));
+        let entry = json!({ "at": now, "by": by, "rev": rev + 1, "before": before });
+        match o.get_mut("edits").and_then(Value::as_array_mut) {
+            Some(a) => a.push(entry),
+            None => {
+                o.insert("edits".into(), json!([entry]));
+            }
+        }
+    }
+    let tmp = dir.join(format!(".{id}.edit.tmp"));
+    if let Err(e) = std::fs::write(&tmp, doc.to_string()).and_then(|_| std::fs::rename(&tmp, &live)) {
+        fs_logged("remove_edit_tmp", id, std::fs::remove_file(&tmp));
+        restore();
+        return Edit::Gone(format!("the edit could not be written ({e}); the draft is unchanged"));
+    }
+    fs_logged("remove_edit_claim", id, std::fs::remove_file(&claim));
+    tracing::info!(approval = %id, by = %by, rev = rev + 1, before_bytes = before.len(),
+        after_bytes = new_body.len(), measured = true, n_considered = 1,
+        verdict = "email_approval_edited_by_worker",
+        "[email] the lane that queued a held email edited it before approval");
+    Edit::Done { rev: rev + 1, unchanged: false, before_bytes: before.len(), after_bytes: new_body.len() }
+}
+
+/// The latest send time a schedule may name: a year out. Further than that is
+/// a typo, not a plan.
+pub const SCHEDULE_MAX_AHEAD_S: f64 = 366.0 * 86400.0;
+
+/// Schedule a pending approval to send at `send_at` (unix seconds) instead of
+/// now (Ethan, 2026-11-08: "when i approve outbound email there should be
+/// another button to schedule for a date/time").
+///
+/// The human's decision is recorded on the pending doc as `scheduled`
+/// (`send_at`, the approver, when, and the edited body if any) and the draft
+/// STAYS pending: the release itself is the same one-shot `consume` that
+/// Approve uses, run by the scheduled-send job when the time comes, so a
+/// scheduled email can never go out twice. Approve still sends it at once,
+/// Discard still drops it, and a second schedule replaces the first.
+/// The doc is rewritten whole through a temp file and a rename, so a crash
+/// leaves either the old doc or the new one.
+pub fn schedule(
+    home: &Path,
+    id: &str,
+    send_at: f64,
+    approver: &str,
+    body: Option<&str>,
+    expect_rev: Option<u64>,
+) -> Result<Value, String> {
+    let now = now_f64();
+    if !send_at.is_finite() || send_at <= now {
+        return Err("send_at must be in the future".into());
+    }
+    if send_at > now + SCHEDULE_MAX_AHEAD_S {
+        return Err("send_at is more than a year away".into());
+    }
+    if !valid_id(id) {
+        return Err(fate(home, id));
+    }
+    // CLAIM THE DRAFT BY RENAMING IT, the same one-shot primitive `consume`
+    // uses. A read-then-replace let a release that consumed the file in
+    // between be followed by this rename, which put the sent draft back as
+    // pending and the job sent it a second time (land review, 2026-11-08).
+    // While the claim is held, a racing Approve or Discard finds no live file
+    // and loses cleanly; a claim left by a crash is put back by
+    // `recover_schedule_claims`.
+    let dir = approvals_dir(home);
+    let live = dir.join(format!("{id}.json"));
+    let claim = dir.join(format!("{id}.scheduling.json"));
+    if std::fs::rename(&live, &claim).is_err() {
+        return Err(fate(home, id));
+    }
+    let restore = |e: String| {
+        fs_logged("restore_schedule_claim", id, std::fs::rename(&claim, &live));
+        e
+    };
+    let raw = std::fs::read_to_string(&claim).map_err(|e| restore(e.to_string()))?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| restore(e.to_string()))?;
+    if let Some(r) = expect_rev.filter(|r| *r != revision(&doc)) {
+        return Err(restore(format!(
+            "the worker edited this draft after you opened it (you saw revision {r}, it is now {}); \
+             reload it and decide on the new words",
+            revision(&doc)
+        )));
+    }
+    let mut sched = json!({ "send_at": send_at, "approver": approver, "at": now });
+    if let Some(b) = body {
+        sched["body"] = json!(b);
+    }
+    if let Some(o) = doc.as_object_mut() {
+        o.insert("scheduled".into(), sched);
+    }
+    let tmp = dir.join(format!(".{id}.schedule.tmp"));
+    if let Err(e) = std::fs::write(&tmp, doc.to_string()).and_then(|_| std::fs::rename(&tmp, &live)) {
+        fs_logged("remove_schedule_tmp", id, std::fs::remove_file(&tmp));
+        return Err(restore(e.to_string()));
+    }
+    fs_logged("remove_schedule_claim", id, std::fs::remove_file(&claim));
+    tracing::info!(approval = %id, send_at, measured = true, n_considered = 1,
+        verdict = "email_approval_scheduled", "[email] a held send was scheduled by its approver");
+    Ok(doc)
+}
+
+/// A file step of scheduling that failed, logged rather than dropped: the
+/// caller can carry on, but a stuck claim or temp file must be findable.
+fn fs_logged(op: &'static str, id: &str, r: std::io::Result<()>) {
+    if let Err(e) = r {
+        tracing::warn!(approval = %id, op, error = %e, measured = true, n_considered = 1,
+            verdict = "email_schedule_file_step_failed", "[email] a scheduling file step failed");
+    }
+}
+
+/// Put back a draft whose schedule (or edit) claim a crash left behind: the claim holds
+/// the pending doc, and with no live file the draft would vanish from the
+/// queue. A claim beside a live file is the leftover of a finished schedule.
+pub fn recover_schedule_claims(home: &Path) {
+    let dir = approvals_dir(home);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = name
+            .strip_suffix(".scheduling.json")
+            .or_else(|| name.strip_suffix(".editing.json"))
+        else {
+            continue;
+        };
+        if !valid_id(id) {
+            continue;
+        }
+        let live = dir.join(format!("{id}.json"));
+        if live.exists() {
+            fs_logged("remove_stale_schedule_claim", id, std::fs::remove_file(e.path()));
+        } else if std::fs::rename(e.path(), &live).is_ok() {
+            tracing::warn!(approval = %id, measured = true, n_considered = 1,
+                verdict = "email_schedule_claim_recovered",
+                "[email] a schedule interrupted mid-write was put back to pending");
+        }
+    }
+}
+
+/// Pending approvals whose scheduled time has come, with the approver and the
+/// edited body the human scheduled them with.
+pub fn due_scheduled(home: &Path, now: f64) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    recover_schedule_claims(home);
+    let Ok(entries) = std::fs::read_dir(approvals_dir(home)) else { return out };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".json") else { continue };
+        if !valid_id(id) {
+            continue;
+        }
+        let Some(doc) = peek(home, id) else { continue };
+        let Some(s) = doc.get("scheduled") else { continue };
+        if s.get("send_at").and_then(Value::as_f64).is_some_and(|t| t <= now) {
+            out.push((
+                id.to_string(),
+                s.get("approver").and_then(Value::as_str).unwrap_or("").to_string(),
+                s.get("body").and_then(Value::as_str).map(str::to_string),
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Pending approvals, oldest first, for the dashboard / a human's curl.
+/// A held draft the human already approved for a later time. It still waits
+/// on disk as pending (the scheduled-send job releases it), but nobody needs
+/// to decide it any more, so the approval asks leave it out.
+pub fn is_scheduled(doc: &Value) -> bool {
+    doc.get("scheduled").and_then(|s| s.get("send_at")).and_then(Value::as_f64).is_some()
+}
+
 pub fn list_pending(home: &Path) -> Vec<Value> {
+    recover_schedule_claims(home);
     let dir = approvals_dir(home);
     let mut out: Vec<Value> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".json") else { continue };
+            let Some(id) = name.strip_suffix(".json") else {
+                continue;
+            };
             if !valid_id(id) {
                 continue; // .approved.json / .expired.json land here too
             }
-            let Ok(raw) = std::fs::read_to_string(e.path()) else { continue };
-            let Ok(mut doc) = serde_json::from_str::<Value>(&raw) else { continue };
+            let Ok(raw) = std::fs::read_to_string(e.path()) else {
+                continue;
+            };
+            let Ok(mut doc) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
             let created = doc.get("created").and_then(Value::as_f64).unwrap_or(0.0);
             let age = (now_f64() - created).max(0.0);
-            if age > APPROVAL_TTL_S {
+            if expired(&doc, now_f64()) {
                 let _ = std::fs::rename(e.path(), dir.join(format!("{id}.expired.json")));
                 continue;
             }
+            let keeps = never_expires(&doc);
+            let (requests, last_requested) = read_requests(home, id);
             if let Some(obj) = doc.as_object_mut() {
                 obj.insert("age_s".into(), json!(age as i64));
-                obj.insert("expires_in_s".into(), json!((APPROVAL_TTL_S - age) as i64));
+                // null, not a number, for a kind that never expires: a
+                // countdown that never reaches zero is a lie on the banner.
+                obj.insert(
+                    "expires_in_s".into(),
+                    if keeps { Value::Null } else { json!((APPROVAL_TTL_S - age) as i64) },
+                );
+                obj.insert("expires".into(), json!(!keeps));
+                obj.insert("requests".into(), json!(requests));
+                if last_requested > 0.0 {
+                    obj.insert("last_requested".into(), json!(last_requested));
+                }
                 // Business review must distinguish a truncated summary from the
                 // frozen message. Never expose raw attachment data or file paths.
                 // Existing dashboard previews retain their compatible shape.
                 if let Some(payload) = obj.get("payload").cloned() {
                     let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-                    let attachment_count = payload.get("attachments")
-                        .and_then(Value::as_array).map_or(0, Vec::len);
+                    let attachments = crate::api::email::attachment_summaries(&payload);
+                    let attachment_count = attachments.len();
+                    // Complete means the card shows everything that will go
+                    // out: the whole body, and every attachment by name, size
+                    // and a preview that reads it the way the send will.
                     let complete = !body.is_empty() && body.len() <= 100_000
-                        && attachment_count == 0;
-                    obj.insert("review".into(), json!({
-                        "body": if body.len() <= 100_000 { Some(body) } else { None },
-                        "body_complete": !body.is_empty() && body.len() <= 100_000,
-                        "attachment_count": attachment_count,
-                        "includes_signature": payload.get("signature")
-                            .and_then(Value::as_bool).unwrap_or(true),
-                        "complete": complete,
-                    }));
+                        && attachments.iter().all(|a| a["ok"] == json!(true));
+                    obj.insert(
+                        "review".into(),
+                        json!({
+                            "body": if body.len() <= 100_000 { Some(body) } else { None },
+                            "body_complete": !body.is_empty() && body.len() <= 100_000,
+                            "attachment_count": attachment_count,
+                            "attachments": attachments,
+                            "includes_signature": payload.get("signature")
+                                .and_then(Value::as_bool).unwrap_or(true),
+                            "complete": complete,
+                        }),
+                    );
                     if !complete {
                         tracing::debug!(approval_id = %id, attachment_count,
                             body_bytes = body.len(), "email_approval_review_incomplete");
                     }
                 }
                 obj.remove("payload");
+                // The banner needs who edited and when; the earlier bodies stay
+                // in the file for the audit.
+                if let Some(edits) = obj.get_mut("edits").and_then(Value::as_array_mut) {
+                    for e in edits.iter_mut().filter_map(Value::as_object_mut) {
+                        e.remove("before");
+                    }
+                }
+                let rev = obj.get("rev").and_then(Value::as_u64).unwrap_or(0);
+                obj.insert("rev".into(), json!(rev));
+                // A scheduled draft shows the words that will go out: the
+                // approver's edit when they made one. The edit itself stays
+                // out of `scheduled`, which says only whether there was one.
+                for key in ["scheduled", "schedule_failed"] {
+                    let Some(sched) = obj.get_mut(key).and_then(Value::as_object_mut) else { continue };
+                    let edit = sched.remove("body");
+                    sched.insert("edited".into(), json!(edit.is_some()));
+                    if let (Some(Value::String(b)), true) = (edit, key == "scheduled") {
+                        if let Some(review) = obj.get_mut("review").and_then(Value::as_object_mut) {
+                            review.insert("body".into(), json!(b));
+                        }
+                    }
+                }
             }
             out.push(doc);
         }
@@ -374,13 +944,38 @@ pub fn list_pending(home: &Path) -> Vec<Value> {
 mod tests {
     use super::*;
 
+    /// A schedule never resurrects a released draft, and a schedule a crash
+    /// interrupted is put back to pending (land review, 2026-11-08).
+    #[test]
+    fn schedule_claims_the_draft_and_a_crashed_claim_is_recovered() {
+        let home = tempfile::tempdir().unwrap();
+        let later = now_f64() + 600.0;
+        let id = create_approval(home.path(), "lane", "send", json!({ "body": "b" }), json!({})).unwrap();
+        assert!(matches!(consume(home.path(), &id), Consume::Ready(_)));
+        assert!(schedule(home.path(), &id, later, "dashboard", None, None).is_err());
+        assert!(!approvals_dir(home.path()).join(format!("{id}.json")).exists(), "the released draft stays released");
+
+        let id2 = create_approval(home.path(), "lane", "send", json!({ "body": "b2" }), json!({})).unwrap();
+        let dir = approvals_dir(home.path());
+        std::fs::rename(dir.join(format!("{id2}.json")), dir.join(format!("{id2}.scheduling.json"))).unwrap();
+        assert!(list_pending(home.path()).iter().any(|d| d["id"] == json!(id2)), "a crashed claim is put back");
+        assert!(schedule(home.path(), &id2, later, "dashboard", None, None).is_ok());
+        assert!(!dir.join(format!("{id2}.scheduling.json")).exists());
+        assert_eq!(due_scheduled(home.path(), later + 1.0).len(), 1);
+    }
+
     #[test]
     fn pending_business_review_uses_full_body_and_announces_unreviewed_attachments() {
         let dir = tempfile::tempdir().unwrap();
         let body = "A".repeat(3000);
-        let id = create_approval(dir.path(), "business-test", "send",
+        let id = create_approval(
+            dir.path(),
+            "business-test",
+            "send",
             json!({"body": body, "attachments": [], "signature": false}),
-            json!({"body": "short preview", "to": "recipient@example.test"})).unwrap();
+            json!({"body": "short preview", "to": "recipient@example.test"}),
+        )
+        .unwrap();
         let rows = list_pending(dir.path());
         let row = rows.iter().find(|r| r["id"] == id).unwrap();
         assert_eq!(row["review"]["body"], body);
@@ -392,15 +987,45 @@ mod tests {
             json!({"body": "Attached"})).unwrap();
         let rows = list_pending(dir.path());
         let attached = rows.iter().find(|r| r["id"] != id).unwrap();
-        assert_eq!(attached["review"]["complete"], false);
+        assert_eq!(attached["review"]["complete"], false, "an attachment the send cannot read leaves the review incomplete");
         assert_eq!(attached["review"]["attachment_count"], 1);
+        assert_eq!(attached["review"]["attachments"][0]["ok"], false);
+        assert_eq!(attached["review"]["attachments"][0]["filename"], "evidence.pdf");
         assert!(!attached.to_string().contains("private"));
+    }
+
+    /// Each attachment the card can show is named with its type and size,
+    /// and the review is complete; its bytes and a file's path stay out.
+    #[test]
+    fn the_review_names_each_attachment_without_its_bytes_or_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secret-folder-quote.pdf");
+        std::fs::write(&file, b"%PDF-1.4 quote").unwrap();
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"hello world");
+        let id = create_approval(dir.path(), "gtm-engine", "reply",
+            json!({"body": "See attached", "attachments": [
+                {"filename": "terms.txt", "content_base64": b64},
+                {"path": file.to_string_lossy()},
+            ]}),
+            json!({"body": "See attached"})).unwrap();
+        let rows = list_pending(dir.path());
+        let row = rows.iter().find(|r| r["id"] == id).unwrap();
+        let a = &row["review"]["attachments"];
+        assert_eq!(row["review"]["complete"], true, "{row}");
+        assert_eq!((a[0]["filename"].as_str(), a[0]["size"].as_u64(), a[0]["content_type"].as_str()), (Some("terms.txt"), Some(11), Some("text/plain")));
+        assert_eq!((a[1]["filename"].as_str(), a[1]["size"].as_u64()), (Some("secret-folder-quote.pdf"), Some(14)));
+        assert_eq!(a[1]["content_type"], "application/pdf");
+        let text = row.to_string();
+        assert!(!text.contains(&b64) && !text.contains(dir.path().to_string_lossy().as_ref()), "no bytes and no path: {text}");
     }
 
     #[test]
     fn classifier_external_is_external_and_every_internal_shape_is_not() {
         let internal: Vec<String> = internal_domains(Path::new("/nonexistent-home"));
-        let connected = vec!["ethan@mixpeek.com".to_string(), "esteininger21@gmail.com".to_string()];
+        let connected = vec![
+            "ethan@mixpeek.com".to_string(),
+            "esteininger21@gmail.com".to_string(),
+        ];
         // The incident's own recipients: all external.
         let ext = external_recipients(
             "hilmar.koch@autodesk.com, jonathan.brooks@autodesk.com",
@@ -414,11 +1039,8 @@ mod tests {
         assert!(external_recipients("esteininger21@gmail.com", &internal, &connected).is_empty());
         assert!(external_recipients(" , not-an-address ,", &internal, &connected).is_empty());
         // Mixed list: exactly the external one survives.
-        let mixed = external_recipients(
-            "ethan@mixpeek.com, ceo@customer.com",
-            &internal,
-            &connected,
-        );
+        let mixed =
+            external_recipients("ethan@mixpeek.com, ceo@customer.com", &internal, &connected);
         assert_eq!(mixed, vec!["ceo@customer.com".to_string()]);
         // A DIFFERENT gmail address is NOT internal merely because a
         // connected account is on gmail — the exemption is the exact
@@ -459,7 +1081,11 @@ mod tests {
         // scoped key is authoritative when present.
         std::fs::remove_file(home.join("env/gtm.env")).unwrap();
         std::fs::write(home.join("amux.env"), "").unwrap();
-        std::fs::write(home.join("server.env"), "AMUX_EMAIL_EXTERNAL_EXEMPT=Probe,other\n").unwrap();
+        std::fs::write(
+            home.join("server.env"),
+            "AMUX_EMAIL_EXTERNAL_EXEMPT=Probe,other\n",
+        )
+        .unwrap();
         assert!(external_email_allowed(home, "probe"));
         std::fs::write(
             home.join("sessions/probe.env"),
@@ -487,19 +1113,86 @@ mod tests {
         assert!(matches!(consume(home, &id), Consume::Ready(_)));
         // …the second sees Gone (the file was renamed, not deleted).
         assert!(matches!(consume(home, &id), Consume::Gone));
-        assert!(home.join("email-approvals").join(format!("{id}.approved.json")).exists());
+        assert!(home
+            .join("email-approvals")
+            .join(format!("{id}.approved.json"))
+            .exists());
+        // A release whose send failed goes back to pending with the failure on
+        // it, and the next approval consumes it again (2026-11-06).
+        assert!(reopen_after_failed_send(home, &id, "gmail said 400"));
+        assert!(!fate(home, &id).contains("RELEASED"), "{}", fate(home, &id));
+        match consume(home, &id) {
+            Consume::Ready(doc) => assert_eq!(doc["failed_releases"][0]["error"], "gmail said 400"),
+            _ => panic!("a reopened approval is consumable again"),
+        }
+        assert!(!reopen_after_failed_send(home, "apr_..", "x"));
         assert!(list_pending(home).is_empty());
-        // Expiry: backdate a fresh approval past the TTL.
-        let id2 = create_approval(home, "s", "send", json!({}), json!({})).unwrap();
+        // Expiry still applies to a NON-email kind: backdate past the TTL.
+        let id2 = create_approval(home, "s", "grant", json!({}), json!({})).unwrap();
         let p = home.join("email-approvals").join(format!("{id2}.json"));
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         doc["created"] = json!(now_f64() - APPROVAL_TTL_S - 5.0);
         std::fs::write(&p, doc.to_string()).unwrap();
         assert!(matches!(consume(home, &id2), Consume::Expired));
+        // AMUX-5240: an outbound email approval aged far past the old TTL is
+        // still releasable. This is the SCHED-498 shape: parked at one fire,
+        // read by the owner hours later.
+        let id3 = create_approval(home, "gtm-ticker", "send", json!({"body": "x"}), json!({})).unwrap();
+        let p = home.join("email-approvals").join(format!("{id3}.json"));
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        doc["created"] = json!(now_f64() - 30.0 * 3600.0);
+        std::fs::write(&p, doc.to_string()).unwrap();
+        let pending = list_pending(home);
+        assert_eq!(pending.len(), 1, "a day-old email draft stays pending");
+        assert_eq!(pending[0]["expires_in_s"], Value::Null);
+        assert_eq!(pending[0]["expires"], json!(false));
+        assert!(matches!(consume(home, &id3), Consume::Ready(_)));
         // Traversal shapes never reach the filesystem.
-        for bad in ["../../etc/passwd", "apr_..", "apr_ZZZZZZZZZZZZZZZZ", "", "apr_short"] {
+        for bad in [
+            "../../etc/passwd",
+            "apr_..",
+            "apr_ZZZZZZZZZZZZZZZZ",
+            "",
+            "apr_short",
+        ] {
             assert!(!valid_id(bad), "{bad}");
             assert!(matches!(consume(home, bad), Consume::Gone));
         }
+    }
+
+    /// AMUX-5240: SCHED-498 re-requests the same reply on every fire. The
+    /// second request must return the FIRST id, count it, and keep the frozen
+    /// draft; a different recipient, subject or lane is a different draft.
+    #[test]
+    fn a_re_request_of_the_same_draft_reuses_the_pending_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let preview = |to: &str, subject: &str| json!({"endpoint": "reply", "to": to, "cc": "", "subject": subject, "in_reply_to": "<a@b>"});
+        let payload = |body: &str| json!({"message_id": "<a@b>", "body": body});
+        let first = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("Rami@Ext.com", "Pilot")).unwrap();
+        assert!(!first.reused);
+        let again = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Re: RE: pilot")).unwrap();
+        assert_eq!(again.id, first.id, "same lane + recipient + subject is one draft");
+        assert!(again.reused && !again.draft_changed);
+        assert_eq!(again.requests, 2);
+        let edited = request_approval(home, "gtm-ticker", "reply", payload("hi Rami, v2"), preview("rami@ext.com", "Pilot")).unwrap();
+        assert_eq!(edited.id, first.id);
+        assert!(edited.draft_changed, "the caller is told its new body is not what is frozen");
+        let pending = list_pending(home);
+        assert_eq!(pending.len(), 1, "no duplicate in the owner's queue");
+        assert_eq!(pending[0]["requests"], json!(3));
+        assert_eq!(pending[0].pointer("/review/body"), Some(&json!("hi Rami")), "frozen draft unchanged");
+        // Different recipient, different subject, different lane: new drafts.
+        for (lane, to, subj) in [("gtm-ticker", "abraham@ext.com", "Pilot"), ("gtm-ticker", "rami@ext.com", "Invoice"), ("refresh-house", "rami@ext.com", "Pilot")] {
+            let r = request_approval(home, lane, "reply", payload("x"), preview(to, subj)).unwrap();
+            assert!(!r.reused, "{lane} {to} {subj}");
+        }
+        assert_eq!(list_pending(home).len(), 4);
+        // Once released, a new request is a new approval (the old one is gone).
+        assert!(matches!(consume(home, &first.id), Consume::Ready(_)));
+        let after = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Pilot")).unwrap();
+        assert!(!after.reused && after.id != first.id);
+        // No recipients: never deduped.
+        assert_eq!(draft_key("s", &json!({}), &json!({})), None);
     }
 }

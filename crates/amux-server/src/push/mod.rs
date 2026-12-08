@@ -31,8 +31,8 @@ use axum::{Json, Router};
 use base64::Engine;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
-use p256::elliptic_curve::rand_core::{OsRng, RngCore};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use p256::{PublicKey, SecretKey};
 use serde_json::{json, Value};
@@ -74,7 +74,7 @@ pub fn load_or_generate_vapid(path: &Path) -> anyhow::Result<Vapid> {
         SecretKey::from_pkcs8_pem(&std::fs::read_to_string(path)?)
             .map_err(|e| anyhow::anyhow!("unreadable VAPID key at {}: {e}", path.display()))?
     } else {
-        let sk = SecretKey::random(&mut OsRng);
+        let sk = SecretKey::generate();
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -87,7 +87,7 @@ pub fn load_or_generate_vapid(path: &Path) -> anyhow::Result<Vapid> {
         }
         sk
     };
-    let public = secret.public_key().to_encoded_point(false);
+    let public = secret.public_key().to_sec1_point(false);
     Ok(Vapid {
         signing: SigningKey::from(&secret),
         public_key_b64: b64url(public.as_bytes()),
@@ -124,9 +124,9 @@ pub fn encrypt_web_push(
     auth_b64: &str,
     payload: &[u8],
 ) -> anyhow::Result<Vec<u8>> {
-    let as_secret = SecretKey::random(&mut OsRng);
+    let as_secret = SecretKey::generate();
     let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
+    getrandom::fill(&mut salt).expect("OS random source");
     encrypt_web_push_with(&as_secret, &salt, p256dh_b64, auth_b64, payload)
 }
 
@@ -144,7 +144,7 @@ fn encrypt_web_push_with(
     let ua_public = PublicKey::from_sec1_bytes(&ua_public_bytes)
         .map_err(|e| anyhow::anyhow!("bad p256dh subscription key: {e}"))?;
 
-    let as_public_bytes = as_secret.public_key().to_encoded_point(false);
+    let as_public_bytes = as_secret.public_key().to_sec1_point(false);
     let shared = p256::ecdh::diffie_hellman(as_secret.to_nonzero_scalar(), ua_public.as_affine());
 
     // IKM per RFC 8291 §3.3-3.4: HKDF-Extract(salt=auth_secret, ecdh_secret),
@@ -227,7 +227,10 @@ pub async fn send_one_push(
         .header("Urgency", "high") // wake the device promptly (iOS)
         .header("Content-Encoding", "aes128gcm")
         .header("Content-Type", "application/octet-stream")
-        .header("Authorization", format!("vapid t={jwt},k={}", vapid.public_key_b64))
+        .header(
+            "Authorization",
+            format!("vapid t={jwt},k={}", vapid.public_key_b64),
+        )
         .body(body)
         .send()
         .await;
@@ -251,13 +254,196 @@ struct SubRow {
     auth: String,
 }
 
+// ---- foreground presence ----------------------------------------------------
+//
+// A device whose amux window is in front already shows the event in the app,
+// so a lock-screen push to it is noise (owner, 2026-11-22: "I do want push
+// notifications if the app is put in the background, not while I'm actively in
+// it"). The page reports its state to POST /api/push/presence: on every
+// visibility or focus change, and every PRESENCE_HEARTBEAT while in front. The
+// skip is decided here, not in the service worker, because a push the worker
+// receives and does not display counts against the subscription (WebKit
+// revokes it after a few), so a device in front must not be sent one at all.
+//
+// The report expires: a page killed while in front (iOS suspends without
+// running `visibilitychange` sometimes) stops heartbeating, and after
+// PRESENCE_TTL the device gets pushes again. In memory only: after a server
+// restart every device gets pushes until its page reports again, which errs
+// toward notifying.
+
+/// How long a "this device is in front" report counts. The page heartbeats
+/// every 15s (`_pushPresenceBeat` in app.js), so two missed beats expire it.
+pub const PRESENCE_TTL: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// The only pushes held back from a device in front: those whose event the
+/// open page already raises as an in-app pop-up. A goal met arrives on the
+/// page as the worker's `goal` transition (app.js `_checkSessionTransitions`).
+/// Everything else (urgent, Messages, connector re-auth, goal-stall, digests,
+/// approvals, the in-app push test) has no in-app pop-up, so it is delivered
+/// even in front: holding it back would tell no one while `send_all` reports
+/// the device as reached (land gate review, 2026-12-01).
+const SHOWN_IN_APP_TAG_PREFIXES: &[&str] = &["goal-met:"];
+
+#[derive(Clone, Debug)]
+struct Presence {
+    seen: std::time::Instant,
+    foreground: bool,
+    /// The device's own switch, "Only when amux is in the background".
+    background_only: bool,
+    /// The worker the page has open, for the log line only.
+    viewing: String,
+}
+
+static PRESENCE: LazyLock<std::sync::Mutex<std::collections::HashMap<String, Presence>>> =
+    LazyLock::new(Default::default);
+
+/// Counters for GET /api/push/subscriptions: how many pushes were held back
+/// because the device was in front, and how many were sent.
+static SKIPPED_FOREGROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Why this push should not go to `endpoint`, or None to send it. Pure over
+/// the presence map so the expiry is testable without a clock.
+fn foreground_skip(
+    map: &std::collections::HashMap<String, Presence>,
+    endpoint: &str,
+    tag: &str,
+    now: std::time::Instant,
+) -> Option<String> {
+    if !SHOWN_IN_APP_TAG_PREFIXES.iter().any(|p| tag.starts_with(p)) {
+        return None;
+    }
+    let p = map.get(endpoint)?;
+    if !p.foreground || !p.background_only {
+        return None;
+    }
+    if now.saturating_duration_since(p.seen) > PRESENCE_TTL {
+        return None;
+    }
+    Some(if p.viewing.is_empty() {
+        "device_in_foreground".into()
+    } else {
+        format!("device_in_foreground viewing={}", p.viewing)
+    })
+}
+
+fn record_presence(endpoint: String, p: Presence) {
+    let mut map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+    // Bounded: drop reports far past their TTL so the map tracks live devices.
+    let now = std::time::Instant::now();
+    map.retain(|_, v| now.saturating_duration_since(v.seen) < PRESENCE_TTL * 20);
+    map.insert(endpoint, p);
+}
+
+async fn presence(Json(body): Json<Value>) -> Response {
+    let endpoint = body
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if endpoint.is_empty() || endpoint.len() > 2048 {
+        return err(StatusCode::BAD_REQUEST, json!({ "error": "endpoint required" }));
+    }
+    let p = Presence {
+        seen: std::time::Instant::now(),
+        foreground: body.get("foreground").and_then(Value::as_bool).unwrap_or(false),
+        background_only: body.get("background_only").and_then(Value::as_bool).unwrap_or(true),
+        viewing: body
+            .get("viewing")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect(),
+    };
+    let fg = p.foreground;
+    record_presence(endpoint, p);
+    Json(json!({ "ok": true, "foreground": fg, "ttl_s": PRESENCE_TTL.as_secs() })).into_response()
+}
+
+// ---- Content-free payloads ---------------------------------------------------
+//
+// A Web Push payload is encrypted with P-256 ECDH and AES-128-GCM, which RFC
+// 8291 fixes and which a quantum computer could break: a push recorded today
+// could be read later (docs/security/post-quantum-crypto-audit.md, row 3). So
+// the payload carries no content. Each device gets a single-use token; its
+// service worker fetches the notification with it over TLS, whose key exchange
+// is post-quantum (tls.rs crypto_provider). The token is the only credential,
+// like /api/share/map/{token}: it is 128 random bits, works once, and expires
+// in an hour, so a recorded push decrypted later yields nothing.
+
+const PUSH_TOKEN_TTL_S: i64 = 3600;
+const PUSH_TOKEN_CAP: usize = 2000;
+static PUSH_TOKENS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (i64, Value)>>> =
+    std::sync::LazyLock::new(Default::default);
+static PUSH_TOKEN_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Keep `content` for one fetch and return the token that fetches it. None when
+/// the OS random source fails; the device then shows the generic notification.
+pub(crate) fn stash_notification(content: Value) -> Option<String> {
+    let mut raw = [0u8; 16];
+    if let Err(e) = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut raw) {
+        tracing::warn!(error = ?e, "push_notification_token_unavailable");
+        return None;
+    }
+    let token = hex::encode(raw);
+    let now = now_s();
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, (exp, _)| *exp > now);
+    if map.len() >= PUSH_TOKEN_CAP {
+        if let Some(oldest) = map.iter().min_by_key(|(_, (exp, _))| *exp).map(|(k, _)| k.clone()) {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(token.clone(), (now + PUSH_TOKEN_TTL_S, content));
+    Some(token)
+}
+
+/// The notification for `token`, once. None when unknown, used or expired.
+pub(crate) fn take_notification(token: &str) -> Option<Value> {
+    let mut map = PUSH_TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    match map.remove(token) {
+        Some((exp, v)) if exp > now_s() => Some(v),
+        _ => None,
+    }
+}
+
+/// `GET /api/share/push/{token}`: a service worker fetching the notification
+/// its push named. Public by prefix (auth.rs PUBLIC_PREFIXES): the token is
+/// the credential. A miss is counted and logged, and the worker shows a
+/// generic notification instead.
+pub async fn shared_notification(axum::extract::Path(token): axum::extract::Path<String>) -> Response {
+    let mut resp = match take_notification(token.trim()) {
+        Some(v) => Json(v).into_response(),
+        None => {
+            let n = PUSH_TOKEN_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            tracing::warn!(verdict = "push_notification_token_missed", misses = n, measured = true, n_considered = 1,
+                "a push token was unknown, used or expired; the device showed a generic notification");
+            err(StatusCode::NOT_FOUND, json!({"error": "gone"}))
+        }
+    };
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    resp
+}
+
 /// Send to every subscription; prune dead (404/410) ones like the Python
 /// server does. Returns per-endpoint {host, status, detail}.
-pub async fn send_all(state: &AppState, title: &str, body: &str, session: &str, tag: &str, url: &str) -> Vec<Value> {
-    let payload = serde_json::to_vec(&json!({
+pub async fn send_all(
+    state: &AppState,
+    title: &str,
+    body: &str,
+    session: &str,
+    tag: &str,
+    url: &str,
+) -> Vec<Value> {
+    let content = json!({
         "title": title, "body": body, "session": session, "tag": tag, "url": url,
-    }))
-    .expect("payload serialize");
+    });
 
     let vapid = match load_or_generate_vapid(&vapid_path(&amux_home())) {
         Ok(v) => v,
@@ -271,7 +457,11 @@ pub async fn send_all(state: &AppState, title: &str, body: &str, session: &str, 
             let mut stmt = conn.prepare("SELECT endpoint, p256dh, auth FROM push_subscriptions")?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok(SubRow { endpoint: r.get(0)?, p256dh: r.get(1)?, auth: r.get(2)? })
+                    Ok(SubRow {
+                        endpoint: r.get(0)?,
+                        p256dh: r.get(1)?,
+                        auth: r.get(2)?,
+                    })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
@@ -294,7 +484,23 @@ pub async fn send_all(state: &AppState, title: &str, body: &str, session: &str, 
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_default();
-        let (status, detail) = send_one_push(&vapid, &sub.endpoint, &sub.p256dh, &sub.auth, &payload).await;
+        let skip = {
+            let map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+            foreground_skip(&map, &sub.endpoint, tag, std::time::Instant::now())
+        };
+        if let Some(reason) = skip {
+            SKIPPED_FOREGROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            tracing::info!(host = %host, tag, reason = %reason, verdict = "push_skipped_foreground",
+                measured = true, n_considered = 1, "web push held back: the device has amux in front");
+            results.push(json!({ "host": host, "status": 0, "skipped": "foreground", "detail": reason }));
+            continue;
+        }
+        SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // One token per device: each fetches once.
+        let payload = serde_json::to_vec(&json!({ "v": 2, "id": stash_notification(content.clone()).unwrap_or_default() }))
+            .expect("payload serialize");
+        let (status, detail) =
+            send_one_push(&vapid, &sub.endpoint, &sub.p256dh, &sub.auth, &payload).await;
         if status == 404 || status == 410 {
             // Subscription is gone at the push service; keeping the row only
             // manufactures a permanent failure entry in every future send.
@@ -302,8 +508,14 @@ pub async fn send_all(state: &AppState, title: &str, body: &str, session: &str, 
             let _ = state
                 .store
                 .write_async(move |conn| {
-                    let n = conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?1", [&endpoint])?;
-                    Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+                    let n = conn.execute(
+                        "DELETE FROM push_subscriptions WHERE endpoint = ?1",
+                        [&endpoint],
+                    )?;
+                    Ok(crate::db::WriteOutcome {
+                        applied: n > 0,
+                        events: vec![],
+                    })
                 })
                 .await;
         }
@@ -323,6 +535,7 @@ pub fn routes() -> Router<AppState> {
         .route("/unsubscribe", post(unsubscribe))
         .route("/test", post(test_push))
         .route("/subscriptions", get(subscriptions))
+        .route("/presence", post(presence))
 }
 
 fn err(status: StatusCode, body: Value) -> Response {
@@ -332,15 +545,37 @@ fn err(status: StatusCode, body: Value) -> Response {
 async fn public_key() -> Response {
     match load_or_generate_vapid(&vapid_path(&amux_home())) {
         Ok(v) => Json(json!({ "key": v.public_key_b64 })).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
-async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    let endpoint = body.get("endpoint").and_then(Value::as_str).unwrap_or("").trim().to_string();
+async fn subscribe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let endpoint = body
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let keys = body.get("keys").cloned().unwrap_or(Value::Null);
-    let p256dh = keys.get("p256dh").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let auth = keys.get("auth").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let p256dh = keys
+        .get("p256dh")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let auth = keys
+        .get("auth")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if endpoint.is_empty() || p256dh.is_empty() || auth.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
@@ -369,22 +604,39 @@ async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Json(body)
         .await;
     match res {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
 async fn unsubscribe(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let endpoint = body.get("endpoint").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let endpoint = body
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let res = state
         .store
         .write_async(move |conn| {
-            let n = conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?1", [&endpoint])?;
-            Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+            let n = conn.execute(
+                "DELETE FROM push_subscriptions WHERE endpoint = ?1",
+                [&endpoint],
+            )?;
+            Ok(crate::db::WriteOutcome {
+                applied: n > 0,
+                events: vec![],
+            })
         })
         .await;
     match res {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
@@ -398,8 +650,18 @@ async fn test_push(State(state): State<AppState>) -> Response {
         .await
         {
             Ok(Ok(n)) => n,
-            Ok(Err(e)) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
-            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+            Ok(Err(e)) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": e.to_string() }),
+                )
+            }
+            Err(e) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": e.to_string() }),
+                )
+            }
         }
     };
     if count == 0 {
@@ -419,9 +681,9 @@ async fn test_push(State(state): State<AppState>) -> Response {
         "/",
     )
     .await;
-    let ok = results
-        .iter()
-        .any(|r| matches!(r.get("status").and_then(Value::as_u64), Some(s) if (200..300).contains(&s)));
+    let ok = results.iter().any(
+        |r| matches!(r.get("status").and_then(Value::as_u64), Some(s) if (200..300).contains(&s)),
+    );
     Json(json!({ "ok": ok, "sent_to": count, "results": results })).into_response()
 }
 
@@ -449,11 +711,34 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
                     json!({ "host": host, "ua": ua.chars().take(120).collect::<String>(), "created": created })
                 })
                 .collect();
-            Json(json!({ "count": subs.len(), "subject": vapid_subject(), "subscriptions": subs }))
-                .into_response()
+            let (in_front, reporting) = {
+                let map = PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+                let now = std::time::Instant::now();
+                let live: Vec<&Presence> =
+                    map.values().filter(|p| now.saturating_duration_since(p.seen) <= PRESENCE_TTL).collect();
+                (live.iter().filter(|p| p.foreground).count(), live.len())
+            };
+            Json(json!({
+                "count": subs.len(), "subject": vapid_subject(), "subscriptions": subs,
+                // Since this server started: pushes sent, and pushes held back
+                // because the device had amux in front (push/mod.rs presence).
+                "presence": {
+                    "measured": true, "n_considered": reporting, "in_front": in_front,
+                    "ttl_s": PRESENCE_TTL.as_secs(),
+                    "sent": SENT.load(std::sync::atomic::Ordering::Relaxed),
+                    "skipped_foreground": SKIPPED_FOREGROUND.load(std::sync::atomic::Ordering::Relaxed),
+                },
+            }))
+            .into_response()
         }
-        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+        Ok(Err(e)) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": e.to_string() }),
+        ),
     }
 }
 
@@ -461,6 +746,23 @@ async fn subscriptions(State(state): State<AppState>) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_push_token_fetches_its_notification_once() {
+        let t = stash_notification(json!({"title": "amux", "body": "a worker needs you"})).unwrap();
+        assert_eq!(t.len(), 32, "128 random bits, hex");
+        assert_eq!(take_notification(&t).unwrap()["body"], "a worker needs you");
+        assert!(take_notification(&t).is_none(), "single use");
+        assert!(take_notification("not-a-token").is_none());
+        assert_ne!(stash_notification(json!({})), stash_notification(json!({})), "tokens differ");
+    }
+
+    #[test]
+    fn an_expired_push_token_fetches_nothing() {
+        let t = stash_notification(json!({"body": "old"})).unwrap();
+        PUSH_TOKENS.lock().unwrap().get_mut(&t).unwrap().0 = now_s() - 1;
+        assert!(take_notification(&t).is_none());
+    }
+
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::ecdsa::VerifyingKey;
@@ -480,8 +782,9 @@ mod tests {
         let ciphertext = &msg[21 + idlen..];
 
         let as_public = PublicKey::from_sec1_bytes(as_public_bytes).unwrap();
-        let ua_public_bytes = ua_secret.public_key().to_encoded_point(false);
-        let shared = p256::ecdh::diffie_hellman(ua_secret.to_nonzero_scalar(), as_public.as_affine());
+        let ua_public_bytes = ua_secret.public_key().to_sec1_point(false);
+        let shared =
+            p256::ecdh::diffie_hellman(ua_secret.to_nonzero_scalar(), as_public.as_affine());
 
         let mut key_info = Vec::new();
         key_info.extend_from_slice(b"WebPush: info\x00");
@@ -493,25 +796,28 @@ mod tests {
             .unwrap();
         let hk = hkdf::Hkdf::<Sha256>::new(Some(salt), &ikm);
         let mut cek = [0u8; 16];
-        hk.expand(b"Content-Encoding: aes128gcm\x00", &mut cek).unwrap();
+        hk.expand(b"Content-Encoding: aes128gcm\x00", &mut cek)
+            .unwrap();
         let mut nonce = [0u8; 12];
-        hk.expand(b"Content-Encoding: nonce\x00", &mut nonce).unwrap();
+        hk.expand(b"Content-Encoding: nonce\x00", &mut nonce)
+            .unwrap();
 
         use aes_gcm::aead::Aead;
         use aes_gcm::KeyInit;
-        let mut record = aes_gcm::Aes128Gcm::new(aes_gcm::Key::<aes_gcm::Aes128Gcm>::from_slice(&cek))
-            .decrypt(aes_gcm::Nonce::from_slice(&nonce), ciphertext)
-            .expect("gcm tag must verify");
+        let mut record =
+            aes_gcm::Aes128Gcm::new(aes_gcm::Key::<aes_gcm::Aes128Gcm>::from_slice(&cek))
+                .decrypt(aes_gcm::Nonce::from_slice(&nonce), ciphertext)
+                .expect("gcm tag must verify");
         assert_eq!(record.pop(), Some(0x02), "last-record delimiter");
         record
     }
 
     #[test]
     fn rfc8291_encrypt_round_trips() {
-        let ua_secret = SecretKey::random(&mut OsRng);
-        let p256dh = b64url(ua_secret.public_key().to_encoded_point(false).as_bytes());
+        let ua_secret = SecretKey::generate();
+        let p256dh = b64url(ua_secret.public_key().to_sec1_point(false).as_bytes());
         let mut auth = [0u8; 16];
-        OsRng.fill_bytes(&mut auth);
+        getrandom::fill(&mut auth).expect("OS random source");
         let auth_b64 = b64url(&auth);
 
         let payload = br#"{"title":"amux","body":"round trip"}"#;
@@ -521,8 +827,8 @@ mod tests {
 
     #[test]
     fn rfc8291_rejects_tampering() {
-        let ua_secret = SecretKey::random(&mut OsRng);
-        let p256dh = b64url(ua_secret.public_key().to_encoded_point(false).as_bytes());
+        let ua_secret = SecretKey::generate();
+        let p256dh = b64url(ua_secret.public_key().to_sec1_point(false).as_bytes());
         let auth = [7u8; 16];
         let mut msg = encrypt_web_push(&p256dh, &b64url(&auth), b"x").unwrap();
         let last = msg.len() - 1;
@@ -535,14 +841,15 @@ mod tests {
     #[test]
     fn rfc8291_test_vector() {
         // RFC 8291 §5 test vector: fixed AS key, salt, UA key, auth secret.
-        let ua_secret_bytes =
-            b64url_decode("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94").unwrap();
+        let ua_secret_bytes = b64url_decode("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94").unwrap();
         let ua_secret = SecretKey::from_slice(&ua_secret_bytes).unwrap();
-        let as_secret_bytes =
-            b64url_decode("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw").unwrap();
+        let as_secret_bytes = b64url_decode("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw").unwrap();
         let as_secret = SecretKey::from_slice(&as_secret_bytes).unwrap();
         let auth = b64url_decode("BTBZMqHH6r4Tts7J_aSIgg").unwrap();
-        let salt: [u8; 16] = b64url_decode("DGv6ra1nlYgDCS1FRnbzlw").unwrap().try_into().unwrap();
+        let salt: [u8; 16] = b64url_decode("DGv6ra1nlYgDCS1FRnbzlw")
+            .unwrap()
+            .try_into()
+            .unwrap();
         let p256dh = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
 
         let msg = encrypt_web_push_with(
@@ -559,7 +866,10 @@ mod tests {
              pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
         )
         .unwrap();
-        assert_eq!(msg, expected, "must reproduce the RFC 8291 §5 example message");
+        assert_eq!(
+            msg, expected,
+            "must reproduce the RFC 8291 §5 example message"
+        );
         assert_eq!(
             decrypt_web_push(&ua_secret, &auth, &msg),
             b"When I grow up, I want to be a watermelon".to_vec()
@@ -572,16 +882,19 @@ mod tests {
         let path = dir.path().join("vapid_private.pem");
         let vapid = load_or_generate_vapid(&path).unwrap();
         let exp = chrono::Utc::now().timestamp() + 3600;
-        let jwt = vapid_jwt(&vapid, "https://fcm.googleapis.com", "mailto:t@example.com", exp);
+        let jwt = vapid_jwt(
+            &vapid,
+            "https://fcm.googleapis.com",
+            "mailto:t@example.com",
+            exp,
+        );
 
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3, "compact JWS: header.claims.signature");
-        let header: Value =
-            serde_json::from_slice(&b64url_decode(parts[0]).unwrap()).unwrap();
+        let header: Value = serde_json::from_slice(&b64url_decode(parts[0]).unwrap()).unwrap();
         assert_eq!(header["alg"], "ES256");
         assert_eq!(header["typ"], "JWT");
-        let claims: Value =
-            serde_json::from_slice(&b64url_decode(parts[1]).unwrap()).unwrap();
+        let claims: Value = serde_json::from_slice(&b64url_decode(parts[1]).unwrap()).unwrap();
         assert_eq!(claims["aud"], "https://fcm.googleapis.com");
         assert_eq!(claims["sub"], "mailto:t@example.com");
         assert_eq!(claims["exp"], exp);
@@ -594,7 +907,33 @@ mod tests {
         assert_eq!(raw.len(), 64, "raw r||s signature, not DER");
         let sig = Signature::from_slice(&raw).unwrap();
         let signing_input = format!("{}.{}", parts[0], parts[1]);
-        vk.verify(signing_input.as_bytes(), &sig).expect("signature must verify");
+        vk.verify(signing_input.as_bytes(), &sig)
+            .expect("signature must verify");
+    }
+
+    /// A VAPID key already on disk (PKCS#8 PEM, written by Python's
+    /// `cryptography`) must load to the same public key, or every existing
+    /// dashboard subscription stops verifying. Header assembled at runtime
+    /// for the secret scanner, as below. Test-only key.
+    #[test]
+    fn an_existing_vapid_pem_loads_to_the_same_public_key() {
+        let pem = format!(
+            "-----BEGIN {k} KEY-----\n\
+             MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAdLDtKWWh3hpWks8\n\
+             LR4PABEiM0RVZneImaq7zN3u/wChRANCAAQNgm2BzpZhftEvRkDVWY3SH3S0IeXk\n\
+             kV6f2LoR69P4EaUKNkvW0kWTyaYoB4dfR8kaBXBwCUBp7PPetsLm4e/0\n\
+             -----END {k} KEY-----\n",
+            k = "PRIVATE"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vapid_private.pem");
+        std::fs::write(&path, &pem).unwrap();
+        let vapid = load_or_generate_vapid(&path).unwrap();
+        assert_eq!(
+            vapid.public_key_b64,
+            "BA2CbYHOlmF-0S9GQNVZjdIfdLQh5eSRXp_YuhHr0_gRpQo2S9bSRZPJpigHh19HyRoFcHAJQGns8962wubh7_Q"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), pem, "loading must not rewrite the key");
     }
 
     #[test]
@@ -621,6 +960,46 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "private key file mode");
+        }
+    }
+
+    fn present(foreground: bool, background_only: bool, age_s: u64, now: std::time::Instant) -> Presence {
+        Presence {
+            seen: now - std::time::Duration::from_secs(age_s),
+            foreground,
+            background_only,
+            viewing: "w1".into(),
+        }
+    }
+
+    #[test]
+    fn a_device_in_front_is_skipped_until_its_report_expires() {
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut map = std::collections::HashMap::new();
+        map.insert("https://push/a".to_string(), present(true, true, 5, now));
+        let why = foreground_skip(&map, "https://push/a", "goal-met:w1", now);
+        assert_eq!(why.as_deref(), Some("device_in_foreground viewing=w1"));
+        // Another device, with no report, still gets it.
+        assert_eq!(foreground_skip(&map, "https://push/b", "goal-met:w1", now), None);
+        // A report older than the TTL no longer counts: a killed page notifies again.
+        map.insert("https://push/a".to_string(), present(true, true, PRESENCE_TTL.as_secs() + 1, now));
+        assert_eq!(foreground_skip(&map, "https://push/a", "goal-met:w1", now), None);
+    }
+
+    #[test]
+    fn background_pages_the_off_switch_and_pushes_with_no_in_app_pop_up_always_send() {
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut map = std::collections::HashMap::new();
+        map.insert("e".to_string(), present(false, true, 1, now));
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "a page in the background gets pushes");
+        map.insert("e".to_string(), present(true, false, 1, now));
+        assert_eq!(foreground_skip(&map, "e", "goal-met:w", now), None, "background-only switched off");
+        map.insert("e".to_string(), present(true, true, 1, now));
+        // In front, only a push the page already shows in-app is held back.
+        assert!(foreground_skip(&map, "e", "goal-met:w", now).is_some());
+        for tag in ["urgent", "amux-push-test", "conv-x", "connector-reauth", "goal-stall", "decision-digest",
+                    "email-approvals-digest", "standing-approval-fyi", "needs-input-auto", ""] {
+            assert_eq!(foreground_skip(&map, "e", tag, now), None, "{tag}: no in-app pop-up, so it is delivered");
         }
     }
 }

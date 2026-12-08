@@ -1,0 +1,11 @@
+-- 0191: the CRM sends approved messages itself on chat channels.
+--
+-- ADDITIVE ONLY (shared live DB).
+--
+-- WHY (owner, 2026-12-02: "crm outbound amux needs to support outbound slack,
+-- whatsapp text message imessage everything"). An approved touch on iMessage,
+-- SMS, WhatsApp, Slack, Telegram or Discord is sent by the server
+-- (runtime_jobs/crm_sender.rs) through the paths amux already has for each.
+-- `send_via` names that path once the owner approves; its worker reads it and
+-- does not send the message too. '' is a touch its worker carries out.
+ALTER TABLE crm_touches ADD COLUMN send_via TEXT NOT NULL DEFAULT '';

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane (2026)</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="Claude Squad is a Go terminal app that runs several coding agents in tmux with a git worktree each. amux runs an AI engineering team from a web dashboard or your phone. Compared (October 2026): agents, isolation, review, coordination, unattended runs, hosting, license.">
+  <meta name="keywords" content="claude squad alternative, amux vs claude squad, claude squad vs amux, claude squad web ui, manage multiple claude code agents, claude code tmux manager, run claude code agents in parallel">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-claude-squad/">
+  <meta property="og:title" content="amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane (2026)">
+  <meta property="og:description" content="Claude Squad manages coding agents in one terminal. amux runs an AI engineering team from a dashboard or your phone. How they compare and how to choose.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-claude-squad/">
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-claude-squad.jpg">
+  <meta property="og:image:alt" content="amux vs Claude Squad">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs Claude Squad", "item": "https://amux.io/compare/amux-vs-claude-squad/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane", "description": "Claude Squad is a Go terminal app that runs several coding agents in tmux with a git worktree each. amux runs an AI engineering team from a web dashboard or your phone. Compared (October 2026): agents, isolation, review, coordination, unattended runs, hosting, license.", "url": "https://amux.io/compare/amux-vs-claude-squad/", "datePublished": "2026-10-20", "dateModified": "2026-10-20", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Claude Squad?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is an open-source terminal app, written in Go and licensed AGPL-3.0, that manages several AI coding agents (Claude Code, Codex, Gemini, Aider, OpenCode, Amp) in one terminal window. Each session runs in its own tmux session and git worktree, so agents work on separate branches. You switch between sessions, review diffs, and commit and push from its TUI."}}, {"@type": "Question", "name": "What is the difference between amux and Claude Squad?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is a terminal UI for running and reviewing a handful of agents you start yourself. amux is a control plane for an AI engineering team: a web dashboard and phone app, a shared task board that agents claim work from, messages between agents, schedules, and recovery that resumes agents after usage limits and brings workers back after a macOS reboot so runs last overnight."}}, {"@type": "Question", "name": "Is there a Claude Squad alternative with a web UI or phone app?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama agents and is supervised from a browser dashboard, an installable PWA, or the free iOS app. It is free to self-host on macOS or Linux, and amux Cloud runs it on your own always-on server at yourname.amux.io from $39 per month."}}, {"@type": "Question", "name": "Do Claude Squad and amux both isolate agents with git worktrees?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad gives every session its own git worktree by default. amux gives each worker its own directory, and setting AMUX_WORKSPACE_ISOLATION=1 for a worker, group or everyone gives each worker its own git worktree at origin/main and its own temp directory."}}, {"@type": "Question", "name": "Is amux free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux is source-available (MIT + Commons Clause) and free to self-host with every feature: curl -fsSL https://amux.io/install.sh | bash. amux Cloud, your own always-on amux server at yourname.amux.io, starts at $39 per month."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-claude-squad.jpg">
+  <meta name="twitter:title" content="amux vs Claude Squad: Terminal Agent Manager vs AI Team Control Plane (2026)">
+  <meta name="twitter:description" content="Claude Squad manages coding agents in one terminal. amux runs an AI engineering team from a dashboard or your phone. How they compare and how to choose.">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/demos/">demos</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/demos/" class="hide-mobile">demos</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs Claude Squad</span></div>
+
+    <h1>amux vs Claude Squad</h1>
+    <p class="subtitle">A terminal agent manager and an AI team control plane, side by side. Updated October 2026.</p>
+
+    <div style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;border-left:3px solid var(--accent)">
+      <strong>Quick answer:</strong> Claude Squad is a Go terminal app that runs a few coding agents side by side, each in its own tmux session and git worktree, and lets you review and push their work from one TUI. amux runs an AI engineering team: agents claim cards from a shared board, message each other, run on schedules and resume after usage limits, and you supervise from a web dashboard or your phone. Pick Claude Squad for hands-on work at your terminal; pick amux when agents should keep working while you are away.
+    </div>
+
+    <h2 id="table">amux vs Claude Squad at a glance</h2>
+    <table>
+      <thead><tr><th></th><th>amux</th><th>Claude Squad</th></tr></thead>
+      <tbody>
+        <tr><td>What it is</td><td>Self-hosted control plane for an AI engineering team</td><td>Terminal app that manages several coding agents</td></tr>
+        <tr><td>Interface</td><td>Web dashboard, PWA, iOS app, CLI</td><td>TUI in one terminal window</td></tr>
+        <tr><td>Agents</td><td>Claude Code, Codex, Gemini CLI, OpenCode, Ollama</td><td>Claude Code, Codex, Gemini, Aider, OpenCode, Amp, any command via profiles</td></tr>
+        <tr><td>Isolation</td><td>Directory per worker; opt-in git worktree and temp dir per worker</td><td>tmux session and git worktree per session, by default</td></tr>
+        <tr><td>Reviewing changes</td><td>Board evidence and file viewer</td><td>Diff tab, checkout, commit and push from the TUI</td></tr>
+        <tr><td>Task board</td><td>Shared board; agents claim cards atomically</td><td>No board; you start each session</td></tr>
+        <tr><td>Agents message each other</td><td>Yes</td><td>No</td></tr>
+        <tr><td>Schedules and loops</td><td>Yes (daily at 9am, every 15m, cron)</td><td>No</td></tr>
+        <tr><td>Recovery</td><td>Resumes after usage limits; workers return after a macOS reboot; stall alerts</td><td>No; auto-accept prompts is experimental (<code>--autoyes</code>)</td></tr>
+        <tr><td>Phone</td><td>Free PWA and iOS app</td><td>No</td></tr>
+        <tr><td>Always-on hosting</td><td>amux Cloud: dedicated server at yourname.amux.io from $39/mo</td><td>Runs where your terminal runs</td></tr>
+        <tr><td>Built with</td><td>One Rust binary plus SQLite</td><td>Go binary; needs tmux and gh</td></tr>
+        <tr><td>Install</td><td><code>curl -fsSL https://amux.io/install.sh | bash</code></td><td><code>brew install claude-squad</code> or its install script</td></tr>
+        <tr><td>License</td><td>MIT + Commons Clause</td><td>AGPL-3.0</td></tr>
+        <tr><td>GitHub stars (Oct 2026)</td><td>540+</td><td>8,600+</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:0.85rem;color:var(--fg-mute)">Claude Squad details from its <a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener">GitHub README</a> and <a href="https://smtg-ai.github.io/claude-squad/" target="_blank" rel="noopener">site</a>, latest release v1.0.20 (August 2026), checked October 20, 2026.</p>
+
+    <h2 id="claude-squad">What Claude Squad does well</h2>
+    <p>Claude Squad is the quickest way to stop juggling terminal tabs. Press <code>n</code> to start a session, and it creates a tmux session and a git worktree so the agent works on its own branch. A preview tab shows the agent, a diff tab shows its changes, <code>c</code> commits and pauses a session, and <code>s</code> commits and pushes the branch to GitHub. Profiles let you launch any agent command, and it has a large community behind it.</p>
+    <p>If you sit at the terminal and drive three or four agents yourself, Claude Squad keeps that loop tight and stays out of the way.</p>
+
+    <h2 id="amux">What amux does differently</h2>
+    <p>amux assumes you will not be at the terminal. Work goes on a shared board, and workers claim cards atomically, do the task, attach evidence and move it on, so a dozen agents can drain a backlog without colliding. Agents message each other to hand off or unblock, schedules start work at set times, and usage limits pause delivery until the provider's reset, with stall alerts when a session stops, so runs survive the night.</p>
+    <p>You supervise from a browser dashboard, the PWA or the free iOS app. amux is one Rust binary with SQLite that self-hosts on macOS or Linux. For agents that keep running when your laptop is closed, <a href="/start/">amux Cloud</a> runs your own amux server at <code>yourname.amux.io</code> from $39 a month.</p>
+
+    <h2 id="choose">Which should you choose?</h2>
+    <ul>
+      <li><strong>Choose Claude Squad</strong> if you want a lightweight terminal tool for a few agents you start and review yourself, with a worktree per session out of the box.</li>
+      <li><strong>Choose amux</strong> if agents should work through a backlog on their own, coordinate with each other, run on a schedule or overnight, or be supervised from your phone.</li>
+      <li><strong>Use both</strong> if you like Claude Squad for hands-on work on one repo and want amux running the standing fleet.</li>
+    </ul>
+
+    <h2 id="try">Try amux</h2>
+    <pre><code>curl -fsSL https://amux.io/install.sh | bash
+# then open https://localhost:8824</code></pre>
+    <p>The installer asks before installing Rust or tmux. You need at least one agent CLI. See the <a href="/guides/getting-started/">getting started guide</a> or <a href="/guides/run-ai-engineering-team/">how to run an AI engineering team</a>.</p>
+
+    <h2 id="faq">FAQ</h2>
+    <details style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;margin-bottom:0.8rem;padding:0.2rem 1.2rem">
+      <summary style="padding:0.8rem 0;cursor:pointer;font-weight:600">What is Claude Squad?</summary>
+      <p style="color:var(--fg-dim)">Claude Squad is an open-source terminal app, written in Go and licensed AGPL-3.0, that manages several AI coding agents (Claude Code, Codex, Gemini, Aider, OpenCode, Amp) in one terminal window. Each session runs in its own tmux session and git worktree, so agents work on separate branches. You switch between sessions, review diffs, and commit and push from its TUI.</p>
+    </details>
+    <details style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;margin-bottom:0.8rem;padding:0.2rem 1.2rem">
+      <summary style="padding:0.8rem 0;cursor:pointer;font-weight:600">What is the difference between amux and Claude Squad?</summary>
+      <p style="color:var(--fg-dim)">Claude Squad is a terminal UI for running and reviewing a handful of agents you start yourself. amux is a control plane for an AI engineering team: a web dashboard and phone app, a shared task board that agents claim work from, messages between agents, schedules, and recovery that resumes agents after usage limits and brings workers back after a macOS reboot so runs last overnight.</p>
+    </details>
+    <details style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;margin-bottom:0.8rem;padding:0.2rem 1.2rem">
+      <summary style="padding:0.8rem 0;cursor:pointer;font-weight:600">Is there a Claude Squad alternative with a web UI or phone app?</summary>
+      <p style="color:var(--fg-dim)">Yes. amux runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama agents and is supervised from a browser dashboard, an installable PWA, or the free iOS app. It is free to self-host on macOS or Linux, and amux Cloud runs it on your own always-on server at yourname.amux.io from $39 per month.</p>
+    </details>
+    <details style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;margin-bottom:0.8rem;padding:0.2rem 1.2rem">
+      <summary style="padding:0.8rem 0;cursor:pointer;font-weight:600">Do Claude Squad and amux both isolate agents with git worktrees?</summary>
+      <p style="color:var(--fg-dim)">Claude Squad gives every session its own git worktree by default. amux gives each worker its own directory, and setting AMUX_WORKSPACE_ISOLATION=1 for a worker, group or everyone gives each worker its own git worktree at origin/main and its own temp directory.</p>
+    </details>
+    <details style="background:var(--bg-2);border:1px solid var(--line);border-radius:8px;margin-bottom:0.8rem;padding:0.2rem 1.2rem">
+      <summary style="padding:0.8rem 0;cursor:pointer;font-weight:600">Is amux free?</summary>
+      <p style="color:var(--fg-dim)">Yes. amux is source-available (MIT + Commons Clause) and free to self-host with every feature: curl -fsSL https://amux.io/install.sh | bash. amux Cloud, your own always-on amux server at yourname.amux.io, starts at $39 per month.</p>
+    </details>
+
+    <h2>Related comparisons</h2>
+    <ul>
+      <li><a href="/compare/amux-vs-cmux/">amux vs cmux</a></li>
+      <li><a href="/compare/amux-vs-dmux/">amux vs dmux</a></li>
+      <li><a href="/compare/amux-vs-diy-tmux/">amux vs a DIY tmux setup</a></li>
+      <li><a href="/guides/best-claude-code-session-managers-2026/">Best Claude Code session managers (2026)</a></li>
+    </ul>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+</body>
+</html>

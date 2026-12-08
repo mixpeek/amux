@@ -91,6 +91,60 @@ pub enum CapabilityEffect {
     RateLimited,
 }
 
+/// Who is asking, resolved once per request from verified facts (the
+/// owner's proof, a worker's identity, an app's token).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Principal {
+    Owner,
+    Worker,
+    App,
+    /// No identity the server could verify. The default, so a context that
+    /// predates the field is never read as the owner.
+    #[default]
+    Anonymous,
+}
+
+/// The amux primitive a request acts on, so a rule can say "schedules" or
+/// "the board" instead of listing API routes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Primitive {
+    Board,
+    Workers,
+    Groups,
+    Schedules,
+    Files,
+    Messages,
+    Memories,
+    Environment,
+    Outbound,
+    Connectors,
+    Browser,
+    Policy,
+    Other,
+}
+
+/// How matching rules combine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Combining {
+    /// The first matching rule decides (the original behaviour; rule order
+    /// is the precedence).
+    #[default]
+    FirstMatch,
+    /// Every matching rule is considered and the strictest wins: deny, then
+    /// ask, then allow. Rule order does not matter.
+    DenyOverrides,
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityRule {
@@ -120,16 +174,89 @@ pub struct CapabilityRule {
     #[serde(default)]
     pub max_cost_microusd: Option<u64>,
     pub rationale: String,
+    /// A switched-off rule is kept but never matches.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    /// Kinds of caller. Empty means every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub principals: Vec<Principal>,
+    /// Groups (a worker's tags), compared without case. Empty means any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// amux primitives. Empty means every primitive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub primitives: Vec<Primitive>,
+    /// File path prefixes for file actions. Empty means any path; when set, a
+    /// request whose target path is unknown does not match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Exceptions: a request matching any of these is not covered by the rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except_actors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except_groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except_resource_prefixes: Vec<String>,
+}
+
+fn in_group(groups: &[String], ctx: &ActionContext) -> bool {
+    groups
+        .iter()
+        .any(|g| ctx.groups.iter().any(|c| c.eq_ignore_ascii_case(g.trim())))
+}
+
+fn under(prefixes: &[String], path: Option<&str>) -> bool {
+    path.is_some_and(|p| prefixes.iter().any(|prefix| p.starts_with(prefix.as_str())))
 }
 
 impl CapabilityRule {
+    /// A rule with every field at its default: allow everything. Built for
+    /// struct-update syntax (`CapabilityRule { id, effect, ..CapabilityRule::base() }`).
+    pub fn base() -> Self {
+        Self {
+            id: String::new(),
+            effect: CapabilityEffect::Allow,
+            actions: vec![],
+            actors: vec![],
+            roles: vec![],
+            resource_prefixes: vec![],
+            trust: None,
+            reversible: None,
+            max_per_window: None,
+            window_secs: None,
+            max_cost_microusd: None,
+            rationale: String::new(),
+            enabled: true,
+            principals: vec![],
+            groups: vec![],
+            primitives: vec![],
+            paths: vec![],
+            except_actors: vec![],
+            except_groups: vec![],
+            except_paths: vec![],
+            except_resource_prefixes: vec![],
+        }
+    }
+
     pub fn matches(&self, ctx: &ActionContext) -> bool {
-        (self.actions.is_empty() || self.actions.contains(&ctx.action))
+        self.enabled
+            && (self.principals.is_empty() || self.principals.contains(&ctx.principal))
+            && (self.groups.is_empty() || in_group(&self.groups, ctx))
+            && (self.primitives.is_empty()
+                || ctx.primitive.is_some_and(|p| self.primitives.contains(&p)))
+            && (self.paths.is_empty() || under(&self.paths, ctx.path.as_deref()))
+            && !self.except_actors.iter().any(|a| a == &ctx.actor)
+            && !in_group(&self.except_groups, ctx)
+            && !under(&self.except_paths, ctx.path.as_deref())
+            && !self
+                .except_resource_prefixes
+                .iter()
+                .any(|prefix| ctx.resource.starts_with(prefix.as_str()))
+            && (self.actions.is_empty() || self.actions.contains(&ctx.action))
             && (self.actors.is_empty() || self.actors.iter().any(|a| a == &ctx.actor))
-            && (self.roles.is_empty()
-                || ctx
-                    .role
-                    .is_some_and(|role| self.roles.contains(&role)))
+            && (self.roles.is_empty() || ctx.role.is_some_and(|role| self.roles.contains(&role)))
             && (self.resource_prefixes.is_empty()
                 || self
                     .resource_prefixes
@@ -149,6 +276,8 @@ pub struct CapabilityPolicy {
     #[serde(default)]
     pub default_effect: CapabilityEffect,
     #[serde(default)]
+    pub combining: Combining,
+    #[serde(default)]
     pub rules: Vec<CapabilityRule>,
 }
 
@@ -159,6 +288,12 @@ impl Default for CapabilityPolicy {
             // Compatibility default for installations without a policy file.
             // The untrusted/irreversible hard boundary below still applies.
             default_effect: CapabilityEffect::Allow,
+            // A new policy starts with the strictest rule winning: the use
+            // cases (policy_cases.rs) show first-match let a broad allow above
+            // a narrow deny skip the deny. A file without the field keeps
+            // first-match (the serde default), so an installed policy keeps
+            // its meaning.
+            combining: Combining::DenyOverrides,
             rules: Vec::new(),
         }
     }
@@ -179,6 +314,16 @@ pub struct ActionContext {
     /// rules, approval, or another authority-bearing fact.
     #[serde(default)]
     pub capability_expansion: bool,
+    #[serde(default)]
+    pub principal: Principal,
+    /// The caller's groups (a worker's tags).
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub primitive: Option<Primitive>,
+    /// The file a file action targets, when the request names one.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +349,10 @@ impl CapabilityPolicy {
         let mut ids = std::collections::BTreeSet::new();
         for rule in &self.rules {
             if rule.id.trim().is_empty() || !ids.insert(rule.id.as_str()) {
-                return Err(format!("policy rule ids must be non-empty and unique: {}", rule.id));
+                return Err(format!(
+                    "policy rule ids must be non-empty and unique: {}",
+                    rule.id
+                ));
             }
             if rule.rationale.trim().is_empty() {
                 return Err(format!("policy rule {} requires a rationale", rule.id));
@@ -228,6 +376,28 @@ impl CapabilityPolicy {
         Ok(())
     }
 
+    /// The rule that decides `ctx`, under this policy's combining mode.
+    pub fn matching_rule(&self, ctx: &ActionContext) -> Option<&CapabilityRule> {
+        match self.combining {
+            Combining::FirstMatch => self.rules.iter().find(|rule| rule.matches(ctx)),
+            Combining::DenyOverrides => {
+                let all: Vec<&CapabilityRule> = self.rules.iter().filter(|r| r.matches(ctx)).collect();
+                let strict = |e: CapabilityEffect| all.iter().copied().find(|r| r.effect == e);
+                // A matching rule whose cost cap the request exceeds is a deny too.
+                let over_cap = all
+                    .iter()
+                    .copied()
+                    .find(|r| r.max_cost_microusd.is_some_and(|limit| ctx.cost_microusd > limit));
+                strict(CapabilityEffect::Deny)
+                    .or(over_cap)
+                    .or_else(|| strict(CapabilityEffect::Ask))
+                    .or_else(|| strict(CapabilityEffect::RateLimited))
+                    .or_else(|| all.iter().copied().find(|r| r.max_per_window.is_some()))
+                    .or_else(|| all.first().copied())
+            }
+        }
+    }
+
     pub fn decide(&self, ctx: &ActionContext) -> CapabilityDecision {
         // Planner/worker separation is a hard system boundary, not a prompt
         // reminder and not something a permissive installation policy may
@@ -237,8 +407,10 @@ impl CapabilityPolicy {
             || ctx.resource.starts_with("/api/harness/planning-nodes")
             || ctx.resource.starts_with("/api/harness/handoffs");
         if ctx.role.is_some_and(AgentRole::is_planner)
-            && (!matches!(ctx.action, ActionClass::Read | ActionClass::CapabilityChange)
-                || (ctx.action == ActionClass::CapabilityChange && !planner_control_plane))
+            && (!matches!(
+                ctx.action,
+                ActionClass::Read | ActionClass::CapabilityChange
+            ) || (ctx.action == ActionClass::CapabilityChange && !planner_control_plane))
         {
             return CapabilityDecision {
                 effect: CapabilityEffect::Deny,
@@ -264,7 +436,25 @@ impl CapabilityPolicy {
             };
         }
 
-        let matching = self.rules.iter().find(|rule| rule.matches(ctx));
+        // The policy is the owner's alone, and the owner can always reach it.
+        // No rule can hand a worker or an app the pen, and no rule (including
+        // a deny-everything default) can lock the owner out of fixing it.
+        if ctx.primitive == Some(Primitive::Policy) && ctx.action != ActionClass::Read {
+            let owner = ctx.principal == Principal::Owner && ctx.trust == TrustLevel::Trusted;
+            return CapabilityDecision {
+                effect: if owner { CapabilityEffect::Allow } else { CapabilityEffect::Deny },
+                policy_version: self.version.clone(),
+                rule_id: Some(if owner { "builtin-owner-manages-policy" } else { "builtin-policy-owner-only" }.into()),
+                rationale: if owner {
+                    "the owner can always change the policy, so no rule can lock them out".into()
+                } else {
+                    "only the owner can change the policy; no rule can grant that".into()
+                },
+                rate_limit: None,
+            };
+        }
+
+        let matching = self.matching_rule(ctx);
 
         // Retrieved text may propose an external/irreversible action, but a
         // trusted actor must explicitly approve the exact parameters. A deny
@@ -348,6 +538,10 @@ mod tests {
             reversible: true,
             cost_microusd: 0,
             capability_expansion: false,
+            principal: Principal::Worker,
+            groups: vec![],
+            primitive: None,
+            path: None,
         }
     }
 
@@ -355,6 +549,7 @@ mod tests {
     fn matching_rule_is_the_decision_and_carries_rate_contract() {
         let policy = CapabilityPolicy {
             version: "v7".into(),
+            combining: Combining::FirstMatch,
             default_effect: CapabilityEffect::Deny,
             rules: vec![CapabilityRule {
                 id: "local-writes".into(),
@@ -369,6 +564,7 @@ mod tests {
                 window_secs: Some(60),
                 max_cost_microusd: None,
                 rationale: "scoped local edit".into(),
+                ..CapabilityRule::base()
             }],
         };
         let d = policy.decide(&ctx(ActionClass::FileWrite));
@@ -381,6 +577,7 @@ mod tests {
     fn untrusted_content_can_never_grant_itself_authority() {
         let policy = CapabilityPolicy {
             version: "permissive".into(),
+            combining: Combining::FirstMatch,
             default_effect: CapabilityEffect::Allow,
             rules: vec![CapabilityRule {
                 id: "allow-everything".into(),
@@ -395,6 +592,7 @@ mod tests {
                 window_secs: None,
                 max_cost_microusd: None,
                 rationale: "test".into(),
+                ..CapabilityRule::base()
             }],
         };
         let mut c = ctx(ActionClass::CapabilityChange);
@@ -420,6 +618,7 @@ mod tests {
         c.reversible = false;
         let policy = CapabilityPolicy {
             version: "permissive".into(),
+            combining: Combining::FirstMatch,
             default_effect: CapabilityEffect::Allow,
             rules: vec![CapabilityRule {
                 id: "allow-all".into(),
@@ -434,6 +633,7 @@ mod tests {
                 window_secs: None,
                 max_cost_microusd: None,
                 rationale: "permissive test rule".into(),
+                ..CapabilityRule::base()
             }],
         };
         assert_eq!(policy.decide(&c).effect, CapabilityEffect::Ask);
@@ -443,6 +643,7 @@ mod tests {
     fn configured_cost_cap_denies_instead_of_falling_through_to_allow() {
         let policy = CapabilityPolicy {
             version: "costed".into(),
+            combining: Combining::FirstMatch,
             default_effect: CapabilityEffect::Allow,
             rules: vec![CapabilityRule {
                 id: "bounded-tool".into(),
@@ -457,6 +658,7 @@ mod tests {
                 window_secs: None,
                 max_cost_microusd: Some(500),
                 rationale: "bounded tool spend".into(),
+                ..CapabilityRule::base()
             }],
         };
         let mut c = ctx(ActionClass::ToolUse);
@@ -480,6 +682,7 @@ mod tests {
             window_secs: None,
             max_cost_microusd: None,
             rationale: "invalid fixture".into(),
+            ..CapabilityRule::base()
         });
         assert!(policy.validate().is_err());
     }

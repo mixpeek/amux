@@ -7,14 +7,14 @@
 //! string remains the authority, so an id released after this catalog date can
 //! still be entered immediately instead of waiting for an amux release.
 //!
-//! Sources checked 2026-09-06:
+//! Sources checked 2026-11-27 (each vendor's list-models API and docs):
 //! - <https://developers.openai.com/api/docs/models/all>
 //! - <https://platform.claude.com/docs/en/models/overview>
 //! - <https://ai.google.dev/gemini-api/docs/models>
 
 use serde::Serialize;
 
-pub const CATALOG_UPDATED_AT: &str = "2026-09-08";
+pub const CATALOG_UPDATED_AT: &str = "2026-11-27";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ModelDescriptor {
@@ -61,7 +61,13 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "flagship",
         true,
         &[
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
             "gpt-6-astra",
+            "gpt-6-sol",
+            "gpt-6-luna",
             "gpt-5.6-sol",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
@@ -69,7 +75,6 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "gpt-5.5-pro",
             "gpt-5.4",
             "gpt-5.4-pro",
-            "gpt-5.4-mini",
             "gpt-5.4-nano",
             "gpt-5.2",
             "gpt-5.2-pro",
@@ -79,6 +84,18 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "gpt-5-mini",
             "gpt-5-nano",
         ],
+    );
+    // Still an OpenAI API model, but Codex 0.163 refuses it and puts a
+    // model-migration prompt in front of a new worker (Cloud C6-2,
+    // 2026-10-18). Kept in the catalog so the live OpenAI listing finds this
+    // entry and inherits `worker_selectable: false` instead of re-offering it.
+    add(
+        &mut out,
+        "openai",
+        "codex",
+        "retired-for-agents",
+        false,
+        &["gpt-5.4-mini"],
     );
     add(
         &mut out,
@@ -155,7 +172,11 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "codex",
         "search",
         true,
-        &["gpt-4o-search-preview", "gpt-4o-mini-search-preview"],
+        &[
+            "gpt-5-search-api",
+            "gpt-4o-search-preview",
+            "gpt-4o-mini-search-preview",
+        ],
     );
     add(
         &mut out,
@@ -175,6 +196,21 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "gpt-5.6-cyber",
             "gpt-daybreak-red-latest",
             "gpt-daybreak-blue-latest",
+        ],
+    );
+    // Domain-tuned variants of the flagships. Selectable, the same bar as the
+    // cyber variants above: they answer the same Responses API as their base.
+    add(
+        &mut out,
+        "openai",
+        "codex",
+        "healthcare",
+        true,
+        &[
+            "gpt-6.2-astra-healthcare",
+            "gpt-6.2-sol-healthcare",
+            "gpt-6.1-sol-healthcare",
+            "gpt-6-astra-healthcare",
         ],
     );
     add(
@@ -201,6 +237,10 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         false,
         &[
             "chatgpt-image-latest",
+            "gpt-image-2.6-flare",
+            "gpt-image-2.6-sunburst",
+            "gpt-image-2.5-flare",
+            "gpt-image-2.5-sunburst",
             "gpt-image-2",
             "gpt-image-1.5",
             "gpt-image-1",
@@ -228,6 +268,8 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "realtime",
         false,
         &[
+            "gpt-live-1.1",
+            "gpt-live-1",
             "gpt-realtime",
             "gpt-realtime-1.5",
             "gpt-realtime-2",
@@ -310,7 +352,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "claude",
         "fable",
         true,
-        &["claude-fable-5-1", "claude-fable-5"],
+        &["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"],
     );
     add(
         &mut out,
@@ -319,6 +361,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "opus",
         true,
         &[
+            "claude-opus-5-5",
             "claude-opus-5",
             "claude-opus-5[1m]",
             "claude-opus-4-8",
@@ -340,6 +383,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "sonnet",
         true,
         &[
+            "claude-sonnet-5-5",
             "claude-sonnet-5",
             "claude-sonnet-4-6",
             "claude-sonnet-4-6[1m]",
@@ -356,6 +400,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "haiku",
         true,
         &[
+            "claude-haiku-5-5",
             "claude-haiku-4-5-20251001",
             "claude-haiku-3-5",
             "claude-haiku-3",
@@ -368,7 +413,12 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "gemini",
         "alias",
         true,
-        &["auto", "gemini-flash-latest"],
+        &[
+            "auto",
+            "gemini-pro-latest",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+        ],
     );
     add(
         &mut out,
@@ -377,7 +427,11 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "pro",
         true,
         &[
+            "gemini-4-carbon",
+            "gemini-4-neon",
+            "gemini-4-argon",
             "gemini-3.1-pro-preview",
+            "gemini-3.1-pro-preview-customtools",
             "gemini-3-pro-preview",
             "gemini-2.5-pro",
         ],
@@ -389,6 +443,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "flash",
         true,
         &[
+            "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -429,6 +484,8 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "image",
         false,
         &[
+            "gemini-nano-banana-2.1",
+            "nano-banana-pro-preview",
             "gemini-3-pro-image",
             "gemini-3.1-flash-image",
             "gemini-3.1-flash-lite-image",
@@ -443,6 +500,7 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "video",
         false,
         &[
+            "gemini-omni-1.2-flash",
             "gemini-omni-1.1-flash",
             "gemini-omni-flash",
             "veo-3.1-generate-preview",
@@ -479,7 +537,11 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "gemini",
         "managed-agent",
         false,
-        &["antigravity-preview-05-2026"],
+        &[
+            "antigravity-preview-latest",
+            "antigravity-preview-09-2026",
+            "antigravity-preview-05-2026",
+        ],
     );
     add(
         &mut out,
@@ -488,6 +550,8 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "live-audio",
         false,
         &[
+            "gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
             "gemini-3.5-live-translate-preview",
             "gemini-3.1-flash-live-preview",
             "gemini-2.5-flash-native-audio-preview-12-2025",
@@ -500,6 +564,8 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "speech",
         false,
         &[
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
             "gemini-3.1-flash-tts-preview",
             "gemini-2.5-flash-preview-tts",
             "gemini-2.5-pro-preview-tts",
@@ -519,7 +585,11 @@ pub fn catalog() -> Vec<ModelDescriptor> {
         "gemini",
         "embedding",
         false,
-        &["gemini-embedding-2-preview", "gemini-embedding-001"],
+        &[
+            "gemini-embedding-2",
+            "gemini-embedding-2-preview",
+            "gemini-embedding-001",
+        ],
     );
     add(
         &mut out,
@@ -533,6 +603,24 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "gemini-robotics-er-1.6-preview",
             "gemini-robotics-er-1.5-preview",
         ],
+    );
+    // Neither drives a coding agent: Decisions answers yes/no/score through
+    // its own API, Genie streams interactive worlds.
+    add(
+        &mut out,
+        "google",
+        "gemini",
+        "decision",
+        false,
+        &["gemini-decision-1"],
+    );
+    add(
+        &mut out,
+        "google",
+        "gemini",
+        "world-model",
+        false,
+        &["genie-4"],
     );
 
     // Meta / Muse Code. Ids and the default come from the catalog the CLI itself
@@ -552,6 +640,11 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             "muse-spark-1.2",
         ],
     );
+
+    // xAI / Grok Build. Ids match `GrokAdapter::models()` in
+    // static_providers.rs; kept in sync by hand until Grok Build ships its own
+    // catalog endpoint the way Muse does.
+    add(&mut out, "xai", "grok", "grok", true, &["grok-4.6", "grok-4.5"]);
 
     out
 }
@@ -618,14 +711,24 @@ mod tests {
     fn current_flagships_and_every_modality_are_represented() {
         let models = catalog();
         for id in [
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6-astra",
             "gpt-5.6-sol",
             "gpt-image-2",
             "gpt-realtime-2.1",
             "text-embedding-3-large",
+            "claude-fable-5-2",
             "claude-fable-5-1",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
             "claude-opus-5",
             "claude-sonnet-5",
+            "gemini-4-carbon",
+            "gemini-4-neon",
+            "gemini-4-argon",
+            "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.1-pro-preview",
             "gemini-embedding-2-preview",
@@ -655,6 +758,17 @@ mod tests {
     }
 
     #[test]
+    fn a_model_codex_retired_is_not_offered_to_a_new_worker() {
+        let models = catalog();
+        let retired: Vec<_> = models.iter().filter(|m| m.id == "gpt-5.4-mini").collect();
+        assert_eq!(retired.len(), 1, "kept once so the live listing inherits it");
+        assert!(!retired[0].worker_selectable);
+        assert!(models
+            .iter()
+            .any(|m| m.id == "gpt-6-luna" && m.provider == "codex" && m.worker_selectable));
+    }
+
+    #[test]
     fn non_agent_modalities_never_reach_worker_pickers() {
         for model in catalog() {
             if matches!(
@@ -671,6 +785,8 @@ mod tests {
                     | "research-agent"
                     | "managed-agent"
                     | "robotics"
+                    | "decision"
+                    | "world-model"
             ) {
                 assert!(
                     !model.worker_selectable,
