@@ -87,8 +87,11 @@ DYNAMIC_PORT_COMMANDS = ("amux-serv", "rapportd", "Spotify", "ControlCe", "ident
 # Each rebuild gets a new hash, so the key drops it: one line per test crate per
 # SEEN_TTL (three mvs_shard builds alerted on 11-27). A crate not seen that day
 # still alerts.
+# The profile directory is matched without requiring `target/` above it: a lane
+# with its own CARGO_TARGET_DIR (~/.amux/tmp/mvs-infra/tgt-v1ready/debug/deps/...)
+# alerted on every run of the shard's commit_tail_boot test (12-08).
 TEST_HASH = re.compile(r"-[0-9a-f]{16}$")
-TEST_BINARY = re.compile(r"/target/[^/ ]+/deps/[^/ ]+-[0-9a-f]{16}(\s|$)")
+TEST_BINARY = re.compile(r"/[^/ ]+/deps/[^/ ]+-[0-9a-f]{16}(\s|$)")
 FILE_SERVER = re.compile(
     r"(-m\s+(http\.server|SimpleHTTPServer)\b|\bhttp-server\b|\bnpx\s+serve\b|\bserve\s+-[ls]\b)"
 )

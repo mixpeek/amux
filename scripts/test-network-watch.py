@@ -107,6 +107,12 @@ check("a cargo test binary's child shares one key across ports and runs",
       len(ka) == 1 and ka == {r["key"] for r in kids_b if r["kind"] == "LISTENER"}, str(ka))
 check("a cargo test binary's child is still reported and says so",
       any("cargo test binary" in nw.line(r) for r in kids_a), str([nw.line(r) for r in kids_a]))
+own_dir = "/u/.amux/tmp/lane/tgt-x/debug/deps/commit_tail_boot-8a775cde04d37f78"
+own_a = nw.evaluate({**snap, "wide": [kid(14, "65349", own_dir), kid(14, "65348", own_dir)]}, base, reqs)
+own_b = nw.evaluate({**snap, "wide": [kid(15, "61001", own_dir)]}, base, reqs)
+oka = {r["key"] for r in own_a if r["kind"] == "LISTENER"}
+check("a test binary's child under a custom CARGO_TARGET_DIR shares one key",
+      len(oka) == 1 and oka == {r["key"] for r in own_b if r["kind"] == "LISTENER"}, str(oka))
 orphan = nw.evaluate({**snap, "wide": [kid(12, "60751", "/bin/zsh"), kid(12, "60748", "")]}, base, reqs)
 check("the same target/ binary without a test parent keeps one key per port",
       len({r["key"] for r in orphan if r["kind"] == "LISTENER"}) == 2)
