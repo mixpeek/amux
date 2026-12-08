@@ -111,6 +111,7 @@ pub mod schedule_wake;
 /// Owner card for queued messages held behind a composer draft (called from
 /// the steering loop, not a periodic job of its own).
 pub mod draft_hold;
+pub mod group_expiry;
 pub mod schedule_check;
 pub mod schedule_lifecycle;
 pub mod episodes;

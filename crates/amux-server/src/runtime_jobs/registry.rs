@@ -125,6 +125,7 @@ pub mod ids {
     pub const CDC_POLLER: &str = "cdc-poller";
     pub const PANE_SIZE: &str = "pane_size";
     pub const WORKTREE_HYGIENE: &str = "worktree-hygiene";
+    pub const GROUP_EXPIRY: &str = "group-expiry";
     pub const STORAGE: &str = "storage";
     pub const HEARTBEAT: &str = "heartbeat";
     pub const TAILNET_WATCH: &str = "tailnet-watch";
@@ -195,6 +196,7 @@ pub const ALL_IDS: &[&str] = &[
     ids::CDC_POLLER,
     ids::PANE_SIZE,
     ids::WORKTREE_HYGIENE,
+    ids::GROUP_EXPIRY,
     ids::STORAGE,
     ids::HEARTBEAT,
     ids::TAILNET_WATCH,
@@ -448,6 +450,14 @@ pub const CATALOG: &[Doc] = &[
         env: NO_ENV,
         pref: None,
         detail: Some("/api/debug/logs"),
+    },
+    Doc {
+        id: ids::GROUP_EXPIRY,
+        name: "Expiring group membership",
+        purpose: "Takes a worker out of a group when the membership the owner gave it expires (CC_TAG_EXPIRES), through the same groups edit the dashboard makes.",
+        env: NO_ENV,
+        pref: None,
+        detail: None,
     },
     Doc {
         id: ids::WORKTREE_HYGIENE,

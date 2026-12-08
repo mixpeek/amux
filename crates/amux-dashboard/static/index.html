@@ -4076,6 +4076,16 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           onkeydown="_beTagKeydown(event,'eg')">
       </div>
       <div id="eg-tag-suggestions" class="be-tag-suggestions"></div>
+      <label class="eg-expiry-row" title="Applies to the groups you add in this edit. When the time is up amux takes the worker out of the group." aria-label="When the groups added in this edit expire">
+        <span>Expires</span>
+        <select id="eg-expiry" onchange="_beTagRenderChips('eg')">
+          <option value="">Never</option>
+          <option value="3600">In 1 hour</option>
+          <option value="86400">In 1 day</option>
+          <option value="604800">In 7 days</option>
+          <option value="2592000">In 30 days</option>
+        </select>
+      </label>
     </div>
     <div id="edit-effort-wrap" style="display:none;margin-top:var(--space-3);">
       <label class="field-label" style="display:block;margin-bottom:var(--space-1);font-size:var(--fs-base);color:var(--dim);">Reasoning effort</label>

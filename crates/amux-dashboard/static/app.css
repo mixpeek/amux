@@ -10734,6 +10734,12 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 /* Worker groups editor (the edit modal's multiselect): a phone needs a real
    target to remove a group, not a 10px x. */
 #eg-groups .be-tag-suggestions { max-height: 220px; overflow-y: auto; }
+/* Expiring membership: the deadline picker under the chips, and each chip's
+   time left. */
+#eg-groups .eg-expiry-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--fs-base); color: var(--dim); }
+#eg-groups .eg-expiry-row > span { white-space: nowrap; }
+#eg-groups .eg-expiry-row select { flex: 0 0 auto; width: auto; max-width: 60%; min-height: 32px; }
+.be-tag-chip-note { margin-left: var(--space-1); font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; }
 @media (max-width: 600px) {
   #eg-groups .be-tag-chip { font-size: var(--fs-md); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2-5); }
   #eg-groups .be-tag-chip-remove { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-2xl); }

@@ -14987,6 +14987,15 @@ function editField(session, field, current, provider) {
     inpWrap.style.display = 'none';
     sel.style.display = 'none';
     _tagState.eg = String(current || '').split(',').map(x => x.trim()).filter(Boolean);
+    // Expiring membership (owner, 2026-12-08): groups added in this edit take
+    // the deadline picked below; existing deadlines show as time left.
+    _egInitial = new Set(_tagState.eg);
+    _egExpires = {};
+    document.getElementById('eg-expiry').value = '';
+    fetch(API + '/api/sessions/' + encodeURIComponent(session) + '/info', { headers: _authHeaders() })
+      .then(r => r.json())
+      .then(d => { _egExpires = (d && d.tag_expires) || {}; _beTagRenderChips('eg'); })
+      .catch(() => {});
     document.getElementById('eg-groups').style.display = '';
     document.getElementById('eg-tag-input').value = '';
     _beTagRenderChips('eg');
@@ -15039,11 +15048,12 @@ async function submitEdit() {
   if (editState.field === 'model' && val === '__custom__') {
     val = document.getElementById('edit-input').value.trim();
   }
-  let groups = null;
+  let groups = null, tagExpires = null;
   if (editState.field === 'tags') {
     const typed = document.getElementById('eg-tag-input').value.trim().replace(/,/g, '');
     if (typed) _beTagAdd('eg', typed);
     groups = [..._tagState.eg];
+    tagExpires = _egExpiresToSend(groups);
   }
   if (!val && !['desc','tags','model','task','effort','branch','mcp','send_allow'].includes(editState.field)) return;
   const { session, field } = editState;
@@ -15110,13 +15120,16 @@ async function submitEdit() {
   } else if (field === 'tags') {
     const r = await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ tags: groups })
+      body: JSON.stringify(tagExpires ? { tags: groups, tag_expires: tagExpires } : { tags: groups })
     });
     // Show the change at once rather than after the next sessions poll.
     if (r && r.ok) {
       const s = (sessions || []).find(x => x.name === session);
       if (s) { s.tags = groups; render(); }
-      showToast(groups.length ? session + ' groups: ' + groups.join(', ') : session + ' is in no groups');
+      const timed = tagExpires ? Object.keys(tagExpires) : [];
+      showToast(groups.length
+        ? session + ' groups: ' + groups.join(', ') + (timed.length ? ' (' + timed.join(', ') + ' expires ' + _egLeft(tagExpires[timed[0]]) + ')' : '')
+        : session + ' is in no groups');
     } else if (r && !_isLocallyQueued(r)) {
       let e = ''; try { e = (await r.json()).error || ''; } catch (_) {}
       showToast('Groups not saved: ' + (e || 'error ' + r.status));
@@ -56479,6 +56492,42 @@ function _egGroupSuggestions(q) {
   return out;
 }
 
+let _egInitial = new Set(), _egExpires = {};
+
+// "in 3d", "in 5h", "in 12m" for a unix-seconds deadline.
+function _egLeft(ts) {
+  // Whole minutes first, so a deadline a second short of an hour reads "1h".
+  const m = Math.max(1, Math.round((ts - Date.now() / 1000) / 60));
+  if (m >= 1440) return 'in ' + Math.round(m / 1440) + 'd';
+  if (m >= 60) return 'in ' + Math.round(m / 60) + 'h';
+  return 'in ' + m + 'm';
+}
+
+// The deadline picked for groups added in this edit, or null.
+function _egPickedDeadline() {
+  const el = document.getElementById('eg-expiry');
+  const secs = el ? parseInt(el.value, 10) : NaN;
+  return secs > 0 ? Math.floor(Date.now() / 1000) + secs : null;
+}
+
+// What the save sends as tag_expires: a deadline for each group added in this
+// edit when one is picked. Existing deadlines stay as stored on the server.
+function _egExpiresToSend(groups) {
+  const at = _egPickedDeadline();
+  if (!at) return null;
+  const out = {};
+  groups.filter(g => !_egInitial.has(g)).forEach(g => { out[g] = at; });
+  return Object.keys(out).length ? out : null;
+}
+
+// Optional per-prefix note shown inside each chip (the groups dialog uses it
+// for a membership's time left). Returns '' for no note.
+const _tagChipNote = {};
+_tagChipNote.eg = (g) => {
+  if (!_egInitial.has(g)) { const at = _egPickedDeadline(); return at ? 'expires ' + _egLeft(at) : ''; }
+  return _egExpires[g] ? 'expires ' + _egLeft(_egExpires[g]) : '';
+};
+
 function _beTagRenderChips(prefix) {
   const tags = _tagState[prefix];
   const wrap = document.getElementById(prefix + '-tag-wrap');
@@ -56496,6 +56545,13 @@ function _beTagRenderChips(prefix) {
     const x = document.createElement('span');
     x.className = 'be-tag-chip-remove';
     x.textContent = '\u00d7';
+    const note = _tagChipNote[prefix] ? _tagChipNote[prefix](t) : '';
+    if (note) {
+      const n = document.createElement('span');
+      n.className = 'be-tag-chip-note';
+      n.textContent = note;
+      chip.appendChild(n);
+    }
     x.addEventListener('click', ev => { ev.stopPropagation(); _beTagRemove(prefix, t); });
     chip.appendChild(x);
     wrap.insertBefore(chip, inp);

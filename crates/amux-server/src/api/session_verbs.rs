@@ -28462,6 +28462,7 @@ async fn get_dispatch(
                 "desc": cfg.get_or("CC_DESC", ""),
                 "pinned": cfg.get("CC_PINNED") == Some("1"),
                 "tags": cfg.get_or("CC_TAGS", "").split(',').map(str::trim).filter(|t| !t.is_empty()).collect::<Vec<_>>(),
+                "tag_expires": crate::runtime_jobs::group_expiry::parse(cfg.get_or(crate::runtime_jobs::group_expiry::KEY, "")),
                 "flags": cfg.get_or("CC_FLAGS", ""),
                 "provider": cfg.get_or("CC_PROVIDER", "claude"),
                 "running": is_running(name).await,
@@ -35886,7 +35887,7 @@ pub(crate) async fn report_post(
 // ---------------------------------------------------------------------------
 
 async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value, headers: &HeaderMap) -> Response {
-    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some()) { return refusal; }
+    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some()) { return refusal; }
     match action {
         "commit-guard" => commit_guard_patch_verb(name, body),
         "config" => config_patch(state, name, &with_desc_writer(body, headers)).await,
@@ -36989,7 +36990,7 @@ pub(crate) async fn config_patch(state: &AppState, name: &str, body: &Value) -> 
     // instead (overlay_session_fields, set on a successful write) and the next
     // routine build reads them from the env file. Message reach is enforced
     // from the env file itself, never from this list.
-    let tags_only = body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "tags"));
+    let tags_only = body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "tags" || k == "tag_expires"));
     if !tags_only {
         crate::api::sessions_legacy::invalidate_sessions_cache();
     }
@@ -37035,7 +37036,7 @@ const CONFIG_PATCH_OPS: &[&[&str]] = &[
     &["worktree_verify"], &["worktree_base"], &["rename"], &["worker_type"],
     &["provider"], &["model", "effort"], &["dir"], &["task_summary"], &["desc"],
     &["toggle_pin"], &["isolated"], &["peers"], &["toggle_yolo"], &["external_email_allowed"],
-    &["send_allow", "spans_groups"], &["worktree_profile"], &["branch"], &["tags"],
+    &["send_allow", "spans_groups"], &["worktree_profile"], &["branch"], &["tags", "tag_expires"],
     &["mcp"], &["new_conversation", "restart"],
 ];
 
@@ -38231,7 +38232,11 @@ async fn config_patch_with_liveness(
     // stays reachable, but only by ASKING for it (`[]`, `""` or null) — the
     // rule being that destroying data must be requested, never inferred from a
     // type the handler failed to understand.
-    if let Some(tv) = body.get("tags") {
+    // `tag_expires` alone sets deadlines on the groups the worker already has.
+    let tags_value = body.get("tags").cloned().or_else(|| {
+        body.get("tag_expires").map(|_| Value::String(cfg.get_or("CC_TAGS", "").to_string()))
+    });
+    if let Some(tv) = tags_value.as_ref() {
         let joined = match tv {
             Value::Array(items) => {
                 let mut bad = None;
@@ -38267,12 +38272,35 @@ async fn config_patch_with_liveness(
             }
         };
         cfg.set("CC_TAGS", &joined);
+        // Expiring membership (owner, 2026-12-08): `tag_expires` names a
+        // deadline per group (unix seconds, or null for never). Deadlines of
+        // groups the worker no longer has are forgotten, so a group re-added
+        // later starts without one. runtime_jobs::group_expiry removes a
+        // group whose deadline passed through this same handler.
+        {
+            use crate::runtime_jobs::group_expiry as gx;
+            let asked = match body.get("tag_expires") {
+                None => Default::default(),
+                Some(v) => match gx::asked_from(v) {
+                    Ok(a) => a,
+                    Err(e) => return jresp(StatusCode::BAD_REQUEST, json!({"error": e, "wrote": false})),
+                },
+            };
+            let now = chrono::Utc::now().timestamp();
+            if let Some((g, _)) = asked.iter().find(|(_, t)| t.is_some_and(|t| t <= now)) {
+                return jresp(StatusCode::BAD_REQUEST, json!({"error": format!("tag_expires.{g} is already in the past"), "wrote": false}));
+            }
+            let tags: Vec<String> = joined.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            let exp = gx::merged(&gx::parse(cfg.get_or(gx::KEY, "")), &asked, &tags);
+            if exp.is_empty() { cfg.remove(gx::KEY) } else { cfg.set(gx::KEY, &gx::render(&exp)) }
+        }
         if let Err(e) = cfg.write(&f) {
             return jresp(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": env_write_error(&f, &e)}),
             );
         }
+        let tag_expires = crate::runtime_jobs::group_expiry::parse(cfg.get_or(crate::runtime_jobs::group_expiry::KEY, ""));
         // The list the dashboard polls can be a snapshot built before this
         // write; carry the new groups over it until a newer build lands.
         let mut f = serde_json::Map::new();
@@ -38283,7 +38311,7 @@ async fn config_patch_with_liveness(
         crate::api::sessions_legacy::overlay_session_fields(name, f);
         // Echo what was stored: the caller sent an array and a bare "ok" is what
         // let the silent clear go unnoticed for as long as it did.
-        return j200(json!({"ok": true, "message": "tags updated", "tags": joined}));
+        return j200(json!({"ok": true, "message": "tags updated", "tags": joined, "tag_expires": tag_expires}));
     }
 
     // MCP config (py:76731).
@@ -58569,7 +58597,8 @@ mod config_patch_operation_tests {
     #[test]
     fn a_body_naming_two_settings_is_named_in_full_and_companions_count_once() {
         let multi = super::config_patch_operations(&json!({"isolated": false, "tags": ["a"], "desc": "d"}));
-        assert_eq!(multi, vec!["desc", "isolated", "tags"]);
+        assert_eq!(multi, vec!["desc", "isolated", "tags+tag_expires"]);
+        assert_eq!(super::config_patch_operations(&json!({"tag_expires": {"a": 1}})), vec!["tags+tag_expires"], "a deadline alone is the tags operation");
         assert_eq!(super::config_patch_operations(&json!({"model": "m", "effort": "high"})), vec!["model+effort"]);
         assert_eq!(super::config_patch_operations(&json!({"new_conversation": true, "restart": true})).len(), 1);
         assert_eq!(super::config_patch_operations(&json!({"send_allow": "x", "spans_groups": true})).len(), 1);
