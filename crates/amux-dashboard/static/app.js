@@ -22156,7 +22156,7 @@ function _peekViewApply(name) {
   if (window._peekEmbed || name !== peekSession) return;
   const own = _peekViewTabGet(name);
   const v = own || _peekViewGet(name);
-  try { amuxTrack('peek_view_restored', { verdict: own ? 'tab_own_view' : (v ? 'worker_last_view' : 'default_view'), tab: (v && v.tab) || 'terminal', measured: true, n_considered: 1 }); } catch (e) {}
+  try { amuxTrack('peek_view_restored', { verdict: own ? 'tab_own_view' : (v ? 'worker_last_view' : 'default_view'), tab: (v && v.tab) || 'terminal', measured: true, n_considered: 1 }); } catch (e) { console.warn('[peek] peek_view_restored not tracked', e); }
   _peekViewApplying = true;
   try {
     // The header stage this worker was left at, else the last one chosen.
@@ -48410,9 +48410,9 @@ let _linkViewer = null;
 const _CHROME_TAB_VIEW_KEY = 'amux_chrome_tab_view:';
 function _chromeViewGet(id) {
   let h = null;
-  try { h = localStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  try { h = localStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) { console.warn('[tabs] tab ' + id + ' shared address unreadable', e); }
   // A bar from before the views were shared kept them per browser tab.
-  if (h === null) { try { h = sessionStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {} }
+  if (h === null) { try { h = sessionStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) { console.warn('[tabs] tab ' + id + ' older address unreadable', e); } }
   return h;
 }
 function _chromeViewSet(id, h) {
@@ -48420,9 +48420,11 @@ function _chromeViewSet(id, h) {
   catch (e) { console.warn('[tabs] tab ' + id + ' address not saved; other windows keep the old one', e); }
 }
 function _chromeViewDel(id) {
-  try { localStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
-  try { localStorage.removeItem('amux_peek_view_tab:' + id); } catch (e) {}
-  try { sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  // Each removal on its own: one that throws must not keep the others.
+  for (const [store, key] of [[localStorage, _CHROME_TAB_VIEW_KEY + id], [localStorage, 'amux_peek_view_tab:' + id], [sessionStorage, _CHROME_TAB_VIEW_KEY + id]]) {
+    try { store.removeItem(key); }
+    catch (e) { console.warn('[tabs] closed tab ' + id + ': ' + key + ' not cleared; a new tab with its id may open on it', e); }
+  }
 }
 function _chromeTabSavedHash(id) {
   const h = _chromeViewGet(id) || '';
@@ -48500,7 +48502,7 @@ function _chromeLoad() {
   // The Mac app has its own windows and tabs and no strip: nothing shared.
   if (_nativeTabs) return own ? { tabs: own.tabs, active: own.active, page: own.page } : one;
   let joined = false;
-  try { joined = sessionStorage.getItem(_CHROME_JOINED_KEY) === '1'; sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) {}
+  try { joined = sessionStorage.getItem(_CHROME_JOINED_KEY) === '1'; sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) { console.warn('[tabs] join mark unreadable; this bar may join the shared strip again', e); }
   const ownTabs = own ? own.tabs.filter(t => t && Number.isInteger(t.id)).map(t => ({ id: t.id, name: t.name || '' })) : [];
   let page = own ? parseInt(own.page) : NaN, active = own ? parseInt(own.active) : NaN;
   if (ownTabs.length && !ownTabs.some(t => t.id === page)) page = ownTabs[0].id;
@@ -48983,7 +48985,7 @@ function _linkViewerReturn() {
     // keeps its address, a new one is written for all.
     const pageTab = tabs.find(t => t.page) || tabs[0];
     tabs.forEach(t => { if (_chromeViewShared(t.id) === null || t === target) _chromeViewSet(t.id, t.hash); });
-    try { sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) {}
+    try { sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) { console.warn('[tabs] join mark not saved', e); }
     firstHash = pageTab.hash;
     _chromeTabs = tabs.map(t => ({ id: t.id, name: t.name }));
     _chromePageId = pageTab.id;
@@ -49027,14 +49029,14 @@ function _chromeAdoptStrip(tabs, why) {
     const next = near(_chromePageId);
     if (fc) { const nf = fc.querySelector('iframe[data-tab-id="' + next + '"]'); if (nf) nf.remove(); }
     try { _takeTabListView(next); } catch (e) { console.warn('[tabs] could not carry the next tab\'s list view', e); }
-    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + next); } catch (e) {}
+    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + next); } catch (e) { console.warn('[tabs] moved tab list view not cleared', e); }
     _chromePageId = next;
     pageMoved = true;
   }
   if (!ids.has(_chromeActiveId)) _chromeActiveId = near(_chromeActiveId);
   gone.forEach(id => {
     if (fc) { const f = fc.querySelector('iframe[data-tab-id="' + id + '"]'); if (f) f.remove(); }
-    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + id); } catch (e) {}
+    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + id); } catch (e) { console.warn('[tabs] closed tab list view not cleared', e); }
   });
   _chromeTabs = tabs;
   _chromeNextId = Math.max(..._chromeTabs.map(t => t.id), 0) + 1;
@@ -49107,7 +49109,7 @@ function _chromeViewRemember() {
   _chromeViewLast = id + h;
   if (_chromeViewShared(id) !== h) _chromeViewSet(id, h);
   // A tab's move shows in the address bar when it is the open tab.
-  if (_isInTab) { try { if (window.parent !== window && typeof window.parent._chromeAddressShow === 'function') window.parent._chromeAddressShow(); } catch (e) {} }
+  if (_isInTab) { try { if (window.parent !== window && typeof window.parent._chromeAddressShow === 'function') window.parent._chromeAddressShow(); } catch (e) { console.warn('[tabs] address bar not updated to this tab', e); } }
 }
 function _chromeViewFollow(h, why) {
   const id = _chromeMyTabId();
