@@ -46,10 +46,10 @@ test('the viewer shows the file with no tab bar or nav, and leaves the origin ba
   // The file's own close is the way out; Back shows only with no file open.
   await expect(page.locator('#link-viewer-back')).toBeHidden();
   expect(await page.evaluate('_chromeTabs.length'), 'the viewer holds no tabs of its own').toBe(1);
-  // The snapshot is written every 2s by a window with a bar; the viewer's
-  // placeholder tab must not replace the origin window's.
+  // The viewer's placeholder tab must not replace the shared strip.
   await page.waitForTimeout(2500);
   expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_tabs2') || '[]'))).toEqual(bar);
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_strip')), 'the viewer writes no strip').toBeNull();
 });
 
 test('closing the viewer lands on the tab the link came from', async ({ page }, testInfo) => {
@@ -63,7 +63,8 @@ test('closing the viewer lands on the tab the link came from', async ({ page }, 
   expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'the origin bar, rebuilt here').toEqual([1, 3, 5]);
   expect(await page.evaluate('_chromeActiveId'), 'on the tab the link was clicked in').toBe(3);
   expect(new URL(page.url()).search, 'the viewer query is gone from the address').toBe('');
-  expect(new URL(page.url()).hash, 'the link\'s #path= is gone from the address').toBe('');
+  // The address bar shows the open tab (owner, 2026-12-07), not the link's #path=.
+  await expect.poll(() => new URL(page.url()).hash, {message: 'the address is the tab returned to'}).toBe('#peek=alpha');
   await expect(page.locator('#chrome-tab-frames iframe[data-tab-id="3"]')).toHaveAttribute('src', '/?_tab=3#peek=alpha');
   if (testInfo.project.name === 'desktop') {
     await expect(page.locator('#chrome-tabs-bar .chrome-tab.active')).toHaveAttribute('data-tab-id', '3');
@@ -81,7 +82,7 @@ test('when the origin tab is gone, closing opens a new tab on that worker', asyn
   await page.evaluate('dismissFilePreview()');
   expect(await page.evaluate('_chromeTabs.map(t => t.id)')).toEqual([1, 5, 6]);
   expect(await page.evaluate('_chromeActiveId')).toBe(6);
-  expect(new URL(page.url()).hash).toBe('');
+  await expect.poll(() => new URL(page.url()).hash, {message: 'the address is the new tab'}).toBe('#peek=alpha');
   await expect(page.locator('#chrome-tab-frames iframe[data-tab-id="6"]')).toHaveAttribute('src', '/?_tab=6#peek=alpha');
 });
 
@@ -118,7 +119,7 @@ test('a page tab that is not first: the return keeps the page on it', async ({ p
   expect(await page.evaluate('_chromePageId'), 'the page stays on the tab the snapshot named').toBe(1);
   expect(await page.evaluate('_chromeActiveId')).toBe(1);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#peek=alpha');
-  expect(await page.evaluate(() => sessionStorage.getItem('amux_chrome_tab_view:2')), 'the other tab keeps its address').toBe('#view=board');
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:2')), 'the other tab keeps its address').toBe('#view=board');
 });
 
 test('a folder link shows Back, which returns to the origin tab', async ({ page }) => {

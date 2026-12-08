@@ -8,7 +8,9 @@ import path from 'path';
 // bar of its own starts from the bar last used (the localStorage snapshot),
 // including which of its tabs was open. When that was a tab after the first,
 // its iframe covered the page, and the file the link opened sat hidden under
-// it. A tab opened on a link now shows the link: its first tab, the page.
+// it. A tab opened on a link now shows the link, on the page. Tabs are shared
+// by every browser tab (owner, 2026-12-07), so the link opens as the tab that
+// already shows it, or as a new tab, never over a tab another window shows.
 let file = '';
 test.beforeAll(() => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-linktab-')));
@@ -33,8 +35,10 @@ test('a new browser tab opened on a file link shows the file, not the tab last o
   await lastUsedBarOnSecondTab(page);
   await page.goto('/#path=' + file);
   await page.waitForFunction(() => typeof (window as any)._chromeSwitchTab === 'function');
-  expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'the bar is still the one last used').toEqual([1, 2]);
-  expect(await page.evaluate('_chromeActiveId'), 'the link opens on the page, the first tab').toBe(1);
+  expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'the bar last used, with the link as a new tab').toEqual([1, 2, 3]);
+  expect(await page.evaluate('_chromeActiveId'), 'the link\'s tab is open').toBe(3);
+  expect(await page.evaluate('_chromePageId'), 'and it is the page').toBe(3);
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:2')), 'the board tab is untouched').toBe('#view=board');
   await expect(page.locator('#chrome-tab-frames'), 'no tab covers the page').not.toHaveClass(/\bactive\b/);
   await expect(page.locator('#file-overlay')).toHaveClass(/active/, { timeout: 30_000 });
   await expect(page.locator('#file-overlay')).toBeVisible();
@@ -50,10 +54,11 @@ test('a reload keeps the tab that was open, whatever the page address says', asy
   await page.goto('/');
   await page.waitForFunction(() => typeof (window as any)._chromeSwitchTab === 'function');
   expect(await page.evaluate('_chromeActiveId')).toBe(2);
-  // The page under the tabs is on a file, so its address is a #path= link.
+  expect(await page.evaluate('_chromePageId'), 'a new browser tab shows the tab last open as the page').toBe(2);
+  // The page (tab 2) moves to a file, so its address is a #path= link.
   await page.evaluate(f => { history.replaceState({}, '', '/#path=' + f); }, file);
   await page.reload();
   await page.waitForFunction(() => typeof (window as any)._chromeSwitchTab === 'function');
   expect(await page.evaluate('_chromeActiveId'), 'a reload is not a link: tab 2 stays open').toBe(2);
-  await expect(page.locator('#chrome-tab-frames')).toHaveClass(/\bactive\b/);
+  expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'and no tab is added for it').toEqual([1, 2]);
 });
