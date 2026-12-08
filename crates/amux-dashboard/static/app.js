@@ -50915,7 +50915,57 @@ function _crmSeqSteps(q) {
   return _crm.seqEdit;
 }
 
-function _crmSequenceHtml(q, pool) {
+// Each person in a sequence by step (GET /api/crm/sequences/{id}/progress):
+// what happened to that step's touch, and per step the totals and rates.
+// Counted as the mailbox pool counts, so the numbers agree with From emails.
+// Opens and clicks are not tracked; the note says so once instead of a 0 in
+// every cell.
+function _crmSeqWhen(t) { return t ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; }
+function _crmSeqPct(r) { return r == null ? '' : ' (' + Math.round(r * 100) + '%)'; }
+function _crmSeqCellHtml(c) {
+  if (!c) return '<span class="crm-meta">-</span>';
+  const line = (cls, txt, title) => '<div class="crm-prog-l' + (cls ? ' ' + cls : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(txt) + '</div>';
+  if (!c.sent) {
+    const why = c.status === 'planned' && c.due_date ? 'planned, due ' + c.due_date : c.status;
+    return line('crm-prog-wait', why, c.result || '');
+  }
+  let h = '';
+  if (c.action === 'connect') h += line('', 'Connect sent ' + _crmSeqWhen(c.sent_at)) + (c.accepted ? line('crm-prog-ok', 'Accepted ' + _crmSeqWhen(c.accepted_at)) : line('crm-prog-wait', 'Not accepted yet'));
+  else if (c.action === 'dm') h += line('', 'DM sent ' + _crmSeqWhen(c.sent_at));
+  else h += line('', 'Sent ' + _crmSeqWhen(c.sent_at), c.subject || '');
+  if (c.mailbox) h += line('crm-prog-from', c.mailbox, 'Sent from ' + c.mailbox);
+  if (c.bounced) h += line('crm-prog-bad', 'Bounced');
+  if (c.replied) h += line('crm-prog-ok', 'Replied ' + _crmSeqWhen(c.replied_at));
+  return h;
+}
+function _crmSeqStepTotalHtml(s) {
+  const parts = [];
+  if (s.sent) parts.push(s.sent + ' sent');
+  if (s.email_sent) parts.push(s.delivered + ' delivered', s.bounced + ' bounced' + _crmSeqPct(s.bounce_rate));
+  if (s.connects_sent) parts.push(s.accepted + ' accepted' + _crmSeqPct(s.accept_rate));
+  if (s.sent) parts.push(s.replied + ' replied' + _crmSeqPct(s.reply_rate));
+  const open = ['planned', 'drafted', 'approved', 'skipped', 'failed'].filter(k => s[k]).map(k => s[k] + ' ' + k);
+  return (parts.length ? parts : ['none sent']).map(x => '<div class="crm-prog-l">' + esc(x) + '</div>').join('')
+    + (open.length ? '<div class="crm-prog-l crm-prog-wait">' + esc(open.join(', ')) + '</div>' : '');
+}
+function _crmSeqProgressHtml(p) {
+  if (!p) return '<div class="cx-sec">Progress</div><div class="crm-meta">Progress could not be loaded.</div>';
+  const steps = p.per_step || [], people = p.people || [];
+  const t = p.totals || {};
+  let h = '<div class="cx-sec">Progress</div><div class="crm-meta crm-wrap">' + esc(t.reached + ' of ' + t.enrolled + ' reached, ' + t.replied + ' replied' + _crmSeqPct(t.reply_rate)
+    + '. Opens and clicks are not tracked (no open pixel or link redirect in the email amux sends). Replied means a message from them after that step went out.') + '</div>';
+  if (!people.length) return h + '<div class="crm-meta">Nobody enrolled yet.</div>';
+  const head = s => { const k = _crmStepKind({ channel: s.channel || '', action: s.action || '' }); return esc(s.step + '. ' + (s.channel ? k[2] : 'step')); };
+  h += '<div class="metrics-table-wrap crm-prog-wrap"><table class="metrics-table crm-prog"><thead><tr><th>Person</th>' + steps.map(s => '<th>' + head(s) + '</th>').join('') + '</tr>'
+    + '<tr class="crm-prog-total"><th>Totals</th>' + steps.map(s => '<td>' + _crmSeqStepTotalHtml(s) + '</td>').join('') + '</tr></thead><tbody>'
+    + people.slice(0, 500).map(r => '<tr data-id="' + esc(r.contact_id) + '" onclick="_crmOpen(\'person\',this.dataset.id)"><th scope="row"><div class="crm-prog-l">' + esc(r.name || r.contact_id) + '</div>'
+      + (r.enrollment ? '<div class="crm-prog-l crm-prog-wait">' + esc(r.enrollment) + '</div>' : '') + '</th>'
+      + steps.map(s => '<td>' + _crmSeqCellHtml((r.steps || {})[String(s.step)]) + '</td>').join('') + '</tr>').join('')
+    + '</tbody></table></div>';
+  if (people.length > 500) h += '<div class="crm-meta">Showing the first 500 of ' + people.length + '.</div>';
+  return h;
+}
+function _crmSequenceHtml(q, pool, prog) {
   const ed = _crmSeqSteps(q);
   const p = '/sequences/' + encodeURIComponent(q.id);
   const enrolled = (q.enrollments || []).length;
@@ -50928,6 +50978,7 @@ function _crmSequenceHtml(q, pool) {
     + '<span class="cx-pill ' + (active ? 'cx-ok' : 'cx-idle') + '">' + esc(active ? 'active' : 'idle') + '</span>'
     + '<span class="crm-name crm-dname">' + esc(q.name) + '</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
   h += '<div class="crm-stats crm-seq-stats">' + tile(enrolled, 'Enrolled') + tile(q.reached || 0, 'Reached') + tile(replied + rate, 'Replied') + tile(g.booked || 0, 'Booked') + '</div>';
+  h += _crmSeqProgressHtml(prog);
 
   // Steps
   const pl = q.from_pool || [];
@@ -51013,7 +51064,7 @@ function _crmSeqLocal() {
   const v = _crm.seqView, o = _crm.open;
   if (!v || !o || o.kind !== 'sequence' || v.q.id !== o.id) { _crmSeqRerender(); return; }
   if (_crm.seqEdit) _crmSeqNormalize(_crm.seqEdit);
-  _crmDrawerEl().innerHTML = _crmSequenceHtml(v.q, v.pool);
+  _crmDrawerEl().innerHTML = _crmSequenceHtml(v.q, v.pool, v.prog);
   _crmFunnelBars();
 }
 function _crmSeqToggle(i) { const ed = _crm.seqEdit; if (!ed) return; ed.open = ed.open === i ? -1 : i; _crmSeqLocal(); }
@@ -51140,14 +51191,17 @@ async function _crmDrawerRender() {
     return;
   }
   if (o.kind === 'sequence') {
-    let q = null, pool = null;
-    try { [q, pool] = await Promise.all([_crmApi('/sequences/' + encodeURIComponent(o.id)), _crmApi('/mailboxes').catch(() => null)]); } catch (e) { console.warn('[crm] sequence load failed', e); }
+    let q = null, pool = null, prog = null;
+    try {
+      [q, pool, prog] = await Promise.all([_crmApi('/sequences/' + encodeURIComponent(o.id)), _crmApi('/mailboxes').catch(() => null),
+        _crmApi('/sequences/' + encodeURIComponent(o.id) + '/progress').catch(e => { console.warn('[crm] sequence progress load failed', e); return null; })]);
+    } catch (e) { console.warn('[crm] sequence load failed', e); }
     if (!_crm.open || _crm.open.id !== o.id || gen !== _crm.drawerGen) return;
     const key = 'sequence:' + o.id;
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
-    _crm.seqView = q ? { q, pool } : null;
-    el.innerHTML = q ? _crmSequenceHtml(q, pool) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
+    _crm.seqView = q ? { q, pool, prog } : null;
+    el.innerHTML = q ? _crmSequenceHtml(q, pool, prog) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
     _crmFunnelBars();
     return;
   }

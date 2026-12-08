@@ -11,7 +11,7 @@
 //!   GET    /api/crm/channels/due        watched channels a worker checks (how=browser), due now
 //!   POST   /api/crm/channels/{id}/observed   {items: [{title, url?}]}: what a check saw
 //! Touches: one planned action on one channel.
-//!   GET    /api/crm/touches[?status=&assignee=&contact_id=&account_id=]
+//!   GET    /api/crm/touches[?status=&assignee=&contact_id=&account_id=&channel=&sequence=&open=1&limit=]
 //!   POST   /api/crm/touches             {contact_id|account_id, channel, action, body?, due_date?, assignee?, sequence?, step?}
 //!   PATCH  /api/crm/touches/{id}        body, due date, assignee, result, status (not approved)
 //!   POST   /api/crm/touches/{id}/approve   owner only
@@ -399,7 +399,7 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
              LEFT JOIN crm_accounts ca ON ca.id=c.account_id WHERE t.deleted IS NULL",
         );
         let mut args: Vec<String> = Vec::new();
-        for (k, col) in [("status", "t.status"), ("assignee", "t.assignee"), ("contact_id", "t.contact_id"), ("account_id", "t.account_id"), ("channel", "t.channel")] {
+        for (k, col) in [("status", "t.status"), ("assignee", "t.assignee"), ("contact_id", "t.contact_id"), ("account_id", "t.account_id"), ("channel", "t.channel"), ("sequence", "t.sequence")] {
             if let Some(v) = q.get(k).map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 args.push(v.to_string());
                 sql.push_str(&format!(" AND {col}=?{}", args.len()));
