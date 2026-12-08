@@ -467,12 +467,34 @@ impl Store {
         let (events_tx, _) = tokio::sync::broadcast::channel(4096);
         let events_for_writer = events_tx.clone();
 
+        // WAL checkpoints leave the writer's commit (see `spawn_checkpointer`).
+        // Only once the checkpointer is running does the writer stop doing
+        // its own; if it cannot start, SQLite's default stays in force.
+        let checkpointer_stop = match checkpoint_interval() {
+            Some(every) => match spawn_checkpointer(db_path, every) {
+                Ok(stop) => {
+                    conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+                    Some(stop)
+                }
+                Err(e) => {
+                    tracing::warn!(target: "store", verdict = "wal_checkpointer_unstarted", error = %e,
+                        "background WAL checkpointer did not start; the writer keeps checkpointing inside its commits");
+                    None
+                }
+            },
+            None => None,
+        };
+
         // The writer thread. Plain OS thread, not a tokio task: rusqlite is
         // synchronous and a blocked writer must never stall the async
-        // runtime's worker pool.
+        // runtime's worker pool. It owns the checkpointer's stop handle, so
+        // the checkpointer exits when the writer does.
         std::thread::Builder::new()
             .name("amux-writer".into())
-            .spawn(move || writer_loop(conn, write_rx, events_for_writer))
+            .spawn(move || {
+                let _checkpointer_stop = checkpointer_stop;
+                writer_loop(conn, write_rx, events_for_writer)
+            })
             .expect("spawn writer thread");
 
         let manager = SqliteConnectionManager::file(db_path).with_init(|c| {
@@ -1016,6 +1038,95 @@ fn configure_connection(c: &Connection) -> rusqlite::Result<()> {
     c.pragma_update(None, "foreign_keys", "ON")?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(())
+}
+
+/// WAL CHECKPOINTS RUN ON THEIR OWN THREAD, NOT INSIDE THE WRITER'S COMMIT.
+///
+/// SQLite's default autocheckpoint (1000 pages) runs on whichever connection
+/// commits past the threshold. Here that is always the one serialized writer,
+/// so every queued mutation waited behind a checkpoint that copied WAL frames
+/// into a 22 GB database and fsynced it. Measured 2026-12-08 on the live
+/// server: of the hour's slow writes, commit_ms p50 44, p75 433, p90 775, p99
+/// 1759, and 83 s of the writer's 264 s went to commits. A single-row receipt
+/// insert reported stmt_ms 43 and commit_ms 693. With synchronous=NORMAL a WAL
+/// commit does not fsync, so a commit that slow is the checkpoint
+/// (AMUX-4830 found this floor; it is this).
+///
+/// A PASSIVE checkpoint from a second connection takes only the checkpointer
+/// lock and runs alongside the writer. It copies every frame no reader still
+/// needs. That is the same work SQLite did in the commit, moved off the
+/// writer's thread. In a scratch replay (200k rows, a reader coming and going)
+/// it cut total commit time 2.8x and commit p99 from ~3.5 ms to ~0.3 ms.
+///
+/// `AMUX_WAL_CHECKPOINT_EVERY_MS` (default 1000) sets the cadence. `0` puts
+/// the checkpoint back inside the commit. The storage sweep's TRUNCATE is
+/// unchanged and still shrinks the file. A summary every five minutes
+/// (`verdict=wal_background_checkpoint`) says how many passes ran, how many
+/// copied every frame, the most frames a reader held back, and the slowest
+/// pass. A failing pass is a WARN.
+fn checkpoint_interval() -> Option<std::time::Duration> {
+    let ms = std::env::var("AMUX_WAL_CHECKPOINT_EVERY_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(1000);
+    (ms > 0).then(|| std::time::Duration::from_millis(ms.max(100)))
+}
+
+/// One PASSIVE checkpoint: (log frames, frames checkpointed), or `None`
+/// when the database is not in WAL mode.
+fn checkpoint_passive(conn: &Connection) -> rusqlite::Result<Option<(i64, i64)>> {
+    let (log, done): (i64, i64) =
+        conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get(1)?, r.get(2)?)))?;
+    Ok((log >= 0).then_some((log, done)))
+}
+
+/// Start the checkpointer. Dropping the returned sender stops it.
+fn spawn_checkpointer(
+    db_path: &Path,
+    every: std::time::Duration,
+) -> anyhow::Result<mpsc::Sender<()>> {
+    let conn = Connection::open(db_path)?;
+    configure_connection(&conn)?;
+    conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    std::thread::Builder::new()
+        .name("amux-checkpointer".into())
+        .spawn(move || {
+            const SUMMARY: std::time::Duration = std::time::Duration::from_secs(300);
+            let (mut runs, mut failed, mut full, mut max_backlog, mut max_ms) = (0u64, 0u64, 0u64, 0i64, 0u64);
+            let mut window = std::time::Instant::now();
+            while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(every) {
+                let t0 = std::time::Instant::now();
+                match checkpoint_passive(&conn) {
+                    // A frame left behind is one a reader still needs.
+                    Ok(Some((log, done))) => {
+                        full += u64::from(done == log);
+                        max_backlog = max_backlog.max(log - done);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        failed += 1;
+                        if failed == 1 {
+                            tracing::warn!(target: "store", verdict = "wal_background_checkpoint_failed", error = %e,
+                                "background WAL checkpoint pass failed");
+                        }
+                    }
+                }
+                runs += 1;
+                max_ms = max_ms.max(t0.elapsed().as_millis() as u64);
+                if window.elapsed() >= SUMMARY {
+                    let wal_bytes = std::fs::metadata(conn.path().map(|p| format!("{p}-wal")).unwrap_or_default())
+                        .map(|m| m.len())
+                        .ok();
+                    tracing::info!(target: "store", verdict = "wal_background_checkpoint", measured = true,
+                        n_considered = runs, failed, full_passes = full, max_frames_left = max_backlog,
+                        max_pass_ms = max_ms, wal_bytes, "WAL checkpointed off the writer thread");
+                    (runs, failed, full, max_backlog, max_ms) = (0, 0, 0, 0, 0);
+                    window = std::time::Instant::now();
+                }
+            }
+        })?;
+    Ok(stop_tx)
 }
 
 fn writer_loop(
@@ -2343,5 +2454,54 @@ mod storage_maintenance_tests {
         assert_eq!(writer.query_row("SELECT COUNT(*) FROM example", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert!(writer.is_autocommit());
         reader.execute_batch("ROLLBACK").unwrap();
+    }
+}
+
+#[cfg(test)]
+mod background_checkpoint_tests {
+    use super::*;
+
+    /// The writer no longer checkpoints inside its commits, and the frames it
+    /// leaves in the WAL still reach the database file. Each half fails alone:
+    /// dropping the writer's pragma leaves autocheckpoint at 1000, and dropping
+    /// the checkpointer leaves the main file at its pre-write size.
+    #[test]
+    fn the_wal_is_checkpointed_off_the_writer_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("ckpt.db");
+        let store = Store::open(&db).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(-1i64));
+        let s2 = seen.clone();
+        store
+            .write(move |conn| {
+                *s2.lock().unwrap() = conn.query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))?;
+                conn.execute("CREATE TABLE t_ckpt (v BLOB)", [])?;
+                Ok(WriteOutcome { applied: true, events: vec![] })
+            })
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), 0, "the writer still checkpoints inside its commits");
+
+        let before = std::fs::metadata(&db).unwrap().len();
+        for _ in 0..20 {
+            store
+                .write(|conn| {
+                    for _ in 0..50 {
+                        conn.execute("INSERT INTO t_ckpt (v) VALUES (?1)", [vec![7u8; 4096]])?;
+                    }
+                    Ok(WriteOutcome { applied: true, events: vec![] })
+                })
+                .unwrap();
+        }
+        // ~4 MB of rows, so a checkpoint grows the file by at least that much.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut after = before;
+        while std::time::Instant::now() < deadline {
+            after = std::fs::metadata(&db).unwrap().len();
+            if after >= before + 4_000_000 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("no checkpoint reached the database file in 10 s: {before} -> {after} bytes");
     }
 }
