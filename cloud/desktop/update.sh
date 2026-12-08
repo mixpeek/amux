@@ -192,6 +192,26 @@ if [[ -f $CF ]] && grep -q 'header_up Cookie "amux_member=' $CF && ! grep -q 'he
   fi
 fi
 
+# The oldest Caddyfiles map the door's user to a member token in a static `map` block, so anyone
+# who joins later gets an empty member cookie and amux serves them as the owner. Move the map's
+# names into the door's members file and forward the door's X-Amux-Member instead, as
+# bootstrap.sh writes it (caddy_member_map_migrate.py). Validated, reverted if Caddy refuses it.
+MIGRATE="$SRC/cloud/desktop/caddy_member_map_migrate.py"
+DOOR_MEMBERS=/etc/amux-door/members
+if [[ -f $CF && -f "$MIGRATE" ]] && grep -q '^ *map {http.request.header.X-Door-User} {amux_member} {' $CF; then
+  cp -p $CF $CF.prev; had=$([[ -f $DOOR_MEMBERS ]] && echo 1 || echo 0)
+  [[ $had == 1 ]] && cp -p $DOOR_MEMBERS $DOOR_MEMBERS.prev
+  if out=$(python3 "$MIGRATE" $CF $DOOR_MEMBERS --write) \
+     && chown amux-door:amux-door $DOOR_MEMBERS && chmod 600 $DOOR_MEMBERS \
+     && runuser -u caddy -- caddy validate --config $CF --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; then
+    say "$out"
+  else
+    mv $CF.prev $CF
+    if [[ $had == 1 ]]; then mv $DOOR_MEMBERS.prev $DOOR_MEMBERS; else rm -f $DOOR_MEMBERS; fi
+    systemctl reload caddy; say "WARN verdict=caddy_member_map_rejected ${out:-} previous Caddyfile kept; a teammate who joins is served as the owner until this is fixed"
+  fi
+fi
+
 # The front-door owner proof (governance PR 3, api/loopback_trust.rs): amux mints the secret at
 # ~/.amux/front-door-owner; the door returns it to Caddy for the owner and Caddy forwards it, so
 # amux can tell the owner from a local process. Copied to the door (0600, amux-door) when it

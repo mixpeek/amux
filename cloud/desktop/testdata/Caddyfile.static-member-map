@@ -1,0 +1,39 @@
+example.test {
+  handle /_door/* {
+    reverse_proxy 127.0.0.1:8890 {
+      header_up X-Real-IP {client_ip}
+    }
+  }
+  import /etc/caddy/amux-public-links.caddy
+  handle {
+    # Cookie or Basic, checked by amux-door. On success X-Door-User is the
+    # verified username, overwriting anything the client sent under that name.
+    forward_auth 127.0.0.1:8890 {
+      header_up X-Real-IP {client_ip}
+      uri /_door/check
+      copy_headers X-Door-User
+    }
+    log_append door_user {http.request.header.X-Door-User}
+    map {http.request.header.X-Door-User} {amux_member} {
+    ethan "ETHAN-TOKEN"
+    dana@example.com "MAP-TOKEN"
+      default ""
+    }
+    @lane header X-Amux-Session *
+    request_header @lane X-Amux-Session "{http.request.header.X-Door-User}/{http.request.header.X-Amux-Session}"
+    request_header -X-Amux-Worker
+    reverse_proxy https://127.0.0.1:8824 {
+      transport http {
+        tls_insecure_skip_verify
+      }
+      header_up Host {host}
+      header_up Cookie "amux_member={amux_member}"
+      header_up -Authorization
+      header_up -X-Door-User
+      flush_interval -1
+    }
+  }
+}
+example.test:8443 {
+  import /etc/caddy/amux-apps-origin.caddy
+}
