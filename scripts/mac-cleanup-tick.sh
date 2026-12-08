@@ -2254,6 +2254,11 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
 # build was refused and the only way through was a private target. When a kept
 # target measures over the cap, this pass keeps keep-1 per stem (never below
 # 1). A size probe that does not answer in time leaves keep as it is and says so.
+# OVER THE CAP KEEPS ONE (Mac self RCA 20261208-155315). keep-1 was not enough:
+# at 83 GiB with 135 test-binary stems, 2 per stem pruned 0 and safe-cargo
+# stopped every build in the shared target (cargo_budget_stopped
+# reason=target_size). The newest copy is the one cargo runs; the older copies
+# beyond it held 24.4 GiB. Over the cap, the pass keeps 1.
 superseded_keep() { # <keep> <targets, colon separated> <cap_kb> -> sets SUPERSEDED_KEEP_EFFECTIVE
   local keep=$1 targets=$2 cap_kb=$3 t kb over="" IFS_OLD=$IFS
   SUPERSEDED_KEEP_EFFECTIVE=$keep
@@ -2271,7 +2276,7 @@ superseded_keep() { # <keep> <targets, colon separated> <cap_kb> -> sets SUPERSE
   done
   IFS=$IFS_OLD
   if [ -n "$over" ]; then
-    SUPERSEDED_KEEP_EFFECTIVE=$((keep - 1))
+    SUPERSEDED_KEEP_EFFECTIVE=1
     echo "mac-cleanup: superseded artifacts: $over; keeping $SUPERSEDED_KEEP_EFFECTIVE per stem this pass, not $keep (verdict=superseded_keep_lowered_over_cap)"
   fi
 }
