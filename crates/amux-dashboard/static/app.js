@@ -51153,7 +51153,20 @@ async function _crmSeqEnroll(id) {
   const limit = parseInt((document.getElementById('crm-seq-limit') || {}).value, 10) || 25;
   if (!grade) { showToast('Pick at least one ICP grade', true); return; }
   try {
-    const r = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify({ filter: { grade, limit } }) });
+    // SAY WHO BEFORE ADDING ANYONE (mxp-brand-a-day, 12-08): Enroll on SEQ-30,
+    // meant as a test on the owner, put 20 outside prospects into a sequence
+    // whose copy said "this is a test". The server names who the filter
+    // matches and writes nothing; the owner confirms that list, and exactly
+    // those ids are enrolled (the filter is not re-run).
+    const p = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify({ filter: { grade, limit }, preview: true }) });
+    const who = (p.would_enroll || []).filter(x => !x.already_enrolled);
+    if (!who.length) { showToast('Nobody to enroll: no one with grade ' + grade + ' is outside this sequence'); return; }
+    const line = x => '- ' + (x.name || x.email || x.contact_id) + (x.company ? ' (' + x.company + ')' : '') + (x.email ? ', ' + x.email : '');
+    const shown = who.slice(0, 25).map(line).join('\n') + (who.length > 25 ? '\n... and ' + (who.length - 25) + ' more' : '');
+    console.info('[amux] crm_enroll_confirm_asked', { sequence: id, would_add: who.length });
+    const ok = await showConfirm('Enroll ' + who.length + ' ' + (who.length === 1 ? 'person' : 'people') + ' in ' + id + '? Each gets this sequence\'s first touch as a draft for your approval.\n\n' + shown, 'Enroll ' + who.length);
+    if (!ok) { showToast('Nobody enrolled'); return; }
+    const r = await _crmApi('/sequences/' + encodeURIComponent(id) + '/enroll', { method: 'POST', body: JSON.stringify({ contact_ids: who.map(x => x.contact_id) }) });
     const n = (r.enrolled || []).length, sk = (r.skipped || []).length;
     showToast(n + ' enrolled' + (sk ? ', ' + sk + ' skipped (already in, opted out or unreachable)' : '') + '; their first touches wait for your approval');
     _crmSeqRerender(); _crmLoad();

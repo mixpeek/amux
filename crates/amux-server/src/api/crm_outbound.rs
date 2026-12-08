@@ -1356,6 +1356,16 @@ async fn enroll(State(state): State<AppState>, headers: HeaderMap, Path(id): Pat
                 *slot(&w) = Some(json!({ "error": why, "code": "crm_campaign_not_active" }));
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
+            // PREVIEW (mxp-brand-a-day, 12-08): the owner clicked Enroll on
+            // SEQ-30 to test it on himself and a grade filter enrolled 20 outside
+            // prospects into a "this is a test" sequence. A preview names who a
+            // filter or id list would add and writes nothing; the dashboard asks
+            // with that list and then enrolls exactly those ids.
+            let preview = body.get("preview").and_then(Value::as_bool) == Some(true);
+            if preview && body.get("people").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+                *slot(&w) = Some(json!({ "error": "a preview takes contact_ids or a filter, not people rows (those create contacts)", "code": "preview_people" }));
+                return Ok(WriteOutcome { applied: false, events: vec![] });
+            }
             // People by email with their own copy, as an Instantly lead upload.
             let mut copies = std::collections::HashMap::new();
             let (mut made, mut invalid) = (0usize, Vec::new());
@@ -1395,6 +1405,22 @@ async fn enroll(State(state): State<AppState>, headers: HeaderMap, Path(id): Pat
             }
             if ids.is_empty() {
                 *slot(&w) = Some(json!({ "error": "send contact_ids or a filter that matches someone", "code": "nobody" }));
+                return Ok(WriteOutcome { applied: false, events: vec![] });
+            }
+            if preview {
+                let mut who = Vec::new();
+                for cid in &ids {
+                    if let Ok((name, company, email)) = conn.query_row(
+                        "SELECT COALESCE(name,''), COALESCE(company,''), COALESCE(email,'') FROM crm_contacts WHERE id=?1 AND deleted IS NULL",
+                        [cid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                    {
+                        who.push(json!({ "contact_id": cid, "name": name, "company": company, "email": email,
+                            "already_enrolled": enrolled(conn, &id, cid) }));
+                    }
+                }
+                tracing::info!(target: "amux::crm", sequence = %id, would_add = who.len(), measured = true, n_considered = ids.len(),
+                    verdict = "crm_enroll_previewed", "an enrollment was previewed; nobody was enrolled");
+                *slot(&w) = Some(json!({ "ok": true, "preview": true, "sequence": id, "would_enroll": who, "n_considered": ids.len() }));
                 return Ok(WriteOutcome { applied: false, events: vec![] });
             }
             // A cohort tags this batch for the funnel (GET /api/crm/funnel?group=cohort).
@@ -1914,6 +1940,27 @@ mod tests {
         assert_eq!(deal["stage"], "lead", "a reply opens the deal; its intent moves it on");
         let (_, a) = call(&app, "GET", "/accounts?q=Acme", &owner, None).await;
         assert_eq!(a[0]["domain"].as_str(), Some("acme.io"), "the most common work-email domain of its people");
+    }
+
+    /// mxp-brand-a-day, 12-08: a grade filter enrolled 20 outside prospects
+    /// into a test sequence from one click. A preview names who would be added
+    /// and enrolls nobody; the real enroll takes exactly those ids.
+    #[tokio::test]
+    async fn an_enroll_preview_names_who_it_would_add_and_enrolls_nobody() {
+        let (app, state, ids) = app_with_people().await;
+        let w = [("x-amux-session", "amux-gtm")];
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "test", "steps": [{"channel": "email", "action": "email", "template": "hi"}]}))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (st, p) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ids[0].clone()], "preview": true}))).await;
+        assert_eq!(st, StatusCode::OK, "{p}");
+        assert_eq!((p["preview"].as_bool(), p["would_enroll"][0]["contact_id"].as_str()), (Some(true), Some(ids[0].as_str())), "{p}");
+        let s2 = seq.clone();
+        let n: i64 = state.store.read().unwrap().query_row("SELECT COUNT(*) FROM crm_enrollments WHERE sequence_id=?1", [&s2], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "a preview enrolls nobody");
+        let (st, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"people": [{"email": "x@y.io"}], "preview": true}))).await;
+        assert_eq!((st, e["code"].as_str()), (StatusCode::BAD_REQUEST, Some("preview_people")), "a preview never creates contacts: {e}");
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ids[0].clone()]}))).await;
+        assert_eq!(e["enrolled"].as_array().unwrap().len(), 1, "{e}");
     }
 
     /// gtm-engine, 2026-11-25: SEQ-5 refused people with no LinkedIn at step

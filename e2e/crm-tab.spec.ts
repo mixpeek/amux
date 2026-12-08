@@ -710,8 +710,17 @@ test('a sequence is built in the CRM across rotating From emails, LinkedIn and X
   const a = (await api(page, 'POST', '/contacts', { name: 'Ana Seq ' + R, email: `ana.${R}@acme-${R}.io`, company: 'Acme ' + R, role: 'CTO', linkedin: 'linkedin.com/in/ana-' + R, icp_grade: 'A' })).body.id;
   await api(page, 'POST', '/contacts', { name: 'Dee Seq ' + R, email: `dee.${R}@acme-${R}.io`, icp_grade: 'D' });
   await rec.locator('#crm-seq-limit').fill('500');
-  const enrolled = page.waitForResponse((r) => r.url().includes('/sequences/' + seq.id + '/enroll'));
+  // Enroll names who it will add and asks first (a test click once enrolled 20
+  // outside prospects, 12-08); Cancel enrolls nobody.
   await rec.locator('button', { hasText: 'Enroll' }).click();
+  await expect(page.locator('#modal-msg')).toContainText('Ana Seq ' + R);
+  await expect(page.locator('#modal-msg')).not.toContainText('Dee Seq ' + R);
+  await page.locator('#modal-btns button').last().click();
+  await expect(page.locator('#modal-msg')).toBeHidden();
+  expect((await api(page, 'GET', '/touches?contact_id=' + a)).body.filter((x: any) => x.sequence === seq.id), 'Cancel enrolled nobody').toHaveLength(0);
+  const enrolled = page.waitForResponse((r) => r.url().includes('/sequences/' + seq.id + '/enroll') && !(r.request().postData() || '').includes('preview'));
+  await rec.locator('button', { hasText: 'Enroll' }).click();
+  await page.locator('#modal-btns').getByRole('button', { name: /^Enroll \d+/ }).click();
   const why = await (await enrolled).json().catch(() => ({}));
   const mine = (why.skipped || []).find((k: any) => k.contact_id === a);
   expect(mine, 'Ana is not skipped: ' + JSON.stringify(mine)).toBeUndefined();
