@@ -6474,6 +6474,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_tapRescueBeacon": {
+      "kind": "command._tapRescueBeacon",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tapRescueEnd": {
+      "kind": "command._tapRescueEnd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_tapTraceEv": {
       "kind": "command._tapTraceEv",
       "feedback_required": true,

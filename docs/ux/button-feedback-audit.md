@@ -1968,4 +1968,5 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | touchend | `_graphEndDrag` | graph node drop; the node stays where it was dropped |
 | app.js | mousedown | `_graphStartDrag` | graph node drag; the node follows the finger |
 | app.js | touchstart | `_graphStartDrag` | graph node drag; the node follows the finger |
+| app.js | touchend | `_tapRescueEnd` | presses a button whose click iOS dropped by calling el.click(), so the press itself runs through the click layer |
 | app.js | touchend | `peekCheckSelection` | text selection in the terminal; the selection itself is the feedback |

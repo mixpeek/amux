@@ -30403,6 +30403,96 @@ function _btnTouchEnd(e, fn) {
   e.preventDefault();   // we own the tap; suppress the synthetic mouse/click
   _btnFire(e, fn);
 }
+// EVERY BUTTON, NOT ONLY SEND (owner, 2026-12-07: "iOS app is occasionally
+// buggy with pressing buttons"). iOS drops the click of a tap that races a
+// re-render (the peek repaints every 1.2s, lists repaint on every SSE event)
+// or that it spent on a hover. The Send buttons own their taps above; this is
+// the same rescue for every other button: a still, short tap on a button that
+// gets no click within 450ms clicks it. It never fires when any click arrived,
+// when a handler took the touch (preventDefault), after a long press or a
+// move, or on a tap that stopped a fling. A late real click on the button it
+// rescued is swallowed, so one tap is one action. Each rescue and each
+// swallow is a `tap-recovered` beacon, so how often it happens is on record.
+const _TAP_RESCUE_SEL = 'button, [onclick], [role="button"]';
+const _TAP_RESCUE_SKIP = 'input, textarea, select, label, [contenteditable="true"], a[href]';
+let _tapRescue = null, _tapRescueLastScroll = 0, _tapRescueDragAt = 0, _tapRescued = null;
+function _tapRescueDesc(el) {
+  if (!el) return '';
+  return (el.tagName || '').toLowerCase() + (el.id ? '#' + el.id : '')
+    + (el.classList && el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '')
+    + ' ' + String(el.getAttribute('onclick') || el.textContent || '').trim().slice(0, 50);
+}
+function _tapRescueBeacon(verdict, el, extra) {
+  try {
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ kind: 'tap-recovered', verdict, measured: true, n_considered: 1, ver: APP_VER, target: _tapRescueDesc(el) }, extra || {})) }).catch(() => {});
+  } catch (e) { /* a beacon never breaks a tap */ }
+}
+// The button at the tap now: the one touched, or the one a re-render put in its place.
+function _tapRescueTarget(t) {
+  if (t.el.isConnected) return { el: t.el, detached: false };
+  // A replacement is only known by its handler or id; with neither, a different
+  // button now under the finger must not be pressed in its place.
+  if (!t.onclick && !t.id) return { el: null, detached: true };
+  const at = document.elementFromPoint(t.x, t.y);
+  const el = at && at.closest && at.closest(_TAP_RESCUE_SEL);
+  if (!el || (t.onclick && el.getAttribute('onclick') !== t.onclick) || (!t.onclick && el.id !== t.id)) return { el: null, detached: true };
+  return { el, detached: true };
+}
+if ('ontouchstart' in window) {
+  document.addEventListener('scroll', () => { _tapRescueLastScroll = performance.now(); }, { capture: true, passive: true });
+  document.addEventListener('touchstart', e => {
+    _tapRescue = null;
+    // A new touch means any click from here on is this tap's, so the late
+    // click a rescue waits to swallow can no longer be told apart. Press it.
+    _tapRescued = null;
+    if (e.touches.length !== 1) return;
+    const el = e.target && e.target.closest && e.target.closest(_TAP_RESCUE_SEL);
+    if (!el || el.closest(_TAP_RESCUE_SKIP)) return;
+    const p = e.touches[0];
+    // A tap that stops a fling (a scroll the person's own drag started) is not
+    // a press of what was under it. A scroll the page made itself, like the
+    // peek following a streaming worker, is no reason to drop the tap.
+    const now = performance.now();
+    if (now - _tapRescueLastScroll < 250 && now - _tapRescueDragAt < 3000) return;
+    const t = { el, x: p.clientX, y: p.clientY, at: performance.now(), onclick: el.getAttribute('onclick'), id: el.id, clicked: false };
+    _tapRescue = t;
+    e.target.addEventListener('touchend', ev => _tapRescueEnd(t, ev), { once: true, passive: true });
+  }, { capture: true, passive: true });
+  document.addEventListener('touchmove', e => {
+    _tapRescueDragAt = performance.now();
+    const t = _tapRescue, p = e.touches && e.touches[0];
+    if (t && p && (Math.abs(p.clientX - t.x) > 10 || Math.abs(p.clientY - t.y) > 10)) _tapRescue = null;
+  }, { capture: true, passive: true });
+  document.addEventListener('touchcancel', () => { _tapRescue = null; }, { capture: true, passive: true });
+  document.addEventListener('click', e => {
+    if (_tapRescue) _tapRescue.clicked = true;
+    const r = _tapRescued;
+    if (r && e.isTrusted && performance.now() - r.at < 1000 && (e.target === r.el || (r.el.contains && r.el.contains(e.target)))) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      _tapRescued = null;
+      _tapRescueBeacon('late_click_swallowed', r.el);
+    }
+  }, true);
+}
+// The touch's own target gets its touchend even after a re-render took it out
+// of the page, when nothing above it hears a thing; so the end is heard there,
+// and judged 450ms later, after every handler has had its turn.
+function _tapRescueEnd(t, e) {
+  if (_tapRescue !== t) return;
+  if (performance.now() - t.at > 600) { _tapRescue = null; return; }
+  setTimeout(() => {
+    if (_tapRescue !== t) return;
+    _tapRescue = null;
+    if (t.clicked || e.defaultPrevented) return;
+    const { el, detached } = _tapRescueTarget(t);
+    if (!el) { _tapRescueBeacon('tap_lost_target_gone', t.el, { detached }); return; }
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+    _tapRescued = { el, at: performance.now() };
+    _tapRescueBeacon('tap_recovered', el, { detached, ms: Math.round(performance.now() - t.at) });
+    el.click();
+  }, 450);
+}
 function slashAcBeforeInput(e) { _sendBeforeInput(e, sendPeekCmd); }
 function cardSlashAcBeforeInput(name, e) { _sendBeforeInput(e, () => sendFromInput(name)); }
 
