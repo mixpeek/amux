@@ -1927,6 +1927,8 @@ async fn begin_auth(
             let (url, verifier) = if p.category == "Google" {
                 // One grant covers the whole Google family: union scopes, so
                 // Ethan approves ONCE per account (see the broker doc above).
+                // select_account beside consent: the same second-account 400
+                // as the Gmail connect (AF-1691, gmail_auth.rs).
                 let scope = google_union_scopes(p);
                 granted_scope = scope.clone();
                 let verifier = token_urlsafe(64);
@@ -1935,7 +1937,7 @@ async fn begin_auth(
                     format!(
                         "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id={}\
                          &redirect_uri={}&scope={}&state={state}&access_type=offline\
-                         &include_granted_scopes=true&prompt=consent&login_hint={}\
+                         &include_granted_scopes=true&prompt=consent%20select_account&login_hint={}\
                          &code_challenge={challenge}&code_challenge_method=S256",
                         urlencode(&client_id),
                         urlencode(&redirect_uri),
@@ -4927,6 +4929,8 @@ mod tests {
         assert_eq!(qparam(url, "access_type"), Some("offline"));
         assert_eq!(qparam(url, "code_challenge_method"), Some("S256"));
         assert_eq!(qparam(url, "login_hint"), Some(urlencode(ACCT).as_str()));
+        assert_eq!(qparam(url, "prompt"), Some("consent%20select_account"),
+            "the account chooser, so a second signed-in Workspace account does not 400 (AF-1691)");
         // The redirect URI is the GMAIL one — the only URI already registered
         // on the shared client. Issuing /api/connectors/google/callback here
         // is the regression that dead-ended the first live Reconnect at
