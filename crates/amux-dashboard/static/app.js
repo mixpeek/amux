@@ -54531,7 +54531,15 @@ function _sxCronText(f) {
   return 'cron: minute ' + mi + ', hour ' + hr + ', day of month ' + dom + ', month ' + mon + ', weekday ' + dow;
 }
 // Short label for the Frequency column ("Every 10m", "Daily 7:00 PM", "Mon 6:00 AM").
+// The event a schedule fires on (`trigger_on`, schedule_trigger.rs), or ''.
+function _sxTrigger(s) { return String((s && s.trigger_on) || '').trim(); }
 function _sxFreq(s) {
+  const on = _sxTrigger(s);
+  if (on && !s.schedule_expr && s.sched_type !== 'once') return 'on ' + on;
+  if (on) return _sxFreqClock(s) + ' + on ' + on;
+  return _sxFreqClock(s);
+}
+function _sxFreqClock(s) {
   if (s.sched_type === 'once' && !s.schedule_expr) {
     const d = s.run_at ? new Date(String(s.run_at).replace(' ', 'T')) : null;
     return 'Once' + (d && !isNaN(d) ? ' ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + _sxFmtClock(d.getHours(), d.getMinutes()) : '');
@@ -54552,7 +54560,10 @@ function _sxFreq(s) {
   return s.schedule_expr;
 }
 // A sentence for the details panel and the create preview.
-function _sxDescribe(expr, stype, runAt) {
+function _sxDescribe(expr, stype, runAt, triggerOn) {
+  if (stype === 'event' && !expr) {
+    return 'Runs each time ' + (triggerOn || 'its event') + ' happens, with the event handed to the run. It never runs on the clock.';
+  }
   if (stype === 'once' && !expr) {
     const d = runAt ? new Date(String(runAt).replace(' ', 'T')) : null;
     return d && !isNaN(d) ? 'Runs once, on ' + d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ', then disables itself.' : 'Runs once, then disables itself.';
@@ -54573,7 +54584,7 @@ function _sxDescribe(expr, stype, runAt) {
 // Planned runs per day for the create preview. The list uses the server's
 // planned_fires_day; this is only for an expression that is not saved yet.
 function _sxPlannedPerDay(expr, stype) {
-  if (stype === 'once' && !expr) return null;
+  if ((stype === 'once' || stype === 'event') && !expr) return null;
   const p = _sxParseExpr(expr);
   if (!p) return null;
   switch (p.kind) {
@@ -54622,6 +54633,7 @@ function _sxWorkerChip(s, sessMap) {
 function _sxNextCell(s, st) {
   if (!s.enabled) return '<span class="sx-dim" title="Paused: no next run">paused</span>';
   const ms = _sxNextMs(s);
+  if (!ms && _sxTrigger(s)) return '<span class="sx-dim" title="Runs when its event happens, not on a clock">on event</span>';
   if (!ms) return '<span class="sx-dim" title="No next run recorded">none</span>';
   const abs = new Date(ms).toLocaleString();
   if (ms < Date.now()) {
@@ -55366,7 +55378,7 @@ function _sxRenderDetail() {
       ['Type', s.kind === 'shell'
         ? '<span class="sx-type-line">' + _sxTypeIcon(s) + ' Run a command <span class="sx-dim">(shell, on this machine, no model cost)</span></span>'
         : '<span class="sx-type-line">' + _sxTypeIcon(s) + ' Trigger a worker <span class="sx-dim">(tmux, a full model turn per run)</span></span>'],
-      ['Frequency', `${esc(_sxFreq(s))}<div class="sx-dim sx-sub">${esc(_sxDescribe(s.schedule_expr, s.sched_type, s.run_at))}</div>`
+      ['Frequency', `${esc(_sxFreq(s))}<div class="sx-dim sx-sub">${esc(_sxDescribe(s.schedule_expr, s.sched_type, s.run_at, _sxTrigger(s)))}</div>`
         + (s.schedule_expr ? `<code class="sx-expr">${esc(s.schedule_expr)}</code>` : '')],
       ['Next run', s.enabled ? _sxFmtWhen(s.next_run_ms || s.next_run) : '<span class="sx-dim">paused</span>'],
       ['Runs per day', rs
@@ -59334,7 +59346,7 @@ function _populateSessionSelect(selectId, current) {
 let _sxPreset = 'everyN';
 let _sxOrig = null;          // the stored schedule fields when editing
 let _sxSchedDirty = false;   // did the user touch the schedule controls?
-const _SX_PRESETS = ['minute', 'everyN', 'hour', 'daily', 'weekdays', 'weekly', 'monthly', 'once', 'custom'];
+const _SX_PRESETS = ['minute', 'everyN', 'hour', 'daily', 'weekdays', 'weekly', 'monthly', 'once', 'event', 'custom'];
 
 function _sxCreateSection(sec) {
   ['basic', 'advanced', 'template'].forEach(k => {
@@ -59372,6 +59384,7 @@ function _sxSetPreset(p, quiet) {
     if (ra && !ra.value) ra.value = _sxLocalInput(new Date(Date.now() + 3600000));
     try { _dpSyncLabel(ra); } catch (e) {}
   }
+  if (p === 'event') _sxLoadTriggerTypes();
   if (p === 'custom') {
     const ex = document.getElementById('sched-expr');
     if (ex && !ex.value) {
@@ -59379,6 +59392,37 @@ function _sxSetPreset(p, quiet) {
       ex.value = cur || '0 9 * * 1-5';
     }
   }
+  _sxRenderPreview();
+}
+// "On an event": the type picker, fed by the event catalog the subscription
+// engine already publishes. LinkedIn first (the request that built this), then
+// the rest by how busy they are. A stored type the catalog does not list stays
+// selectable, so an edit never silently moves the trigger.
+let _sxTriggerTypes = null;
+function _sxSetTriggerValue(v) {
+  const sel = document.getElementById('sched-trigger-on');
+  if (!sel) return;
+  sel.dataset.want = v || '';
+  if (v && ![...sel.options].some(o => o.value === v)) sel.add(new Option(v, v));
+  sel.value = v || sel.value;
+}
+async function _sxLoadTriggerTypes() {
+  const sel = document.getElementById('sched-trigger-on');
+  if (!sel) return;
+  if (!_sxTriggerTypes) {
+    try {
+      const r = await fetch(API + '/api/subscriptions/catalog');
+      const j = r.ok ? await r.json() : {};
+      _sxTriggerTypes = (j.types || []).map(t => ({ type: t.type, meaning: t.meaning || '', count: t.count || 0 }));
+    } catch (e) { _sxTriggerTypes = []; }
+  }
+  const li = _sxTriggerTypes.filter(t => /^linkedin\./.test(t.type));
+  const rest = _sxTriggerTypes.filter(t => !/^linkedin\./.test(t.type)).sort((a, b) => b.count - a.count);
+  const opt = t => `<option value="${esc(t.type)}" title="${esc(t.meaning)}">${esc(t.type)}</option>`;
+  const want = sel.dataset.want || sel.value || 'linkedin.message_received';
+  sel.innerHTML = '<optgroup label="LinkedIn"><option value="linkedin.*">linkedin.* (all LinkedIn activity)</option>'
+    + li.map(opt).join('') + '</optgroup><optgroup label="Other events">' + rest.map(opt).join('') + '</optgroup>';
+  _sxSetTriggerValue(want);
   _sxRenderPreview();
 }
 function _sxAdvExpr(v) {
@@ -59400,7 +59444,9 @@ function _sxVal(id) { const el = document.getElementById(id); return el ? String
 function _sxBuildSchedule() {
   if (_sxOrig && !_sxSchedDirty) {
     const once = _sxOrig.sched_type === 'once' && !_sxOrig.expr;
-    return { stype: once ? 'once' : 'recurring', schedExpr: once ? '' : _sxOrig.expr, run_at: once ? (_sxOrig.run_at || '') : '' };
+    const event = !!_sxOrig.trigger_on && !_sxOrig.expr && !once;
+    return { stype: event ? 'event' : once ? 'once' : 'recurring', schedExpr: once || event ? '' : _sxOrig.expr,
+      run_at: once ? (_sxOrig.run_at || '') : '', trigger_on: _sxOrig.trigger_on || '' };
   }
   const time = _sxVal('sched-time');
   const needTime = ['daily', 'weekdays', 'weekly', 'monthly'].includes(_sxPreset);
@@ -59427,6 +59473,11 @@ function _sxBuildSchedule() {
       if (!ra) return { error: 'Pick a date and time' };
       return { stype: 'once', schedExpr: '', run_at: ra };
     }
+    case 'event': {
+      const on = _sxVal('sched-trigger-on');
+      if (!on) return { error: 'Pick the event that runs it' };
+      return { stype: 'event', schedExpr: '', run_at: '', trigger_on: on, criteria: _sxVal('sched-trigger-criteria') };
+    }
     case 'custom': {
       const e = _sxVal('sched-expr');
       if (!e) return { error: 'Enter a schedule expression' };
@@ -59441,12 +59492,14 @@ function _sxRenderPreview() {
   const b = _sxBuildSchedule();
   const shell = !!document.getElementById('sched-kind-shell')?.checked;
   if (b.error) { el.innerHTML = '<span class="ui-error">' + esc(b.error) + '</span>'; return; }
-  const known = b.stype === 'once' || !!_sxParseExpr(b.schedExpr);
-  const desc = _sxDescribe(b.schedExpr, b.stype, b.run_at);
+  const known = b.stype === 'once' || b.stype === 'event' || !!_sxParseExpr(b.schedExpr);
+  const desc = _sxDescribe(b.schedExpr, b.stype, b.run_at, b.trigger_on)
+    + (b.stype === 'event' && b.criteria ? ' Only when: ' + b.criteria + '.' : '');
   const rate = _sxPlannedPerDay(b.schedExpr, b.stype);
   let cost;
   if (shell) cost = 'Runs on this machine: no model turn and no cost per run.';
   else if (b.stype === 'once') cost = 'One message to the worker: one full model turn.';
+  else if (b.stype === 'event') cost = 'Each matching event sends this message, with the event, to the worker as a full model turn (about $6 a run, measured in AF-216). Repeats of the same item inside the cooldown are dropped.';
   else if (rate != null) cost = 'About ' + _sxFmtRate(rate) + ' run(s) a day. Each one sends this message to the worker as a full model turn (about $6 a run, the figure measured in AF-216), so roughly $' + (rate * 6).toFixed(2) + ' a day.';
   else cost = 'Each run sends this message to the worker as a full model turn (about $6 a run, measured in AF-216).';
   el.innerHTML = `<div class="${known ? '' : 'ui-error'}">${esc(desc)}</div>`
@@ -59513,6 +59566,9 @@ function updateSchedKindUI() {
 function _sxPresetFromSchedule(s) {
   const out = { preset: 'custom', expr: s.schedule_expr || '' };
   if (s.sched_type === 'once' && !s.schedule_expr) { out.preset = 'once'; out.run_at = s.run_at || ''; return out; }
+  if (_sxTrigger(s) && !s.schedule_expr) {
+    out.preset = 'event'; out.trigger_on = _sxTrigger(s); out.criteria = (s.trigger && s.trigger.criteria) || ''; return out;
+  }
   const p = _sxParseExpr(s.schedule_expr);
   if (!p) return out;
   if (p.kind === 'interval') {
@@ -59556,6 +59612,8 @@ function _sxApplyToForm(src, opts) {
   if (pre.dom) setVal('sched-monthday', pre.dom);
   setVal('sched-run-at', pre.run_at && String(pre.run_at).includes('T') ? String(pre.run_at).slice(0, 16) : '');
   setVal('sched-expr', pre.preset === 'custom' ? pre.expr : '');
+  _sxSetTriggerValue(pre.trigger_on || '');
+  setVal('sched-trigger-criteria', pre.criteria || '');
   updateSchedKindUI();
   _sxSetPreset(pre.preset, !!opts.quiet);
   try { _dpSyncLabel(document.getElementById('sched-run-at')); } catch (e) {}
@@ -59580,7 +59638,8 @@ function openSchedModal(editId, opts) {
   document.querySelectorAll('#sched-overlay [aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
   const s = editId ? (schedules || []).find(x => x.id === editId) : null;
   if (s) {
-    _sxOrig = { expr: s.schedule_expr || '', sched_type: s.sched_type || 'recurring', run_at: s.run_at || '' };
+    _sxOrig = { expr: s.schedule_expr || '', sched_type: s.sched_type || 'recurring', run_at: s.run_at || '',
+      trigger_on: _sxTrigger(s), criteria: (s.trigger && s.trigger.criteria) || '' };
     _sxApplyToForm(s, { quiet: true });
     document.getElementById('sched-modal-title').textContent = 'Edit ' + s.id;
     document.getElementById('sched-modal-sub').textContent = 'Changes are recorded in the schedule\'s change history.';
@@ -59763,16 +59822,23 @@ async function saveSchedModal() {
   const b = _sxBuildSchedule();
   if (b.error) { _sxCreateSection('basic'); showToast(b.error); return; }
 
-  // watch / done_pattern / done_action / watch_timeout / trigger_on /
-  // trigger_cooldown / trigger_sessions / fan_out are refused by the server
-  // (400, AMUX-2680): stored, never read. They are not in the payload for the
-  // same reason they are not on the form.
+  // watch / done_pattern / done_action / watch_timeout / fan_out are refused
+  // by the server (400, AMUX-2680): stored, never read. They are not in the
+  // payload for the same reason they are not on the form. trigger_on is
+  // honoured (schedule_trigger.rs): "On an event" sends it, every other
+  // preset clears it.
   const worktree = document.getElementById('sched-worktree').checked ? 1 : 0;
   const payload = { title, kind, command, sched_type: b.stype, recurrence: null, run_at: b.run_at,
                     schedule_expr: b.schedExpr || null,
+                    trigger_on: b.trigger_on || '',
                     worktree, worker,
                     pass_fail: passFail ? 1 : 0, pass_check: passFail ? passCheck : null,
                     by: 'dashboard' };
+  // The criteria are compiled by the helper model, so they are sent only when
+  // they changed: an unrelated edit does not recompile them.
+  if (b.stype === 'event' && b.criteria !== undefined && b.criteria !== ((_sxOrig && _sxOrig.criteria) || '')) {
+    payload.trigger_criteria = b.criteria;
+  }
   const editId = _schedEditId;
   const gen = _sxModalGen;
   const url = editId ? API + '/api/schedules/' + editId : API + '/api/schedules';
@@ -59781,6 +59847,11 @@ async function saveSchedModal() {
   // with the parser's reason and forms that work. It used to surface only as
   // a "400: unparseable schedule_expr" toast (scheduler e2e, 2026-10-11).
   const onRefused = (status, j) => {
+    if (j && j.code === 'schedule_trigger_invalid') {
+      _sxCreateSection('basic');
+      _sxInvalid(j.field === 'trigger_criteria' ? 'sched-trigger-criteria' : 'sched-trigger-on', j.error);
+      return;
+    }
     if (j && (j.code === 'pass_check_required' || j.code === 'pass_check_invalid')) {
       _sxCreateSection('basic');
       _sxInvalid('sched-pass-check', j.error);

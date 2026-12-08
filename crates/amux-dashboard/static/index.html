@@ -3080,6 +3080,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               <button type="button" class="sx-preset" data-preset="weekly" onclick="_sxSetPreset('weekly')">Weekly</button>
               <button type="button" class="sx-preset" data-preset="monthly" onclick="_sxSetPreset('monthly')">Monthly</button>
               <button type="button" class="sx-preset" data-preset="once" onclick="_sxSetPreset('once')">Once</button>
+              <button type="button" class="sx-preset" data-preset="event" onclick="_sxSetPreset('event')">On an event</button>
               <button type="button" class="sx-preset" data-preset="custom" onclick="_sxSetPreset('custom')">Custom (cron)</button>
             </div>
             <div class="sx-preset-fields">
@@ -3101,6 +3102,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               </label>
               <label class="sx-pf sx-pf-wide" data-for="once">Run at
                 <input id="sched-run-at" type="datetime-local" class="input amux-dp" oninput="_sxSchedTouched()">
+              </label>
+              <label class="sx-pf sx-pf-wide" data-for="event">Event
+                <select id="sched-trigger-on" class="input sx-mono" onchange="_sxSchedTouched()"></select>
+              </label>
+              <label class="sx-pf sx-pf-wide" data-for="event">Only when
+                <input id="sched-trigger-criteria" class="input" type="text" placeholder="optional, in plain words: a message from Raj Das" autocomplete="off" oninput="_sxSchedTouched()">
               </label>
               <label class="sx-pf sx-pf-wide" data-for="custom">Expression
                 <input id="sched-expr" class="input sx-mono" type="text" placeholder='"0 9 * * 1-5", "every 45m", "every morning"' autocomplete="off" oninput="_sxSchedTouched()">

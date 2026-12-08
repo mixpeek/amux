@@ -38,6 +38,7 @@ pub mod dictation_events;
 pub mod outbound_feed;
 pub mod whatsapp;
 pub mod schedule_authority;
+pub mod schedule_trigger;
 pub mod connector_scope;
 pub mod email_scope;
 pub mod human_proof;

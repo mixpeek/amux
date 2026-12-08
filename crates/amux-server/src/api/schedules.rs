@@ -200,15 +200,18 @@ async fn shell_output(State(state): State<AppState>, Path(id): Path<String>, Que
 /// but it is a runtime job with a durable dedupe key and a named consumer,
 /// not seven columns and a checkbox. Carded as AMUX-2756 rather than
 /// half-ported.
-pub const UNHONOURED_FIELDS: [&str; 8] = [
+///
+/// BUILT 2026-12-08 (api/schedule_trigger.rs): `trigger_on`,
+/// `trigger_cooldown` and `trigger_sessions` are honoured now, backed by one
+/// managed row in the event-subscription engine, whose dispatcher has the
+/// durable cursor and dedupe key this paragraph asked for. They left this
+/// list; the watcher half stays refused.
+pub const UNHONOURED_FIELDS: [&str; 5] = [
     "fan_out",
     "watch",
     "watch_timeout",
     "done_pattern",
     "done_action",
-    "trigger_on",
-    "trigger_cooldown",
-    "trigger_sessions",
 ];
 
 /// [`UNHONOURED_FIELDS`] as a header value. A header needs a `&'static str`,
@@ -218,7 +221,7 @@ pub const UNHONOURED_FIELDS: [&str; 8] = [
 /// same silent absence it exists to announce.
 const UNHONOURED_FIELDS_HEADER: &str =
     "not implemented (stored, never read; AMUX-2680): fan_out, watch, watch_timeout, done_pattern, \
-     done_action, trigger_on, trigger_cooldown, trigger_sessions";
+     done_action";
 
 /// The subset of [`UNHONOURED_FIELDS`] that ARM a dead feature, and the value
 /// that means "not armed".
@@ -250,12 +253,6 @@ fn armed_unhonoured(body: &ScheduleBody) -> Vec<&'static str> {
     {
         out.push("done_action");
     }
-    if set(&body.trigger_on) {
-        out.push("trigger_on");
-    }
-    if set(&body.trigger_sessions) {
-        out.push("trigger_sessions");
-    }
     out
 }
 
@@ -276,9 +273,9 @@ fn unhonoured_refusal(fields: &[&'static str]) -> Response {
             ),
             "unhonoured": fields,
             "unhonoured_all": UNHONOURED_FIELDS,
-            "why": "the pane-polling watcher (watch/done_pattern/done_action) and the \
-                    event-trigger loop (trigger_on/trigger_sessions) were not ported from the \
-                    Python server; the columns survive so old rows still load",
+            "why": "the pane-polling watcher (watch/done_pattern/done_action) was not ported \
+                    from the Python server; the columns survive so old rows still load. Event \
+                    triggers (trigger_on) are honoured",
             "instead": "for a loop that stops when the work is done, have the worker report it \
                         (POST /api/sessions/<name>/report) or disable the schedule from the \
                         session — a regex over a rendered terminal pane cannot see what the \
@@ -696,6 +693,7 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
         }
         // Every run row the window considered, fleet-wide: the denominator
         // that makes a 0 beside it readable as "quiet", not "never measured".
+        let triggers = super::schedule_trigger::views(&conn);
         let window_rows: i64 = fires.values().sum::<i64>();
         let total: i64 = window_rows.max(1);
         let now = Local::now();
@@ -723,6 +721,7 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
                     "n_considered": window_rows,
                 });
                 v["locked"] = json!(!s.str_field("locked_by").trim().is_empty());
+                v["trigger"] = triggers.get(s.id()).cloned().unwrap_or(Value::Null);
                 let (class, planned) = cadence_class(s.schedule_expr(), s.str_field("sched_type"));
                 v["cadence_class"] = json!(class);
                 v["planned_fires_day"] = planned
@@ -797,6 +796,7 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
 /// - `routine`: hourly to daily, including `every weekday at`.
 /// - `weekly`: weekly, monthly, or an interval longer than a day.
 /// - `once`: a one-shot with no recurring expression.
+/// - `event`: fires only on events (`trigger_on`, schedule_trigger.rs).
 /// - `unknown`: an expression this parser cannot read. It will not fire
 ///   either, so the page must not file it as a healthy routine.
 ///
@@ -805,7 +805,14 @@ pub async fn list(State(state): State<AppState>, Query(p): Query<ListParams>) ->
 /// the weekday the page happened to be opened on.
 pub(crate) fn cadence_class(expr: Option<&str>, sched_type: &str) -> (&'static str, Option<f64>) {
     let Some(expr) = expr.map(str::trim).filter(|e| !e.is_empty()) else {
-        return (if sched_type == "once" { "once" } else { "unknown" }, None);
+        return (
+            match sched_type {
+                "once" => "once",
+                "event" => "event",
+                _ => "unknown",
+            },
+            None,
+        );
     };
     let Ok(parsed) = ScheduleExpr::parse(expr) else {
         return ("unknown", None);
@@ -897,12 +904,16 @@ pub async fn get_one(State(state): State<AppState>, Path(id): Path<String>) -> R
     let store = state.store.clone();
     let joined = crate::db::interactions::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.read()?;
-        Ok(get_schedule(&conn, &id)?)
+        Ok(get_schedule(&conn, &id)?.map(|s| {
+            let t = super::schedule_trigger::view(&conn, s.id());
+            (s, t)
+        }))
     })
     .await;
     match joined {
-        Ok(Ok(Some(s))) => {
+        Ok(Ok(Some((s, trigger)))) => {
             let mut v = s.to_json();
+            v["trigger"] = trigger;
             crate::runtime_jobs::schedule_failure::expose(&mut v);
             expose_instants(&mut v);
             // A tombstone must not read as live (AMUX-3431): the raw row
@@ -978,6 +989,15 @@ pub struct ScheduleBody {
     pub trigger_cooldown: Option<i64>,
     #[serde(default)]
     pub trigger_sessions: Option<String>,
+    /// With `trigger_on`: a filter over the event, in the event-subscription
+    /// shape (`{"field":"from_name","op":"eq","value":"Raj Das"}`, `all`,
+    /// `any`, `not`). Kept on the managed subscription. `{}` clears it.
+    #[serde(default)]
+    pub trigger_filter: Option<Value>,
+    /// With or instead of `trigger_on`: which events, in plain words, compiled
+    /// once to a filter by the helper model (as POST /api/subscriptions does).
+    #[serde(default)]
+    pub trigger_criteria: Option<String>,
     #[serde(default)]
     pub exit_actions: Option<Value>,
     /// Pass/fail (runtime_jobs/schedule_check.rs): a shell command whose exit
@@ -1228,6 +1248,23 @@ pub async fn create(
     if !dead.is_empty() {
         return unhonoured_refusal(&dead);
     }
+    let trig = match super::schedule_trigger::resolve(
+        &state,
+        body.trigger_on.as_deref(),
+        body.trigger_filter.as_ref(),
+        body.trigger_criteria.as_deref(),
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    if body.trigger_on.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if let Some(p) = &trig.pattern {
+            body.trigger_on = Some(p.clone());
+        }
+    }
+    let triggered = body.trigger_on.as_deref().is_some_and(|t| !t.trim().is_empty());
     let pass_in = match pass_check_input(&body) {
         Ok(p) => p,
         Err(r) => return *r,
@@ -1270,7 +1307,15 @@ pub async fn create(
         .filter(|s| !s.is_empty());
     let mut probe_row = DurableSchedule::from_map(Map::new());
     apply_bounds(&mut probe_row, &bounds_in);
+    // EVENT-ONLY: a trigger with no clock (no expression, no once, no run_at)
+    // never fires on time. `next_run` stays empty, which the scheduler's due
+    // query skips (`next_run != ''`), so the tick cannot fire it.
+    let event_only = triggered
+        && expr.is_none()
+        && bounds_in.once.is_none()
+        && body.run_at.as_deref().map(str::trim).unwrap_or("").is_empty();
     let (sched_type, next_run) = match expr {
+        _ if event_only => ("event".to_string(), String::new()),
         Some(e) => match ScheduleExpr::parse(e) {
             Ok(parsed) => (
                 "recurring".to_string(),
@@ -1413,6 +1458,7 @@ pub async fn create(
     let slot: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let slot_w = slot.clone();
     let by_w = by.clone();
+    let trig_w = trig.clone();
     let write = state
         .store
         .write_async(move |conn| {
@@ -1421,6 +1467,8 @@ pub async fn create(
             m.insert("id".into(), json!(id));
             let row = DurableSchedule::from_map(m);
             insert_schedule(conn, &row)?;
+            let synced = super::schedule_trigger::sync(conn, &row, &trig_w)?;
+            synced.log(&id, row.str_field("trigger_on"));
             // Creation is a mutation too (AMUX-1812: unaudited creates were
             // half the forensics gap). created-enabled is the AC-139
             // discriminator — record it.
@@ -1445,9 +1493,11 @@ pub async fn create(
                 Some(&principal),
             )?;
             let events = vec![ev(&id, MutationKind::Created)];
+            let mut out = row.to_json();
+            out["trigger"] = super::schedule_trigger::view(conn, &id);
             finish(
                 &slot_w,
-                row.to_json(),
+                out,
                 WriteOutcome {
                     applied: true,
                     events,
@@ -1485,6 +1535,9 @@ pub async fn create(
                 }
                 if let Some(n) = when_note(o) {
                     o.insert("when_note".into(), n);
+                }
+                if let Some(c) = &trig.compiled {
+                    o.insert("trigger_compiled".into(), c.clone());
                 }
                 attach_isolated_note(o, "create");
             }
@@ -1648,6 +1701,22 @@ pub async fn patch(
     if !dead.is_empty() {
         return unhonoured_refusal(&dead);
     }
+    let trig = match super::schedule_trigger::resolve(
+        &state,
+        body.trigger_on.as_deref(),
+        body.trigger_filter.as_ref(),
+        body.trigger_criteria.as_deref(),
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    if body.trigger_on.is_none() {
+        if let Some(p) = &trig.pattern {
+            body.trigger_on = Some(p.clone());
+        }
+    }
     let pass_in = match pass_check_input(&body) {
         Ok(p) => p,
         Err(r) => return *r,
@@ -1786,7 +1855,8 @@ pub async fn patch(
                 s.set("done_action", json!(v));
             }
             if let Some(v) = &body.trigger_on {
-                s.set("trigger_on", json!(v));
+                let v = v.trim();
+                s.set("trigger_on", if v.is_empty() { Value::Null } else { json!(v) });
             }
             if let Some(v) = body.trigger_cooldown {
                 s.set("trigger_cooldown", json!(v));
@@ -1874,7 +1944,26 @@ pub async fn patch(
             }
 
             // Recompute next_run from the (possibly new) expr, Python-style.
+            let triggered = !s.str_field("trigger_on").trim().is_empty();
             match s.schedule_expr().map(str::to_string) {
+                // Event-only: no clock, so nothing for the tick to fire. A
+                // recurring row that loses its expression while it has a
+                // trigger becomes event-only rather than a daily (see below).
+                None if triggered
+                    && body.run_at.as_deref().map(str::trim).unwrap_or("").is_empty()
+                    && bounds_in.once.is_none()
+                    && (s.str_field("sched_type") == "event"
+                        || (s.str_field("sched_type") == "recurring"
+                            && s.str_field("recurrence").trim().is_empty())) =>
+                {
+                    s.set("sched_type", json!("event"));
+                    s.set("next_run", json!(""));
+                }
+                // An event-only row whose trigger was cleared has no clock and
+                // no event: it stays unarmed rather than defaulting to daily.
+                None if s.str_field("sched_type") == "event" => {
+                    s.set("next_run", json!(""));
+                }
                 Some(e) => {
                     s.set("sched_type", json!("recurring"));
                     let nr = ScheduleExpr::parse(&e)
@@ -1915,6 +2004,8 @@ pub async fn patch(
             }
             s.set("updated", json!(chrono::Utc::now().timestamp()));
             update_schedule(conn, &s)?;
+            let synced = super::schedule_trigger::sync(conn, &s, &trig)?;
+            synced.log(s.id(), s.str_field("trigger_on"));
             if pass_changed {
                 // A new condition starts over: probe it now, no attempts used.
                 let armed = !s.str_field("pass_check").trim().is_empty();
@@ -1955,6 +2046,7 @@ pub async fn patch(
             }
             let events = vec![ev(s.id(), MutationKind::Updated)];
             let mut out = s.to_json();
+            out["trigger"] = super::schedule_trigger::view(conn, s.id());
             if was_deleted {
                 if let Some(o) = out.as_object_mut() {
                     o.insert("resurrected".into(), json!(true));
@@ -2066,6 +2158,10 @@ pub async fn delete_schedule(
             }
             let now_ts = chrono::Utc::now().timestamp();
             soft_delete_schedule(conn, s.id(), now_ts)?;
+            // Its event trigger goes with it, fire history included.
+            let mut gone = s.clone();
+            gone.set("deleted", json!(now_ts));
+            super::schedule_trigger::sync(conn, &gone, &Default::default())?.log(s.id(), "");
             // Deletes leave the same by_who trail as PATCHes (AMUX-1812: 8
             // schedules vanished with zero attribution).
             let old = json!({
@@ -2300,6 +2396,7 @@ pub async fn run_now(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    req: axum::extract::Request,
 ) -> Response {
     // SHADOW MODE (AMUX_RS_SCHEDULER=0): a run-now that recorded a run and
     // delivered nothing would be a lie in the run history. Refuse honestly,
@@ -2313,10 +2410,28 @@ pub async fn run_now(
             }),
         );
     }
-    // No body is parsed on purpose (Python parity): a claimed `by` from a
-    // body this endpoint never reads would be fabricated attribution.
+    // No `by` is parsed on purpose (Python parity): a claimed `by` from a
+    // body this endpoint never reads would be fabricated attribution. The one
+    // field read is `event`, and only from the event dispatcher
+    // (signals::execute_schedule_action), so a schedule fired by an event is
+    // handed that event (schedule_trigger.rs). "From the dispatcher" is the
+    // `SignalDispatch` request extension, which only the in-process call sets.
+    // A header would not do: any HTTP caller can send `x-amux-session`.
     let by = mutation_by(&headers, None);
-    let source = format!("manual:{by}");
+    let event: Option<Value> = if req.extensions().get::<super::signals::SignalDispatch>().is_some() {
+        axum::body::to_bytes(req.into_body(), 1 << 20)
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get("event").cloned())
+            .filter(Value::is_object)
+    } else {
+        None
+    };
+    let source = match &event {
+        Some(ev) => format!("event:{}", ev.get("type").and_then(Value::as_str).unwrap_or("unknown")),
+        None => format!("manual:{by}"),
+    };
 
     // READ the row first, then DELIVER outside any write lock, then RECORD what
     // delivery did. The old shape did the opposite — one write transaction that
@@ -2345,7 +2460,23 @@ pub async fn run_now(
         {
             return owner_lock_refusal(&id, "run", &by, &s);
         }
-        Ok(Ok((Some(s), _))) if !s.is_deleted() => s,
+        // A disabled schedule's trigger is disabled with it; this catches a
+        // schedule some other path switched off (an ended bound, the
+        // lifecycle sweep) before its subscription caught up.
+        Ok(Ok((Some(s), _))) if !s.is_deleted() && event.is_some() && !s.enabled() => {
+            tracing::info!(target: "amux::scheduler", schedule = %id, source = %source, measured = true, n_considered = 1,
+                verdict = "schedule_event_run_disabled", "an event matched a disabled schedule's trigger; not run");
+            return err(
+                StatusCode::CONFLICT,
+                json!({"error": format!("{id} is disabled; its event trigger does not run it"), "code": "schedule_disabled"}),
+            );
+        }
+        Ok(Ok((Some(mut s), _))) if !s.is_deleted() => {
+            if let Some(ev) = &event {
+                s.set(super::schedule_trigger::EVENT_KEY, ev.clone());
+            }
+            s
+        }
         Ok(Ok((Some(s), del_by))) => {
             // Running a deleted schedule by hand is the same fiction as
             // PATCHing one: it LOOKS live while the scheduler will never
@@ -3810,7 +3941,9 @@ mod tests {
             "a refusal must point somewhere real"
         );
 
-        // The editor's trigger-mode payload.
+        // The editor's old trigger-mode payload is HONOURED now
+        // (schedule_trigger.rs): it arms an event-only schedule backed by a
+        // managed subscription, with the sessions as its filter.
         let (st, body) = send(
             &app,
             "POST",
@@ -3823,11 +3956,11 @@ mod tests {
             &SES,
         )
         .await;
-        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(
-            body["unhonoured"],
-            json!(["trigger_on", "trigger_sessions"])
-        );
+        assert_eq!(st, StatusCode::CREATED, "{body}");
+        assert_eq!(body["sched_type"], json!("event"), "{body}");
+        assert_eq!(body["trigger"]["on"], json!("session_idle"), "{body}");
+        assert_eq!(body["trigger"]["sessions"], json!("backend, ts-gke"), "{body}");
+        assert_eq!(body["trigger"]["cooldown_s"], json!(120), "{body}");
 
         // PATCH is the OTHER way the editor armed these — guarding only
         // create would leave the hole open on every existing row.
@@ -3845,8 +3978,6 @@ mod tests {
             json!({ "watch": 1 }),
             json!({ "done_pattern": "done" }),
             json!({ "done_action": "notify" }),
-            json!({ "trigger_on": "board" }),
-            json!({ "trigger_sessions": "alpha" }),
         ] {
             let (st, body) = send(
                 &app,

@@ -548,7 +548,7 @@ async fn raise_in_store(
 // Signal subscriptions: event-driven worker coordination
 // ---------------------------------------------------------------------------
 
-fn ensure_subscription_tables(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn ensure_subscription_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(include_str!(
         "../../migrations/0130_signal_subscriptions.sql"
     ))?;
@@ -1325,8 +1325,16 @@ pub(crate) fn load_live_subs(conn: &Connection) -> rusqlite::Result<Vec<LiveSub>
 pub(crate) fn sub_matches(sub: &LiveSub, event_type: &str, session: &str, source: &str, ev: &Value) -> bool {
     glob_matches(&sub.pattern, event_type)
         && (sub.source_filter.is_empty() || glob_matches(&sub.source_filter, source))
-        && (sub.session_filter.is_empty() || glob_matches(&sub.session_filter, session))
+        && session_filter_matches(&sub.session_filter, session)
         && super::event_subs::filter_matches(&sub.filter, ev)
+}
+
+/// A session filter is one glob or a comma-separated list of them (the
+/// schedule editor's `trigger_sessions` is written "backend, ts-gke"). Empty
+/// matches every session.
+pub(crate) fn session_filter_matches(filter: &str, session: &str) -> bool {
+    let mut globs = filter.split(',').map(str::trim).filter(|g| !g.is_empty()).peekable();
+    globs.peek().is_none() || globs.any(|g| glob_matches(g, session))
 }
 
 fn render_template(template: &str, event_type: &str, data: &Value) -> String {
@@ -1494,7 +1502,7 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
     let outcome = match sub.action.as_str() {
         "send" => execute_send_action(state, sub.id, &sub.action_target, &send_sender(&sub.owner, &sub.action_target), &text).await,
         "board" => execute_board_action(state, &sub.action_target, event_type, &text).await,
-        "schedule" => execute_schedule_action(state, &sub.action_target).await,
+        "schedule" => execute_schedule_action(state, &sub.action_target, ev).await,
         "shell" => execute_shell_action(&sub.action_target, &text).await,
         "notify" => {
             let (outcome, root) = super::event_subs::notify(state, &sub.name, sub.notify_post, &text, ev).await;
@@ -1711,23 +1719,46 @@ async fn execute_board_action(
     }
 }
 
-async fn execute_schedule_action(state: &AppState, schedule_id: &str) -> String {
+/// The header the schedule action's run request carries, for attribution
+/// only. It decides nothing: any HTTP caller can send it.
+pub(crate) const DISPATCHER_SESSION: &str = "signal-dispatcher";
+
+/// Marks a run request as the event dispatcher's own. It is a request
+/// EXTENSION, set only on the in-process request below; no HTTP client can
+/// put one on a request, so `run_now` reads the body's `event` only when it
+/// is present.
+#[derive(Clone, Copy, Debug)]
+pub struct SignalDispatch;
+
+/// Run a schedule for one event. The event view travels in the body
+/// (`{"event": ...}`), so the run sees what fired it: a prompt schedule gets it
+/// appended to its prompt, a shell schedule as AMUX_EVENT. It used to POST an
+/// empty body, so a schedule fired by an event could not tell which one.
+async fn execute_schedule_action(state: &AppState, schedule_id: &str, ev: &Value) -> String {
     let url = format!("/api/schedules/{schedule_id}/run");
+    let event_type = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
     let req = axum::http::Request::builder()
         .method("POST")
         .uri(&url)
         .header("content-type", "application/json")
-        .header("x-amux-session", "signal-dispatcher")
-        .body(axum::body::Body::empty());
+        .header("x-amux-session", DISPATCHER_SESSION)
+        .body(axum::body::Body::from(json!({ "event": ev }).to_string()));
     match req {
-        Ok(r) => {
+        Ok(mut r) => {
+            r.extensions_mut().insert(SignalDispatch);
             let app = crate::api::router(state.clone());
             match tower::ServiceExt::oneshot(app, r).await {
                 Ok(resp) => {
                     let st = resp.status();
                     if st.is_success() {
+                        tracing::info!(target: "amux::signals", schedule = %schedule_id, event_type = %event_type,
+                            measured = true, n_considered = 1, verdict = "schedule_fired_by_event",
+                            "an event ran a schedule and handed it the event");
                         "triggered".to_string()
                     } else {
+                        tracing::warn!(target: "amux::signals", schedule = %schedule_id, event_type = %event_type,
+                            status = st.as_u16(), measured = true, n_considered = 1, verdict = "schedule_event_run_refused",
+                            "an event matched a schedule's trigger and the run was refused");
                         format!("http_{}", st.as_u16())
                     }
                 }

@@ -10134,6 +10134,8 @@ pub struct ScheduleFiringScope {
     pub total_enabled: i64,
     /// `sched_type='once'`: no cadence by design, nothing to be late against.
     pub one_shot: i64,
+    /// `sched_type='event'` with no expression: fires on events only.
+    pub event_only: i64,
     /// `not_before` still in the future: not due to have fired yet.
     pub not_started: i64,
     /// Seconds since this server process started.
@@ -10218,6 +10220,7 @@ pub fn enabled_schedules_are_firing(
             .map(|r| json!({"schedule_id": r.schedule_id, "expr": r.expr}))
             .collect::<Vec<_>>(),
         "one_shot": scope.one_shot,
+        "event_only": scope.event_only,
         "not_started": scope.not_started,
         "within_startup_grace": grace.len(),
         "uptime_s": uptime_s,
