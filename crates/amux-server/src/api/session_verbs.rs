@@ -3644,6 +3644,11 @@ pub(crate) fn detect_claude_status(raw_output: &str) -> String {
         .collect();
     let stripped: Vec<String> = raw_lines.iter().map(|l| strip_ansi(l)).collect();
     if gemini_composer_state(&raw_lines, &stripped).is_some() {
+        // Gemini's box is drawn whether or not a turn runs; its own status
+        // rows above the box say which (GitHub #507).
+        if gemini_turn_marker(&stripped).is_some() {
+            return "active".into();
+        }
         return "idle".into();
     }
     // OpenCode draws its composer too, and — like gemini — with NO ❯/› glyph,
@@ -12140,42 +12145,7 @@ fn gemini_composer_state(raw_lines: &[&str], stripped: &[String]) -> Option<Comp
     /// part most likely to be reworded, and a hint that stops matching fails
     /// toward `Typed` (see above) rather than toward a false confirmation.
     const HINT: &str = "type your message";
-    let is_run = |l: &str, ch: char| {
-        let t = l.trim();
-        t.chars().filter(|c| *c == ch).count() >= 4 && t.chars().all(|c| c == ch)
-    };
-    // v0.58 uses thin rules and a `>` prompt. Anchor on Gemini's own
-    // directory/model footer, not a generic rule or prose mentioning Gemini.
-    // The old half-block frame remains supported for already running clients.
-    let thin_box = stripped
-        .iter()
-        .rposition(|l| {
-            l.contains("workspace (/directory)") && l.contains("sandbox") && l.contains("/model")
-        })
-        .and_then(|footer| {
-            let bottom = footer.checked_sub(1)?;
-            if !is_run(&stripped[bottom], '\u{2500}') {
-                return None;
-            }
-            let top = stripped[..bottom]
-                .iter()
-                .rposition(|l| is_run(l, '\u{2500}'))?;
-            matches!(
-                stripped.get(top + 1)?.trim_start().chars().next(),
-                Some('>' | '*')
-            )
-            .then_some((top, bottom))
-        });
-    let (top, bottom) = thin_box.or_else(|| {
-        let top = stripped.iter().rposition(|l| is_run(l, '\u{2584}'))?;
-        let bottom = stripped
-            .iter()
-            .skip(top + 1)
-            .position(|l| is_run(l, '\u{2580}'))?
-            + top
-            + 1;
-        Some((top, bottom))
-    })?;
+    let (top, bottom) = gemini_composer_box(stripped)?;
     if bottom <= top + 1 {
         // A drawn box with no body line: painted, and empty.
         return Some(ComposerState::Empty);
@@ -12212,6 +12182,85 @@ fn gemini_composer_state(raw_lines: &[&str], stripped: &[String]) -> Option<Comp
         return Some(ComposerState::Placeholder(plain));
     }
     Some(ComposerState::Typed(plain))
+}
+
+/// Where Gemini CLI's input box sits in a stripped, blank-free frame: the
+/// indices of its top and bottom border lines. Shared by the composer reader
+/// and [`gemini_turn_marker`], which reads the status rows drawn above it.
+fn gemini_composer_box(stripped: &[String]) -> Option<(usize, usize)> {
+    let is_run = |l: &str, ch: char| {
+        let t = l.trim();
+        t.chars().filter(|c| *c == ch).count() >= 4 && t.chars().all(|c| c == ch)
+    };
+    // v0.58 uses thin rules and a `>` prompt. Anchor on Gemini's own
+    // directory/model footer, not a generic rule or prose mentioning Gemini.
+    // The old half-block frame remains supported for already running clients.
+    let thin_box = stripped
+        .iter()
+        .rposition(|l| {
+            l.contains("workspace (/directory)") && l.contains("sandbox") && l.contains("/model")
+        })
+        .and_then(|footer| {
+            let bottom = footer.checked_sub(1)?;
+            if !is_run(&stripped[bottom], '\u{2500}') {
+                return None;
+            }
+            let top = stripped[..bottom]
+                .iter()
+                .rposition(|l| is_run(l, '\u{2500}'))?;
+            matches!(
+                stripped.get(top + 1)?.trim_start().chars().next(),
+                Some('>' | '*')
+            )
+            .then_some((top, bottom))
+        });
+    thin_box.or_else(|| {
+        let top = stripped.iter().rposition(|l| is_run(l, '\u{2584}'))?;
+        let bottom = stripped
+            .iter()
+            .skip(top + 1)
+            .position(|l| is_run(l, '\u{2580}'))?
+            + top
+            + 1;
+        Some((top, bottom))
+    })
+}
+
+/// Which of Gemini CLI's own mid-turn rows sits above its input box, if any
+/// (GitHub #507, AF-1685).
+///
+/// Gemini draws its turn state in the rows between the transcript and the
+/// composer: the queued-input list, then the status row. Three spellings mean
+/// a turn is running:
+///
+/// - `Queued (press ↑ to edit):` heads the list of input typed during a turn.
+///   Gemini submits that input only when the turn ends.
+/// - `(esc to cancel, 29m 3s)` is the status row's cancel hint and timer,
+///   drawn only while the stream is responding.
+/// - `! Shell awaiting input (Tab to focus)` REPLACES the whole status row,
+///   spinner and timer included, while a shell tool has been quiet for a
+///   while. A long silent command (a land, a test run) shows only this, so
+///   the braille spinner scan in [`detect_claude_status`] found nothing and
+///   the frame read idle with a turn running under it.
+///
+/// Only the rows just above the box are read (gemini shows at most three
+/// queued previews plus a header, an overflow line and two status rows), so a
+/// reply that quotes these words higher in the transcript does not count.
+fn gemini_turn_marker(stripped: &[String]) -> Option<&'static str> {
+    let (top, _) = gemini_composer_box(stripped)?;
+    let cancel = cached_re!(r"\(esc to cancel, \d+(?:\.\d+)?[hms]");
+    stripped[top.saturating_sub(10)..top].iter().rev().find_map(|l| {
+        let t = l.trim();
+        if t.starts_with("Queued (press \u{2191} to edit)") || t.starts_with("Queued (press up to edit)") {
+            Some("queued_input")
+        } else if t.starts_with("! Shell awaiting input") {
+            Some("shell_awaiting_input")
+        } else if cancel.is_match(t) {
+            Some("esc_to_cancel")
+        } else {
+            None
+        }
+    })
 }
 
 /// Claude Code renders a large paste as `[Pasted text #N +M lines]`.
@@ -15879,14 +15928,55 @@ async fn send_text_inner_bound_body(
         // mid-turn, all three acknowledged with UserPromptSubmit, none appeared
         // in the terminal. Worker went IDLE with no watcher to catch it.
         spawn_direct_draft_idle_submit(name, &text, sent_at, 90.0);
-        return send_outcome(second, generating, true);
+        return held_behind_turn(name, send_outcome(second, generating, true));
     }
     if generating {
         // Same safety net for a first-try mid-turn Confirmed (no retry needed
         // but the verdict is equally untrustworthy while the lane is active).
         spawn_direct_draft_idle_submit(name, &text, sent_at, 90.0);
     }
-    send_outcome(first, generating, retried)
+    held_behind_turn(name, send_outcome(first, generating, retried))
+}
+
+/// A mid-turn send to a provider that holds input until the turn ends says so
+/// (GitHub #507, AF-1685).
+///
+/// Claude Code folds a message pasted mid-turn into the running turn at its
+/// next tool boundary, which is what "sent (queued while generating)" has
+/// always meant. Gemini CLI lists it under "Queued (press ↑ to edit)" and
+/// submits it only after the turn ends, so a STOP waited out a 29-minute turn
+/// while the sender read a plain success. The send never presses Escape to get
+/// in sooner: mid-turn that cancels the worker's work, and only `amux stop`
+/// or a directive (which interrupts by design) is asked to do that.
+fn held_behind_turn(name: &str, out: (bool, String)) -> (bool, String) {
+    let provider = provider_of(&parse_env(name));
+    let held = queued_behind_turn_outcome(&provider, name, out);
+    if held.1.starts_with(QUEUED_BEHIND_TURN) {
+        tracing::warn!(session = %name, provider = %provider, measured = true, n_considered = 1,
+            verdict = "send_queued_behind_turn",
+            "mid-turn send: the provider holds the message until its running turn ends");
+    }
+    held
+}
+
+const QUEUED_BEHIND_TURN: &str = "sent (queued behind the running turn";
+
+/// Pure half of [`held_behind_turn`]: rewrites only a mid-turn success for a
+/// provider that holds input until the turn ends.
+pub(crate) fn queued_behind_turn_outcome(
+    provider: &str,
+    name: &str,
+    (ok, msg): (bool, String),
+) -> (bool, String) {
+    if ok && provider == "gemini" && msg.starts_with("sent (queued while generating") {
+        return (
+            true,
+            format!(
+                "{QUEUED_BEHIND_TURN}: gemini holds it until the turn ends; use `amux stop {name}` or `amux directive {name}` to interrupt)"
+            ),
+        );
+    }
+    (ok, msg)
 }
 
 /// Lanes with a direct message waiting in the composer for its idle Enter.
@@ -55298,6 +55388,97 @@ mod composer_state_tests {
                 ComposerState::NotVisible
             );
         }
+    }
+
+    /// The captured gemini 0.59 idle frame with gemini's own mid-turn rows
+    /// put where Gemini CLI 0.71 draws them (QueuedMessageDisplay, then the
+    /// StatusRow, above the input box): `rows` goes in just before the status
+    /// block's rule that precedes the `YOLO Ctrl+Y` row.
+    fn gemini_frame_with_rows_above_box(rows: &[&str]) -> String {
+        let idle = include_str!("../../tests/fixtures/boundary/gemini-0.59-yolo-idle.txt");
+        let mut lines: Vec<String> = idle.lines().map(str::to_string).collect();
+        let yolo = lines.iter().position(|l| l.contains("YOLO")).expect("fixture has the YOLO row");
+        let rule = lines[..yolo]
+            .iter()
+            .rposition(|l| strip_ansi(l).trim().starts_with('\u{2500}'))
+            .expect("fixture has the rule above the YOLO row");
+        for (i, row) in rows.iter().enumerate() {
+            lines.insert(rule + i, row.to_string());
+        }
+        lines.join("\n")
+    }
+
+    // GitHub #507 (AF-1685): a STOP sent to a busy gemini worker sat behind a
+    // 29-minute turn and the send reported plain success. A quiet shell tool
+    // replaces gemini's whole status row (spinner and "esc to cancel" timer)
+    // with "! Shell awaiting input", so the braille scan found nothing and the
+    // frame read idle.
+    #[test]
+    fn a_gemini_turn_with_queued_input_reads_active_not_idle() {
+        let shell_quiet = gemini_frame_with_rows_above_box(&[
+            "\u{2502} \u{22b7}  Shell amux land --detach",
+            "  Queued (press \u{2191} to edit):",
+            "    STOP: do not run amux land. Reply with what is running.",
+            " \u{1b}[33m! Shell awaiting input (Tab to focus)\u{1b}[39m",
+        ]);
+        assert_eq!(detect_claude_status(&shell_quiet), "active", "{shell_quiet}");
+        assert!(!pane_is_at_boundary(&shell_quiet));
+        let stripped: Vec<String> = shell_quiet
+            .lines()
+            .map(strip_ansi)
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        assert_eq!(gemini_turn_marker(&stripped), Some("shell_awaiting_input"));
+        // The queued preview is not the input box: the sent text is NOT stuck.
+        assert!(matches!(composer_state(&shell_quiet), ComposerState::Placeholder(_)));
+        assert_eq!(
+            read_frame(&shell_quiet, &send_tail_squashed("STOP: do not run amux land. Reply with what is running.")),
+            FrameRead::Cleared
+        );
+        // The queued header alone, and a hook row (spinner hidden, timer kept).
+        let queued_only = gemini_frame_with_rows_above_box(&[
+            "  Queued (press \u{2191} to edit):",
+            "    STOP",
+        ]);
+        assert_eq!(detect_claude_status(&queued_only), "active");
+        let hook = gemini_frame_with_rows_above_box(&[
+            " Executing Hook: amux-status (esc to cancel, 29m 3s)",
+        ]);
+        assert_eq!(detect_claude_status(&hook), "active");
+    }
+
+    #[test]
+    fn an_idle_gemini_frame_stays_idle_when_its_transcript_quotes_the_markers() {
+        let idle = include_str!("../../tests/fixtures/boundary/gemini-0.59-yolo-idle.txt");
+        assert_eq!(detect_claude_status(idle), "idle");
+        // Prose higher in the transcript is not gemini's status row.
+        let mut quoted = String::from("  Queued (press \u{2191} to edit):\n ! Shell awaiting input (Tab to focus)\n");
+        for i in 0..12 {
+            quoted.push_str(&format!("\u{2726} transcript line {i}\n"));
+        }
+        let quoted = format!("{quoted}{idle}");
+        assert_eq!(detect_claude_status(&quoted), "idle", "{quoted}");
+        assert!(pane_is_at_boundary(&quoted));
+    }
+
+    #[test]
+    fn a_mid_turn_send_to_gemini_says_it_is_queued_behind_the_turn() {
+        let mid = send_outcome(Submission::Confirmed, true, false);
+        let (ok, msg) = queued_behind_turn_outcome("gemini", "neon", mid.clone());
+        assert!(ok);
+        assert!(msg.starts_with(QUEUED_BEHIND_TURN), "{msg}");
+        assert!(msg.contains("gemini holds it until the turn ends"), "{msg}");
+        assert!(msg.contains("amux stop neon") && msg.contains("amux directive neon"), "{msg}");
+        assert_eq!(submit_verdict_of(&msg), Some("confirmed"));
+        let retried = send_outcome(Submission::Confirmed, true, true);
+        assert!(queued_behind_turn_outcome("gemini", "neon", retried).1.starts_with(QUEUED_BEHIND_TURN));
+        // Claude folds a mid-turn message into the running turn: unchanged.
+        assert_eq!(queued_behind_turn_outcome("claude", "neon", mid.clone()), mid);
+        // An idle gemini send and a stuck one keep their own words.
+        let idle = send_outcome(Submission::Confirmed, false, false);
+        assert_eq!(queued_behind_turn_outcome("gemini", "neon", idle.clone()), idle);
+        let stuck = send_outcome(Submission::Stuck, true, false);
+        assert_eq!(queued_behind_turn_outcome("gemini", "neon", stuck.clone()), stuck);
     }
 
     #[test]
