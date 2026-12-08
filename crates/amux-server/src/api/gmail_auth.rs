@@ -9,8 +9,8 @@
 //!   (Python answers 500 — the 503 is deliberate: "not configured" is a
 //!   service state, not a server bug).
 //! - Scopes, redirect URI (canonical-port `/api/gmail/callback`),
-//!   `access_type=offline include_granted_scopes=true prompt=consent
-//!   login_hint=<account>` and S256 PKCE match google_auth_oauthlib's Flow.
+//!   `access_type=offline include_granted_scopes=true prompt=select_account
+//!   consent login_hint=<account>` and S256 PKCE match google_auth_oauthlib's Flow.
 //! - Pending state persists to `~/.amux/gmail-pending.json` in Python's
 //!   exact `{state: {account, verifier, ts}}` shape, 1h TTL, single-use —
 //!   so a consent click survives a server restart AND either server can
@@ -424,9 +424,15 @@ pub async fn auth_url(
         crate::integrations::email::base64url_nopad(&Sha256::digest(verifier.as_bytes()));
     let scope = urlencode(&GMAIL_SCOPES.join(" "));
     let redirect_uri = gmail_redirect_uri();
+    // `select_account` as well as `consent`: when the browser is already signed
+    // in to the hinted account, Google's direct account step
+    // (`/signin/oauth/id?authuser=N`) answers "400. That's an error. The
+    // server cannot process the request because it is malformed" (2026-12-08,
+    // runmixpeek and mixpeekvectors). The account chooser, with the hinted
+    // account on it, gets past that step in every state.
     let url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope={scope}&state={state}\
-         &access_type=offline&include_granted_scopes=true&prompt=consent&login_hint={}\
+         &access_type=offline&include_granted_scopes=true&prompt=select_account%20consent&login_hint={}\
          &code_challenge={challenge}&code_challenge_method=S256",
         cfg.auth_uri,
         urlencode(&cfg.client_id),
@@ -1295,7 +1301,7 @@ mod tests {
         assert_eq!(qparam(url, "scope"), Some(want_scope.as_str()), "{url}");
         assert_eq!(qparam(url, "response_type"), Some("code"));
         assert_eq!(qparam(url, "access_type"), Some("offline"));
-        assert_eq!(qparam(url, "prompt"), Some("consent"));
+        assert_eq!(qparam(url, "prompt"), Some("select_account%20consent"));
         assert_eq!(qparam(url, "include_granted_scopes"), Some("true"));
         assert_eq!(qparam(url, "login_hint"), Some(urlencode(ACCT).as_str()));
         assert_eq!(
