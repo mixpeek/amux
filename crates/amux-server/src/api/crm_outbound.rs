@@ -476,6 +476,21 @@ pub(crate) fn reachable(conn: &rusqlite::Connection, contact: &str, channel: &st
     .unwrap_or(false)
 }
 
+/// The person's LinkedIn profile URL: their record's linkedin field, else a
+/// linkedin channel row on them or their company. None when there is none.
+pub(crate) fn linkedin_url(conn: &rusqlite::Connection, contact: &str) -> Option<String> {
+    let v: String = conn.query_row("SELECT COALESCE(linkedin,'') FROM crm_contacts WHERE id=?1", [contact], |r| r.get(0)).unwrap_or_default();
+    if !v.trim().is_empty() {
+        return Some(v.trim().to_string());
+    }
+    conn.query_row(
+        "SELECT url FROM crm_channels WHERE deleted IS NULL AND kind='linkedin' AND COALESCE(url,'')<>'' AND owner_kind='contact' AND owner_id=?1 LIMIT 1",
+        [contact],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
 /// Channels that need nothing on the person's record (post, event, in person).
 fn offline(channel: &str) -> bool {
     matches!(channel, "post" | "event" | "in_person" | "other")
@@ -544,6 +559,11 @@ fn plan_step_due(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize
                 return Ok(None);
             }
         }
+    } else if s("channel") == "linkedin" && matches!(s("action").as_str(), "connect" | "dm") {
+        // The profile it goes to, so the assignee is never handed a LinkedIn
+        // touch with nowhere to send it (AF-1701). Empty when unknown; the
+        // approve refuses it then.
+        linkedin_url(conn, contact).unwrap_or_default()
     } else {
         String::new()
     };

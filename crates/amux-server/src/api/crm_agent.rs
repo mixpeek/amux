@@ -715,6 +715,28 @@ pub(crate) fn approve_in_as(conn: &rusqlite::Connection, id: &str, by: &str) -> 
         if let Some(g) = super::crm_outbound::guard(conn, &c, &ch, &ac, "", true) {
             return Ok(Err(g));
         }
+        // A LinkedIn connect or DM needs the person's profile (AF-1701,
+        // gtm-engine 12-08): TCH-845 was approved and dispatched with no
+        // target and no LinkedIn on the contact, and guessing by name risks an
+        // irreversible connect to the wrong person. Fill the target from the
+        // contact; with none anywhere, refuse so the assignee never gets it.
+        if ch == "linkedin" && matches!(ac.as_str(), "connect" | "dm") {
+            let target: String = conn.query_row("SELECT COALESCE(target_url,'') FROM crm_touches WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+            if target.trim().is_empty() {
+                match super::crm_outbound::linkedin_url(conn, &c) {
+                    Some(u) => {
+                        conn.execute("UPDATE crm_touches SET target_url=?2 WHERE id=?1", rusqlite::params![id, &u])?;
+                    }
+                    None => {
+                        tracing::info!(target: "amux::crm", touch = %id, contact = %c, measured = true, n_considered = 1,
+                            verdict = "crm_touch_no_target", "a LinkedIn touch with no profile URL was not approved");
+                        return Ok(Err(("crm_touch_no_target",
+                            "this LinkedIn touch has no profile to go to: add the person's LinkedIn URL to their record, then approve".into(),
+                            String::new())));
+                    }
+                }
+            }
+        }
     }
     let n = conn.execute(
         "UPDATE crm_touches SET status='approved', approved_by=?3, approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
@@ -1608,6 +1630,26 @@ mod tests {
         let (st, r) = call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"text": "Hi", "subject": "x"}))).await;
         assert_eq!((st, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("crm_touch_patch_no_known_field")), "{r}");
         assert!(r["accepted"].as_array().unwrap().iter().any(|f| f == "body") && r["hint"].as_str().unwrap().contains("Subject"), "{r}");
+    }
+
+    /// AF-1701 (gtm-engine, 12-08): TCH-845, a LinkedIn connect with no
+    /// target and no LinkedIn on the contact, was approved and dispatched. It
+    /// is refused until the person has a profile, and then carries it.
+    #[test]
+    fn a_linkedin_connect_with_no_profile_is_not_approved_and_one_with_a_profile_carries_it() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::apply_all(&mut conn).unwrap();
+        let now = now_secs();
+        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('PPL-1','Vinita L','v@iqbc.in',?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_touches (id,contact_id,channel,action,body,assignee,status,created,updated) VALUES ('TCH-1','PPL-1','linkedin','connect','Hi Vinita','gtm-engine','drafted',?1,?1)", [now]).unwrap();
+        let r = approve_in(&conn, "TCH-1").unwrap();
+        assert_eq!(r.as_ref().err().map(|e| e.0), Some("crm_touch_no_target"), "{r:?}");
+        let st: String = conn.query_row("SELECT status FROM crm_touches WHERE id='TCH-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(st, "drafted", "a refused touch is not approved");
+        conn.execute("UPDATE crm_contacts SET linkedin='linkedin.com/in/vinita-l' WHERE id='PPL-1'", []).unwrap();
+        assert_eq!(approve_in(&conn, "TCH-1").unwrap().ok(), Some(1));
+        let (st, target): (String, String) = conn.query_row("SELECT status, target_url FROM crm_touches WHERE id='TCH-1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((st.as_str(), target.as_str()), ("approved", "linkedin.com/in/vinita-l"));
     }
 
     #[test]
