@@ -48372,29 +48372,31 @@ let _linkViewer = null;
 // discarding it) from a bare /?_tab=1, so each came back on whatever worker
 // another tab opened last. A tab now writes its address (#peek=, #view=,
 // #path=, ...) under its own key, and the bar rebuilds it on that address.
-// The key is in sessionStorage: a browser tab and the iframes inside it share
-// it, and another browser tab of amux does not, so two amux windows no longer
-// overwrite each other's tabs (owner, 2026-11-13).
+// ONE TAB IS THE SAME TAB IN EVERY BROWSER TAB (owner, 2026-12-07: "if I
+// change the view I'm in or the worker I'm in in an Amux tab, any other
+// browser tab which is also viewing that should change as well"). The key is
+// in localStorage, shared by every browser tab of amux, and each copy of a tab
+// (the page, or an iframe) follows a change made in another (_chromeViewSync
+// below). Which tab is open stays per browser tab.
 const _CHROME_TAB_VIEW_KEY = 'amux_chrome_tab_view:';
-function _chromeTabSavedHash(id) {
-  let h = '';
-  try { h = sessionStorage.getItem(_CHROME_TAB_VIEW_KEY + id) || ''; } catch (e) {}
-  return h.charAt(0) === '#' ? h : '';
+function _chromeViewGet(id) {
+  let h = null;
+  try { h = localStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  // A bar from before the views were shared kept them per browser tab.
+  if (h === null) { try { h = sessionStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {} }
+  return h;
 }
-if (_isInTab) {
-  const _inTabId = _listViewTabId;
-  let _inTabLast = null;
-  const _inTabRemember = () => {
-    const h = location.hash || '';
-    if (h === _inTabLast) return;
-    _inTabLast = h;
-    try { sessionStorage.setItem(_CHROME_TAB_VIEW_KEY + _inTabId, h); } catch (e) {}
-  };
-  // Most moves replace the address without a hashchange (_syncUrlHash), so
-  // it is read on a timer as well as on every event that can end the page.
-  setInterval(_inTabRemember, 1000);
-  window.addEventListener('hashchange', _inTabRemember);
-  window.addEventListener('pagehide', _inTabRemember);
+function _chromeViewSet(id, h) {
+  try { localStorage.setItem(_CHROME_TAB_VIEW_KEY + id, h || ''); }
+  catch (e) { console.warn('[tabs] tab ' + id + ' address not saved; other windows keep the old one', e); }
+}
+function _chromeViewDel(id) {
+  try { localStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  try { sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+}
+function _chromeTabSavedHash(id) {
+  const h = _chromeViewGet(id) || '';
+  return h.charAt(0) === '#' ? h : '';
 }
 // The Mac app has real windows and tabs (Cmd-N, Cmd-T), so the in-page strip
 // is hidden there and the page always shows its own first tab (Ethan,
@@ -48420,37 +48422,113 @@ if (_nativePaneBridge()) {
   if (b) { b.title = 'Split: this page again in a new pane on the right'; b.removeAttribute('aria-haspopup'); }
 }
 
-// THE TAB BAR BELONGS TO ITS BROWSER TAB (owner, 2026-11-13: "the tab
-// navigation is very screwed up"). The list and the open tab were in
-// localStorage, shared by every amux window and read once at load: a second
-// window opened on the first one's tabs, each window's saves overwrote the
-// other's, and both handed out the same new tab id. Each browser tab now keeps
-// its own bar in sessionStorage (it survives a reload and a discarded tab).
-// localStorage keeps a snapshot, addresses included, only so a browser tab
-// with no bar of its own (a new one, or a PWA iOS evicted) starts from the
-// tabs last used. A tab's iframe reads nothing and seeds nothing here.
+// THE TAB STRIP IS SHARED, THE OPEN TAB IS NOT (owner, 2026-12-07: closing an
+// amux tab in one browser tab left it in the other; "I think that those should
+// be fully synced"). The strip (ids, names, order) is amux_chrome_strip in
+// localStorage, written only when it changes shape (add, close, rename, drag)
+// and followed live by every other browser tab (_chromeAdoptStrip). Each
+// browser tab keeps in sessionStorage which tab is open and which one is the
+// page itself (amux_chrome_state). History: 2026-11-13 ("the tab navigation is
+// very screwed up") was two tabs of one strip taking each other's worker;
+// views now stay apart by tab id, the same in every window.
 const _CHROME_STATE_KEY = 'amux_chrome_state';
+const _CHROME_STRIP_KEY = 'amux_chrome_strip';
+const _CHROME_JOINED_KEY = 'amux_chrome_joined';
 // Where this load's bar came from, for the chrome-tab-restore beacon below.
 let _chromeLoadSource = 'default';
+// How this browser tab's own bar joined the shared strip, once: {kept, mapped, added}.
+let _chromeStripMerge = null;
+function _chromeViewShared(id) {
+  try { return localStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) { return null; }
+}
+function _chromeStripRead() {
+  try {
+    const s = JSON.parse(localStorage.getItem(_CHROME_STRIP_KEY) || 'null');
+    const tabs = (s && Array.isArray(s.tabs) ? s.tabs : []).filter(t => t && Number.isInteger(t.id)).map(t => ({ id: t.id, name: t.name || '' }));
+    if (tabs.length) return tabs;
+  } catch (e) { console.warn('[tabs] shared tab strip unreadable', e); }
+  return null;
+}
+function _chromeStripJson(tabs) { return JSON.stringify({ tabs: tabs.map(t => ({ id: t.id, name: t.name || '' })) }); }
+let _chromeStripLast = '';
+function _chromeStripWrite() {
+  if (_isInTab || _linkViewer || _nativeTabs) return;
+  const v = _chromeStripJson(_chromeTabs);
+  if (v === _chromeStripLast) return;
+  _chromeStripLast = v;
+  try { localStorage.setItem(_CHROME_STRIP_KEY, v); }
+  catch (e) { console.warn('[tabs] shared tab strip not saved; other windows keep the old one', e); }
+}
 function _chromeLoad() {
   const one = { tabs: [{id: 1, name: 'Tab 1'}], active: 1, page: 1 };
   if (_isInTab || _linkViewer) return one;
+  let own = null;
   try {
     const s = JSON.parse(sessionStorage.getItem(_CHROME_STATE_KEY) || 'null');
-    if (s && Array.isArray(s.tabs) && s.tabs.length) { _chromeLoadSource = 'session'; return { tabs: s.tabs, active: s.active, page: s.page }; }
+    if (s && Array.isArray(s.tabs) && s.tabs.length) { _chromeLoadSource = 'session'; own = s; }
   } catch (e) { _chromeLoadSource = 'session_unreadable'; }
+  // The Mac app has its own windows and tabs and no strip: nothing shared.
+  if (_nativeTabs) return own ? { tabs: own.tabs, active: own.active, page: own.page } : one;
+  let joined = false;
+  try { joined = sessionStorage.getItem(_CHROME_JOINED_KEY) === '1'; sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) {}
+  const ownTabs = own ? own.tabs.filter(t => t && Number.isInteger(t.id)).map(t => ({ id: t.id, name: t.name || '' })) : [];
+  let page = own ? parseInt(own.page) : NaN, active = own ? parseInt(own.active) : NaN;
+  if (ownTabs.length && !ownTabs.some(t => t.id === page)) page = ownTabs[0].id;
+  // What a tab of this browser tab's own bar shows: the page is its address,
+  // the others the address each kept per browser tab before views were shared.
+  const ownView = id => {
+    if (id === page) return location.hash || '';
+    try { return sessionStorage.getItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) { return null; }
+  };
+  const shared = _chromeStripRead();
+  if (shared && ownTabs.length && !joined) {
+    // A browser tab that kept its own bar before the strip was shared joins it
+    // once: a tab showing what a shared tab shows is that tab, any other is
+    // added, so no window loses a tab.
+    const tabs = shared.slice(), remap = new Map(), taken = new Set();
+    let next = Math.max(0, ...tabs.map(t => t.id)) + 1, kept = 0, mapped = 0, added = 0;
+    for (const t of ownTabs) {
+      const h = ownView(t.id) || '';
+      if (tabs.some(x => x.id === t.id) && !taken.has(t.id) && (_chromeViewShared(t.id) || '') === h) { remap.set(t.id, t.id); taken.add(t.id); kept++; continue; }
+      const m = h ? tabs.find(x => !taken.has(x.id) && _chromeViewShared(x.id) === h) : null;
+      if (m) { remap.set(t.id, m.id); taken.add(m.id); mapped++; continue; }
+      const id = next++;
+      tabs.push({ id, name: t.name });
+      _chromeViewSet(id, h);
+      remap.set(t.id, id); taken.add(id); added++;
+    }
+    _chromeStripMerge = { kept, mapped, added };
+    _chromeLoadSource = 'session_joined';
+    return { tabs, active: remap.get(active) || remap.get(page), page: remap.get(page) };
+  }
+  if (shared) {
+    if (!own) {
+      // A new browser tab opens on the tab last open, as the page itself.
+      _chromeLoadSource = 'shared';
+      active = parseInt(localStorage.getItem('amux_chrome_active2'));
+      if (!shared.some(t => t.id === active)) active = shared[0].id;
+      page = active;
+    }
+    return { tabs: shared, active, page };
+  }
+  if (ownTabs.length) {
+    // The first browser tab after the strip became shared seeds it.
+    ownTabs.forEach(t => { const h = ownView(t.id); if (h !== null) _chromeViewSet(t.id, h); });
+    _chromeLoadSource = 'session_seeded';
+    return { tabs: ownTabs, active, page };
+  }
+  // Before the shared strip there was a snapshot of the bar last used.
   let snap = null;
   try { snap = JSON.parse(localStorage.getItem('amux_chrome_tabs2') || 'null'); } catch (e) {}
-  if (!Array.isArray(snap) || !snap.length) return one;
-  if (_chromeLoadSource === 'default') _chromeLoadSource = 'snapshot';
-  // A snapshot from before the page tab was named had the page first.
-  const pageTab = snap.find(t => t && t.page) || snap[0];
+  snap = Array.isArray(snap) ? snap.filter(t => t && Number.isInteger(t.id)) : [];
+  if (!snap.length) return one;
+  _chromeLoadSource = 'snapshot';
   snap.forEach(t => {
-    if (t && t !== pageTab && typeof t.hash === 'string' && t.hash.charAt(0) === '#') {
-      try { sessionStorage.setItem(_CHROME_TAB_VIEW_KEY + t.id, t.hash); } catch (e) {}
-    }
+    if (typeof t.hash === 'string' && t.hash.charAt(0) === '#' && _chromeViewShared(t.id) === null) _chromeViewSet(t.id, t.hash);
   });
-  return { tabs: snap.map(t => ({ id: t.id, name: t.name || '' })), active: parseInt(localStorage.getItem('amux_chrome_active2')), page: pageTab && pageTab.id };
+  active = parseInt(localStorage.getItem('amux_chrome_active2'));
+  if (!snap.some(t => t.id === active)) active = (snap.find(t => t.page) || snap[0]).id;
+  return { tabs: snap.map(t => ({ id: t.id, name: t.name || '' })), active, page: active };
 }
 const _chromeLoaded = _chromeLoad();
 let _chromeTabs = _chromeLoaded.tabs;
@@ -48468,21 +48546,48 @@ let _chromeActiveId = (_nativeTabs ? null : parseInt(_chromeLoaded.active)) || _
 if (!_chromeTabs.some(t => t.id === _chromeActiveId)) _chromeActiveId = _chromePageId;
 // A BROWSER TAB OPENED ON A LINK SHOWS THE LINK (owner, 2026-11-22: a
 // middle-clicked path "did open a new tab but it did not deep link into that
-// JSONL file"). The page is its own tab and the link is its address; the bar
-// a new browser tab starts from had a later tab open, whose iframe covered
-// the page and the file it opened. A reload or a discarded tab coming back
+// JSONL file"). The link opens on the page, as the tab already showing it, or
+// as a new tab: tabs are shared by every browser tab (2026-12-07), so writing
+// the link over the page's tab would move that tab in every window. An unused
+// page tab (a first visit) takes it. A reload or a discarded tab coming back
 // keeps the tab that was open: only a fresh navigation is a link.
 let _chromeLinkBootFrom = 0;
+let _chromeLinkBootAdded = 0;
 (function _chromeBootOnLink() {
-  if (_isInTab || _nativeTabs || _chromeActiveId === _chromePageId) return;
+  if (_isInTab || _nativeTabs || _linkViewer) return;
   if (!_DEEPLINK_HASH_RE.test(location.hash) && !/[?&]view=/.test(location.search)) return;
   let nav = '';
   try { nav = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (e) { console.warn('[amux] chrome_tab_link_boot: navigation type unreadable, keeping the saved tab', e); }
   if (nav !== 'navigate' || document.wasDiscarded) return;
+  const h = location.hash || '';
+  const pageView = _chromeViewShared(_chromePageId);
+  let tab = h ? _chromeTabs.find(t => _chromeViewShared(t.id) === h) : null;
+  if (!tab && (pageView === null || pageView === h)) tab = _chromeTabs.find(t => t.id === _chromePageId);
+  if (!tab) {
+    tab = { id: Math.max(0, ..._chromeTabs.map(t => t.id)) + 1, name: '' };
+    _chromeTabs.push(tab);
+    _chromeLinkBootAdded = 1;
+  }
+  _chromeViewSet(tab.id, h);
   const from = _chromeActiveId;
-  _chromeActiveId = _chromePageId;
+  _chromePageId = tab.id;
+  _chromeActiveId = tab.id;
   _chromeLinkBootFrom = from;
-  console.info('[amux] chrome_tab_link_boot', { verdict: 'link_shown_on_page_tab', from, link: location.hash.slice(0, location.hash.indexOf('=') + 1) });
+  console.info('[amux] chrome_tab_link_boot', { verdict: _chromeLinkBootAdded ? 'link_on_new_tab' : 'link_on_its_tab', from, to: tab.id, link: h.slice(0, h.indexOf('=') + 1) });
+})();
+// THE PAGE BOOTS ON WHAT ITS TAB SHOWS NOW. Another browser tab may have moved
+// that tab while this one was away (a reload after a deploy, a discarded tab).
+let _chromeBootAdopted = '';
+(function _chromePageAdoptView() {
+  if (_isInTab || _nativeTabs || _linkViewer || _chromeLinkBootFrom) return;
+  const h = _chromeViewShared(_chromePageId);
+  if (h === null || h === (location.hash || '')) return;
+  if (h && h.charAt(0) !== '#') return;
+  try {
+    history.replaceState(history.state, '', location.pathname + location.search + h);
+    _chromeBootAdopted = h ? h.slice(0, h.indexOf('=') + 1) : 'list';
+    console.info('[amux] chrome_tab_boot_view', { verdict: 'page_took_its_tab_view', tab: _chromePageId, view: _chromeBootAdopted });
+  } catch (e) { console.warn('[tabs] page could not take its tab\'s shared address; it shows its own', e); }
 })();
 let _chromeNextId = Math.max(..._chromeTabs.map(t => t.id), 0) + 1;
 let _chromeCollapsed = localStorage.getItem('amux_chrome_collapsed') === '1';
@@ -48686,7 +48791,9 @@ function _chromeSwitchTab(id) {
 }
 
 function _chromeAddTab() {
+  _chromeStripCatchUp('add');
   const tab = {id: _chromeNextId++, name: ''};
+  _chromeViewDel(tab.id);
   _chromeNoteLastTab();
   _chromeTabs.push(tab);
   _chromeActiveId = tab.id;
@@ -48732,12 +48839,11 @@ function _chromeCloseTab(id) {
     moveTo = _chromeTabLiveHash(next.id);
     _chromePageId = next.id;
     if (fc) { const nf = fc.querySelector('iframe[data-tab-id="' + next.id + '"]'); if (nf) nf.remove(); }
-    try { sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + next.id); } catch (e) {}
     try { _takeTabListView(next.id); } catch (e) { console.warn('[tabs] could not carry the next tab\'s list view', e); }
     try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + next.id); } catch (e) {}
   }
   if (fc) { const iframe = fc.querySelector('iframe[data-tab-id="'+id+'"]'); if (iframe) iframe.remove(); }
-  try { sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + id); } catch (e) {}
+  _chromeViewDel(id);
   // A closed tab's list view goes with it: ids are reused (max + 1), so a later
   // tab would otherwise open on the closed one's search and filters.
   try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + id); } catch (e) {}
@@ -48753,22 +48859,10 @@ function _chromeCloseTab(id) {
   _chromeSave();
 }
 
-// The snapshot a browser tab with no bar of its own starts from.
-let _chromeSnapLast = '';
-function _chromeSnapshot() {
-  // A link viewer has no bar: its one placeholder tab must not overwrite the
-  // snapshot of the window it came from, which _linkViewerReturn reads.
-  if (_linkViewer) return;
-  const snap = JSON.stringify(_chromeTabs.map(t => t.id === _chromePageId
-    ? { id: t.id, name: t.name || '', hash: location.hash || '', page: true }
-    : { id: t.id, name: t.name || '', hash: _chromeTabLiveHash(t.id) }));
-  if (snap === _chromeSnapLast) return;
-  _chromeSnapLast = snap;
-  localStorage.setItem('amux_chrome_tabs2', snap);
-  localStorage.setItem('amux_chrome_active2', String(_chromeActiveId));
-}
 let _chromeSaveFailed = 0;
-function _chromeSave() {
+// ownOnly: this browser tab's state, not the shared strip (adopting another
+// window's strip must not write it back).
+function _chromeSave(ownOnly) {
   if (_isInTab || _linkViewer) return;
   try {
     sessionStorage.setItem(_CHROME_STATE_KEY, JSON.stringify({ tabs: _chromeTabs, active: _chromeActiveId, page: _chromePageId }));
@@ -48778,8 +48872,9 @@ function _chromeSave() {
     console.warn('[tabs] chrome_tab_state not saved; a reload restores an older open tab', e);
     if (!_chromeSaveFailed++) _chromeTabBeacon('bar_not_saved', { error: String(e && e.name || e).slice(0, 60) });
   }
-  _chromeSnapLast = '';
-  try { _chromeSnapshot(); } catch (e) { console.warn('[tabs] tab snapshot for new browser tabs not written', e); }
+  // The tab a new browser tab opens on.
+  try { localStorage.setItem('amux_chrome_active2', String(_chromeActiveId)); } catch (e) { console.warn('[tabs] last open tab not noted for new browser tabs', e); }
+  if (!ownOnly) _chromeStripWrite();
 }
 // THE OPEN TAB ACROSS A RELOAD (owner, 2026-12-05: after a deploy every
 // browser tab came back on its first in-page tab, not the one that was open).
@@ -48811,7 +48906,7 @@ function _linkViewerQuery() {
   let tab = 0;
   try {
     if (_isInTab) tab = parseInt(_listViewTabId, 10) || 0;
-    else if (!_nativeTabs && _chromeTabs.length) tab = _chromeTabs[0].id;
+    else if (!_nativeTabs && _chromeTabs.length) tab = _chromePageId;
   } catch (e) { console.warn('[amux] link_viewer: origin tab unreadable', e); }
   if (tab) q.set('_from_tab', String(tab));
   return '?' + q.toString();
@@ -48833,10 +48928,12 @@ function _linkViewerReturn() {
   const peekHash = lv.session ? '#peek=' + encodeURIComponent(lv.session) : '';
   let verdict = 'native_window', firstHash = peekHash;
   if (!_nativeTabs) {
+    const strip = _chromeStripRead();
     let snap = null;
-    try { snap = JSON.parse(localStorage.getItem('amux_chrome_tabs2') || 'null'); } catch (e) { console.warn('[amux] link_viewer: tab snapshot unreadable', e); }
-    const tabs = (Array.isArray(snap) ? snap : []).filter(t => t && Number.isInteger(t.id))
-      .map(t => ({ id: t.id, name: t.name || '', page: t.page === true, hash: (typeof t.hash === 'string' && t.hash.charAt(0) === '#') ? t.hash : '' }));
+    if (!strip) { try { snap = JSON.parse(localStorage.getItem('amux_chrome_tabs2') || 'null'); } catch (e) { console.warn('[amux] link_viewer: tab snapshot unreadable', e); } }
+    const tabs = strip ? strip.map(t => ({ id: t.id, name: t.name, hash: _chromeTabSavedHash(t.id) }))
+      : (Array.isArray(snap) ? snap : []).filter(t => t && Number.isInteger(t.id))
+        .map(t => ({ id: t.id, name: t.name || '', page: t.page === true, hash: (typeof t.hash === 'string' && t.hash.charAt(0) === '#') ? t.hash : '' }));
     const shows = t => !lv.session || _hashShowsSession(t.hash, lv.session);
     let target = tabs.find(t => t.id === lv.tab && shows(t));
     verdict = 'origin_tab';
@@ -48846,12 +48943,12 @@ function _linkViewerReturn() {
       tabs.push(target);
       verdict = tabs.length === 1 ? 'new_window' : 'new_tab';
     }
-    // The page is the tab the snapshot marks as the page, wherever it sits
-    // (as _chromeLoad reads it); a snapshot from before that had it first.
+    // The page is the tab an old snapshot marks as the page, else the first
+    // (as _chromeLoad reads it). Tabs are shared by every browser tab: each
+    // keeps its address, a new one is written for all.
     const pageTab = tabs.find(t => t.page) || tabs[0];
-    tabs.filter(t => t !== pageTab).forEach(t => {
-      try { if (t.hash) sessionStorage.setItem(_CHROME_TAB_VIEW_KEY + t.id, t.hash); else sessionStorage.removeItem(_CHROME_TAB_VIEW_KEY + t.id); } catch (e) { console.warn('[amux] link_viewer: tab ' + t.id + ' address not saved, it opens bare', e); }
-    });
+    tabs.forEach(t => { if (_chromeViewShared(t.id) === null || t === target) _chromeViewSet(t.id, t.hash); });
+    try { sessionStorage.setItem(_CHROME_JOINED_KEY, '1'); } catch (e) {}
     firstHash = pageTab.hash;
     _chromeTabs = tabs.map(t => ({ id: t.id, name: t.name }));
     _chromePageId = pageTab.id;
@@ -48868,12 +48965,120 @@ function _linkViewerReturn() {
   _chromeSave();
   return true;
 }
-// Addresses move without a save (a worker opened inside a tab), so the
-// snapshot follows them, written only when it changed, and when the page is
-// left; a window opened next starts on what each tab shows now.
 if (!_isInTab) {
-  window.addEventListener('pagehide', () => { _chromeSave(); _chromeTabBeacon('left'); });
-  setInterval(() => { try { _chromeSnapshot(); } catch (e) {} }, 2000);
+  // Leaving writes this browser tab's own state only: a strip it has not
+  // caught up on must not overwrite another window's.
+  window.addEventListener('pagehide', () => { _chromeSave(true); _chromeTabBeacon('left'); });
+}
+// ANOTHER BROWSER TAB CHANGED THE STRIP: follow it. A tab closed there closes
+// here; if it was open here, its neighbour opens (the next tab, else the one
+// before), and if it was this page, the page moves to that neighbour, as a
+// close made here does.
+function _chromeAdoptStrip(tabs, why) {
+  if (_isInTab || _linkViewer || _nativeTabs || !tabs || !tabs.length) return;
+  const ids = new Set(tabs.map(t => t.id));
+  const old = _chromeTabs;
+  const near = id => {
+    const i = old.findIndex(t => t.id === id);
+    for (let k = i + 1; k < old.length; k++) if (ids.has(old[k].id)) return old[k].id;
+    for (let k = i - 1; k >= 0; k--) if (ids.has(old[k].id)) return old[k].id;
+    return tabs[0].id;
+  };
+  const fc = document.getElementById('chrome-tab-frames');
+  const gone = old.filter(t => !ids.has(t.id)).map(t => t.id);
+  const added = tabs.filter(t => !old.some(o => o.id === t.id)).length;
+  let pageMoved = false;
+  if (!ids.has(_chromePageId)) {
+    const next = near(_chromePageId);
+    if (fc) { const nf = fc.querySelector('iframe[data-tab-id="' + next + '"]'); if (nf) nf.remove(); }
+    try { _takeTabListView(next); } catch (e) { console.warn('[tabs] could not carry the next tab\'s list view', e); }
+    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + next); } catch (e) {}
+    _chromePageId = next;
+    pageMoved = true;
+  }
+  if (!ids.has(_chromeActiveId)) _chromeActiveId = near(_chromeActiveId);
+  gone.forEach(id => {
+    if (fc) { const f = fc.querySelector('iframe[data-tab-id="' + id + '"]'); if (f) f.remove(); }
+    try { sessionStorage.removeItem(_LIST_VIEW_TAB_KEY + id); } catch (e) {}
+  });
+  _chromeTabs = tabs;
+  _chromeNextId = Math.max(..._chromeTabs.map(t => t.id), 0) + 1;
+  _chromeStripLast = _chromeStripJson(tabs);
+  if (pageMoved) _chromePageGoTo(_chromeTabSavedHash(_chromePageId));
+  _chromeRender();
+  _chromeSave(true);
+  console.info('[amux] chrome_tab_synced', { verdict: 'strip_followed', why, closed: gone.length, added, page_moved: pageMoved });
+  amuxTrack('chrome_tab_synced', { verdict: 'strip_followed', why, closed: gone.length, added, page_moved: pageMoved ? 1 : 0, measured: true, n_considered: tabs.length });
+}
+// Read the shared strip now, for a browser tab that may have missed a change
+// (back from the background, about to hand out a new tab id).
+function _chromeStripCatchUp(why) {
+  if (_isInTab || _linkViewer || _nativeTabs) return;
+  const cur = _chromeStripRead();
+  if (cur && _chromeStripJson(cur) !== _chromeStripLast && _chromeStripJson(cur) !== _chromeStripJson(_chromeTabs)) _chromeAdoptStrip(cur, why);
+}
+// THE SAME TAB IN EVERY BROWSER TAB SHOWS THE SAME THING (owner, 2026-12-07).
+// Each copy of a tab (this page for its tab, or a tab's iframe) writes its
+// address under the tab's id when it moves (most moves replace the address
+// without a hashchange, so it is read on a timer too) and follows the address
+// another browser tab writes there. A followed address is not written back.
+function _chromeMyTabId() {
+  if (_nativeTabs || _linkViewer) return null;
+  if (_isInTab) { const n = parseInt(_listViewTabId, 10); return Number.isInteger(n) ? n : null; }
+  return _chromePageId;
+}
+let _chromeViewLast = null;   // tab id + address last written or followed
+let _chromeViewQuiet = 0;     // until then, the address is settling from a followed one
+function _chromeViewRemember() {
+  const id = _chromeMyTabId();
+  if (id === null || Date.now() < _chromeViewQuiet) return;
+  const h = location.hash || '';
+  if (id + h === _chromeViewLast) return;
+  _chromeViewLast = id + h;
+  if (_chromeViewShared(id) !== h) _chromeViewSet(id, h);
+}
+function _chromeViewFollow(h, why) {
+  const id = _chromeMyTabId();
+  if (id === null || (h && h.charAt(0) !== '#')) return;
+  _chromeViewLast = id + h;
+  _chromeViewQuiet = Date.now() + 1500;
+  if ((location.hash || '') === h) return;
+  try { if (peekSession && !_hashShowsSession(h, peekSession)) closePeek(); } catch (e) { console.warn('[tabs] could not close the worker another window moved this tab off', e); }
+  try { history.replaceState(history.state, '', location.pathname + location.search + h); } catch (e) { console.warn('[tabs] address not updated to the tab\'s shared one', e); }
+  if (h) _handleDeeplink(h);
+  else { try { switchView('sessions'); } catch (e) { console.warn('[tabs] could not show the list another window moved this tab to', e); } }
+  const kind = h ? h.slice(0, h.indexOf('=') + 1) : 'list';
+  console.info('[amux] chrome_tab_synced', { verdict: 'view_followed', why, tab: id, view: kind });
+  amuxTrack('chrome_tab_synced', { verdict: 'view_followed', why, view: kind, in_tab: _isInTab ? 1 : 0, measured: true, n_considered: 1 });
+}
+// Back from the background: a change made here first, else the shared one.
+function _chromeViewCatchUp(why) {
+  const id = _chromeMyTabId();
+  if (id === null) return;
+  if (id + (location.hash || '') !== _chromeViewLast) { _chromeViewRemember(); return; }
+  const h = _chromeViewShared(id);
+  if (h !== null && h !== (location.hash || '')) _chromeViewFollow(h, why);
+}
+// A link viewer becomes a full page on its way out, so it listens too; every
+// handler checks _linkViewer when it runs.
+if (!_nativeTabs) {
+  setInterval(_chromeViewRemember, 1000);
+  window.addEventListener('hashchange', _chromeViewRemember);
+  window.addEventListener('pagehide', _chromeViewRemember);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { _chromeViewRemember(); return; }
+    _chromeStripCatchUp('shown');
+    _chromeViewCatchUp('shown');
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) { _chromeStripCatchUp('back_forward_cache'); _chromeViewCatchUp('back_forward_cache'); } });
+  window.addEventListener('storage', e => {
+    if (e.storageArea && e.storageArea !== localStorage) return;
+    if (e.key === _CHROME_STRIP_KEY) { _chromeStripCatchUp('other_window'); return; }
+    const id = _chromeMyTabId();
+    if (id !== null && e.key === _CHROME_TAB_VIEW_KEY + id && e.newValue !== null) _chromeViewFollow(e.newValue, 'other_window');
+  });
+  // The strip as loaded is the shared one (it seeds it on a first load).
+  _chromeStripWrite();
 }
 
 function switchView(view) {
@@ -63169,7 +63374,8 @@ _chromeSave();
   const saved = parseInt(_chromeLoaded.active);
   _chromeTabBeacon(saved === _chromeActiveId ? 'restored' : 'restored_other_tab', {
     source: _chromeLoadSource, saved_active: Number.isFinite(saved) ? saved : null, nav,
-    discarded: document.wasDiscarded ? 1 : 0, hidden: document.hidden ? 1 : 0, link_boot_from: _chromeLinkBootFrom });
+    discarded: document.wasDiscarded ? 1 : 0, hidden: document.hidden ? 1 : 0, link_boot_from: _chromeLinkBootFrom,
+    link_added_tab: _chromeLinkBootAdded, took_tab_view: _chromeBootAdopted || '', joined: _chromeStripMerge });
 }
 _chromeUpdateOffsets();
 window.addEventListener('resize', _chromeUpdateOffsets);

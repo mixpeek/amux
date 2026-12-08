@@ -912,6 +912,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_chromeAddTab": {
+      "kind": "command._chromeAddTab",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chromeAdoptStrip": {
+      "kind": "command._chromeAdoptStrip",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_chromeCloseTab": {
       "kind": "command._chromeCloseTab",
       "feedback_required": true,
@@ -920,6 +932,24 @@
     },
     "_chromePageGoTo": {
       "kind": "command._chromePageGoTo",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chromeStripCatchUp": {
+      "kind": "command._chromeStripCatchUp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chromeViewCatchUp": {
+      "kind": "command._chromeViewCatchUp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_chromeViewFollow": {
+      "kind": "command._chromeViewFollow",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

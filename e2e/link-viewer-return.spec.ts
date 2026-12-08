@@ -46,10 +46,10 @@ test('the viewer shows the file with no tab bar or nav, and leaves the origin ba
   // The file's own close is the way out; Back shows only with no file open.
   await expect(page.locator('#link-viewer-back')).toBeHidden();
   expect(await page.evaluate('_chromeTabs.length'), 'the viewer holds no tabs of its own').toBe(1);
-  // The snapshot is written every 2s by a window with a bar; the viewer's
-  // placeholder tab must not replace the origin window's.
+  // The viewer's placeholder tab must not replace the shared strip.
   await page.waitForTimeout(2500);
   expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_tabs2') || '[]'))).toEqual(bar);
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_strip')), 'the viewer writes no strip').toBeNull();
 });
 
 test('closing the viewer lands on the tab the link came from', async ({ page }, testInfo) => {
@@ -118,7 +118,7 @@ test('a page tab that is not first: the return keeps the page on it', async ({ p
   expect(await page.evaluate('_chromePageId'), 'the page stays on the tab the snapshot named').toBe(1);
   expect(await page.evaluate('_chromeActiveId')).toBe(1);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#peek=alpha');
-  expect(await page.evaluate(() => sessionStorage.getItem('amux_chrome_tab_view:2')), 'the other tab keeps its address').toBe('#view=board');
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:2')), 'the other tab keeps its address').toBe('#view=board');
 });
 
 test('a folder link shows Back, which returns to the origin tab', async ({ page }) => {

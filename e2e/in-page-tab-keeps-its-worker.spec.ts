@@ -28,7 +28,7 @@ test('a tab of the in-page tab bar is rebuilt on its own worker, not the one ano
   const f2 = await frame(two);
   await f2.evaluate(() => (window as any).openPeek('tab-two-own'));
   // Its address is saved under its own key (read on a 1 s timer).
-  await expect.poll(() => page.evaluate(id => sessionStorage.getItem('amux_chrome_tab_view:' + id), two), {timeout: 5000}).toBe('#peek=tab-two-own');
+  await expect.poll(() => page.evaluate(id => localStorage.getItem('amux_chrome_tab_view:' + id), two), {timeout: 5000}).toBe('#peek=tab-two-own');
 
   // Tab 1: close the worker with the X, open another.
   await page.evaluate(id => (window as any)._chromeSwitchTab(id), one);
@@ -72,7 +72,7 @@ async function threeTabs(page: any) {
     const id = await page.evaluate('_chromeAddTab(), _chromeActiveId') as number;
     const f = await tabFrame(page, id);
     await f.evaluate((n: string) => (window as any).openPeek(n), w);
-    await expect.poll(() => page.evaluate((i: number) => sessionStorage.getItem('amux_chrome_tab_view:' + i), id), {timeout: 5000}).toBe('#peek=' + w);
+    await expect.poll(() => page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), id), {timeout: 5000}).toBe('#peek=' + w);
     ids.push(id);
   }
   return ids;
@@ -99,37 +99,117 @@ for (const [activeBefore, label] of [[0, 'while it is open'], [1, 'while the nex
   });
 }
 
-// Two amux windows shared one tab list and one set of tab addresses through
-// localStorage: each overwrote the other's, and both gave a new tab the same id.
-test('two amux windows keep separate tab bars', async ({page}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
-  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
-  const ids = await threeTabs(page);
-  // The snapshot follows a worker opened inside a tab (a 2 s check) ...
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('amux_chrome_tabs2') || '[]').map((t: any) => t.hash)), {timeout: 6000})
-    .toEqual(['#peek=w-first', '#peek=w-second', '#peek=w-third']);
-  // ... so a new window starts from the tabs as they are ...
+// Owner, 2026-12-07: "if I change the view I'm in or the worker I'm in in an
+// Amux tab, any other browser tab which is also viewing that should change as
+// well", and closing a tab in one browser tab left it in the other. The strip
+// and what each tab shows are shared by every browser tab; which tab is open
+// is each browser tab's own.
+async function secondWindow(page: any) {
   const other = await page.context().newPage();
   await other.goto('/');
   await other.waitForFunction(READY);
+  return other;
+}
+test('sync: two browser tabs share one strip; a close, a new tab and a rename follow, the open tab does not', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  const ids = await threeTabs(page);
+  const other = await secondWindow(page);
   expect(await other.evaluate('_chromeTabs.map(t => t.id)')).toEqual(ids);
-  await other.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[2]);
-  await expect.poll(async () => (await tabFrame(other, ids[2])).evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
-  // ... and from then on its tabs are its own.
+  expect(await other.evaluate('[_chromeActiveId, _chromePageId]'), 'a new browser tab opens the tab last open, as its page').toEqual([ids[2], ids[2]]);
+  await expect.poll(() => other.evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
+
+  // Closed in the first window: gone here too, and the page moves to its neighbour's worker.
+  await page.evaluate((id: number) => (window as any)._chromeCloseTab(id), ids[2]);
+  await expect.poll(() => other.evaluate('_chromeTabs.map(t => t.id)'), {timeout: 5000}).toEqual([ids[0], ids[1]]);
+  expect(await other.evaluate('[_chromeActiveId, _chromePageId]')).toEqual([ids[1], ids[1]]);
+  await expect.poll(() => other.evaluate('peekSession'), {timeout: 8000}).toBe('w-second');
+
+  // A tab added in the second window shows in the first, which stays where it was.
+  await page.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[0]);
+  const added = await other.evaluate('_chromeAddTab(), _chromeActiveId') as number;
+  await expect.poll(() => page.evaluate('_chromeTabs.map(t => t.id)'), {timeout: 5000}).toEqual([ids[0], ids[1], added]);
+  expect(await page.evaluate('_chromeActiveId'), 'the first window keeps its open tab').toBe(ids[0]);
+  await expect(page.locator(`#chrome-tabs-bar .chrome-tab[data-tab-id="${added}"]`)).toBeVisible();
+
+  // Renamed in the first window, renamed in the second.
+  await page.locator(`#chrome-tabs-bar .chrome-tab[data-tab-id="${ids[1]}"]`).dblclick();
+  await page.locator('.chrome-tab-rename').fill('review');
+  await page.locator('.chrome-tab-rename').press('Enter');
+  await expect(other.locator(`#chrome-tabs-bar .chrome-tab[data-tab-id="${ids[1]}"] .chrome-tab-label`)).toHaveText('review', {timeout: 5000});
+  await other.close();
+});
+
+test('sync: a worker changed in a tab follows in another browser tab showing that tab, page or iframe', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  const ids = await threeTabs(page);
+  const other = await secondWindow(page);   // its page is the third tab
+  await expect.poll(() => other.evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
+
+  // An iframe here moves the tab; the other window's page follows.
+  await (await tabFrame(page, ids[2])).evaluate(() => (window as any).openPeek('w-other-window'));
+  await expect.poll(() => other.evaluate('peekSession'), {timeout: 8000}).toBe('w-other-window');
+  expect(await other.evaluate('location.hash')).toBe('#peek=w-other-window');
+
+  // This page moves its tab; the other window's iframe of that tab follows.
+  await other.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[0]);
+  const of0 = await tabFrame(other, ids[0]);
+  await expect.poll(() => of0.evaluate('peekSession'), {timeout: 8000}).toBe('w-first');
+  await page.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[0]);
+  await page.evaluate(() => (window as any).openPeek('w-second'));
+  await expect.poll(() => of0.evaluate('peekSession'), {timeout: 8000}).toBe('w-second');
+
+  // Back to the list in one window, back to the list in the other.
+  await page.click('#peek-close-btn');
+  await expect.poll(() => of0.evaluate('peekSession'), {timeout: 8000}).toBeFalsy();
+
+  // Each window still has its own open tab.
+  expect(await page.evaluate('_chromeActiveId')).toBe(ids[0]);
+  expect(await other.evaluate('_chromeActiveId')).toBe(ids[0]);
   await other.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[1]);
-  const of = await tabFrame(other, ids[1]);
-  await expect.poll(() => of.evaluate('peekSession'), {timeout: 8000}).toBe('w-second');
-  await of.evaluate(() => (window as any).openPeek('w-other-window'));
-  await other.evaluate(() => (window as any)._chromeAddTab());
-  await other.waitForTimeout(1500);
-  expect(await page.evaluate((id: number) => sessionStorage.getItem('amux_chrome_tab_view:' + id), ids[1]), 'the first window keeps its tab').toBe('#peek=w-second');
-  expect(await page.evaluate('_chromeTabs.length'), 'the other window\'s new tab is not added here').toBe(3);
+  expect(await page.evaluate('_chromeActiveId'), 'switching tabs is not shared').toBe(ids[0]);
+
+  // A window reloaded after its tab moved elsewhere comes back on the new worker.
+  await other.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[2]);
+  await other.close();
+  await page.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[2]);
+  await (await tabFrame(page, ids[2])).evaluate(() => (window as any).openPeek('w-third'));
+  await expect.poll(() => page.evaluate((i: number) => localStorage.getItem('amux_chrome_tab_view:' + i), ids[2]), {timeout: 5000}).toBe('#peek=w-third');
+});
+
+// Each browser tab kept its own bar before the strip was shared. The first to
+// load seeds the shared strip; another joins it once, keeping every tab.
+test('sync: a browser tab with its own older bar joins the shared strip without losing a tab', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  await page.addInitScript(() => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    // Seeded on the reload below, as a browser tab coming back after a deploy.
+    const nav = (performance.getEntriesByType('navigation')[0] as any || {}).type;
+    if (nav !== 'reload' || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    sessionStorage.removeItem('amux_chrome_joined');
+    history.replaceState(null, '', '/#peek=w-first');
+    // The shared strip another window wrote: tab 1 on w-first, tab 2 on w-second.
+    localStorage.setItem('amux_chrome_strip', JSON.stringify({tabs: [{id: 1, name: ''}, {id: 2, name: ''}]}));
+    localStorage.setItem('amux_chrome_tab_view:1', '#peek=w-first');
+    localStorage.setItem('amux_chrome_tab_view:2', '#peek=w-second');
+    // This browser tab's own bar, from before: its tab 2 shows w-third, its
+    // tab 3 shows w-second (the shared tab 2).
+    sessionStorage.setItem('amux_chrome_state', JSON.stringify({tabs: [{id: 1, name: ''}, {id: 2, name: 'mine'}, {id: 3, name: ''}], active: 2, page: 1}));
+    sessionStorage.setItem('amux_chrome_tab_view:2', '#peek=w-third');
+    sessionStorage.setItem('amux_chrome_tab_view:3', '#peek=w-second');
+  });
+  await page.goto('/');
+  await page.waitForFunction(READY);
   await page.reload();
   await page.waitForFunction(READY);
-  expect(await page.evaluate('_chromeTabs.map(t => t.id)'), 'a reload reads this window\'s own bar').toEqual(ids);
-  await page.evaluate((id: number) => (window as any)._chromeSwitchTab(id), ids[1]);
-  await expect.poll(async () => (await tabFrame(page, ids[1])).evaluate('peekSession'), {timeout: 8000}).toBe('w-second');
-  await other.close();
+  expect(await page.evaluate('_chromeTabs.map(t => [t.id, t.name])'), 'w-third is added, w-second is the shared tab 2').toEqual([[1, ''], [2, ''], [3, 'mine']]);
+  expect(await page.evaluate('_chromeActiveId'), 'the open tab is still the one on w-third').toBe(3);
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:3'))).toBe('#peek=w-third');
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_strip') || '{}')).tabs.map((t: any) => t.id)).toEqual([1, 2, 3]);
+  await expect.poll(async () => (await tabFrame(page, 3)).evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
 });
 
 // Owner, 2026-12-04: after a server restart or a trial rebuild "all tabs get
