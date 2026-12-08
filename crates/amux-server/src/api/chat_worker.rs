@@ -732,7 +732,7 @@ impl ExecutionAdapter for ChatAdapter {
         // With the Terminal tab open there is no headless turn to stop:
         // Escape / C-c are keys for the pane.
         let lane = lane(name);
-        if lane.terminal.load(Ordering::SeqCst) && lane.pid.lock().unwrap().is_none() {
+        if lane.terminal.load(Ordering::SeqCst) && lane.pid.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             return Dispatch::Terminal;
         }
         Dispatch::Handled(interrupt_turn(name))
@@ -2561,7 +2561,7 @@ async fn terminal_closed(state: &AppState, name: &str, reason: &str) {
     if !terminal_released(name, &lane, reason) {
         return;
     }
-    let pending = !lane.queue.lock().unwrap().is_empty();
+    let pending = !lane.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
     if pending && running(name) && !lane.busy.swap(true, Ordering::SeqCst) {
         let (st, n) = (state.clone(), name.to_string());
         tokio::spawn(async move { pump(st, n).await });
@@ -2648,7 +2648,7 @@ pub(crate) async fn terminal_start(state: &AppState, name: &str) -> (StatusCode,
         terminal_released(name, &lane, "exited_unobserved");
     }
     {
-        let q = lane.queue.lock().unwrap();
+        let q = lane.queue.lock().unwrap_or_else(|e| e.into_inner());
         if lane.busy.load(Ordering::SeqCst) || !q.is_empty() {
             let queued = q.len();
             tracing::info!(session = %name, queued, measured = true, n_considered = 1,
