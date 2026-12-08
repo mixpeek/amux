@@ -43,6 +43,22 @@ check("(package(=amux-server) & kind(lib))" in expr2.split(" | "), "an asset not
 with open(g.LOG) as f:
     check("verdict=rust_asset_scoped asset=src/api/vault_fill.js includers=api::vault" in f.read(), "the scoping is logged")
 
+with open(g.LOG) as f:
+    check(f.read().count("verdict=rust_asset_scoped asset=src/api/vault_fill.js") == 1, "the scoping is logged once per asset")
+
+# Any shape `amux resources --json` prints reads as a level or "unmeasured", never a crash.
+real_run = g.subprocess.run
+for out in ["null", "[]", "42", '{"pressure": "recovering"}', '{"pressure": {"measured": true, "level": 3}}', "not json",
+            '{"pressure": {"measured": true, "level": "strained"}}']:
+    g.subprocess.run = lambda *a, _o=out, **k: type("R", (), {"stdout": _o})()
+    try:
+        lv = g.memory_level()
+    except Exception as e:  # noqa: BLE001
+        lv = "raised %r" % e
+    want = "strained" if "strained" in out else "unmeasured"
+    check(lv == want, "memory_level reads %s as %s (got %s)" % (out, want, lv))
+g.subprocess.run = real_run
+
 os.environ["AMUX_LAND_GATE_MAX_LOAD_PER_CORE"] = "1000"
 os.environ["AMUX_LAND_GATE_LOAD_WAIT_S"] = "0"
 g.time.sleep = lambda s: None

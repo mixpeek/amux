@@ -422,11 +422,11 @@ def rust_filter(files, pkgs, tree=None):
         elif tm:
             edited.add(tm.group(1))
             clauses.add("(package(=%s) & binary(=%s))" % (pkg, tm.group(1)))
-        elif rest.startswith("src/") and tree and includers(tree, m.group(1), rest):
+        elif rest.startswith("src/") and tree and (mods := includers(tree, m.group(1), rest)):
             # An asset compiled into the crate (include_str!/include_bytes!)
             # runs the tests of the modules that include it, not the crate's
             # whole unit suite (GitHub #526: a vault_fill.js edit ran it all).
-            for mod in includers(tree, m.group(1), rest):
+            for mod in mods:
                 clauses.add("(package(=%s) & kind(lib) & test(/^%s::/))" % (pkg, mod))
         elif not rest.endswith(".md"):
             clauses.add("(package(=%s) & kind(lib))" % pkg)
@@ -744,10 +744,13 @@ def memory_level():
     holds the gate."""
     try:
         r = subprocess.run(["amux", "resources", "--json"], capture_output=True, text=True, timeout=30)
-        p = json.loads(r.stdout).get("pressure") or {}
-        return p.get("level") if p.get("measured") else "unmeasured"
+        d = json.loads(r.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return "unmeasured"
+    p = d.get("pressure") if isinstance(d, dict) else None
+    if not isinstance(p, dict) or not p.get("measured") or not isinstance(p.get("level"), str):
+        return "unmeasured"
+    return p["level"]
 
 
 # ---------- receipts ----------
