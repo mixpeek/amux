@@ -66,6 +66,49 @@ fn start_failure((status, error): (StatusCode, String)) -> Failure {
     }
 }
 
+/// The start request every browser publisher sends: HEADED. Headless Chrome
+/// names itself in its user agent ("HeadlessChrome/158"), and LinkedIn sends
+/// that browser to its sign-in wall with the same cookies a headed one is let
+/// in with (2026-12-09: the amux page's posts of 12-03, 12-04 and 12-09 all
+/// failed "showed no composer", and a headed start with the same profile
+/// landed on the feed). A headed start opens minimized on a desktop and falls
+/// back to headless on a host with no display (browser::launch).
+fn start_body(profile: &str, url: &str) -> Value {
+    json!({"profile": profile, "url": url, "session": SESSION, "join": true, "headless": false})
+}
+
+/// Whether `url` is a platform's sign-in page rather than the page asked for:
+/// the session was refused, which no retry fixes.
+fn signin_wall(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    ["linkedin.com/authwall", "linkedin.com/login", "linkedin.com/uas/login", "linkedin.com/checkpoint", "x.com/i/flow/login", "x.com/login"]
+        .iter()
+        .any(|w| u.contains(w))
+}
+
+/// Where the publisher's page actually is, for an error that has to say.
+async fn landed(state: &AppState) -> String {
+    eval(state, "location.href").await.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// The refusal for a composer that never appeared, naming where the page went.
+/// A sign-in wall is logged as its own verdict so a sweep finds a signed-out
+/// publisher before the next scheduled post fails the same way.
+fn no_composer(platform: &str, who: &str, profile: &str, asked: &str, at: &str) -> Failure {
+    if signin_wall(at) {
+        tracing::warn!(platform, profile, landed = %at, verdict = "social_browser_signin_wall",
+            "the social publisher's browser was sent to the platform's sign-in page");
+        return Failure::refused(
+            StatusCode::FAILED_DEPENDENCY,
+            format!("{platform} sent the `{profile}` browser to its sign-in page ({at}) instead of {asked}: its session there was refused. Sign in to {platform} in Chrome, then POST /api/browser/sync-logins"),
+        );
+    }
+    Failure::refused(
+        StatusCode::FAILED_DEPENDENCY,
+        format!("{platform} showed no composer for {who} at {asked} (the page was at {at}): is the `{profile}` browser profile signed in (and an admin of the page)?"),
+    )
+}
+
 const FEED: &str = "https://www.linkedin.com/feed/";
 /// LinkedIn's limit for a post's text.
 const MAX_CHARS: usize = 3000;
@@ -205,14 +248,11 @@ async fn discard(state: &AppState) {
 /// Open `t`'s composer with the caption (and file) in it. Nothing is sent.
 async fn compose(state: &AppState, t: &Target, d: &Draft) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
-    super::browser::drive_status(state, SESSION, "start", json!({"profile": PROFILE, "url": t.url, "session": SESSION, "join": true}))
+    super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, t.url))
         .await.map_err(start_failure)?;
     drive("navigate", json!({"url": t.url})).await.map_err(Failure::retry)?;
     if !until(state, t.ready_js, 30).await.map_err(Failure::retry)? {
-        return Err(Failure::refused(
-            StatusCode::FAILED_DEPENDENCY,
-            format!("LinkedIn showed no composer for {} at {}: is the `{PROFILE}` browser profile signed in (and an admin of the page)?", t.who, t.url),
-        ));
+        return Err(no_composer("LinkedIn", t.who, PROFILE, t.url, &landed(state).await));
     }
     if !t.open_js.is_empty() {
         eval(state, t.open_js).await.map_err(Failure::retry)?;
@@ -345,7 +385,7 @@ const PAGE_ANALYTICS: &str = "https://www.linkedin.com/company/146906104/admin/a
 const PAGE_ANALYTICS_JS: &str = "(()=>{const t=[...document.querySelectorAll('table')].find(t=>/Impressions/.test(t.innerText));if(!t)return null;const h=[...t.querySelectorAll('th')].map(c=>c.innerText.trim());return [...t.querySelectorAll('tbody tr')].map(r=>{const c=[...r.querySelectorAll('td')].map(d=>d.innerText.trim());const a=r.querySelector('a[href*=\"content=\"]');return {urn:a?decodeURIComponent((a.href.match(/content=([^&]+)/)||[])[1]||''):'',cells:Object.fromEntries(h.map((n,i)=>[n,c[i]]))}})})()";
 
 async fn linkedin_metrics(state: &AppState, urn: &str) -> Result<Value, String> {
-    super::browser::drive_status(state, SESSION, "start", json!({"profile": PROFILE, "url": PAGE_ANALYTICS, "session": SESSION, "join": true}))
+    super::browser::drive_status(state, SESSION, "start", start_body(PROFILE, PAGE_ANALYTICS))
         .await.map_err(|(_, e)| e)?;
     super::browser::drive(state, SESSION, "navigate", json!({"url": PAGE_ANALYTICS})).await?;
     if !until(state, "[...document.querySelectorAll('table')].some(t=>/Impressions/.test(t.innerText))", 30).await? {
@@ -491,6 +531,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_publisher_start_asks_for_a_headed_browser() {
+        // LinkedIn walls HeadlessChrome; a start that drops this is the 12-09 outage again.
+        for (profile, url) in [(PROFILE, PAGE.url), (PROFILE, PERSONAL.url), (PROFILE, PAGE_ANALYTICS), ("ethan", X_COMPOSE)] {
+            let b = start_body(profile, url);
+            assert_eq!(b["headless"], json!(false), "{url}");
+            assert_eq!((b["session"].as_str(), b["join"].as_bool(), b["url"].as_str()), (Some(SESSION), Some(true), Some(url)));
+        }
+    }
+
+    #[test]
+    fn a_sign_in_wall_is_named_and_a_slow_page_is_not() {
+        let wall = "https://www.linkedin.com/authwall?trk=bf&sessionRedirect=https%3A%2F%2Fwww.linkedin.com%2Fcompany%2F146906104";
+        for u in [wall, "https://www.linkedin.com/login/?session_redirect=x", "https://www.linkedin.com/uas/login?x", "https://x.com/i/flow/login"] {
+            assert!(signin_wall(u), "{u}");
+        }
+        for u in [PAGE.url, FEED, X_COMPOSE, "https://www.linkedin.com/company/146906104/admin/page-posts/published/", ""] {
+            assert!(!signin_wall(u), "{u}");
+        }
+        let f = no_composer("LinkedIn", PAGE.who, PROFILE, PAGE.url, wall);
+        let text = format!("{f:?}");
+        assert!(text.contains("sign-in page") && text.contains("authwall") && text.contains("sync-logins"), "{text}");
+        let f = no_composer("LinkedIn", PAGE.who, PROFILE, PAGE.url, PAGE.url);
+        assert!(format!("{f:?}").contains("is the `ethan` browser profile signed in"));
+    }
+
+    #[test]
     fn page_analytics_read_a_post_and_never_turn_a_dash_into_zero() {
         let rows = json!([
             {"urn": "urn:li:ugcPost:1", "cells": {"Impressions": "1,204", "Views": "96", "Clicks": "7", "Reactions": "12", "Comments": "3", "Reposts": "1"}},
@@ -618,14 +684,11 @@ async fn x_discard(state: &AppState) {
 async fn x_compose(state: &AppState, d: &Draft, acct: &XAccount) -> Result<(), Failure> {
     let drive = |verb: &'static str, body: Value| super::browser::drive(state, SESSION, verb, body);
     let (profile, handle) = (acct.profile.as_str(), acct.handle.as_str());
-    super::browser::drive_status(state, SESSION, "start", json!({"profile": profile, "url": X_COMPOSE, "session": SESSION, "join": true}))
+    super::browser::drive_status(state, SESSION, "start", start_body(profile, X_COMPOSE))
         .await.map_err(start_failure)?;
     drive("navigate", json!({"url": X_COMPOSE})).await.map_err(Failure::retry)?;
     if !until_in(state, SESSION, &format!("!!document.querySelector({})", json!(X_EDITOR)), 30).await.map_err(Failure::retry)? {
-        return Err(Failure::refused(
-            StatusCode::FAILED_DEPENDENCY,
-            format!("X showed no composer at {X_COMPOSE}: is the `{profile}` browser profile signed in?"),
-        ));
+        return Err(no_composer("X", &format!("@{handle}"), profile, X_COMPOSE, &landed(state).await));
     }
     let who = format!("(document.querySelector('a[data-testid=AppTabBar_Profile_Link]')?.getAttribute('href')||'').toLowerCase()==='/{handle}'");
     if eval_in(state, SESSION, &who).await.map_err(Failure::retry)? != json!(true) {
