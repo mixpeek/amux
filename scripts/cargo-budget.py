@@ -163,6 +163,41 @@ def disk_usage(targets, profile=None):
     return gated, free, total, by_profile
 
 
+def sweep_reclaimable(targets, profile=None, keep=3, age_s=3600):
+    """Bytes the cleanup tick's superseded sweep would delete from `targets`.
+
+    mac-cleanup-tick.sh keeps the newest `keep` hashed executables per test
+    stem (AMUX_CLEANUP_SUPERSEDED_KEEP) and removes older ones, plus *.rcgu.o
+    older than an hour. What it leaves is the floor this directory settles at.
+    Returns `(reclaimable_bytes, kept_executable_bytes, stems)`.
+    """
+    reclaim, stems = 0, {}
+    cutoff = time.time() - age_s
+    for target in targets:
+        dirs = [target / profile / 'deps'] if profile else list(target.glob('*/deps'))
+        for deps in dirs:
+            if not deps.is_dir():
+                continue
+            for entry in os.scandir(deps):
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                if entry.name.endswith('.rcgu.o'):
+                    if st.st_mtime < cutoff:
+                        reclaim += st.st_size
+                    continue
+                stem, _, digest = entry.name.rpartition('-')
+                if (stem and len(digest) == 16 and all(c in '0123456789abcdef' for c in digest)
+                        and st.st_mode & 0o100):
+                    stems.setdefault(stem, []).append((st.st_mtime, st.st_size))
+    kept = 0
+    for copies in stems.values():
+        copies.sort(reverse=True)
+        kept += sum(size for _, size in copies[:keep])
+        reclaim += sum(size for _, size in copies[keep:])
+    return reclaim, kept, len(stems)
+
+
 def signal_group(pgid, sig):
     try:
         os.killpg(pgid, sig)
@@ -290,6 +325,37 @@ def supervise(command, targets, *, max_rss, max_seconds, max_target, min_free,
                  dominant=dominant(), by_profile=profiles,
                  note='gated on the profile this command builds; the total is over budget '
                       'and wants a RECLAIM, which refusing this build would not deliver')
+        # A CAP BELOW WHAT THE SWEEP LEAVES CAN NEVER CLEAR (AF-983 again). The
+        # 64G default was sized for ~80 test stems; measured 2026-12-09 the
+        # shared target held 154, so newest-3-per-stem alone came to ~57G and
+        # every lane's Rust gate was refused target_size with nothing left for
+        # the cleanup tick to reclaim. The cap budgeted ~60% of itself for kept
+        # test executables (AF-983: ~37G of 64G). When the kept copies alone
+        # outgrow that share and the sweep cannot bring the target under the
+        # cap, the cap grows by exactly the overshoot of kept executables and
+        # says so. Anything else that fills the target (rlibs, stray files,
+        # copies the sweep would delete) still refuses.
+        if size > max_target:
+            try:
+                keep = int(os.environ.get('AMUX_CLEANUP_SUPERSEDED_KEEP', '3') or 3)
+                reclaim, kept, stems = sweep_reclaimable(targets, profile, keep=max(keep, 1))
+            except (OSError, ValueError) as error:
+                emit('cargo_budget_floor_unmeasured', measured=False, reason=str(error))
+            else:
+                floor = size - reclaim
+                raised = max_target + max(0, kept - max_target * 6 // 10)
+                if floor > max_target and raised > max_target:
+                    emit('cargo_budget_cap_below_floor', measured=True, n_considered=stems,
+                         verdict='cargo_budget_cap_below_floor', profile=profile,
+                         target_bytes=size, reclaimable_bytes=reclaim, floor_bytes=floor,
+                         kept_executable_bytes=kept,
+                         configured_max_target_bytes=max_target, max_target_bytes=raised,
+                         keep_per_stem=keep,
+                         note='the cleanup sweep cannot bring this target under the configured '
+                              'cap, so refusing would never clear; the cap grows by the kept test '
+                              'executables past their 60% share. Raise AMUX_CARGO_MAX_TARGET_GB or lower '
+                              'AMUX_CLEANUP_SUPERSEDED_KEEP to change it')
+                    max_target = raised
         # A MEASURED violation still refuses. Only an unmeasurable one degrades:
         # the distinction is the whole fix, and collapsing it would retire the
         # budget rather than repair it.
