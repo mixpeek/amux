@@ -64032,7 +64032,7 @@ function _pageSleep() {
   window._amuxDormant = true;
   _dormantAt = Date.now();
   _dormantSkipsAtSleep = window._dormantSkips;
-  if (_sse) { try { _sse.close(); } catch (e) {} _sse = null; _liveSSE = false; }
+  if (_sse) { try { _sse.close(); } catch (e) { console.warn('[amux] dormant: stream close failed', e); } _sse = null; _liveSSE = false; }
   // An offline-copy pass in flight stops too; the shown tab's next pass resumes it.
   if (_prefetchRunning) _prefetchAbort = true;
 }
@@ -64041,7 +64041,7 @@ function _pageWake() {
   window._amuxDormant = false;
   _pageWokeAt = Date.now();
   try { _interactionDiagnostic({kind: 'page-dormant', verdict: 'page_woke', dormant_ms: Date.now() - _dormantAt,
-    ticks_skipped: window._dormantSkips - _dormantSkipsAtSleep, measured: true, n_considered: 1}); } catch (e) {}
+    ticks_skipped: window._dormantSkips - _dormantSkipsAtSleep, measured: true, n_considered: 1}); } catch (e) { console.warn('[amux] page_woke beacon not sent', e); }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (!_dormantTimer) _dormantTimer = setTimeout(_pageSleep, _DORMANT_AFTER_MS); return; }
