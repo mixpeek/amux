@@ -191,43 +191,93 @@ pub(crate) fn search(q: &str) -> Value {
         return json!({ "query": q, "results": [], "measured": false, "n_considered": 0, "why_unmeasured": "give q some words" });
     }
     let fams = families();
-    let mut results: Vec<(usize, Value)> = Vec::new();
-    for (fam, routes) in &fams {
-        let (summary, mods) = family_summary(routes);
-        let mut score = 0usize;
+    // Each family's searchable text: its route paths and its modules' doc lines.
+    let texts: Vec<(&String, String, &Vec<Route>, Vec<String>)> = fams
+        .iter()
+        .map(|(fam, routes)| {
+            let (summary, mods) = family_summary(routes);
+            (fam, summary, routes, mods)
+        })
+        .collect();
+    let lowered: Vec<String> = texts
+        .iter()
+        .map(|(_, _, routes, mods)| {
+            let mut t: String = routes.iter().map(|r| r.path.to_lowercase()).collect::<Vec<_>>().join(" ");
+            for m in mods {
+                t.push(' ');
+                t.push_str(&doc_of(m).unwrap_or("").to_lowercase());
+            }
+            t
+        })
+        .collect();
+    // How many families each word reaches. A word nearly every family
+    // mentions ("worker") says little about where to look; one few do
+    // ("history") says a lot. Each hit is weighted by ln(N / reach), so
+    // "worker message history" is a question about history (AF-1717).
+    let n = fams.len().max(1);
+    let reach: Vec<usize> = words
+        .iter()
+        .map(|w| {
+            texts.iter().zip(&lowered).filter(|((fam, ..), t)| fam.contains(w.as_str()) || t.contains(w.as_str())).count()
+        })
+        .collect();
+    let weight: Vec<f64> = reach.iter().map(|&r| ((n as f64 + 1.0) / (r as f64 + 1.0)).ln().max(0.1)).collect();
+    let mut results: Vec<(f64, Value)> = Vec::new();
+    for (fam, summary, routes, mods) in &texts {
         let mut lines: Vec<String> = Vec::new();
         let mut paths: Vec<&str> = Vec::new();
-        for r in routes {
+        // Per word: does the family's name hold it, and on how many routes and
+        // doc lines. Counts saturate (ln), so a family is ranked by how much
+        // it is ABOUT each word rather than by how big it is: "workers" has
+        // the most routes and mentions "worker" on nearly all of them.
+        let mut n_paths = vec![0usize; words.len()];
+        let mut n_lines = vec![0usize; words.len()];
+        for r in routes.iter() {
             let p = r.path.to_lowercase();
-            if words.iter().any(|w| p.contains(w.as_str())) {
-                score += 3;
+            let mut any = false;
+            for (i, w) in words.iter().enumerate() {
+                if p.contains(w.as_str()) {
+                    n_paths[i] += 1;
+                    any = true;
+                }
+            }
+            if any {
                 paths.push(r.path);
             }
         }
-        for m in &mods {
+        for m in mods {
             if let Some(d) = doc_of(m) {
                 for l in d.lines() {
                     let ll = l.to_lowercase();
-                    let hits = words.iter().filter(|w| ll.contains(w.as_str())).count();
-                    if hits > 0 {
-                        score += hits * hits;
-                        if lines.len() < 4 {
-                            lines.push(format!("{m}: {}", l.trim()));
+                    let mut any = false;
+                    for (i, w) in words.iter().enumerate() {
+                        if ll.contains(w.as_str()) {
+                            n_lines[i] += 1;
+                            any = true;
                         }
+                    }
+                    if any && lines.len() < 4 {
+                        lines.push(format!("{m}: {}", l.trim()));
                     }
                 }
             }
         }
-        if fam.contains(words[0].as_str()) {
-            score += 10;
-        }
-        if score > 0 {
-            results.push((score, json!({ "family": fam, "summary": summary, "matching_routes": paths.into_iter().take(8).collect::<Vec<_>>(), "matching_lines": lines, "detail": format!("/api/discover/{fam}") })));
+        // A family named by ANY word of the query counts, not only the first.
+        let score: f64 = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let named = if fam.contains(w.as_str()) { 10.0 } else { 0.0 };
+                weight[i] * (named + 3.0 * (n_paths[i] as f64).ln_1p() + 2.0 * (n_lines[i] as f64).ln_1p())
+            })
+            .sum();
+        if score > 0.0 {
+            results.push((score, json!({ "family": fam, "summary": summary, "matching_routes": paths.into_iter().take(8).collect::<Vec<_>>(), "matching_lines": lines, "detail": format!("/api/discover/{fam}"), "score": (score * 10.0).round() / 10.0 })));
         }
     }
-    results.sort_by_key(|r| std::cmp::Reverse(r.0));
-    let n = fams.len();
-    json!({ "query": q, "results": results.into_iter().take(12).map(|(_, v)| v).collect::<Vec<_>>(), "measured": true, "n_considered": n })
+    results.sort_by(|a, b| b.0.total_cmp(&a.0));
+    json!({ "query": q, "results": results.into_iter().take(12).map(|(_, v)| v).collect::<Vec<_>>(), "measured": true, "n_considered": fams.len(),
+        "word_reach": words.iter().zip(&reach).map(|(w, r)| (w.clone(), json!(r))).collect::<serde_json::Map<String, Value>>() })
 }
 
 /// The guide and the family index as markdown: what an agent reads first.
@@ -393,7 +443,8 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
                 }
             }
         }
-        "search" => text_result(&search(&s("q")), false),
+        // `q` is the schema's name; `query` is what clients guess (AF-1717).
+        "search" => text_result(&search(&if s("q").is_empty() { s("query") } else { s("q") }), false),
         "call" => {
             let (method, path) = (s("method").to_uppercase(), s("path"));
             if let Some(why) = call_refusal(&method, &path) {
@@ -566,6 +617,18 @@ mod tests {
         let r = search("crm_touch_suppressed");
         assert_eq!(r["results"][0]["family"], "crm", "{r}");
         assert_eq!(search("")["measured"], false);
+    }
+
+    /// AF-1717: a family named by any word of the query ranks, not only by the
+    /// first. "worker message history" ranked a route-aliasing module first and
+    /// the history family third.
+    #[test]
+    fn search_ranks_the_family_any_query_word_names() {
+        let r = search("worker message history");
+        let order: Vec<&str> = r["results"].as_array().unwrap().iter().filter_map(|x| x["family"].as_str()).collect();
+        let holder = families().into_iter().find(|(_, routes)| routes.iter().any(|x| x.path == "/api/history/{id}")).map(|(f, _)| f).expect("a family holds /api/history/{id}");
+        let scored: Vec<String> = r["results"].as_array().unwrap().iter().map(|x| format!("{}={}", x["family"], x["score"])).collect();
+        assert_eq!(order.first().copied(), Some(holder.as_str()), "the family holding /api/history ranks first: {scored:?}, reach {}", r["word_reach"]);
     }
 
     #[test]
