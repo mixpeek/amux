@@ -15763,7 +15763,7 @@ function _stampSendTime(text, now, author) {
   return `[${ts}${author ? ` ${author}` : ''}] ${text}`;
 }
 
-async function doSend(name, text, identity = {}, opts = {}) {
+async function doSend(name, text, identity = {}) {
   if (/^\/[a-z]/.test(text.trim())) showSendingIndicator();
   // Slash commands (e.g. /clear, /compact) must be sent verbatim — no timestamp prefix
   const isSlashCmd = /^\/[a-z]/.test(text.trim());
@@ -15778,8 +15778,8 @@ async function doSend(name, text, identity = {}, opts = {}) {
   // the server dedups on it, so a retry after a lost response (e.g. the
   // server restarted mid-request AFTER the keys landed) can't deliver twice.
   identity.msg_id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
-  const sendBody = JSON.stringify(Object.assign({text: payload, record_history: true, msg_id: identity.msg_id,
-                                   client_meta: _sendContext()}, opts.queue ? {queue: true} : {}));
+  const sendBody = JSON.stringify({text: payload, record_history: true, msg_id: identity.msg_id,
+                                   client_meta: _sendContext()});
   // Ordinary messages return after durable local acceptance. The outbox owns
   // network delivery and retry; only interactive slash commands await the API.
   const sendUrl = API + '/api/sessions/' + encodeURIComponent(name) + '/send';
@@ -15810,7 +15810,7 @@ async function doSend(name, text, identity = {}, opts = {}) {
           if (!started.ok || _isLocallyQueued(started)) return 'failed';
           showToast('Starting ' + name + '...');
           await new Promise(resolve => setTimeout(resolve, 3000));
-          return doSend(name, text, identity, opts);
+          return doSend(name, text, identity);
         }
         return 'declined';        // user said no — nothing sent, nothing queued
       }
@@ -27421,11 +27421,9 @@ function _sendLabelFor(_session) {
 function _sendTitleFor(session) {
   // A chat answers one message at a time: either mode waits for a reply
   // already in progress (Esc stops it).
-  // The owner's Chat tab message goes to the worker the way the terminal's does
-  // (chat_worker::companion_after_direct), and the chat answers it too.
   if (_chatCompanionOf(session)) return _sendMode === 'queue'
-    ? 'Queue mode: delivered to the worker when it finishes its current turn; the chat answers too'
-    : 'Send now: delivered to the worker now, as from the terminal; the chat answers too';
+    ? 'Queue mode: the chat answers after its current reply'
+    : 'Send now: the chat answers next (after a reply in progress; Esc stops it)';
   if (_sendMode !== 'queue') return 'Send now';
   const s = (typeof sessions !== 'undefined' && sessions.find(x => x.name === session)) || {};
   return s.status === 'active'
@@ -27526,9 +27524,7 @@ async function sendPeekCmd() {
   let message = text;
   if (files.length) message = [text, ...files.map(f => '@' + f.path)].filter(Boolean).join(' ');
   const atSelector = _waitingNow(session);
-  // The Chat tab's Queue mode rides on its send (`queue: true`): the server puts
-  // the message in the worker's steering queue, as Queue does from the terminal.
-  const chatQueue = _sendMode === 'queue' && !atSelector && !!_chatCompanionOf(session);
+  // The Chat tab's chat queues turns itself and has no steering queue.
   const queued = _sendMode === 'queue' && !atSelector && !_chatCompanionOf(session);
   if (!queued) {
     const routed = _atRoute(message);
@@ -27549,7 +27545,7 @@ async function sendPeekCmd() {
   try {
     const identity = {};
     result = queued ? (await steerSession(session, message, identity) ? 'queued' : 'failed')
-      : await doSend(session, message, identity, chatQueue ? { queue: true } : {});
+      : await doSend(session, message, identity);
     if (!['sent', 'queued'].includes(result)) {
       _composerUnconfirmed(session, result, files.length);
       showToast(result === 'local-failed' ? _writeError + ' — draft and attachments kept'

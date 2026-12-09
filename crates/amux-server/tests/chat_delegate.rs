@@ -200,11 +200,12 @@ async fn a_chat_delegate_reads_the_live_worker_without_ever_touching_it() {
     assert!(!home.join("sessions").read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("delegate")),
         "no session file is written for a delegate");
 
-    // 1b. Attribution: a LANE posting to a Chat tab is that lane, not the owner.
-    // An owner send would start the stopped Chat; a lane's is refused instead.
+    // 1b. Nothing but the owner comes into a Chat tab (Ethan, 2026-12-09): a
+    // LANE posting to it is refused and pointed at the worker.
     let (code, r) = call(&app, "POST", "/api/sessions/social@chat/send", "some-helper",
         Some(json!({"text": "probe from a helper"}))).await;
-    assert_eq!(code, 409, "a lane's send is not the owner's and cannot start a stopped Chat: {r}");
+    assert_eq!(code, 403, "a lane cannot send into a Chat tab: {r}");
+    assert_eq!(r["code"], "chat_tab_owner_only", "{r}");
 
     // 2. The API guard: a delegate identity may read, never change anything.
     let (code, _) = call(&app, "POST", "/api/board", "social@delegate", Some(json!({"title": "x"}))).await;

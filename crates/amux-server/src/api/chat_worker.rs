@@ -120,7 +120,16 @@ fn parse_env(name: &str) -> super::session_verbs::EnvFile {
         .or_else(|| Some(parent.get_or("CC_MODEL", "").trim().to_string()).filter(|m| !m.is_empty()));
     let provider = parent.get_or("CC_PROVIDER", "claude").to_string();
     env.set("CC_PROVIDER", &provider);
-    env.set("CC_FLAGS", &model.as_deref().map(|m| format!("--model {}", m.trim())).unwrap_or_default());
+    // THE WORKER'S OWN LAUNCH FLAGS, with the chat's model (Ethan, 2026-12-09:
+    // "chat should be separate from terminal but it should have access to all
+    // the same things as terminal"). Only the model was kept here, so a
+    // --dangerously-skip-permissions worker's Chat tab was held to the amux
+    // CLI and read-only tools; turn_args forwards what a headless turn takes.
+    let mut flags = without_model(parent.get_or("CC_FLAGS", ""));
+    if let Some(m) = model.as_deref() {
+        flags = format!("{flags} --model {}", m.trim()).trim().to_string();
+    }
+    env.set("CC_FLAGS", &flags);
     env.set("CC_WORKER_TYPE", WorkerTypeId::CHAT);
     env.set("CC_COMPANION_OF", worker);
     env
@@ -231,8 +240,18 @@ pub(crate) async fn companion_route(
         tracing::info!(session = %key, caller, verdict = "chat_companion_send_from_member",
             "a signed-in member sent to a Chat tab; treated as a person");
     } else if !from_owner {
-        tracing::info!(session = %key, caller, verdict = "chat_companion_send_from_lane",
-            "a lane sent to a Chat tab; recorded as that lane, not the owner");
+        // NOTHING COMES INTO THE CHAT BUT THE OWNER (Ethan, 2026-12-09: "just
+        // like terminal, only difference is nothing comes into chat"). A lane's
+        // send goes to the worker; the Chat tab is the owner's conversation.
+        // Results of jobs the chat itself started (deliver_delegate_result)
+        // still return to it, since they are its own work.
+        tracing::info!(session = %key, caller, verdict = "chat_companion_send_from_lane_refused",
+            "a lane tried to send into a worker's Chat tab; refused, it takes only the owner's messages");
+        return (StatusCode::FORBIDDEN, Json(json!({
+            "ok": false,
+            "error": format!("{key} is {worker}'s Chat tab and takes only its owner's messages; send to {worker} instead"),
+            "code": "chat_tab_owner_only",
+        }))).into_response();
     }
     let id_for_turn = (!msg_id.is_empty()).then(|| msg_id.clone());
     let Dispatch::Handled((ok, message)) = ChatAdapter.deliver_with_id(state, &key, &text, origin, id_for_turn).await else {
@@ -260,84 +279,6 @@ pub(crate) async fn companion_route(
     .await;
     tracing::info!(session = %key, worker, verdict = "chat_companion_send", "Chat tab message accepted");
     (StatusCode::OK, Json(json!({"ok": true, "msg_id": msg_id, "message": message, "submitted": true, "submission": "confirmed"}))).into_response()
-}
-
-/// Does an owner's Chat tab send go to the worker through its own send path?
-/// On unless the worker's scope sets `AMUX_CHAT_DIRECT_SEND=0`, which restores
-/// the companion relaying it on its next turn.
-pub(crate) fn direct_delivery_on(worker: &str) -> bool {
-    super::session_verbs::scoped_setting_in(&home(), worker, "AMUX_CHAT_DIRECT_SEND")
-        .map(|v| v.trim() != "0")
-        .unwrap_or(true)
-}
-
-/// The Chat tab half of an owner's send that already went through the worker's
-/// own /send (or /steer): `r` is that handler's answer, which is what the owner
-/// gets back, so a refusal reads exactly as it does from the terminal and the
-/// outbox retries it the same way. On success the companion gets the message
-/// with a note that it was delivered, so it answers without relaying it again.
-/// The worker's send recorded the history row; nothing is recorded twice.
-pub(crate) async fn companion_after_direct(
-    state: &AppState,
-    worker: &str,
-    body: &Value,
-    caller: &str,
-    person: bool,
-    queue: bool,
-    r: Response,
-) -> Response {
-    let status = r.status();
-    let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap_or_default();
-    let mut out: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
-    let how = if queue { "queued behind its current turn" } else { "sent" };
-    if !status.is_success() {
-        tracing::warn!(worker, status = status.as_u16(), queue, verdict = "chat_send_direct_refused",
-            "an owner's Chat tab message was refused by the worker's send path; the companion was not asked");
-        return (status, Json(out)).into_response();
-    }
-    tracing::info!(worker, queue, caller, person, verdict = "chat_send_direct",
-        "an owner's Chat tab message went to the worker through its own send path");
-    let key = companion_key(worker);
-    let msg_id: String = body.get("msg_id").and_then(Value::as_str).unwrap_or("").trim().chars().take(64).collect();
-    let seen: Vec<String> = load_meta(&key)
-        .get("chat_seen_msg_ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    let chat = if !msg_id.is_empty() && seen.contains(&msg_id) {
-        json!({"ok": true, "deduped": true})
-    } else {
-        let text = body.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-        let note = format!(
-            "[amux: this message from the owner was already {how} to {worker} through its normal send path, \
-             the same one the terminal uses. Do not send it to {worker} again. Answer the owner, and follow \
-             {worker}'s reply with `amux peek {worker}` if that helps.]"
-        );
-        let id_for_turn = (!msg_id.is_empty()).then(|| msg_id.clone());
-        match ChatAdapter.deliver_noted(state, &key, &text, SendOrigin::Owner, id_for_turn, Some(note)).await {
-            Dispatch::Handled((true, message)) => {
-                if !msg_id.is_empty() {
-                    let mut keep = seen;
-                    keep.push(msg_id.clone());
-                    let start = keep.len().saturating_sub(64);
-                    update_meta(&key, &[("chat_seen_msg_ids", json!(keep[start..]))]);
-                }
-                json!({"ok": true, "message": message})
-            }
-            Dispatch::Handled((false, why)) => {
-                tracing::warn!(worker, error = %why, verdict = "chat_companion_after_direct_failed",
-                    "the worker has the owner's message; its Chat tab could not take it");
-                json!({"ok": false, "error": why})
-            }
-            _ => json!({"ok": false, "error": "chat adapter did not handle the send"}),
-        }
-    };
-    if let Some(o) = out.as_object_mut() {
-        o.insert("delivered_to".into(), json!(worker));
-        o.insert("delivery_path".into(), json!(if queue { "steer" } else { "send" }));
-        o.insert("chat".into(), chat);
-    }
-    (status, Json(out)).into_response()
 }
 
 /// Does this chat lane exist? A chat worker has an env file; a Chat tab
@@ -372,7 +313,7 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
     let lane = lane(name);
     let len = {
         let mut q = lane.queue.lock().unwrap();
-        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, delivered: None });
+        q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None });
         persist_queue(name, &q);
         q.len()
     };
@@ -408,19 +349,6 @@ impl ChatAdapter {
         origin: SendOrigin,
         msg_id: Option<String>,
     ) -> Dispatch<(bool, String)> {
-        self.deliver_noted(state, name, text, origin, msg_id, None).await
-    }
-
-    /// `deliver_with_id`, with a note only the model reads (`Queued::delivered`).
-    pub(crate) async fn deliver_noted(
-        &self,
-        state: &AppState,
-        name: &str,
-        text: &str,
-        origin: SendOrigin,
-        msg_id: Option<String>,
-        delivered: Option<String>,
-    ) -> Dispatch<(bool, String)> {
         if !running(name) {
             // An owner typing into a stopped chat starts it (there is no
             // process to boot, so this costs nothing). Automation does not
@@ -446,7 +374,6 @@ impl ChatAdapter {
                 }
                 .to_string(),
                 msg_id: msg_id.filter(|m| !m.is_empty()),
-                delivered: delivered.clone(),
             });
             persist_queue(name, &q);
             q.len() - 1
@@ -482,12 +409,6 @@ struct Queued {
     /// Absent on queues persisted before this field existed.
     #[serde(default)]
     msg_id: Option<String>,
-    /// Set when the owner's message already reached the worker through its
-    /// own send path (`companion_after_direct`): a line for the model only,
-    /// saying so, so the companion answers without relaying it again. The
-    /// transcript and the Chat tab keep the owner's words as typed.
-    #[serde(default)]
-    delivered: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -876,6 +797,54 @@ impl TurnOutcome {
     }
 }
 
+/// `flags` with any --model / -m / --model=X removed.
+fn without_model(flags: &str) -> String {
+    let toks: Vec<&str> = flags.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let t = toks[i];
+        if t == "--model" || t == "-m" {
+            i += 2;
+            continue;
+        }
+        if !t.starts_with("--model=") {
+            out.push(t);
+        }
+        i += 1;
+    }
+    out.join(" ")
+}
+
+/// The worker's launch flags a headless Claude turn takes as they are, so its
+/// Chat tab has the same access as its terminal: permission mode, extra
+/// directories, MCP config, settings, effort and tool allow and deny lists.
+/// Session flags (--resume, --session-id, -p) are the turn's own and never
+/// forwarded.
+fn passthrough_flags(flags: &str) -> Vec<String> {
+    const VALUED: [&str; 8] = ["--permission-mode", "--add-dir", "--mcp-config", "--settings", "--effort",
+        "--allowedTools", "--allowed-tools", "--disallowedTools"];
+    let toks: Vec<&str> = flags.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let t = toks[i];
+        if VALUED.iter().any(|k| t.starts_with(&format!("{k}="))) {
+            out.push(t.trim_matches(['"', '\'']).to_string());
+        } else if VALUED.contains(&t) {
+            if let Some(v) = toks.get(i + 1) {
+                out.push(t.to_string());
+                out.push(v.trim_matches(['"', '\'']).to_string());
+                i += 1;
+            }
+        } else if t == "--strict-mcp-config" {
+            out.push(t.to_string());
+        }
+        i += 1;
+    }
+    out
+}
+
 fn model_flag(flags: &str) -> Option<String> {
     let toks: Vec<&str> = flags.split_whitespace().collect();
     toks.iter().enumerate().find_map(|(i, t)| {
@@ -935,6 +904,7 @@ fn turn_args(provider: &str, flags: &str, cc_model: &str, conv: &str, fresh: boo
     // refused them with no way to grant it (2026-10-04, mixpeek-override's
     // chat: "couldn't open the invoice PDF ... permission ... denied").
     a.extend(["--add-dir".into(), home().join("uploads").to_string_lossy().into_owned()]);
+    a.extend(passthrough_flags(flags));
     for f in ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"] {
         if flags.split_whitespace().any(|t| t == f) {
             a.push(f.into());
@@ -990,12 +960,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
     report_state(state, name, "active", "UserPromptSubmit", &turn_id).await;
     update_meta(name, &[("last_send", json!(crate::config::now_f64() as i64))]);
 
-    // The model reads the delivery note; the transcript above keeps the owner's words.
-    let provider_text = match &q.delivered {
-        Some(note) => format!("{note}\n\n{}", q.text),
-        None => q.text.clone(),
-    };
-    let mut out = execute(state, name, &provider, &provider_text, lane, &turn_id, false).await;
+    let mut out = execute(state, name, &provider, &q.text, lane, &turn_id, false).await;
     // A resume id the provider no longer has, or a conversation stuck in a
     // state the headless adapter cannot satisfy (deferred tool, stale marker):
     // start a fresh conversation once rather than failing forever.
@@ -1027,7 +992,7 @@ async fn run_turn(state: &AppState, name: &str, lane: &Lane, q: Queued) {
         // The failed attempt's error must not linger in the live view.
         lane.publish(json!({"type": "retry", "turn_id": turn_id}));
         TurnFiles::new(&turn_id, 0).remove();
-        out = execute(state, name, &provider, &provider_text, lane, &turn_id, true).await;
+        out = execute(state, name, &provider, &q.text, lane, &turn_id, true).await;
     }
     let duration_ms = started.elapsed().as_millis() as u64;
     // The reply target comes from the message in hand: the meta copy can be
@@ -2712,15 +2677,23 @@ mod tests {
         w("ccmodel", "CC_MODEL=claude-sonnet-5-5\n");
         w("default", "CC_FLAGS=\"--dangerously-skip-permissions\"\n");
         let flags = |name: &str| parse_env(&companion_key(name)).get_or("CC_FLAGS", "").to_string();
-        assert_eq!(flags("spaced"), "--model claude-opus-5-5");
+        assert_eq!(flags("spaced"), "--dangerously-skip-permissions --model claude-opus-5-5",
+            "the worker's own launch flags, so the Chat tab has the terminal's access");
         assert_eq!(flags("equals"), "--model claude-fable-5");
         assert_eq!(flags("codex"), "--model gpt-6-astra");
         assert_eq!(flags("short"), "--model gpt-owner-choice");
         assert_eq!(parse_env(&companion_key("codex")).get_or("CC_PROVIDER", ""), "codex");
         assert_eq!(flags("ccmodel"), "--model claude-sonnet-5-5");
-        assert_eq!(flags("default"), "", "a worker on the CLI default gets a chat on the same default, not sonnet");
+        assert_eq!(flags("default"), "--dangerously-skip-permissions",
+            "a worker on the CLI default gets a chat on the same default, not sonnet, with its permissions");
         std::fs::write(home.path().join("amux.env"), "AMUX_CHAT_MODEL=haiku\n").unwrap();
-        assert_eq!(flags("spaced"), "--model haiku", "the explicit chat setting still wins");
+        assert_eq!(flags("spaced"), "--dangerously-skip-permissions --model haiku", "the explicit chat setting still wins");
+        // What the headless turn is actually started with.
+        let args = turn_args("claude", "--dangerously-skip-permissions --effort high --add-dir /srv/data --mcp-config=/x/mcp.json --model haiku", "", "c1", false);
+        for want in ["--dangerously-skip-permissions", "--effort", "high", "--add-dir", "/srv/data", "--mcp-config=/x/mcp.json"] {
+            assert!(args.iter().any(|a| a == want), "{want} reaches the Chat tab's turn: {args:?}");
+        }
+        assert_eq!(args.iter().filter(|a| *a == "--model").count(), 1, "one model: {args:?}");
     }
 
     #[test]
@@ -3049,7 +3022,7 @@ mod companion_tests {
         let key = companion_key(w);
         let body = json!({"text": "is the page public?", "msg_id": "m-1"});
         let r = companion_route(&state, w, true, "send", None, &body, "some-helper", false).await;
-        assert_eq!(r.status(), StatusCode::CONFLICT, "a lane cannot start a stopped Chat tab");
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "a lane cannot send into a Chat tab at all");
         assert!(!running(&key));
         let r = companion_route(&state, w, true, "send", None, &body, "member:ethan@x.com", true).await;
         assert_eq!(r.status(), StatusCode::OK, "a signed-in member is a person and starts it");
