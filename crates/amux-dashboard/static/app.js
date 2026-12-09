@@ -40944,12 +40944,19 @@ function _filesPinsIntoMenu() {
   const chips = document.getElementById('files-bookmarks-list');
   if (!box || !chips) return;
   box.innerHTML = '';
-  [...chips.querySelectorAll('button')].forEach(chip => {
+  // One row per CHIP, opened through the chip's label. A chip is a span whose
+  // first span opens its path; a pinned chip's only <button> is its x, so
+  // listing buttons gave one blank "x" row per pin, and tapping it removed
+  // the pin (owner, 12-09 17:51).
+  [...chips.querySelectorAll('.files-bm-chip')].forEach(chip => {
+    const open = chip.querySelector(':scope > span');
+    if (!open) return;
     const it = document.createElement('button');
     it.className = 'fe-tb-oitem';
-    it.textContent = chip.textContent.trim() || chip.title || 'Pinned folder';
+    it.textContent = open.textContent.trim() || chip.title || 'Pinned folder';
     it.title = chip.title || '';
-    it.onclick = () => { _filesOverflowClose(); chip.click(); };
+    it.dataset.path = chip.dataset.path || chip.title || '';
+    it.onclick = () => { _filesOverflowClose(); open.click(); };
     box.appendChild(it);
   });
   const pin = document.createElement('button');

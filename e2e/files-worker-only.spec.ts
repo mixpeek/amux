@@ -258,3 +258,44 @@ test('a worker Files tab always opens as the plain folder, whatever was toggled 
     }, info);
   }
 });
+
+// Owner, 2026-12-09 17:51 (screenshot: the phone More menu showed two blank
+// rows with an "×" above "Pin this folder…"). The menu copied every <button>
+// in the pinned-chip row, and a pinned chip's only button is its × remove, so
+// each pin became an "×" row that REMOVED the pin when tapped. Each pin is now
+// one row named for its folder that opens it, and the pin stays.
+test('on a phone each pinned folder is a More menu row with its name, and tapping it opens the folder', async ({ page }, info) => {
+  test.skip(info.project.name === 'desktop', 'phone layout');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'amux-wf-pin-')));
+  fs.mkdirSync(path.join(dir, 'pinned-sub'));
+  fs.writeFileSync(path.join(dir, 'pinned-sub', 'inside.txt'), 'x');
+  await boot(page);
+  const name = `e2e-wf-pin-${info.project.name}-${Date.now()}`;
+  const key = 'files_bookmarks::' + name;
+  const api = (p: string, method: string, body?: any) => page.evaluate(async ([u, m, b]) => {
+    const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+    return r.status; }, [p, method, body] as const);
+  const pins = () => page.evaluate(async k => { const d = await (await fetch('/api/prefs?key=' + encodeURIComponent(k))).json(); return d && d.value ? JSON.parse(d.value) : []; }, key);
+  expect(await api('/api/sessions', 'POST', { name, dir })).toBe(201);
+  try {
+    const pin = [{ path: path.join(dir, 'pinned-sub'), label: 'pinned-sub', type: 'dir' }];
+    expect(await api('/api/prefs', 'POST', { key, value: JSON.stringify(pin) })).toBeLessThan(300);
+    await page.evaluate(([d, w]) => (window as any).openExplore(d, w), [dir, name]);
+    await expect(page.locator('#files-body')).toContainText('pinned-sub');
+    await page.locator('#files-overflow-btn').click();
+    const rows = page.locator('#files-pins-omenu .fe-tb-oitem');
+    await expect(rows.filter({ hasText: 'pinned-sub' }), 'the pin is a row named for its folder').toHaveCount(1);
+    const texts = (await rows.allTextContents()).map(t => t.trim());
+    expect(texts.filter(t => t === '×' || t === ''), 'no blank or × rows: ' + JSON.stringify(texts)).toEqual([]);
+    await page.screenshot({ path: info.outputPath('phone-pins-menu.png') });
+    await rows.filter({ hasText: 'pinned-sub' }).click();
+    await expect(page.locator('#files-body')).toContainText('inside.txt');
+    expect((await pins()).map((p: any) => p.label), 'tapping the row kept the pin').toEqual(['pinned-sub']);
+  } finally {
+    await cleanup('delete the test worker and its pin', async () => {
+      await api('/api/prefs', 'POST', { key, value: '' });
+      await api('/api/sessions/' + encodeURIComponent(name), 'DELETE');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }, info);
+  }
+});
