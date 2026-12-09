@@ -29780,13 +29780,30 @@ pub(crate) async fn steer_mutate(
                 })
                 .await;
         }
-        if body.get("record_history").map(py_truthy).unwrap_or(false) {
+        // EVERY ACCEPTED STEER IS A MESSAGE (AF-1719). This was recorded only
+        // with record_history, which the dashboard sets and an API caller does
+        // not, so a steer from a worker or an outside client (Muse) left no
+        // cmd_history row: nothing to show in Messages and no row id for
+        // GET /api/history/{id}/reply to correlate the worker's answer with.
+        // The arms match the send route's (AMUX-5030): the owner's dashboard,
+        // a worker by its header, else owner input through the API.
+        let record_history = body.get("record_history").map(py_truthy).unwrap_or(false);
+        let history_id: i64;
+        {
             let email = headers
                 .get("x-amux-user-email")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             let history_type = if sender.is_empty() { "user" } else { "session" };
-            let history_origin = if sender.is_empty() { email } else { &sender };
+            let history_origin = if !sender.is_empty() {
+                sender.as_str()
+            } else if record_history {
+                email
+            } else {
+                tracing::warn!(session = name, measured = true, n_considered = 1, verdict = "steer_unidentified_recorded",
+                    "a steer with no worker identity and no record_history was queued; recorded as owner input via the API");
+                UNIDENTIFIED_SEND_ORIGIN
+            };
             // QUEUED, not direct (AF-159). `steer_enqueue` above put this on the
             // steering queue; nothing has been submitted to the lane. Recording
             // it as `direct` with a blank verdict is what made 144 of 479
@@ -29804,6 +29821,7 @@ pub(crate) async fn steer_mutate(
             )
             .await;
             link_queued_message(state, name, row_id, &msg_id).await;
+            history_id = row_id;
             // Autotask/labelling: Python's model-call feature — gap named in
             // the module doc.
         }
@@ -29819,6 +29837,9 @@ pub(crate) async fn steer_mutate(
         return j200(json!({
             "ok": true,
             "id": msg_id,
+            // The Messages row this steer became; its reply is at
+            // GET /api/history/{history_id}/reply. Absent if the write failed.
+            "history_id": (history_id > 0).then_some(history_id),
             // `ok` stays true and the row is still stored: a stopped lane is
             // routinely started minutes later, and dropping the message would
             // trade a false promise for real data loss. What changes is that the
@@ -41099,6 +41120,42 @@ mod tests {
         let row: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
         assert_eq!(row["session"], "hid-lane", "{row}");
         assert_eq!(row["text"], text, "/api/history/{hid} is the row the send recorded: {row}");
+    }
+
+    /// AF-1719: a steer from an API caller (no record_history, no worker
+    /// header) left no Messages row, so Muse had a `steer-<ulid>` and nothing
+    /// to read its reply from. It is recorded at acceptance, the response
+    /// carries history_id, and the reply route resolves the steer id to it.
+    #[tokio::test]
+    async fn a_steer_returns_its_history_row_and_its_id_resolves_at_the_reply_route() {
+        let (state, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("steer-hid.env"), "CC_PAUSED=1\n").unwrap();
+        let text = "which route answers a steered question";
+        let resp = steer_mutate(&state, "steer-hid", &Method::POST, &HeaderMap::new(), &json!({"text": text})).await;
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let qid = v["id"].as_str().unwrap_or_else(|| panic!("a steer id: {v}")).to_string();
+        let hid = v["history_id"].as_i64().unwrap_or_else(|| panic!("the steer response carries history_id: {v}"));
+        let (rtext, rqid): (String, String) = state.store.read().unwrap()
+            .query_row("SELECT text, COALESCE(queue_id,'') FROM cmd_history WHERE id=?1", [hid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert!(rtext.contains(text), "row {hid} is the steered message: {rtext}");
+        assert_eq!(rqid, qid, "the row is linked to the steer's queue id");
+        let app = axum::Router::new().nest("/api/history", crate::api::history::routes()).with_state(state.clone());
+        let get = |path: String| { let app = app.clone(); async move {
+            let res = tower::ServiceExt::oneshot(app, axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            let st = res.status();
+            (st, serde_json::from_slice::<Value>(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap())
+        } };
+        let (st, r) = get(format!("/api/history/{qid}/reply")).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(r["id"], json!(hid), "the steer id resolves to its Messages row: {r}");
+        let (st, r) = get("/api/history/steer-01NOSUCHSTEERID/reply".to_string()).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!((r["found"].as_bool(), r["pending"].as_bool(), r["measured"].as_bool()), (Some(false), Some(true), Some(false)), "{r}");
+        assert!(r["why_unmeasured"].as_str().is_some(), "{r}");
     }
 
     /// The owner's words relayed by the worker's own Chat tab are delivered as

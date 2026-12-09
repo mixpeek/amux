@@ -344,11 +344,40 @@ async fn message_reply(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
-    let raw = id.trim().trim_start_matches("MSG-").trim_start_matches("msg-").trim();
+    // A steer answers with its queue id (`steer-<ulid>`), and a caller holding
+    // only that asked here and got a 400 (Muse, 2026-12-09, AF-1719). The
+    // queue id names the Messages row it was linked to (cmd_history.queue_id),
+    // so resolve it; until a row carries it, say so rather than refuse.
+    let trimmed = id.trim();
+    let resolved: Option<String> = if trimmed.starts_with("steer-") {
+        let (store, qid) = (state.store.clone(), trimmed.to_string());
+        let row = crate::db::interactions::spawn_blocking(move || -> anyhow::Result<Option<(i64, String)>> {
+            use rusqlite::OptionalExtension;
+            let conn = store.read()?;
+            Ok(conn
+                .query_row("SELECT id, session FROM cmd_history WHERE queue_id=?1 ORDER BY id LIMIT 1", [&qid], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?)
+        })
+        .await;
+        match row {
+            Ok(Ok(Some((rid, _)))) => Some(rid.to_string()),
+            Ok(Ok(None)) => {
+                tracing::info!(queue_id = %trimmed, measured = false, n_considered = 0, verdict = "message_reply_steer_unrecorded",
+                    "message reply: a steer id with no linked Messages row");
+                return Json(json!({ "id": trimmed, "found": false, "pending": true, "measured": false, "n_considered": 0,
+                    "why_unmeasured": format!("no Messages row carries queue id {trimmed} yet; a steer is recorded when it is accepted, so this id was refused, cleared, or predates that") })).into_response();
+            }
+            Ok(Err(e)) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+        }
+    } else {
+        None
+    };
+    let raw = resolved.as_deref().unwrap_or(trimmed).trim_start_matches("MSG-").trim_start_matches("msg-").trim();
     let Ok(nid) = raw.parse::<i64>() else {
         return err(
             StatusCode::BAD_REQUEST,
-            json!({ "error": format!("'{id}' is not a message id — expected MSG-<number> or a number") }),
+            json!({ "error": format!("'{id}' is not a message id — expected MSG-<number>, a number, or a steer-<id>") }),
         );
     };
     let store = state.store.clone();

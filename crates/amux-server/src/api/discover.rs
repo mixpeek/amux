@@ -350,11 +350,12 @@ pub(crate) fn tool_defs() -> Value {
           "description": "The server's health and commit, whether a deploy is in progress, the failing invariants, and the error groups in the logs over since_h hours (default 1), together, with what to read next.",
           "inputSchema": { "type": "object", "properties": { "since_h": { "type": "number" } } }, "annotations": ro },
         { "name": "ask", "title": "Ask a worker and wait for its answer",
-          "description": "Send text to a worker as yourself (POST /api/sessions/<worker>/send) and wait up to wait_s seconds (default 120, 5 to 600) for that worker's reply to this message (GET /api/history/<history_id>/reply, read every 3 s). Returns history_id, found, reply_text, ended and waited_s. When the worker has not answered in time, found is false: keep the history_id and read GET /api/history/<history_id>/reply later with call.",
+          "description": "Send text to a worker as yourself (POST /api/sessions/<worker>/send, or /steer with via=steer) and wait up to wait_s seconds (default 120, 5 to 600) for that worker's reply to this message (GET /api/history/<history_id>/reply, read every 3 s). Returns history_id, found, reply_text, ended and waited_s. When the worker has not answered in time, found is false: keep the history_id and read GET /api/history/<history_id>/reply later with call.",
           "inputSchema": { "type": "object", "properties": {
               "worker": { "type": "string", "description": "the worker's name" },
               "text": { "type": "string" },
-              "wait_s": { "type": "number", "description": "seconds to wait for the reply, default 120, 5 to 600" } }, "required": ["worker", "text"] },
+              "wait_s": { "type": "number", "description": "seconds to wait for the reply, default 120, 5 to 600" },
+              "via": { "type": "string", "enum": ["send", "steer"], "description": "send (default) delivers now or queues behind a busy worker; steer always queues for the next turn boundary" } }, "required": ["worker", "text"] },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "events", "title": "Events you can subscribe to",
           "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
@@ -428,8 +429,9 @@ pub(crate) fn call_refusal(method: &str, path: &str) -> Option<&'static str> {
     None
 }
 
-/// The ask tool's arguments: worker, text and how long to wait, or why not.
-pub(crate) fn ask_args(args: &Value) -> Result<(String, String, u64), &'static str> {
+/// The ask tool's arguments: worker, text, how long to wait and which route
+/// delivers it (`send`, or `steer` to queue behind a busy worker), or why not.
+pub(crate) fn ask_args(args: &Value) -> Result<(String, String, u64, &'static str), &'static str> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     let worker = s("worker");
     if worker.is_empty() {
@@ -444,28 +446,39 @@ pub(crate) fn ask_args(args: &Value) -> Result<(String, String, u64), &'static s
         return Err("text is what to ask the worker");
     }
     let wait = args.get("wait_s").and_then(Value::as_f64).filter(|w| w.is_finite()).unwrap_or(120.0).clamp(5.0, 600.0);
-    Ok((worker, text, wait as u64))
+    let via = match s("via").as_str() {
+        "" | "send" => "send",
+        "steer" => "steer",
+        _ => return Err("via is send (the default) or steer"),
+    };
+    Ok((worker, text, wait as u64, via))
 }
 
-/// Ask: the send route, then the correlated reply route, both as the caller.
+/// Ask: the send (or steer) route, then the correlated reply route, both as the caller.
 /// No new primitive: a send and a history read an agent could make with
 /// `call`, joined so a question is not fire-and-forget (AF-1719).
 async fn ask(headers: &HeaderMap, args: &Value) -> Value {
-    let (worker, text, wait_s) = match ask_args(args) {
+    let (worker, text, wait_s, via) = match ask_args(args) {
         Ok(a) => a,
         Err(why) => return text_result(&json!({ "error": why, "code": "mcp_ask_refused" }), true),
     };
     let id = identity(headers);
-    let (code, sent) = local(&id, "POST", &format!("/api/sessions/{worker}/send"), Some(json!({ "text": text }))).await;
+    let (code, sent) = local(&id, "POST", &format!("/api/sessions/{worker}/{via}"), Some(json!({ "text": text }))).await;
     if !(200..300).contains(&code) || sent.get("ok").and_then(Value::as_bool) == Some(false) {
-        return text_result(&json!({ "error": "the send did not go", "status": code, "send": sent }), true);
+        return text_result(&json!({ "error": format!("the {via} did not go"), "status": code, "response": sent }), true);
     }
-    let Some(hid) = sent.get("history_id").and_then(Value::as_i64) else {
-        tracing::warn!(target: "amux::discover", worker = %worker, measured = false, n_considered = 0, verdict = "mcp_ask_unrecorded",
-            "ask: the send answered without a history_id, so no reply can be correlated");
-        return text_result(&json!({ "error": "the send recorded no history row, so its reply cannot be read", "send": sent }), true);
+    // The Messages row; a steer's queue id also resolves at the reply route.
+    let hid: Value = match (sent.get("history_id").and_then(Value::as_i64), sent.get("id").and_then(Value::as_str)) {
+        (Some(h), _) => json!(h),
+        (None, Some(q)) if via == "steer" && q.starts_with("steer-") => json!(q),
+        _ => {
+            tracing::warn!(target: "amux::discover", worker = %worker, via, measured = false, n_considered = 0, verdict = "mcp_ask_unrecorded",
+                "ask: the send answered without a history_id, so no reply can be correlated");
+            return text_result(&json!({ "error": format!("the {via} recorded no history row, so its reply cannot be read"), "response": sent }), true);
+        }
     };
-    let reply_path = format!("/api/history/{hid}/reply");
+    let hid_s = hid.as_i64().map(|h| h.to_string()).unwrap_or_else(|| hid.as_str().unwrap_or("").to_string());
+    let reply_path = format!("/api/history/{hid_s}/reply");
     let started = std::time::Instant::now();
     let deadline = std::time::Duration::from_secs(wait_s);
     loop {
@@ -474,16 +487,16 @@ async fn ask(headers: &HeaderMap, args: &Value) -> Value {
         let measured = r.get("measured").and_then(Value::as_bool).unwrap_or(false);
         let n_considered = r.get("n_considered").and_then(Value::as_u64).unwrap_or(0);
         if rc == 200 && r.get("found").and_then(Value::as_bool) == Some(true) {
-            tracing::info!(target: "amux::discover", worker = %worker, history_id = hid, waited_s, measured, n_considered,
+            tracing::info!(target: "amux::discover", worker = %worker, history_id = %hid_s, via, waited_s, measured, n_considered,
                 verdict = "mcp_ask_answered", "ask: the worker answered");
-            return text_result(&json!({ "history_id": hid, "found": true, "reply_text": r.get("text").cloned().unwrap_or(Value::Null),
+            return text_result(&json!({ "history_id": hid.clone(), "found": true, "reply_text": r.get("text").cloned().unwrap_or(Value::Null),
                 "ended": r.get("ended").cloned().unwrap_or(Value::Null), "at": r.get("at").cloned().unwrap_or(Value::Null),
                 "waited_s": waited_s, "measured": measured, "n_considered": n_considered }), false);
         }
         if started.elapsed() + std::time::Duration::from_secs(3) > deadline {
-            tracing::info!(target: "amux::discover", worker = %worker, history_id = hid, waited_s, measured, n_considered,
+            tracing::info!(target: "amux::discover", worker = %worker, history_id = %hid_s, via, waited_s, measured, n_considered,
                 verdict = "mcp_ask_timed_out", "ask: no reply within the wait");
-            let mut out = json!({ "history_id": hid, "found": false, "reply_text": Value::Null, "ended": Value::Null,
+            let mut out = json!({ "history_id": hid.clone(), "found": false, "reply_text": Value::Null, "ended": Value::Null,
                 "waited_s": waited_s, "measured": measured, "n_considered": n_considered,
                 "next": format!("GET {reply_path} later (call), or ask again with a longer wait_s") });
             if let Some(why) = r.get("why_unmeasured").or_else(|| r.get("error")) {
@@ -720,7 +733,9 @@ mod tests {
 
     #[test]
     fn ask_takes_a_worker_and_text_and_a_bounded_wait() {
-        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi"})), Ok(("amux".into(), "hi".into(), 120)));
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi"})), Ok(("amux".into(), "hi".into(), 120, "send")));
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "via": "steer"})).unwrap().3, "steer");
+        assert!(ask_args(&json!({"worker": "amux", "text": "hi", "via": "board"})).is_err(), "via names a route ask knows");
         assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 1})).unwrap().2, 5);
         assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 9000})).unwrap().2, 600);
         assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 30})).unwrap().2, 30);
