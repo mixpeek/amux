@@ -2521,6 +2521,15 @@ fn route_to_terminal(name: &str, lane: &Lane, origin: &SendOrigin) -> Dispatch<(
 /// keeps the claim: a send to a stalled pane fails loudly, a headless turn
 /// beside a live one would not.
 async fn release_if_exited(state: &AppState, name: &str) {
+    // A claim whose start has not finished has no pane YET: `terminal_start`
+    // records `chat_terminal_started` only after the pane exists. Releasing
+    // it here would let the spawn land afterwards as a pane nobody tracks
+    // (land review F1), so a mid-start claim is left to `terminal_start`.
+    if load_meta(name).get("chat_terminal_started").is_none_or(Value::is_null) {
+        tracing::debug!(session = %name, measured = true, n_considered = 1,
+            verdict = "chat_terminal_release_skipped_starting", "a send found the Terminal tab still starting");
+        return;
+    }
     if super::session_verbs::chat_terminal_alive(name).await == Some(false) {
         terminal_closed(state, name, "exited_unobserved").await;
     }
