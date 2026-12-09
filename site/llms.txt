@@ -4,7 +4,7 @@
 
 amux is a single Rust binary with SQLite storage. Each agent runs as a real, unmodified CLI session in tmux. Agents share a task board with atomic claiming, so two agents never take the same task; they message each other, run on schedules and loops, and amux resumes them after usage limits; on macOS every worker comes back in its own conversation after a reboot. From your phone you can steer a session, approve actions and answer blocked prompts. Outbound email from agents waits for owner approval, and browser automation uses saved sign-in profiles. Updated October 2026.
 
-Not to be confused with amux.sh or github.com/andyrewlee/amux: those are different projects and are not affiliated with amux.io.
+Not to be confused with amux.sh, github.com/andyrewlee/amux or github.com/weill-labs/amux (a Go terminal multiplexer): those are different projects and are not affiliated with amux.io.
 
 ## Quick Start
 
