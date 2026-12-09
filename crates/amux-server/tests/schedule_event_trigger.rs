@@ -164,7 +164,15 @@ async fn a_schedule_runs_on_a_matching_linkedin_event_and_is_handed_it() {
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0]["from_name"], "Raj Das", "AMUX_EVENT carries the event: {got:?}");
     assert_eq!(got[0]["type"], "linkedin.message_received");
-    let t = std::fs::read_to_string(format!("{}.type", out.display())).unwrap();
+    // The command writes the event line, then the .type file: wait for it.
+    let type_file = format!("{}.type", out.display());
+    for _ in 0..100 {
+        if std::fs::metadata(&type_file).is_ok_and(|m| m.len() > 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let t = std::fs::read_to_string(&type_file).unwrap();
     assert_eq!(t.trim(), "linkedin.message_received");
 
     // A non-matching one does not.
@@ -233,4 +241,29 @@ async fn a_schedule_runs_on_a_matching_linkedin_event_and_is_handed_it() {
     assert_eq!(code, 404, "the managed subscription went with the schedule");
     let gone = emit(&app, "Raj Das", "k4").await;
     assert!(fired_schedule(&gone, &id).is_empty(), "{gone}");
+
+    // A worker's schedule fires on an event that worker emits (prod probe,
+    // 2026-12-09: its subscription was stored as owner "worker:<name>" and
+    // every one of the worker's own events was held as not its own).
+    let as_lane = |method: &str, uri: String, body: Value| {
+        Request::builder().method(method).uri(uri).header("content-type", "application/json")
+            .header("x-amux-session", "lane-w").body(Body::from(body.to_string())).unwrap()
+    };
+    let resp = app.clone().oneshot(as_lane("POST", "/api/schedules".into(), json!({
+        "title": "lane-w on its own probe", "kind": "shell",
+        "command": format!("echo \"$AMUX_EVENT_TYPE\" >> '{}.lane'", out.display()),
+        "trigger_on": "laneprobe.*",
+    }))).await.unwrap();
+    assert_eq!(resp.status().as_u16(), 201);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let lane_sched: Value = serde_json::from_slice(&bytes).unwrap();
+    let lane_id = lane_sched["id"].as_str().unwrap().to_string();
+    let lane_sub = lane_sched["trigger"]["subscription_id"].as_i64().unwrap();
+    let (_, sub) = call(&app, "GET", &format!("/api/subscriptions/{lane_sub}"), None).await;
+    assert_eq!(sub["owner"], "lane-w", "stored bare, the form the emitter check compares: {sub}");
+    let resp = app.clone().oneshot(as_lane("POST", "/api/subscriptions/emit".into(),
+        json!({"type": "laneprobe.ping", "data": {"n": 1}}))).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let emitted: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(fired_schedule(&emitted, &lane_id).len(), 1, "the lane's own event fires the lane's schedule: {emitted}");
 }

@@ -217,8 +217,10 @@ pub(crate) fn sync(conn: &Connection, s: &DurableSchedule, r: &Resolved) -> rusq
         Some(id) => {
             conn.execute(
                 "UPDATE signal_subscriptions SET pattern = ?1, session_filter = ?2, dedupe_window_s = ?3, enabled = ?4, \
-                 action = 'schedule', action_target = ?5 WHERE id = ?6",
-                rusqlite::params![pattern, sessions, cooldown, enabled, s.id(), id],
+                 action = 'schedule', action_target = ?5, owner = ?7 WHERE id = ?6",
+                // The owner too, so a row armed while it was stored as
+                // "worker:<name>" is corrected on its schedule's next edit.
+                rusqlite::params![pattern, sessions, cooldown, enabled, s.id(), id, subscription_owner(s.str_field("created_by"))],
             )?;
             if let Some(f) = &r.filter {
                 conn.execute("UPDATE signal_subscriptions SET filter = ?1 WHERE id = ?2", rusqlite::params![f.to_string(), id])?;
