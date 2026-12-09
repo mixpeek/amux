@@ -272,7 +272,7 @@ pub(super) async fn begin(ctx: &ConnectorsCtx, s: &Spec, account: &str) -> Respo
 fn fail_page(s: &Spec, why: &str) -> Response {
     cb_page(
         StatusCode::BAD_GATEWAY,
-        format!("<h2>{} connection failed</h2><pre>{}</pre><p>Close this tab and re-run the connect action.</p>", s.label, html_escape(why)),
+        format!("<h2>{} connection failed</h2><pre>{}</pre><p>Go back to amux and run the connect action again.</p>", s.label, html_escape(why)),
     )
 }
 
@@ -379,7 +379,7 @@ pub(super) async fn complete(
     cb_page(
         StatusCode::OK,
         format!(
-            "<h2>✓ {} connected for {}</h2><p>Stored in server.env as {}. You can close this tab.</p>",
+            "<h2>✓ {} connected for {}</h2><p>Stored in server.env as {}.</p>",
             s.label,
             html_escape(&who),
             html_escape(&written.join(", "))

@@ -43,7 +43,7 @@ use crate::integrations::email::{
 use crate::integrations::oauth_store;
 use axum::extract::Query;
 use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use serde_json::{json, Map, Value};
@@ -210,8 +210,11 @@ fn err(status: StatusCode, body: Value) -> Response {
     (status, Json(body)).into_response()
 }
 
+/// Gmail's pages share the connector callback page, so they end with the same
+/// "Back to amux" link.
 fn html(status: StatusCode, body: String) -> Response {
-    (status, Html(body)).into_response()
+    let inner = body.trim().trim_start_matches("<html><body>").trim_end_matches("</body></html>");
+    super::connectors::cb_page(status, inner.to_string())
 }
 
 fn token_urlsafe(nbytes: usize) -> String {
@@ -573,7 +576,7 @@ pub async fn callback(
         return html(
             StatusCode::BAD_REQUEST,
             format!(
-                "<html><body><h2>Auth failed: {}</h2><p>Close this tab.</p></body></html>",
+                "<html><body><h2>Auth failed: {}</h2><p>Go back to amux and connect again.</p></body></html>",
                 html_escape(&error)
             ),
         );
@@ -813,7 +816,7 @@ pub async fn callback(
     html(
         StatusCode::OK,
         format!(
-            "<html><body><h2>✓ {} connected!</h2><p>You can close this tab.</p></body></html>",
+            "<html><body><h2>✓ {} connected!</h2><p>Every worker can use it now.</p></body></html>",
             html_escape(&account)
         ),
     )
@@ -1741,6 +1744,7 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK, "{page}");
         assert!(page.contains("connected!"), "{page}");
+        assert!(page.contains(&format!("href=\"{}\"", super::super::connectors::RETURN_PATH)), "the page leads back to amux: {page}");
 
         // The exchange carried Python's grant, our redirect URI, and the
         // PKCE verifier from the pending file.

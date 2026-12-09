@@ -2079,8 +2079,30 @@ pub struct CallbackParams {
     error: Option<String>,
 }
 
-fn cb_page(status: StatusCode, body: String) -> Response {
-    (status, Html(format!("<html><body>{body}</body></html>"))).into_response()
+/// Every OAuth callback page (connectors, social, Gmail) ends with a way back
+/// (owner, 2026-12-09: "This should have a return to original screen button").
+/// The grant often finishes in the same tab or pane the dashboard was in (the
+/// Mac app and phones block the popup), which left a dead end that said only
+/// "You can close this tab". "Back to amux" returns to the dashboard tab that
+/// started the grant when this page was opened from it, and otherwise opens
+/// Connectors here, where the new grant now shows.
+pub(crate) const RETURN_PATH: &str = "/#view=connectors";
+
+pub(crate) fn cb_page(status: StatusCode, body: String) -> Response {
+    (status, Html(cb_html(&body))).into_response()
+}
+
+pub(crate) fn cb_html(body: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>amux</title><style>body{{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;color-scheme:light dark}}\
+pre{{white-space:pre-wrap;word-break:break-word}}\
+.amux-back{{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;margin-top:12px;border-radius:8px;background:#2f6feb;color:#fff;font-weight:600;text-decoration:none}}</style></head>\
+<body>{body}<p><a class=\"amux-back\" id=\"amux-back\" href=\"{RETURN_PATH}\">Back to amux</a></p>\
+<script>document.getElementById('amux-back').addEventListener('click',function(e){{\
+try{{var o=window.opener;if(o&&!o.closed&&o.location.origin===location.origin){{e.preventDefault();o.focus();window.close();}}}}catch(_){{}}}});</script>\
+</body></html>"
+    )
 }
 
 /// GET /api/connectors/{family}/callback — the OAuth broker's code→token
@@ -2424,7 +2446,7 @@ async fn complete_exchange(
     cb_page(
         StatusCode::OK,
         format!(
-            "<h2>✓ {} connected</h2><p>The grant is stored once and shared by every worker{}. You can close this tab.</p>",
+            "<h2>✓ {} connected</h2><p>The grant is stored once and shared by every worker{}.</p>",
             html_escape(&account),
             if mirrored {
                 " (email API included)"
