@@ -1,5 +1,80 @@
 [
   {
+    "hash": "b4a1714269e23ae80bce542e042b95337e8e21e9",
+    "short": "b4a17142",
+    "title": "amux box: a private cloud machine for one goal",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "cloud",
+      "workers",
+      "cli"
+    ],
+    "description": "amux box up --goal starts a private cloud machine with no public IP for one job, holding only the permissions you name. It shuts down when its time limit runs out, when its goal check passes, or after 30 idle minutes, then deletes itself and sends you a receipt with the hours and cost. The new Boxes tab lists them."
+  },
+  {
+    "hash": "e2a805a0230191e7f895f44991a8a6b85a4d5590",
+    "short": "e2a805a0",
+    "title": "Schedules that fire on events, like a LinkedIn message",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "scheduler",
+      "automation",
+      "linkedin"
+    ],
+    "description": "A schedule can now start on an event instead of a clock: a LinkedIn message, a new connection or any other event amux records. Filter it with a pattern or a sentence in plain words, and set a cooldown so a burst of events runs it once."
+  },
+  {
+    "hash": "b0ae9539d7198785aff7c6b75b1d0c25831b52a2",
+    "short": "b0ae9539",
+    "title": "Every screen updates live",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "dashboard",
+      "realtime"
+    ],
+    "description": "Outbound, CRM, the social queue and the rest of the dashboard now refresh the moment their data changes, instead of on a 30 second timer. It works on every write, including messages sent in the background, so a phone and a laptop show the same thing within a second."
+  },
+  {
+    "hash": "5add148efa7aee99d14208e9e50473a3a4acc4f3",
+    "short": "5add148e",
+    "title": "See every person in a CRM sequence by step",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "crm",
+      "outreach"
+    ],
+    "description": "A sequence now shows who is at each step, when each email went out and from which inbox, and whether it was delivered, bounced or answered, with LinkedIn connects and DMs beside them. Each step has totals and reply, bounce and accept rates."
+  },
+  {
+    "hash": "eaa7c0cbb019839012bb7f619523b1fdb3a0bad0",
+    "short": "eaa7c0cb",
+    "title": "Give a worker a group that expires",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "groups",
+      "permissions"
+    ],
+    "description": "When you add a worker to a group you can set it to expire after an hour, a day, 7 days or 30 days. Each group chip shows the time left, and amux takes the worker out of the group when it runs out."
+  },
+  {
+    "hash": "c5061f4f37854b5fc928f6b81b6707bf55025f96",
+    "short": "c5061f4f",
+    "title": "File previews for every type, videos included",
+    "date": "2026-12-08",
+    "type": "feat",
+    "tags": [
+      "files",
+      "preview"
+    ],
+    "description": "The Files preview drawer now shows what the full viewer shows: videos and audio play inline, and PDFs, web pages, Word, PowerPoint and spreadsheets render in place. Other files show their contents, such as archive entries or database tables."
+  },
+  {
     "hash": "1e1af90d85ecd46c6b1e0c69ba8a657d21189da0",
     "short": "1e1af90d",
     "title": "Your next meeting in the Mac menu bar",

@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e2330">
-  <title>Best Tools for Claude Code Users 2026 — Fleet, MCP, Skills &amp; More</title>
+  <title>Best Tools for Claude Code Users (December 2026): Fleet, MCP, Skills, Hooks | amux</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <meta name="description" content="The essential toolkit for Claude Code power users in 2026: fleet managers, MCP servers, slash command libraries, shell integrations, and monitoring tools.">
+  <meta name="description" content="The Claude Code power-user toolkit for December 2026: amux and claude-squad for many sessions, CLAUDE.md, skills, hooks and subagents, MCP servers, ccusage for cost, git worktrees and tmux.">
   <meta name="keywords" content="best Claude Code tools, Claude Code MCP servers, Claude Code fleet manager, Claude Code productivity tools 2026, amux Claude Code">
   <link rel="canonical" href="https://amux.io/lists/best-claude-code-tools-2026/">
   <meta property="og:title" content="Best Tools for Claude Code Users 2026">
-  <meta property="og:description" content="Essential Claude Code toolkit: amux fleet manager, MCP servers, slash command patterns, shell integrations. The complete power-user setup for 2026.">
+  <meta property="og:description" content="The Claude Code power-user toolkit for December 2026: amux and claude-squad for many sessions, CLAUDE.md, skills, hooks and subagents, MCP servers, ccusage for cost, git worktrees and tmux.">
   <meta property="og:url" content="https://amux.io/lists/best-claude-code-tools-2026/">
   <meta property="og:image" content="https://amux.io/og/lists-best-claude-code-tools-2026.jpg">
   <meta property="og:image:alt" content="Best Tools for Claude Code Users 2026">
@@ -22,8 +22,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Lists","item":"https://amux.io/lists/"},{"@type":"ListItem","position":3,"name":"Best Claude Code Tools 2026","item":"https://amux.io/lists/best-claude-code-tools-2026/"}]}</script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the best tool for managing multiple Claude Code sessions?","acceptedAnswer":{"@type":"Answer","text":"amux is the best tool for managing multiple Claude Code sessions. It provides a web dashboard with live session monitoring, a shared kanban board with atomic task claiming, usage-limit resume and stall alerts, and a native iOS app for mobile monitoring. You can run 10-50 Claude Code sessions simultaneously with amux as the orchestration layer."}},{"@type":"Question","name":"What MCP servers work best with Claude Code?","acceptedAnswer":{"@type":"Answer","text":"The most useful MCP servers for Claude Code are: filesystem (extended file operations), memory (persistent key-value store across sessions), postgres/sqlite (database access), fetch (HTTP requests with JSDOM parsing), playwright (browser automation), github (repo operations), and slack (team notifications). amux ships with a centralized mcp.json that configures shared MCP servers across all sessions."}},{"@type":"Question","name":"How do I make Claude Code run overnight without crashing?","acceptedAnswer":{"@type":"Answer","text":"Run it under amux with YOLO mode: amux register myproject --yolo and amux start myproject. YOLO mode launches Claude Code with --dangerously-skip-permissions, so approval prompts do not block it. amux holds delivery through usage limits and resumes at the provider's reset, Claude Code compacts its own context at a threshold you set in amux, and stall detection alerts you if work stops. The amux server does not restart a crashed Claude Code process; an optional macOS script (scripts/tmux-watchdog.sh, not installed by default) does."}}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "Best Tools for Claude Code Users 2026", "description": "The Claude Code power-user toolkit for December 2026: amux and claude-squad for many sessions, CLAUDE.md, skills, hooks and subagents, MCP servers, ccusage for cost, git worktrees and tmux.", "url": "https://amux.io/lists/best-claude-code-tools-2026/", "datePublished": "2026-08-11", "dateModified": "2026-12-09", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/lists-best-claude-code-tools-2026.jpg"}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "ItemList", "name": "Best tools for Claude Code users 2026", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux"}, {"@type": "ListItem", "position": 2, "name": "claude-squad"}, {"@type": "ListItem", "position": 3, "name": "CLAUDE.md"}, {"@type": "ListItem", "position": 4, "name": "Skills and slash commands"}, {"@type": "ListItem", "position": 5, "name": "Hooks and subagents"}, {"@type": "ListItem", "position": 6, "name": "MCP servers"}, {"@type": "ListItem", "position": 7, "name": "ccusage"}, {"@type": "ListItem", "position": 8, "name": "git worktrees"}, {"@type": "ListItem", "position": 9, "name": "tmux and iTerm2"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Lists", "item": "https://amux.io/lists/"}, {"@type": "ListItem", "position": 3, "name": "Best Claude Code Tools 2026", "item": "https://amux.io/lists/best-claude-code-tools-2026/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the best tool for managing multiple Claude Code sessions?", "acceptedAnswer": {"@type": "Answer", "text": "amux, if you want a team: it runs dozens of Claude Code, Codex and Gemini CLI sessions on a shared kanban board, resumes them after usage limits, alerts you when work stalls, and lets you answer every agent from an iPhone app or any phone browser. It is free to self-host, or amux Cloud runs it on your own always-on server from 39 dollars a month. For a few sessions in one terminal, claude-squad is the lighter option."}}, {"@type": "Question", "name": "What MCP servers work best with Claude Code?", "acceptedAnswer": {"@type": "Answer", "text": "A good starting set is the reference filesystem, git, fetch and memory servers from modelcontextprotocol/servers, Microsoft's Playwright MCP for browser automation, and GitHub's official MCP server for pull requests and issues. The old database and Slack reference servers were archived in 2025, so use a maintained vendor server for those."}}, {"@type": "Question", "name": "How do I see what Claude Code costs me?", "acceptedAnswer": {"@type": "Answer", "text": "Run npx ccusage@latest. ccusage reads Claude Code's local logs and reports tokens and estimated cost by day, month, session and 5-hour billing block, without sending anything anywhere. amux also shows cost per worker in its dashboard."}}, {"@type": "Question", "name": "How do I make Claude Code run overnight?", "acceptedAnswer": {"@type": "Answer", "text": "Run it on a machine that stays on, inside tmux so a closed terminal does not end it, with the tasks queued ahead of time. amux does this for you: it holds work through usage limits and resumes at the reset, alerts your phone when a worker stalls, and amux Cloud provides an always-on server if your laptop sleeps at night."}}]}</script>
   <link rel="stylesheet" href="/nav.css?v=20261108">
   <script src="/site.js?v=20261108"></script>
   <meta property="og:site_name" content="amux">
@@ -69,69 +71,96 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/lists/">Lists</a> <span class="sep">›</span> <span>Best Claude Code Tools 2026</span></div>
 
     <h1>Best Tools for Claude Code Users 2026</h1>
-    <p class="subtitle">The power-user toolkit: fleet management, MCP servers, slash commands, and shell integrations. Last updated October 2026.</p>
+    <p class="subtitle">The power-user toolkit: running many sessions, MCP servers, skills and hooks, usage tracking, worktrees and terminal setup. Last updated December 2026.</p>
 
-    <!-- EXP-027: top-of-page CTA — best-claude-code-tools-2026, started 2026-08-11 -->
-    <div style="background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.3);border-radius:8px;padding:1.2rem 1.6rem;margin:1.8rem 0;display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
-      <div>
-        <div style="font-weight:600;margin-bottom:4px;">The #1 tool for Claude Code power users</div>
-        <div style="font-size:0.875rem;color:var(--dim);">amux runs 10-50 Claude Code sessions in parallel with a shared kanban board, usage-limit resume, account rotation, cost tab, and mobile monitoring. 525+ stars on GitHub.</div>
-      </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#047857,#065f46);color:#fff;text-decoration:none;padding:.6rem 1.25rem;border-radius:6px;font-weight:600;font-size:.875rem;white-space:nowrap;flex-shrink:0;" onclick="typeof posthog!=='undefined'&&posthog.capture('exp027_claude_tools_topofpage_cta_click')">View amux on GitHub ★</a>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
+      <strong>Short answer:</strong> start with what Claude Code already ships (a CLAUDE.md file, skills and slash commands, hooks and subagents), then add MCP servers for the systems your work touches and <a href="https://github.com/ccusage/ccusage" target="_blank" rel="noopener">ccusage</a> to see what you spend. When one session is not enough, run several: <a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener">claude-squad</a> for a few in your terminal, or <a href="/">amux</a> to run a team of Claude Code, Codex and Gemini CLI agents on a shared task board and steer them from your phone, self-hosted free or on an always-on amux Cloud server.
     </div>
 
-    <p>Claude Code is the most capable coding agent available in 2026, but raw Claude Code running solo is only the beginning. These tools extend, orchestrate, and supercharge it.</p>
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your Claude Code sessions keep running when your laptop sleeps, on your own server at <code>yourname.amux.io</code>, and you steer them from your phone. From $39/mo, or self-host free.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=best-claude-code-tools-2026">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="typeof posthog!=='undefined'&&posthog.capture('exp027_claude_tools_topofpage_cta_click')">View amux on GitHub</a>
+      </div>
+      <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Freelancer, agency or small team? <a href="/start/?plan=team&amp;source=best-claude-code-tools-2026" style="color:var(--accent);">Cloud Team</a> is $69/mo with 8 vCPU and 16 GB RAM: one always-on server for every client repo, at a flat price instead of per seat.</p>
+    </div>
 
-    <h2>#1 — amux (Fleet Manager)</h2>
-    <p><strong>What it adds:</strong> Turns one Claude Code session into a fleet. Run 10-50 sessions simultaneously, each claiming tasks from a shared kanban board. amux resumes agents after usage limits and alerts you when work stalls overnight. Web dashboard and native iOS app let you monitor everything from your phone. New in October 2026: account rotation (automatically switches to a fresh Claude Max account when one hits its 5-hour usage window, so overnight batches never stall on a rate limit) and workspace isolation (each worker gets its own git worktree and TMPDIR, eliminating file-collision failures in parallel fleets).</p>
-    <p><strong>Why it matters:</strong> A single Claude Code session can process roughly 1 task/hour. amux running 10 sessions processes 10 tasks/hour — the same work in one-tenth the time. Queue before bed; review pull requests in the morning. 525+ stars on GitHub.</p>
-    <p><strong>Get it:</strong> <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">github.com/mixpeek/amux</a> · <a href="/">amux.io</a></p>
-    <pre><code>git clone https://github.com/mixpeek/amux &amp;&amp; cd amux &amp;&amp; ./install.sh
-amux register myproject --dir ~/Dev/myproject --yolo
-amux start myproject
-amux serve  # dashboard at https://localhost:8824</code></pre>
+    <h2 id="table">The toolkit at a glance</h2>
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table" style="font-size:0.85rem;">
+        <thead><tr><th style="min-width:140px;">Tool</th><th>What it adds</th><th>Kind</th><th>Cost</th></tr></thead>
+        <tbody>
+          <tr><td><a href="#amux">amux</a></td><td>A team of agents on a shared board, run from your phone</td><td>Self-hosted control plane, Cloud optional</td><td>Free; Cloud from $39/mo</td></tr>
+          <tr><td><a href="#claude-squad">claude-squad</a></td><td>Several sessions in one terminal, each in its own worktree</td><td>Open-source TUI (AGPL-3.0)</td><td>Free</td></tr>
+          <tr><td><a href="#claude-md">CLAUDE.md</a></td><td>Standing project instructions every session reads</td><td>Built into Claude Code</td><td>Free</td></tr>
+          <tr><td><a href="#skills">Skills and slash commands</a></td><td>Reusable workflows the agent runs the same way every time</td><td>Built into Claude Code</td><td>Free</td></tr>
+          <tr><td><a href="#hooks">Hooks and subagents</a></td><td>Checks that run on every tool call; helpers with their own context</td><td>Built into Claude Code</td><td>Free</td></tr>
+          <tr><td><a href="#mcp">MCP servers</a></td><td>New tools: files, git, fetch, browser, GitHub</td><td>Open-source servers</td><td>Free</td></tr>
+          <tr><td><a href="#ccusage">ccusage</a></td><td>Token use and cost per day, session and 5-hour block</td><td>Open-source CLI (MIT)</td><td>Free</td></tr>
+          <tr><td><a href="#worktrees">git worktrees</a></td><td>A separate checkout per agent, so parallel edits never collide</td><td>Built into git</td><td>Free</td></tr>
+          <tr><td><a href="#tmux">tmux and iTerm2</a></td><td>Sessions that survive a closed terminal; native panes on macOS</td><td>Terminal tools</td><td>Free</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="font-size:0.82rem;color:var(--fg-mute);">GitHub stars checked December 9, 2026: Model Context Protocol servers about 93k, Playwright MCP about 41k, GitHub MCP server about 35k, ccusage about 20k, claude-squad about 9k, amux about 590.</p>
 
-    <h2>#2 — claude-squad</h2>
-    <p><strong>What it adds:</strong> Terminal multiplexer specifically for Claude Code. Opens multiple Claude Code sessions in split panes, provides a TUI for switching between them. More lightweight than amux — no web dashboard, no kanban board, no mobile app.</p>
-    <p><strong>Why it matters:</strong> Good entry point for developers who want parallelism without a server. Fewer features than amux but simpler setup.</p>
-    <p><strong>Get it:</strong> <code>brew install claude-squad</code> or from GitHub.</p>
+    <h2 id="amux">1. amux: run a team of Claude Code agents from your phone</h2>
+    <p><strong>What it adds:</strong> amux is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, each picking up cards from a shared kanban board, with notes, email, browser automation and a scheduler built in. Agents resume after usage limits, and stalled work raises an alert on your phone, so a fleet can run overnight. You watch and answer every agent from the iPhone and iPad app, the Mac app or the web app.</p>
+    <p><strong>Why it matters:</strong> one Claude Code session works on one task at a time. Ten sessions on a shared board work on ten, and you review the results in the morning instead of waiting on each one.</p>
+    <p><strong>Get it:</strong> one Rust binary plus SQLite, source-available under MIT + Commons Clause (<a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a>). Install on a Mac or Linux machine, then open the dashboard at https://localhost:8824:</p>
+    <pre><code>curl -fsSL https://amux.io/install.sh | bash</code></pre>
+    <p>Or skip the setup: <a href="/start/?source=best-claude-code-tools-2026">amux Cloud</a> gives you a dedicated server at <code>yourname.amux.io</code> in about three minutes. Solo $39/mo, Team $69/mo, Max $129/mo. Compare: <a href="/guides/best-claude-code-session-managers-2026/">best Claude Code session managers</a>.</p>
 
-    <h2>#3 — MCP servers (essential set)</h2>
-    <p><strong>What they add:</strong> MCP (Model Context Protocol) servers give Claude Code new capabilities via a standardized protocol. The essential set:</p>
+    <h2 id="claude-squad">2. claude-squad: several sessions in your terminal</h2>
+    <p><strong>What it adds:</strong> a terminal UI that runs Claude Code, Codex, Gemini and other agents side by side, each in its own git worktree and tmux session, so you switch between them and review each one&rsquo;s changes before you push.</p>
+    <p><strong>Why it matters:</strong> the lightest way to run a handful of agents on one laptop. It has no web dashboard, task board or phone app, and the agents stop when the laptop sleeps. See <a href="/compare/amux-vs-claude-squad/">amux vs claude-squad</a>.</p>
+    <p><strong>Get it:</strong> <code>brew install claude-squad</code>, or from <a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener">GitHub</a>.</p>
+
+    <h2 id="claude-md">3. CLAUDE.md: standing project instructions</h2>
+    <p><strong>What it adds:</strong> a CLAUDE.md file at the root of your repo is read at the start of every session: project context, conventions, test commands and what to avoid. Claude Code also reads one from your home directory for rules that apply everywhere.</p>
+    <p><strong>Why it matters:</strong> without it, every session starts from scratch. With it, agents know how to run your tests and format your commits. Keep it short and specific; it is the highest-return fifteen minutes of setup.</p>
+
+    <h2 id="skills">4. Skills and slash commands</h2>
+    <p><strong>What they add:</strong> a skill is a folder with instructions (and optional scripts) that Claude Code loads when a task calls for it, or when you type its name as a slash command such as <code>/review</code> or <code>/deploy</code>. Project skills live in <code>.claude/skills/</code>; plugins bundle skills, commands and hooks so a team can install them together.</p>
+    <p><strong>Why they matter:</strong> a skill encodes a workflow once, so every session, and every agent in a fleet, does it the same way. amux shares the same skills across every worker on a machine.</p>
+
+    <h2 id="hooks">5. Hooks and subagents</h2>
+    <p><strong>What they add:</strong> hooks run your own commands at points in a session, such as before or after a tool call or when the agent stops, so you can format code, block a risky command or send a notification. Subagents are helpers with their own context window and tools that the main agent hands a task to, which keeps long research or review work from filling the main session.</p>
+    <p><strong>Why they matter:</strong> hooks turn a rule you would otherwise repeat in every prompt into a check that always runs. amux uses Claude Code hooks to report each worker&rsquo;s state to the dashboard.</p>
+
+    <h2 id="mcp">6. MCP servers</h2>
+    <p><strong>What they add:</strong> MCP (Model Context Protocol) servers give Claude Code new tools through one standard. Add one with <code>claude mcp add</code>. A useful starting set:</p>
     <ul>
-      <li><strong>filesystem</strong> — extended file operations beyond Claude's defaults</li>
-      <li><strong>memory</strong> — persistent key-value store across sessions (survives context resets)</li>
-      <li><strong>postgres / sqlite</strong> — direct database access without shell commands</li>
-      <li><strong>fetch</strong> — HTTP requests with JSDOM parsing for web scraping</li>
-      <li><strong>playwright</strong> — browser automation for testing and web tasks</li>
-      <li><strong>github</strong> — native GitHub API operations (PRs, issues, reviews)</li>
+      <li><strong>filesystem, git, fetch and memory</strong>: reference servers from <a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">modelcontextprotocol/servers</a>, for file access outside the project, git operations, web pages and a memory that persists across sessions.</li>
+      <li><strong><a href="https://github.com/microsoft/playwright-mcp" target="_blank" rel="noopener">Playwright MCP</a></strong>: drives a real browser for testing and web tasks.</li>
+      <li><strong><a href="https://github.com/github/github-mcp-server" target="_blank" rel="noopener">GitHub MCP server</a></strong>: pull requests, issues, reviews and Actions through GitHub&rsquo;s API.</li>
     </ul>
-    <p><strong>amux integration:</strong> amux ships with a centralized <code>mcp.json</code> that configures shared MCP servers across all sessions. All agents in the fleet get the same tools automatically.</p>
-    <p><strong>Get them:</strong> <a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">github.com/modelcontextprotocol/servers</a></p>
+    <p>Database and Slack servers that used to sit in the reference repo were moved to an archive in 2025; use a maintained server from the vendor instead.</p>
 
-    <h2>#4 — CLAUDE.md (project instructions)</h2>
-    <p><strong>What it adds:</strong> A <code>CLAUDE.md</code> file at the root of your repo acts as standing instructions for Claude Code — project context, conventions, patterns to avoid, and task-specific workflows. Every session reads it automatically.</p>
-    <p><strong>Why it matters:</strong> Without CLAUDE.md, every session starts from scratch. With it, agents know your project's patterns, your preferred commit message format, which files to avoid, and how to run tests. This is the highest-ROI 15 minutes you can spend on Claude Code setup.</p>
-    <p><strong>Pattern:</strong> Include architecture overview, key file paths, test commands, and explicit DO/DON'T guidance. See the <a href="https://github.com/mixpeek/amux/blob/main/CLAUDE.md" target="_blank" rel="noopener">amux CLAUDE.md</a> for a real example.</p>
+    <h2 id="ccusage">7. ccusage: see what your sessions cost</h2>
+    <p><strong>What it adds:</strong> <a href="https://github.com/ccusage/ccusage" target="_blank" rel="noopener">ccusage</a> reads Claude Code&rsquo;s local logs and reports tokens and estimated cost by day, by month, by session and by 5-hour billing block. Run it with <code>npx ccusage@latest</code>; nothing is sent anywhere.</p>
+    <p><strong>Why it matters:</strong> on a Pro, Max or Ultra plan it shows how close you are to a limit; on an API key it shows what you are paying. For many sessions at once, the amux dashboard has a cost tab per worker.</p>
 
-    <h2>#5 — Slash command skills library</h2>
-    <p><strong>What it adds:</strong> Project-level slash commands (<code>/commit</code>, <code>/review-pr</code>, <code>/deploy</code>, <code>/test</code>) that agents invoke consistently. Stored in <code>.claude/commands/</code> or configured in <code>CLAUDE.md</code>.</p>
-    <p><strong>Why it matters:</strong> Slash commands encode your workflow. Instead of each agent reinventing how to format a commit message or run the test suite, they invoke a command that does it correctly every time. amux's Skills tab provides a UI for managing these across the fleet.</p>
+    <h2 id="worktrees">8. git worktrees</h2>
+    <p><strong>What they add:</strong> <code>git worktree add</code> creates a separate working directory on its own branch, so each agent edits its own copy of the repo.</p>
+    <p><strong>Why they matter:</strong> two agents editing the same checkout overwrite each other. With a worktree each, they work in isolation and you merge when they are done. Claude Code can start a session in a new worktree, and amux can give every worker its own.</p>
+    <pre><code>git worktree add ../myproject-agent-1 -b agent/feature-auth</code></pre>
 
-    <h2>#6 — iTerm2 with tmux integration</h2>
-    <p><strong>What it adds:</strong> iTerm2's native tmux integration (<code>tmux -CC</code>) renders tmux panes as real iTerm2 windows — full scrollback, copy-paste, and system notifications. amux sessions are tmux panes under the hood, so this works transparently.</p>
-    <p><strong>Why it matters:</strong> Lets you attach to any amux session natively from iTerm2 while the amux web dashboard continues running. Best of both worlds for developers who work locally.</p>
+    <h2 id="tmux">9. tmux and iTerm2</h2>
+    <p><strong>What they add:</strong> running Claude Code inside tmux keeps the session alive when you close the terminal or lose an SSH connection. iTerm2&rsquo;s tmux integration (<code>tmux -CC</code>) shows tmux panes as native windows with normal scrollback and copy and paste.</p>
+    <p><strong>Why they matter:</strong> a long task survives a closed laptop lid on a remote machine. amux workers are tmux sessions underneath, so you can attach to any of them from a terminal while the dashboard keeps running. See <a href="/compare/amux-vs-diy-tmux/">amux vs DIY tmux</a>.</p>
 
-    <h2>#7 — git worktrees</h2>
-    <p><strong>What it adds:</strong> <code>git worktree add</code> creates a separate working directory for each agent, each on its own branch. Prevents merge conflicts when multiple agents work on the same repo simultaneously.</p>
-    <p><strong>Why it matters:</strong> Without worktrees, two agents modifying the same file will conflict. With worktrees, each agent operates in total isolation and merges when done. amux detects shared-branch conflicts and warns you to set up worktrees.</p>
-    <p><strong>Pattern:</strong> <code>git worktree add ../myproject-agent-1 -b agent/feature-auth</code></p>
+    <div class="cta-box" data-cta-loc="cloud-inline-end">
+      <p style="margin:0;"><strong>Ready to run more than one session?</strong> amux runs a team of Claude Code agents on a shared board, on your machine or on an always-on amux Cloud server, and you answer them from your phone.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=best-claude-code-tools-2026">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View amux on GitHub</a>
+      </div>
+      <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Freelancers and agencies: <a href="/start/?plan=team&amp;source=best-claude-code-tools-2026" style="color:var(--accent);">Cloud Team</a> is $69/mo for one server every teammate and client project shares.</p>
+    </div>
 
-    <h2>#8 — Standing instructions via amux</h2>
-    <p><strong>What it adds:</strong> amux's standing instructions feature sends a persistent system-level message to every agent in a session — coding standards, context about the current project phase, reminders to check the board. Agents see this alongside every user message.</p>
-    <p><strong>Why it matters:</strong> Keeps agents aligned without repeating yourself. Set once per session; all messages in that session carry the context.</p>
-
-    <p>See the full <a href="/guides/">guides</a> for setup walkthroughs, or compare <a href="/compare/">amux vs other tools →</a></p>
+    <p>Related: <a href="/guides/best-claude-code-session-managers-2026/">best Claude Code session managers</a>, <a href="/guides/best-ai-agent-multiplexers-2026/">best AI agent multiplexers</a>, <a href="/guides/best-phone-apps-for-coding-agents-2026/">best phone apps for coding agents</a>, <a href="/compare/">all comparisons</a>.</p>
   </main>
   <footer class="site-foot">
   <div class="site-foot-inner">
