@@ -212,6 +212,46 @@ test('sync: a browser tab with its own older bar joins the shared strip without 
   await expect.poll(async () => (await tabFrame(page, 3)).evaluate('peekSession'), {timeout: 8000}).toBe('w-third');
 });
 
+// Owner, 2026-12-09: coming back to amux, the strip held "duplicates of
+// duplicates" (Marketplace, Image Service three times each). Every old window
+// had the shared tabs' ids and names but had moved them to other workers, and
+// the join matched on the view alone, so each old window added its moved tabs
+// again on its first reload after the deploy. A tab with the same id and name,
+// or a renumbered tab with the same name, is that tab: nothing is added.
+test('sync: an old window whose tabs show other workers joins without duplicating a named tab', async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'the in-page tab bar is hidden on a phone');
+  await page.context().route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({json: WORKERS}));
+  await page.addInitScript(() => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    const nav = (performance.getEntriesByType('navigation')[0] as any || {}).type;
+    if (nav !== 'reload' || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    sessionStorage.removeItem('amux_chrome_joined');
+    history.replaceState(null, '', '/#peek=w-third');
+    localStorage.setItem('amux_chrome_strip', JSON.stringify({tabs: [{id: 1, name: 'Showcase'}, {id: 2, name: 'Marketplace'}, {id: 3, name: 'Image Service'}]}));
+    localStorage.setItem('amux_chrome_tab_view:1', '#peek=w-first');
+    localStorage.setItem('amux_chrome_tab_view:2', '#peek=w-second');
+    localStorage.setItem('amux_chrome_tab_view:3', '');
+    // This window's bar: the same tabs, each moved elsewhere, and Image
+    // Service renumbered as 7.
+    sessionStorage.setItem('amux_chrome_state', JSON.stringify({tabs: [{id: 1, name: 'Showcase'}, {id: 2, name: 'Marketplace'}, {id: 7, name: 'Image Service'}], active: 2, page: 1}));
+    sessionStorage.setItem('amux_chrome_tab_view:2', '#view=board');
+    sessionStorage.setItem('amux_chrome_tab_view:7', '#peek=w-first&tab=files');
+  });
+  await page.goto('/');
+  await page.waitForFunction(READY);
+  await page.reload();
+  await page.waitForFunction(READY);
+  expect(await page.evaluate('_chromeTabs.map(t => [t.id, t.name])'), 'no tab is added: each is the shared tab of its id or name').toEqual([[1, 'Showcase'], [2, 'Marketplace'], [3, 'Image Service']]);
+  expect(await page.evaluate('_chromeStripMerge'), 'the join says how each tab matched').toEqual({kept: 2, mapped: 0, named: 1, added: 0});
+  expect(await page.evaluate('_chromeActiveId'), 'the open tab stays Marketplace').toBe(2);
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('amux_chrome_strip') || '{}')).tabs.map((t: any) => t.id)).toEqual([1, 2, 3]);
+  expect(await page.evaluate(() => location.hash), 'the address shows the open tab\'s shared view, not this window\'s old one').toBe('#peek=w-second');
+  // The page (tab 1) took its shared view; its old w-third is not written back.
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => localStorage.getItem('amux_chrome_tab_view:1'))).toBe('#peek=w-first');
+});
+
 // Owner, 2026-12-04: after a server restart or a trial rebuild "all tabs get
 // reset to the last open worker". A tab is an iframe at /?_tab=N, and the Files
 // view, leaving Files and board search rewrote its address from
