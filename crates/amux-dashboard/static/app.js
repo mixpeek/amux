@@ -4626,7 +4626,9 @@ function _wselItemFor(e) {
   const item = t.closest(_WSEL_ITEMS);
   if (!item || item.classList.contains('draft-card')) return null;
   // Typing, menus and the row's own checkbox keep their meaning.
-  if (t.closest('input, textarea, select, [contenteditable="true"], .card-menu, .wsel, .worker-group-menu')) return null;
+  // A link keeps the browser's own modified click: Cmd/Ctrl-click on the
+  // worker's name opens it in a new tab (worker-card-open-new-worker.spec).
+  if (t.closest('a[href], input, textarea, select, [contenteditable="true"], .card-menu, .wsel, .worker-group-menu')) return null;
   return item;
 }
 function _wselShownNames() {
@@ -9954,10 +9956,11 @@ function _workerActionDefinitions(s) {
 function _renderWorkerActionMenu(s, surface) {
   const peek = surface === 'peek';
   const itemClass = peek ? 'peek-more-item' : 'card-menu-item';
-  // Phones have no Ctrl or Shift: the card menu is their way into the
-  // selection the bulk bar acts on.
-  const select = peek ? '' : '<div class="' + itemClass + '" role="menuitem" data-worker-action="select" onclick="event.stopPropagation();_wselToggleOne(\'' + escJs(s.name) + '\')" title="Add to the selection; Ctrl/&#x2318;-click or Shift-click a card does the same">'
-    + '<span class="mi">&#x2611;</span>' + (_workerSel.has(s.name) ? 'Unselect' : 'Select') + '</div><div class="card-menu-sep"></div>';
+  // Phones have no Ctrl or Shift: the worker menu is their way into the
+  // selection the bulk bar acts on. Card and peek share every worker action
+  // (worker-action-parity.spec), so Select is on both.
+  const select = '<div class="' + itemClass + '" role="menuitem" data-worker-action="select" onclick="event.stopPropagation();' + (peek ? '_closePeekMore();' : '') + '_wselToggleOne(\'' + escJs(s.name) + '\')" title="Add to the selection; Ctrl/&#x2318;-click or Shift-click a card does the same">'
+    + '<span class="mi">&#x2611;</span>' + (_workerSel.has(s.name) ? 'Unselect' : 'Select') + '</div><div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
   return select + _workerActionDefinitions(s).map(action => {
     if (action.separator) return '<div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
     const classes = itemClass + (action.danger ? ' danger' : '');
