@@ -29,11 +29,28 @@ grep -q 'verdict=land_gate_slot_wait' "$H/b.err" && grep -q 'lgs (pid' "$H/b.err
 
 # 2. Two slots: two gates run together.
 : > "$H/runs"
-AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate c' 2>/dev/null &
-AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate d' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate c' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=0 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate d' 2>/dev/null &
 wait
 c_end=$(awk '$1=="end" && $2=="c"{print $3}' "$H/runs"); d_start=$(awk '$1=="start" && $2=="d"{print $3}' "$H/runs")
 [ "$d_start" -lt "$c_end" ] && ok "two slots: two gates run at once" || bad "two slots serialized: $(cat "$H/runs")"
+
+# 2a. Swap high (Mac cpu RCA 20261209-083459): two slots act as one, and the
+# narrowing is said; below the line both run together again.
+: > "$H/runs"
+AMUX_LAND_GATE_SWAP_PCT=93 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s1' 2> "$H/s1.err" &
+sleep 0.5
+AMUX_LAND_GATE_SWAP_PCT=93 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s2' 2> "$H/s2.err" &
+wait
+s1_end=$(awk '$1=="end" && $2=="s1"{print $3}' "$H/runs"); s2_start=$(awk '$1=="start" && $2=="s2"{print $3}' "$H/runs")
+{ [ -n "$s1_end" ] && [ -n "$s2_start" ] && [ "$s2_start" -ge "$s1_end" ]; } && ok "swap at 93%: two slots run one gate at a time" || bad "swap high still overlapped: $(cat "$H/runs")"
+grep -q 'verdict=land_gate_slots_narrowed' "$H/s2.err" && ok "and the narrowing is said" || bad "no narrowing line: $(cat "$H/s2.err")"
+: > "$H/runs"
+AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s3' 2>/dev/null &
+AMUX_LAND_GATE_SWAP_PCT=40 AMUX_LAND_GATE_SLOTS=2 land_gate_run bash -c 'gate s4' 2>/dev/null &
+wait
+s3_end=$(awk '$1=="end" && $2=="s3"{print $3}' "$H/runs"); s4_start=$(awk '$1=="start" && $2=="s4"{print $3}' "$H/runs")
+[ "$s4_start" -lt "$s3_end" ] && ok "swap at 40%: two slots run together" || bad "low swap serialized: $(cat "$H/runs")"
 
 # 2b. A slot made by another gate whose owner line is not written yet (the
 # race between its mkdir and its write) is waited out, not a crash of this

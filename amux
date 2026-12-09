@@ -12704,11 +12704,29 @@ Plain markdown with headings, short paragraphs, no filler. Say plainly when some
 # takes a free slot only while its place among the live tickets is within the
 # free slots. A gone waiter's ticket is dropped by whoever finds it.
 land_gate_slot_take() { # <slots> <dir> <holder pid> -> prints the slot dir taken
-  local slots=$1 dir=$2 me=$3 i s pid waited=0 said=0 m w free place live_w ticket=""
+  local slots=$1 dir=$2 me=$3 i s pid waited=0 said=0 m w free place live_w ticket="" eff swp busy narrowed=0
   mkdir -p "$dir"
   while :; do
-    free=0
-    for i in $(seq 1 "$slots"); do [ -d "$dir/slot-$i" ] || free=$((free + 1)); done
+    # ONE GATE AT A TIME WHILE SWAP IS HIGH (Mac cpu RCA 20261209-083459). Two
+    # gates each compiled amux-server at 6-11 GB while swap read 90-95%, and
+    # the paging that followed was the system CPU behind a 15-min load of 50 on
+    # 28 cores. Above AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT (85) only one slot is
+    # open; a gate already running keeps its slot. Unreadable swap changes
+    # nothing. AMUX_LAND_GATE_SWAP_PCT overrides the reading (tests).
+    eff=$slots
+    swp="${AMUX_LAND_GATE_SWAP_PCT:-}"
+    if [ -z "$swp" ]; then
+      swp=$(sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub(/M/,"",t); sub(/M/,"",u); if (t+0>0) printf "%d", u*100/t}')
+      [ -n "$swp" ] || swp=$(awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo 2>/dev/null)
+    fi
+    if [ -n "$swp" ] && [ "$slots" -gt 1 ] && [ "$swp" -ge "${AMUX_LAND_GATE_ONE_SLOT_SWAP_PCT:-85}" ]; then
+      eff=1
+      [ "$narrowed" = 1 ] || echo "amux land: swap is at ${swp}%, so one land gate runs at a time, not ${slots} (verdict=land_gate_slots_narrowed)" >&2
+      narrowed=1
+    fi
+    busy=0
+    for i in $(seq 1 "$slots"); do [ -d "$dir/slot-$i" ] && busy=$((busy + 1)); done
+    free=$((eff - busy)); [ "$free" -ge 0 ] || free=0
     place=1; live_w=0
     for w in "$dir"/wait-*; do
       [ -f "$w" ] || continue
