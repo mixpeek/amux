@@ -510,7 +510,18 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
         if !result.is_empty() {
             m.insert("result_note".into(), json!(result));
         }
-        let blocked = if state == "needs" { crm_blocked(unsub, bounced, &cstatus, &voice) } else { String::new() };
+        let mut blocked = if state == "needs" { crm_blocked(unsub, bounced, &cstatus, &voice) } else { String::new() };
+        // SAY IT BEFORE THE CLICK (Ethan, 12-09 screenshot of TCH-1066): an
+        // email the CRM would refuse at approval for having no Subject line
+        // showed an Approve button, and the reason only after it was pressed.
+        // Same test as the approve path (crm_mailboxes::subject_refusal).
+        if blocked.is_empty() && state == "needs" && channel == "email" {
+            if let Some(why) = crate::api::crm_mailboxes::subject_refusal(conn, &id) {
+                tracing::info!(target: "amux::outbound", touch = %id, measured = true, n_considered = 1,
+                    verdict = "outbound_feed_subject_missing_shown", "an email the CRM would refuse for no Subject is flagged before approval");
+                blocked = format!("no Subject line: {why}");
+            }
+        }
         m.insert("decidable".into(), json!(state == "needs" && blocked.is_empty()));
         // A drafted touch with words is edited through the CRM's own PATCH,
         // which checks the voice and keeps the owner's edit as an example.
@@ -973,6 +984,27 @@ mod tests {
         assert_eq!(assigned["connector_label"], "Gmail, from ethan@usemixpeek.com");
         assert_eq!(by("TCH-121")["account"], "one of a@mxp.co, b@mxp.co (picked when it sends)");
         assert_eq!(by("TCH-122")["account"], "", "a LinkedIn step sends from no inbox");
+        assert_eq!(by("TCH-121")["decidable"], true, "an email with a Subject is approvable");
+    }
+
+    // Ethan, 12-09 (TCH-1066): an email the approve path refuses for having no
+    // Subject line showed an Approve button and said why only after the click.
+    #[test]
+    fn an_email_with_no_subject_and_no_thread_says_so_before_approval() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('p1', 'Ada', 'ada@acme.io', 1, 1);
+             INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-60', 'auctions', 1, 1, '[\"a@mxp.co\"]');
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-130', 'p1', 'email', 'email', 'Hi Ada,\n\nthe matches are on one page', 'amux', 'drafted', 'SEQ-60', 3, 100, 100);",
+        )
+        .unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let t = v["items"].as_array().unwrap().iter().find(|i| i["id"] == "TCH-130").cloned().unwrap();
+        assert_eq!(t["decidable"], false, "{t}");
+        assert!(t["blocked"].as_str().unwrap().starts_with("no Subject line"), "{t}");
+        assert!(t["decision_reason"].as_str().unwrap().contains("Subject"), "{t}");
     }
 
     #[test]
