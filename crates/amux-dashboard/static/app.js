@@ -49009,20 +49009,34 @@ function _chromeLoad() {
     // added, so no window loses a tab. An added tab goes right after the tab
     // before it in this window's own order, not at the end: on 2026-12-07 a
     // window's open tab, 11th of 11, came back 17th of 17 after its join.
+    // THE SAME TAB IS THE SAME TAB WHATEVER IT SHOWS NOW (owner, 2026-12-09:
+    // tabs "duplicates of duplicates" after coming back). Every old window's
+    // bar grew from the same snapshot, so its tabs carry the shared ids and
+    // names, but each window had moved them to other workers since. Matching
+    // on the view alone added every moved tab again, once per old window, as
+    // it reloaded on a deploy: Marketplace and Image Service three times each.
+    // A tab with the shared tab's id and name, or (renumbered) its view or its
+    // name, is that tab and takes the shared view. Only a tab matching none is
+    // added; the beacon's joined.added counts those, joined.named the ones
+    // that only the name matched.
     const tabs = shared.slice(), remap = new Map(), taken = new Set();
-    let next = Math.max(0, ...tabs.map(t => t.id)) + 1, kept = 0, mapped = 0, added = 0, after = null;
+    let next = Math.max(0, ...tabs.map(t => t.id)) + 1, kept = 0, mapped = 0, named = 0, added = 0, after = null;
     for (const t of ownTabs) {
       const h = ownView(t.id) || '';
-      if (tabs.some(x => x.id === t.id) && !taken.has(t.id) && (_chromeViewShared(t.id) || '') === h) { remap.set(t.id, t.id); taken.add(t.id); kept++; after = t.id; continue; }
-      const m = h ? tabs.find(x => !taken.has(x.id) && _chromeViewShared(x.id) === h) : null;
+      const same = tabs.find(x => x.id === t.id && !taken.has(t.id));
+      if (same && (same.name === t.name || (_chromeViewShared(t.id) || '') === h)) { remap.set(t.id, t.id); taken.add(t.id); kept++; after = t.id; continue; }
+      let m = h ? tabs.find(x => !taken.has(x.id) && _chromeViewShared(x.id) === h) : null;
       if (m) { remap.set(t.id, m.id); taken.add(m.id); mapped++; after = m.id; continue; }
+      m = t.name ? tabs.find(x => !taken.has(x.id) && x.name === t.name) : null;
+      if (m) { remap.set(t.id, m.id); taken.add(m.id); named++; after = m.id; continue; }
       const id = next++;
       const at = after === null ? 0 : tabs.findIndex(x => x.id === after) + 1;
       tabs.splice(at, 0, { id, name: t.name });
       _chromeViewSet(id, h);
       remap.set(t.id, id); taken.add(id); added++; after = id;
     }
-    _chromeStripMerge = { kept, mapped, added };
+    _chromeStripMerge = { kept, mapped, named, added };
+    if (added) console.warn('[tabs] chrome_tab_joined: added ' + added + ' tab(s) the shared strip did not have', _chromeStripMerge);
     _chromeLoadSource = 'session_joined';
     return { tabs, active: remap.get(active) || remap.get(page), page: remap.get(page) };
   }
