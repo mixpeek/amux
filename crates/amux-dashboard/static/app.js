@@ -4378,10 +4378,13 @@ async function bulkSwitchModel(model) {
 // after group pills, hidden groups, search and filters. Reading the DOM rather
 // than re-deriving the filter keeps the action and the eye in agreement.
 function _visibleWorkerNames() {
-  return [...document.querySelectorAll('#cards .card[data-session]')]
-    .filter(c => c.offsetParent !== null && !c.classList.contains('draft-card'))
-    .map(c => c.dataset.session)
-    .filter((n, i, a) => n && a.indexOf(n) === i && sessions.some(s => s.name === n));
+  const known = new Set(sessions.map(s => s.name));
+  const names = new Set();
+  for (const c of document.querySelectorAll('#cards .card[data-session]')) {
+    const n = c.dataset.session;
+    if (n && known.has(n) && !names.has(n) && !c.classList.contains('draft-card') && c.offsetParent !== null) names.add(n);
+  }
+  return [...names];
 }
 function _refreshVisibleBulkButton() {
   const b = document.getElementById('bulk-visible-btn');
@@ -9362,9 +9365,9 @@ function _cardBoardActive(name) {
 // OWNER REQUESTS ON THE WORKER CARD (AF-1060). Ethan asked "is it done" by
 // message four times in a day; the requests ledger already knew. The card shows
 // how many of his asks are open and how many are on main but not yet live, from
-// GET /api/task-history/requests (the same rules as `amux requests`). One fetch
-// per worker every two minutes, three at a time; the template reads the cache
-// so a re-render never waits on it.
+// GET /api/task-history/requests (the same rules as `amux requests`). Each
+// worker is asked at most every two minutes, all due workers in one request;
+// the template reads the cache so a re-render never waits on it.
 const _ownerReqCache = {};
 const _ownerReqQueue = [];
 let _ownerReqInFlight = 0;
@@ -9375,21 +9378,32 @@ function _ownerReqWant(name) {
   _ownerReqQueue.push(name);
   _ownerReqPump();
 }
+// One request for every queued card (`sessions=a,b,c`, 2026-12-09), on the
+// next tick so a render's whole card list lands in one batch.
+let _ownerReqTimer = 0;
 function _ownerReqPump() {
-  while (_ownerReqInFlight < 3 && _ownerReqQueue.length) {
-    const name = _ownerReqQueue.shift();
-    _ownerReqInFlight++;
-    _ownerReqCache[name] = Object.assign({}, _ownerReqCache[name], { at: Date.now() });
-    fetch(API + '/api/task-history/requests?session=' + encodeURIComponent(name))
+  if (_ownerReqInFlight || _ownerReqTimer || !_ownerReqQueue.length) return;
+  _ownerReqTimer = setTimeout(() => {
+    _ownerReqTimer = 0;
+    const names = _ownerReqQueue.splice(0, 300);
+    if (!names.length) return;
+    _ownerReqInFlight = 1;
+    const now = Date.now();
+    names.forEach(name => { _ownerReqCache[name] = Object.assign({}, _ownerReqCache[name], { at: now }); });
+    fetch(API + '/api/task-history/requests?sessions=' + names.map(encodeURIComponent).join(','))
       .then(r => r.ok ? r.json() : null)
       .then(d => {
-        if (!d || d.measured === false) return;
-        _ownerReqCache[name] = { at: Date.now(), data: d };
-        document.querySelectorAll('[data-owner-req="' + CSS.escape(name) + '"]').forEach(el => { el.innerHTML = _ownerReqInner(name, el.dataset.trail === '1'); });
+        if (!d || !d.by) return;
+        for (const name of names) {
+          const one = d.by[name];
+          if (!one || one.measured === false) continue;
+          _ownerReqCache[name] = { at: Date.now(), data: one };
+          document.querySelectorAll('[data-owner-req="' + CSS.escape(name) + '"]').forEach(el => { el.innerHTML = _ownerReqInner(name, el.dataset.trail === '1'); });
+        }
       })
       .catch(() => {})
-      .finally(() => { _ownerReqInFlight--; _ownerReqPump(); });
-  }
+      .finally(() => { _ownerReqInFlight = 0; _ownerReqPump(); });
+  }, 0);
 }
 // A stable wrapper that LEADS the card's meta line; a fetch that lands fills
 // it in place, so the count never appears on a second row (css-mobile.md).
@@ -9422,14 +9436,23 @@ function _ownerReqShow(name) {
   showAlertHtml('Your requests to ' + name, rows || '<div>Nothing open.</div>');
 }
 
+// Every card's counts from ONE pass over the board (2026-12-09): each of 235
+// cards scanned all ~2,200 board items, about half a million visits a render.
+// The index is built on first use in a render and dropped when the next render
+// starts (render() clears it), so an edit made in place is seen next render.
+let _cardBoardIdx = null;
 function _cardBoardStatusCounts(name) {
-  const counts = {};
-  (boardItems || []).forEach(c => {
-    if (c.deleted || c.archived || c.session !== name) return;
-    const status = String(c.status || 'unknown').toLowerCase();
-    counts[status] = (counts[status] || 0) + 1;
-  });
-  return counts;
+  if (!_cardBoardIdx) {
+    _cardBoardIdx = new Map();
+    (boardItems || []).forEach(c => {
+      if (c.deleted || c.archived || !c.session) return;
+      const counts = _cardBoardIdx.get(c.session) || {};
+      const status = String(c.status || 'unknown').toLowerCase();
+      counts[status] = (counts[status] || 0) + 1;
+      _cardBoardIdx.set(c.session, counts);
+    });
+  }
+  return Object.assign({}, _cardBoardIdx.get(name) || {});
 }
 // The server's measured runtime/board object is the ONE source for a worker's
 // active card. `boardItems` may arrive before or after it, so it may decorate a
@@ -10751,6 +10774,7 @@ function _renderSessionCard(s) {
 }
 
 function render() {
+  _cardBoardIdx = null;
   // The Send/Queue label reads the target's status, so it follows each render.
   try { _syncComposerPending(); } catch (_) {}
   // @worker dots and an open task card in markdown follow the same data.
@@ -12785,6 +12809,7 @@ function toggleExpired() {
 function _refreshExpiredWorkerInventory() {
   const now = Date.now();
   if (_expiredWorkerInventoryLoading || now - _expiredWorkerInventoryAttemptAt < 15000) return;
+  if (!_fleetPollOk('expired_inventory')) return;
   _expiredWorkerInventoryAttemptAt = now;
   _expiredWorkerInventoryLoading = true;
   fetch(API + '/api/board/orchestrations', { headers: _authHeaders ? _authHeaders() : {} })
@@ -13162,8 +13187,21 @@ document.addEventListener('click', e => {
   const pause = e.target.closest?.('[data-host-fix-pause]');
   if (pause) { e.stopPropagation(); pause.disabled = true; pauseWorker(pause.dataset.hostFixPause); }
 });
-setInterval(refreshHostPressure, 60000);
-setTimeout(refreshHostPressure, 3000);
+// FLEET-WIDE POLLS RUN IN ONE SHOWN PAGE, NOT IN EVERY COPY (2026-12-09). One
+// Mac app ran ~29 dashboards (tabs, Workspace tiles, split panes), and every
+// copy polled host pressure and approvals each minute: 1,710 and 1,725 a hour
+// from one device. A Workspace tile (?peekEmbed=) shows one worker and none of
+// these badges; a hidden page catches up when it is shown. Skips are counted
+// in window._fleetPollSkipped.
+window._fleetPollSkipped = window._fleetPollSkipped || {};
+function _fleetPollOk(what) {
+  if (!window._peekEmbed && !document.hidden) return true;
+  window._fleetPollSkipped[what] = (window._fleetPollSkipped[what] || 0) + 1;
+  return false;
+}
+setInterval(() => { if (_fleetPollOk('host_pressure')) refreshHostPressure(); }, 60000);
+setTimeout(() => { if (!window._peekEmbed) refreshHostPressure(); }, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !window._peekEmbed) refreshHostPressure(); });
 // STATUS COVERAGE CHIP (MSG-69352 item 1). How many running workers have a
 // healthy status channel. Hidden while every hooked worker is healthy;
 // computed from the session list, so it costs no request.
@@ -14875,6 +14913,7 @@ async function _homeGoalApprove(id) {
 let _homeOutcomeIndex = { at: 0, by: {}, loading: false };
 function _homeOutcomeIndexLoad(force) {
   if (_homeOutcomeIndex.loading || (!force && Date.now() - _homeOutcomeIndex.at < 20000)) return;
+  if (!force && !_fleetPollOk('outcome_index')) return;
   _homeOutcomeIndex.loading = true;
   fetch(API + '/api/intent/outcomes', { headers: _authHeaders() }).then(r => r.ok ? r.json() : null).then(v => {
     const by = {};
@@ -28925,7 +28964,12 @@ async function _apprScheduleConfirm(id, btn) {
   } catch (e) { showToast('Schedule failed: ' + e); if (btn) { btn.disabled = false; btn.textContent = 'Schedule send'; } return; }
   _apprScheduleClose(id);
 }
-function _approvalsBoot() { _approvalsRefresh(); setInterval(_approvalsRefresh, 60_000); }
+function _approvalsBoot() {
+  if (window._peekEmbed) return;
+  _approvalsRefresh();
+  setInterval(() => { if (_fleetPollOk('approvals')) _approvalsRefresh(); }, 60_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) _approvalsRefresh(); });
+}
 if (document.body) _approvalsBoot();
 else document.addEventListener('DOMContentLoaded', _approvalsBoot);
 function _saveChips(chips) {
@@ -81344,7 +81388,7 @@ async function _cvMaybeNotify(ev) {
 }
 
 // The tab badge stays current in every view, not only while Messages is open.
-setInterval(() => { if (!document.hidden && !_cvViewOn()) _cvLoadList(); }, 20000);
+setInterval(() => { if (!_cvViewOn() && _fleetPollOk('conversations')) _cvLoadList(); }, 20000);
 setTimeout(_cvLoadList, 3000);
 setTimeout(_cvLoadProfiles, 3500);
 

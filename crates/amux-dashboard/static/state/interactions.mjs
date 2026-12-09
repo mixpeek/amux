@@ -124,12 +124,26 @@ export function createInteractions({storage, now = Date.now, diagnostic = () => 
   return api;
 }
 
+// An "unknown" receipt the server already acknowledged is given ten minutes of
+// status reads, then left as it is (2026-12-09): `unknown` is never settled, so
+// 54 such receipts, one six days old, were each read ~240 times an hour, about
+// 24k requests an hour from one Mac app. The receipt keeps its own record and
+// its "Outcome unknown" feedback; only the polling stops.
+export const UNKNOWN_POLL_MS = 10 * 60 * 1000;
 export function createInteractionPoller({interactions, read, reconcile, diagnostic, limit = 8, timeoutMs = 6000, now = Date.now}) {
   let queue = [];
   let flight = false;
   return async function poll() {
     if (flight) return;
+    for (const r of interactions.recent(Infinity)) {
+      if (r.phase === 'unknown' && !r.poll_abandoned && r.acknowledgement?.status
+        && now() - (r.created_at || 0) > UNKNOWN_POLL_MS) {
+        interactions.update(r.id, {poll_abandoned:true});
+        diagnostic({verdict:'interaction_poll_abandoned', interaction_id:r.id, age_ms:now() - (r.created_at || 0), measured:true, n_considered:1});
+      }
+    }
     const pending = interactions.recent(Infinity).filter(r => (!settled.has(r.phase) || effectsDue(r, now()))
+      && !r.poll_abandoned
       && r.command.kind !== 'filesystem.upload' && !['GET','HEAD'].includes(r.request?.method)
       && !(r.phase === 'queued' && r.acknowledgement?.locally_queued)
       // The server answered 404 for this id: it keeps no record of the action,

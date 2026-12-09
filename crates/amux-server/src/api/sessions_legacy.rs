@@ -1487,21 +1487,39 @@ pub async fn owner_requests(
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let Some(session) = q.get("session").filter(|s| !s.is_empty()).cloned() else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "session is required", "measured": false, "n_considered": 0}))).into_response();
-    };
     let days = q.get("days").and_then(|v| v.parse::<f64>().ok()).unwrap_or(7.0).clamp(1.0, 30.0);
+    // `sessions=a,b,c`: every worker card in one request (2026-12-09). The
+    // dashboard asked once per card, 235 at a time, and one Mac app ran ~29
+    // dashboards: ~29k requests an hour for answers this cache already held.
+    if let Some(list) = q.get("sessions").filter(|s| !s.is_empty()) {
+        let names: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).take(500).collect();
+        let mut by = serde_json::Map::new();
+        for name in &names {
+            by.insert((*name).to_string(), owner_requests_one(&state, name.to_string(), days));
+        }
+        return Json(json!({"measured": true, "n_considered": names.len(), "days": days, "by": by})).into_response();
+    }
+    let Some(session) = q.get("session").filter(|s| !s.is_empty()).cloned() else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "session or sessions is required", "measured": false, "n_considered": 0}))).into_response();
+    };
+    Json(owner_requests_one(&state, session, days)).into_response()
+}
+
+/// One worker's cached answer, refreshing it behind the reply when it is stale
+/// or missing (AF-1081, AF-1083).
+fn owner_requests_one(state: &AppState, session: String, days: f64) -> Value {
     let key = format!("{session}|{days}");
     let cached = OWNER_REQUESTS_CACHE.lock().ok().and_then(|c| c.get(&key).cloned());
     let verdict = cached_answer(cached.as_ref().map(|(at, _)| at.elapsed()));
     if let (CachedAnswer::Fresh, Some((_, v))) = (&verdict, &cached) {
-        return Json(v.clone()).into_response();
+        return v.clone();
     }
     // Stale or missing: one refresh per key, behind the reply.
     let start = OWNER_REQUESTS_REFRESHING.lock().map(|mut r| r.insert(key.clone())).unwrap_or(false);
     if start {
         let k = key.clone();
         let who = session.clone();
+        let state = state.clone();
         tokio::spawn(async move {
             // AT MOST FOUR COMPUTES AT ONCE (AF-1083). After a restart every
             // worker card asks at once with nothing cached; computing them all
@@ -1521,11 +1539,11 @@ pub async fn owner_requests(
         Some((at, mut v)) => {
             v["cached_age_s"] = json!(at.elapsed().as_secs());
             v["refreshing"] = json!(true);
-            Json(v).into_response()
+            v
         }
         // The dashboard ignores measured:false and asks again on its next pass.
-        None => Json(json!({"measured": false, "n_considered": 0, "session": session, "days": days, "computing": true,
-            "why_unmeasured": "not computed since the server started; computing now, ask again in a few seconds"})).into_response(),
+        None => json!({"measured": false, "n_considered": 0, "session": session, "days": days, "computing": true,
+            "why_unmeasured": "not computed since the server started; computing now, ask again in a few seconds"}),
     }
 }
 
