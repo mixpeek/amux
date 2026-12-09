@@ -436,7 +436,16 @@ def main():
                          # 40 min. A cap below the steady state refuses ordinary work
                          # and pushes lanes into private targets that use more disk.
                          # AMUX_CARGO_MIN_FREE_GB still guards the disk itself.
-                         max_target=positive('AMUX_CARGO_MAX_TARGET_GB', 64) * 1024**3,
+                         # 96, not 64 (2026-12-09): 135 test stems at ~400 MB in
+                         # debug. With the cleanup tick down to ONE copy per stem
+                         # the target rests at ~40 GB, and one gate's rebuild adds
+                         # ~30 GB of new copies, peaking at 72 GB: both land gates
+                         # that night lost their Rust leg to cargo_budget_stopped
+                         # reason=target_size mid-build, with 327 GB of disk free.
+                         # The tick still prunes to one copy past 64 GB
+                         # (mac-cleanup-tick.sh superseded_keep), so 64 stays the
+                         # resting level and 96 is the headroom a build may use.
+                         max_target=positive('AMUX_CARGO_MAX_TARGET_GB', 96) * 1024**3,
                          min_free=positive('AMUX_CARGO_MIN_FREE_GB', 4) * 1024**3)
     except (OSError, ValueError) as error:
         emit('cargo_budget_refused', measured=False, reason=str(error))
