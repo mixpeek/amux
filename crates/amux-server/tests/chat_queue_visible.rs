@@ -40,11 +40,18 @@ done
 input=$(cat)
 : > "$FAKE_STARTED"
 i=0
-while [ -f "$FAKE_HOLD" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
+while [ -f "$FAKE_HOLD" ] && [ $i -lt 3600 ]; do sleep 0.05; i=$((i+1)); done
 printf '%s\n' "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
 python3 -c 'import json,sys; print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"echo: "+sys.argv[1]}}}))' "$input"
 printf '%s\n' "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"$sid\",\"total_cost_usd\":0}"
 "#;
+
+/// How long a turn may take to start or finish. The provider is a shell
+/// script, but a turn first composes the chat's context, and on a loaded host
+/// (the land gate on a box at load 50) that took longer than the 5s and 10s
+/// this test first allowed, while CI passed it in 1.2s. A pass returns as
+/// soon as the state is reached, so the bound only matters when it fails.
+const PATIENCE: Duration = Duration::from_secs(90);
 
 #[tokio::test]
 async fn a_message_queued_behind_a_chat_reply_is_listed_with_its_words_and_answered_once() {
@@ -90,7 +97,8 @@ async fn a_message_queued_behind_a_chat_reply_is_listed_with_its_words_and_answe
     assert_eq!(st, StatusCode::OK, "{r}");
     // Wait until the first reply is running (its provider is held open).
     let mut h = Value::Null;
-    for _ in 0..200 {
+    let until = std::time::Instant::now() + PATIENCE;
+    while std::time::Instant::now() < until {
         h = call(&app, "GET", "/api/sessions/code-lane@chat/chat", None).await.1;
         if h["busy"] == true && h["queued"] == 0 && h["messages"].as_array().is_some_and(|m| !m.is_empty()) {
             break;
@@ -123,7 +131,8 @@ async fn a_message_queued_behind_a_chat_reply_is_listed_with_its_words_and_answe
     // End the first reply: the queued message runs next, exactly once.
     std::fs::remove_file(&hold).unwrap();
     let mut h = Value::Null;
-    for _ in 0..400 {
+    let until = std::time::Instant::now() + PATIENCE;
+    while std::time::Instant::now() < until {
         h = call(&app, "GET", "/api/sessions/code-lane@chat/chat", None).await.1;
         let replies = h["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant").count();
         if replies >= 2 && h["busy"] == false {
