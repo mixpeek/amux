@@ -42,6 +42,12 @@ async fn call(app: &axum::Router, method: &str, path: &str, body: Option<Value>)
 /// tiny REPL that says what it was started with, writes Claude Code's
 /// process file and a transcript for the conversation it "moved to"
 /// (FAKE_NEW_ID, as `/clear` would), echoes lines, and exits on `/exit`.
+///
+/// It draws Claude Code's idle footer (`? for shortcuts`) under every
+/// output, as the real TUI does. Without it the pane's last lines are the
+/// shell prompt that typed the launch (`sh-3.2$ HISTFILE=...`), the send
+/// pipeline reads "the CLI exited, back at a shell" (`at_shell_prompt`), and
+/// the routed message is queued for a boot that never comes instead of typed.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 echo "$*" >> "$FAKE_ARGS_LOG"
 sid=""
@@ -60,6 +66,7 @@ if [ -n "$headless" ]; then
   exit 0
 fi
 echo "FAKE-CLAUDE-TERMINAL on $sid"
+echo "  ? for shortcuts"
 proj=$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/$proj"
 printf '{"pid":%s,"sessionId":"%s"}' "$$" "$FAKE_NEW_ID" > "$HOME/.claude/sessions/$$.json"
@@ -67,6 +74,7 @@ echo '{}' > "$HOME/.claude/projects/$proj/$FAKE_NEW_ID.jsonl"
 while IFS= read -r line; do
   echo "got: $line"
   [ "$line" = "/exit" ] && exit 0
+  echo "  ? for shortcuts"
 done
 "#;
 
