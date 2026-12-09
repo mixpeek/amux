@@ -1130,11 +1130,19 @@ fn spawn_checkpointer(
 }
 
 fn writer_loop(
-    conn: Connection,
+    mut conn: Connection,
     rx: mpsc::Receiver<WriteRequest>,
     events_tx: tokio::sync::broadcast::Sender<StateEvent>,
 ) {
+    // LIVE VIEWS (api/live.rs, MSG-133820). SQLite names every table a
+    // transaction writes; the views that read those tables are collected here
+    // and published only after the transaction commits, so every write site on
+    // a view's tables reaches an open dashboard without an event of its own.
+    let touched = install_live_view_hook(&mut conn);
     while let Ok(req) = rx.recv() {
+        if let Ok(mut t) = touched.lock() {
+            t.clear();
+        }
         let queued_ms = req.queued_at.elapsed().as_millis() as u64;
         let started = std::time::Instant::now();
         // Reset first: a mutation that fails before committing must not report
@@ -1191,6 +1199,16 @@ fn writer_loop(
                 measured = true, n_considered = 1,
                 "serialized write delayed; origin identifies the blocking mutation");
         }
+        // Rolled back (or maintenance): nothing changed, so nothing is said.
+        let keys: Vec<&'static str> = touched
+            .lock()
+            .map(|mut t| std::mem::take(&mut *t).into_iter().collect())
+            .unwrap_or_default();
+        if result.is_ok() {
+            for key in keys {
+                crate::api::live::touch(key);
+            }
+        }
         if let Err(error) = &result {
             tracing::warn!(target: "store", verdict = "writer_mutation_failed", %error,
                 autocommit = conn.is_autocommit(), "mutation failed; no acknowledgement was issued");
@@ -1201,6 +1219,28 @@ fn writer_loop(
     }
     // Channel closed = Store dropped = shutdown. Nothing to clean up: WAL
     // checkpoints on connection close.
+}
+
+/// The live-view keys of the tables the current transaction wrote
+/// (api/live.rs). The hook runs on the writer thread, per row; the set is
+/// drained once per transaction by `writer_loop`.
+fn install_live_view_hook(
+    conn: &mut Connection,
+) -> Arc<std::sync::Mutex<std::collections::BTreeSet<&'static str>>> {
+    let touched: Arc<std::sync::Mutex<std::collections::BTreeSet<&'static str>>> = Arc::default();
+    let sink = touched.clone();
+    if let Err(e) = conn.update_hook(Some(move |_action, _db: &str, table: &str, _rowid: i64| {
+        let keys = crate::api::live::keys_for_table(table);
+        if !keys.is_empty() {
+            if let Ok(mut t) = sink.lock() {
+                t.extend(keys.iter().copied());
+            }
+        }
+    })) {
+        tracing::warn!(target: "store", verdict = "live_view_hook_uninstalled", error = %e,
+            "open dashboards will not hear about database writes; views fall back to their interval");
+    }
+    touched
 }
 
 /// How long the LAST `apply_write` spent inside `transaction.commit()`.

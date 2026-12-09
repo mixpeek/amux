@@ -3300,6 +3300,42 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_liveViewKick": {
+      "kind": "command._liveViewKick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveViewOnEntity": {
+      "kind": "command._liveViewOnEntity",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveViewOnKey": {
+      "kind": "command._liveViewOnKey",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveViewPollTick": {
+      "kind": "command._liveViewPollTick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveViewResume": {
+      "kind": "command._liveViewResume",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_liveViewRun": {
+      "kind": "command._liveViewRun",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_loadArchivedSlice": {
       "kind": "command._loadArchivedSlice",
       "feedback_required": true,

@@ -1361,5 +1361,32 @@ mod tests {
         let (code, _) = json_of(create(State(st.clone()), HeaderMap::new(), Json(json!({}))).await).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "the owner does not file requests to themself");
     }
+
+    /// MSG-133820: the Outbound tab updates without a refresh. A request filed
+    /// and decided through the real handlers reaches every open dashboard as
+    /// the `outbound` live-view key (api/live.rs), with no event written at the
+    /// call site: the writer's table hook names it.
+    #[tokio::test]
+    async fn filing_and_deciding_a_request_tells_open_dashboards_the_outbound_view_changed() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let saw_outbound = |rx: &mut tokio::sync::broadcast::Receiver<&'static str>| {
+            let mut keys = Vec::new();
+            while let Ok(k) = rx.try_recv() {
+                keys.push(k);
+            }
+            keys.contains(&"outbound")
+        };
+        let mut rx = crate::api::live::channel().subscribe();
+        let body = json!({"channel": "x", "action": "dm", "to": "@live", "target_url": "https://x.com/messages/compose",
+            "text": "live view probe", "reason": "the owner asked for live views"});
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(body)).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        assert!(saw_outbound(&mut rx), "filing a held request publishes the outbound key");
+        let id = v["id"].as_str().unwrap().to_string();
+        let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        assert!(saw_outbound(&mut rx), "approving it publishes the outbound key again");
+    }
 }
 

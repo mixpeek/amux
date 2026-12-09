@@ -93,6 +93,9 @@ pub async fn events(
     // Ephemeral composer presence (api/typing.rs): never stored, so it has its
     // own channel beside the revisioned store events.
     let mut typing_rx = super::typing::channel().subscribe();
+    // Live-view keys (api/live.rs): which dashboard views a committed write or
+    // a held-email file changed. Keys only, so scoped members get them too.
+    let mut live_rx = super::live::channel().subscribe();
     let viewer = super::typing::actor(&headers);
     let current = state.store.current_rev().map(|r| r.0).unwrap_or(0);
     let scoped_member =
@@ -115,6 +118,24 @@ pub async fn events(
                             if yielder.send(Event::default().data(payload)).await.is_err() {
                                 break;
                             }
+                        }
+                        continue;
+                    }
+                    k = live_rx.recv() => {
+                        let mut keys: std::collections::BTreeSet<&'static str> = match k {
+                            Ok(key) => std::iter::once(key).collect(),
+                            // Missed some: say every key, the client refetches what is open.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => super::live::KEYS.iter().copied().collect(),
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => continue,
+                        };
+                        // Coalesce a burst (a bulk approve, a sender's batch) into one event.
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        while let Ok(more) = live_rx.try_recv() {
+                            keys.insert(more);
+                        }
+                        let keys: Vec<&str> = keys.into_iter().collect();
+                        if yielder.send(Event::default().data(super::live::invalidate_payload(&keys))).await.is_err() {
+                            break;
                         }
                         continue;
                     }

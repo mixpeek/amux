@@ -49905,12 +49905,6 @@ function _crmEditing() {
   return !!(a && d && d.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
 }
 
-// A crm_* write anywhere: reload what is on screen, once per burst.
-function _crmOnEvent() {
-  if (activeView !== 'crm') return;
-  clearTimeout(_crm.timer);
-  _crm.timer = setTimeout(_crmLoad, 400);
-}
 
 function _crmSearch(v) {
   _crm.q = v.trim(); _crm.limit = _CRM_PAGE;
@@ -63574,6 +63568,91 @@ document.addEventListener('visibilitychange', () => {
   _reloadForServerVersion(v, 0);
 });
 
+// ── Live views (docs/design/live-views.md) ──────────────────────────────────
+// Owner, 2026-12-08 (MSG-133820): "Make it so all screens real time update."
+// ONE MECHANISM for every view that is not the board, the fleet or Messages
+// (those three keep their own branches below). A view names the invalidate
+// keys and state entities that change its data, and a loader that renders IN
+// PLACE. The server publishes the keys (api/live.rs: an SQLite table hook on
+// the writer, plus held-email files), the SSE handler hands them here, and the
+// open view reloads once per burst (400 ms), never while the tab is hidden
+// (it reloads once when shown), never under an edit box (it waits for blur),
+// and on the polling fallback's cadence when the stream is down.
+const _liveViews = {};
+const _liveViewStats = {};      // 'view key' -> refreshes run, read by e2e and the beacon
+let _liveViewBeaconAt = 0;
+function _liveView(name, spec) {
+  _liveViews[name] = Object.assign({ name, keys: [], entities: [], minGapMs: 1000,
+    active: () => activeView === name, root: name + '-view', timer: null, dirty: '', lastAt: 0 }, spec);
+}
+// An edit box with focus inside the view's root: a reload would rebuild it.
+function _liveViewEditing(v) {
+  const a = document.activeElement, root = v.root && document.getElementById(v.root);
+  if (!a || !root || !root.contains(a)) return false;
+  if (a.isContentEditable || a.tagName === 'TEXTAREA') return true;
+  return a.tagName === 'INPUT' && !/^(search|checkbox|radio|button|submit)$/.test(a.type || '');
+}
+function _liveViewKick(v, key) {
+  if (!v.active()) return;
+  if (document.hidden) { v.dirty = v.dirty || key; return; }
+  clearTimeout(v.timer);
+  const wait = Math.max(400, v.minGapMs - (Date.now() - v.lastAt));
+  v.timer = setTimeout(() => {
+    v.timer = null;
+    if (!v.active()) return;
+    if (document.hidden) { v.dirty = v.dirty || key; return; }
+    if (_liveViewEditing(v) || (v.busy && v.busy())) { v.dirty = v.dirty || key; v.timer = setTimeout(() => _liveViewKick(v, v.dirty || key), 2000); return; }
+    _liveViewRun(v, key);
+  }, wait);
+}
+function _liveViewRun(v, key) {
+  v.dirty = ''; v.lastAt = Date.now();
+  const k = v.name + ' ' + key;
+  _liveViewStats[k] = (_liveViewStats[k] || 0) + 1;
+  if (_liveViewStats[k] === 1) console.info('[amux] verdict=live_view_refreshed view=' + v.name + ' key=' + key);
+  try { const p = v.load(key); if (p && p.catch) p.catch(e => console.warn('[amux] live view ' + v.name + ' reload failed', e)); }
+  catch (e) { console.warn('[amux] live view ' + v.name + ' reload failed', e); }
+  // Counted, not one line per event: a summary at most every 10 minutes.
+  if (Date.now() - _liveViewBeaconAt > 600000) {
+    _liveViewBeaconAt = Date.now();
+    fetch(API + '/api/client-debug', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ kind: 'live-view', verdict: 'live_view_refreshed', counts: _liveViewStats,
+        measured: true, n_considered: Object.keys(_liveViewStats).length, ver: APP_VER }) }).catch(() => {});
+  }
+}
+function _liveViewOnKey(key) {
+  for (const v of Object.values(_liveViews)) if (v.keys.includes(key)) _liveViewKick(v, key);
+}
+function _liveViewOnEntity(entity) {
+  for (const v of Object.values(_liveViews)) if (v.entities.some(re => re.test(entity))) _liveViewKick(v, 'state:' + entity);
+}
+// Shown again: a view that missed changes while hidden reloads once.
+function _liveViewResume() {
+  for (const v of Object.values(_liveViews)) if (v.dirty && v.active()) _liveViewKick(v, v.dirty);
+}
+// SSE down: the open view reloads on the polling fallback's cadence.
+function _liveViewPollTick() {
+  if (document.hidden) return;
+  for (const v of Object.values(_liveViews)) if (v.active()) _liveViewKick(v, 'poll');
+}
+// Keep the reader where they were: list and detail scroll survive a reload.
+function _liveViewKeepScroll(ids, fn) {
+  const at = ids.map(id => { const e = document.getElementById(id); return e ? e.scrollTop : 0; });
+  return Promise.resolve(fn()).finally(() => ids.forEach((id, i) => { const e = document.getElementById(id); if (e && at[i]) e.scrollTop = at[i]; }));
+}
+_liveView('outbound', { keys: ['outbound'], load: () => _liveViewKeepScroll(['ob-list', 'ob-detail'], () => _obLoad(true)) });
+_liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
+_liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
+_liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
+  load: () => Promise.all([fetchSchedules(), fetchSchedulerRuns(), fetchSchedulerAudit()]).then(() => { renderScheduler(); renderSchedulerAudit(); }) });
+_liveView('calendar', { keys: ['calendar'], load: () => fetchCalEvents() });
+_liveView('crm', { keys: ['crm'], entities: [/^crm_/], load: () => _crmLoad() });
+_liveView('journal', { keys: ['journal'], load: () => _journalLoad() });
+// The held-email banner on every page: a hold or a release elsewhere shows at once
+// instead of on its 60 s poll (that poll stays as the fallback for expiry).
+_liveView('approvals-banner', { keys: ['outbound'], minGapMs: 5000, root: 'email-approvals-banner',
+  active: () => !!document.getElementById('email-approvals-banner'), load: () => _approvalsRefresh() });
+
 function connectSSE() {
   if (_sseFallback || _sse) return;
   _sse = new EventSource(_authUrl(API + '/api/events'));
@@ -63671,7 +63750,7 @@ function connectSSE() {
         }
       } else if (msg.type === 'state' && msg.payload && msg.payload.entity_type
                  && msg.payload.entity_type.kind === 'other' && /^crm_/.test(msg.payload.entity_type.data || '')) {
-        _crmOnEvent();
+        _liveViewOnEntity(msg.payload.entity_type.data);
       } else if (msg.type === 'state' && msg.payload && msg.payload.entity_type
                  && msg.payload.entity_type.kind === 'other' && msg.payload.entity_type.data === 'conversation') {
         let ev = {};
@@ -63689,9 +63768,9 @@ function connectSSE() {
           // invalidate payload with it. The server may still emit either key;
           // ignoring them is correct, because nothing in this client can
           // render a note or a contact.
-          if (key === 'journal') {
-            if (activeView === 'journal') _journalLoad();
-          }
+          // Every other view's key (outbound, social, calls, schedules,
+          // calendar, journal, crm) goes to the live-view registry above.
+          _liveViewOnKey(key);
           // AMUX-3503: the server no longer pushes full board/sessions lists
           // over SSE (1,060KB raw per connect + per change); it sends these
           // keys and the client refetches through the gzipped, ETag'd path.
@@ -63795,6 +63874,7 @@ function enablePollingFallback() {
   _sseRetryFromPollAt = Date.now() + _SSE_RETRY_FROM_POLL_MS;
   if (!_pollTimer) _pollTimer = setInterval(() => {
     fetchSessions(); fetchBoard();
+    _liveViewPollTick();
     if (!_sse && Date.now() >= _sseRetryFromPollAt) {
       _sseRetryFromPollAt = Date.now() + _SSE_RETRY_FROM_POLL_MS;
       _sseFallback = false; _sseRetries = 0;
@@ -63900,6 +63980,7 @@ function _onClientResume(reason) {
   if (_lastDataTime && Date.now() - _lastDataTime > _SSE_REFRESH_MS) {
     _resyncEverything();
   }
+  _liveViewResume();
   // If the SSE connection looks dead (zombie after iOS background), bounce it.
   if (!_sseFallback && (_sseLooksStale() || !_sse)) {
     _forceSseReconnect(reason);
@@ -86384,7 +86465,6 @@ let _obEditing = '';         // ref whose text is in an edit box (the poll does 
 // sends: reading the box after that sent the worker's original draft as an
 // "edit" (owner, 2026-12-03: "I edited an email and it didnt send the edited one").
 let _obEditText = '';
-let _obTimer = null;
 
 const _OB_VIEWS = [
   ['needs', 'Needs approval'], ['scheduled', 'Scheduled'], ['approved', 'Approved'],
@@ -86409,12 +86489,14 @@ function _obFit() {
 }
 window.addEventListener('resize', _obFit);
 
+// Live: the server publishes the `outbound` key on every write behind the
+// feed (api/live.rs), and _liveView('outbound') reloads it in place. The
+// 30 s timer this replaced was the only refresh (owner, 2026-12-08).
 function _obEnter() {
   _obFit();
   _obLoad();
-  if (!_obTimer) _obTimer = setInterval(() => { if (activeView === 'outbound' && !document.hidden) _obLoad(true); }, 30_000);
 }
-function _obLeave() { if (_obTimer) { clearInterval(_obTimer); _obTimer = null; } }
+function _obLeave() {}
 
 // Whether amux is linked to the owner's WhatsApp (GET /api/whatsapp/status).
 let _obWa = null;

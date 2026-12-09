@@ -219,6 +219,7 @@ pub mod standing_approvals;
 pub mod skin;
 pub mod speedtest;
 pub mod sql;
+pub mod live;
 pub mod sse;
 pub mod typing;
 pub mod rt;
@@ -1229,6 +1230,9 @@ async fn debug_sse(
         // opened >> live within one process is reconnect churn, which is the
         // shape a degrading backbone makes.
         "reconnect_churn_ratio": if live > 0 { opened as f64 / live as f64 } else { 0.0 },
+        // Live-view invalidate keys this process published (api/live.rs), per
+        // key; null when the counter could not be read.
+        "live_invalidates": crate::api::live::stats(),
         "stale_reconnects": stale,
         "stale_window_h": since_h,
         "recent_stale_beacons": sample,
