@@ -9241,6 +9241,41 @@ pub(crate) fn retire_queued_copies(
     Ok(ids)
 }
 
+/// The facts the capture predicate in `cmd_hist_record_with_id` reads.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CaptureFacts {
+    pub isolated: bool,
+    pub board_off: bool,
+    pub pane_typed: bool,
+    pub landed: bool,
+    pub peer_coordination: bool,
+    pub titled_or_qualifier: bool,
+    pub informational: bool,
+}
+
+/// Why an owner, schedule or peer message did not enter board intake
+/// (AF-1654), checked in the capture predicate's own order so the first
+/// failing clause names the skip. `message_capture_skipped` carries it.
+pub(crate) fn capture_skip_reason(f: CaptureFacts) -> &'static str {
+    if f.isolated {
+        "isolated"
+    } else if f.board_off {
+        "board_off"
+    } else if f.pane_typed {
+        "pane_typed"
+    } else if !f.landed {
+        "not_landed"
+    } else if f.peer_coordination {
+        "peer_coordination"
+    } else if f.informational {
+        "informational_query"
+    } else if !f.titled_or_qualifier {
+        "control_prompt"
+    } else {
+        "unclassified"
+    }
+}
+
 pub(crate) async fn cmd_hist_record_with_id(
     state: &AppState,
     session: &str,
@@ -9396,16 +9431,37 @@ pub(crate) async fn cmd_hist_record_with_id(
     // the widening can only add the attachment, never a card.
     let isolated = session_is_isolated(&session);
     // No board for this worker (every Board tab switch off): no ledger card.
+    let board_off = crate::api::board_lifecycle::board_unused(&session);
+    let titled_or_qualifier = amux_core::board::title_from_prompt(&text).is_some()
+        || (ctype == "user"
+            && amux_core::board::reads_as_qualifier(&text)
+            && !amux_core::board::is_conversational_ack(&text));
+    let informational = amux_core::board::is_informational_query(&text);
     let capture_pending = !isolated
-        && !crate::api::board_lifecycle::board_unused(&session)
+        && !board_off
         && task_bearing
         && landed
         && !peer_coordination
-        && (amux_core::board::title_from_prompt(&text).is_some()
-            || (ctype == "user"
-                && amux_core::board::reads_as_qualifier(&text)
-                && !amux_core::board::is_conversational_ack(&text)))
-        && !amux_core::board::is_informational_query(&text);
+        && titled_or_qualifier
+        && !informational;
+    // EVERY SKIP IS COUNTABLE (AF-1654). An owner message that did not enter
+    // board intake used to leave no line naming it: of 27 owner messages in
+    // one day only 3 had a card, and the other 24 (board off or isolated, all
+    // by design) could not be told apart from a dropped capture without
+    // re-deriving each worker's settings by hand.
+    let capture_skip = (!capture_pending
+        && matches!(ctype.as_str(), "user" | "schedule" | "session"))
+    .then(|| {
+        capture_skip_reason(CaptureFacts {
+            isolated,
+            board_off,
+            pane_typed: meta.delivery == Some(Delivery::Pane),
+            landed,
+            peer_coordination,
+            titled_or_qualifier,
+            informational,
+        })
+    });
     // The span this delivery runs as, a child of the request or schedule
     // firing that sent it; also written to the worker's trace file so the
     // worker's own calls descend from it (trace.rs). Metadata, never text.
@@ -9556,6 +9612,18 @@ pub(crate) async fn cmd_hist_record_with_id(
     // keeping; the card is a consequence that did not happen.
     let substantive = amux_core::board::title_from_prompt(&cap_text).is_some()
         && !amux_core::board::is_informational_query(&cap_text);
+    if let Some(reason) = capture_skip {
+        tracing::info!(
+            session = %truth_session,
+            message_id = msg_row_id.load(std::sync::atomic::Ordering::SeqCst),
+            ctype = %cap_ctype,
+            reason,
+            measured = true,
+            n_considered = 1,
+            verdict = "message_capture_skipped",
+            "message recorded without board intake"
+        );
+    }
     if capture_pending {
         let row_id = msg_row_id.load(std::sync::atomic::Ordering::SeqCst);
         if row_id > 0 {

@@ -536,6 +536,10 @@ async fn groom_sweep(state: &AppState, now_secs: i64) -> Result<(usize, usize), 
     let mut delivered = 0usize;
     for lane in &lanes {
         if !crate::api::session_verbs::is_running(lane).await {
+            // Said, like every other skip in groom_lane (AF-1654): a board-on
+            // lane that is stopped keeps its stale cards untrimmed.
+            tracing::info!(session = %lane, reason = "not_running", n_considered = 0, measured = true,
+                verdict = "board_groom_skipped", "board grooming: not offered");
             continue;
         }
         let v = crate::api::board_groom::groom_lane(state, lane, false, false).await;

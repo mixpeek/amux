@@ -234,7 +234,7 @@ pub(crate) async fn record(state: &AppState, session: &str, prompt: &str) {
             session,
             verdict = "pane_prompt_skipped",
             reason = if super::session_verbs::session_is_isolated(session) { "isolated" } else { "board_unused" },
-            "isolated lane: lifecycle observation is status only"
+            "isolated or board-off lane: lifecycle observation is status only"
         );
         return;
     }

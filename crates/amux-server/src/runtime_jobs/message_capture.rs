@@ -553,4 +553,73 @@ mod tests {
             "{log}"
         );
     }
+
+    /// AF-1654: an owner message that does not enter board intake names its
+    /// message id and reason, so a sweep can count skips instead of inferring
+    /// them from a NULL card_id.
+    #[tokio::test]
+    async fn every_uncaptured_owner_message_logs_its_id_and_reason() {
+        let (state, _dir) = fixture();
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        async {
+            cmd_hist_record_full(
+                &state,
+                "skip-question-fixture",
+                "status?",
+                "user",
+                "",
+                false,
+                DeliveryMeta::direct(),
+            )
+            .await;
+            cmd_hist_record_full(
+                &state,
+                "skip-stuck-fixture",
+                "Implement stuck parser validation",
+                "user",
+                "",
+                false,
+                DeliveryMeta {
+                    submit_verdict: Some("stuck"),
+                    client_meta: None,
+                    ..DeliveryMeta::direct()
+                },
+            )
+            .await;
+        }
+        .with_subscriber(subscriber(bytes.clone()))
+        .await;
+        let ids: Vec<i64> = {
+            let conn = state.store.read().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT id FROM cmd_history WHERE card_id IS NULL AND capture_pending=0 ORDER BY id")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(ids.len(), 2);
+        let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+        for (id, reason) in ids.iter().zip(["informational_query", "not_landed"]) {
+            assert!(
+                log.lines().any(|l| l.contains("verdict=\"message_capture_skipped\"")
+                    && l.contains(&format!("message_id={id} "))
+                    && l.contains(&format!("reason=\"{reason}\""))
+                    && l.contains("measured=true")
+                    && l.contains("n_considered=1")),
+                "no skip verdict for message {id} ({reason}):\n{log}"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_skip_reason_names_the_first_failing_clause() {
+        use crate::api::session_verbs::{capture_skip_reason, CaptureFacts};
+        let ok = CaptureFacts { landed: true, titled_or_qualifier: true, ..Default::default() };
+        assert_eq!(capture_skip_reason(CaptureFacts { isolated: true, board_off: true, ..ok }), "isolated");
+        assert_eq!(capture_skip_reason(CaptureFacts { board_off: true, ..ok }), "board_off");
+        assert_eq!(capture_skip_reason(CaptureFacts { pane_typed: true, ..ok }), "pane_typed");
+        assert_eq!(capture_skip_reason(CaptureFacts { landed: false, ..ok }), "not_landed");
+        assert_eq!(capture_skip_reason(CaptureFacts { peer_coordination: true, ..ok }), "peer_coordination");
+        assert_eq!(capture_skip_reason(CaptureFacts { informational: true, ..ok }), "informational_query");
+        assert_eq!(capture_skip_reason(CaptureFacts { titled_or_qualifier: false, ..ok }), "control_prompt");
+    }
 }
