@@ -254,6 +254,12 @@ test('rust targeted: tests that read a changed non-Rust file, by include_str!, b
   // Built from parts so legacy_port_guard does not flag this fixture itself.
   const port = pr([change('scripts/x.sh', ['curl https://localhost:' + '88' + '22/'])], fakeRepo({}));
   assert.match(port.rust.filter, /binary\(=legacy_port_guard\)/);
+  // Any path, docs included, selects the public identifier guard when a line
+  // carries one. Built from parts so the guard does not flag this fixture.
+  const ident = pr([change('docs/x.md', ['http://api.ns.svc.' + 'cluster.local/'])], fakeRepo({}));
+  assert.match(ident.rust.filter, /binary\(=public_identifiers_guard\)/);
+  const org = pr([change('cloud/tests/x.py', ['"org' + '_0123456789abcdef"'])], fakeRepo({}));
+  assert.match(org.rust.filter, /binary\(=public_identifiers_guard\)/);
   const noPort = pr([change('scripts/x.sh', ['echo hi'])], fakeRepo({}));
   assert.equal(noPort.rust.scope, 'none');
 });

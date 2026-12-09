@@ -80,14 +80,12 @@ def load_plans(only=None):
 
 
 # Known provisioned customer/demo orgs, keyed by plan stem. A fallback for when the
-# admin/orgs API is slow or projects fields differently — the orgs table's `name`
+# admin/orgs API is slow or projects fields differently: the orgs table's `name`
 # column equals the plan's org.name, but the API response shape has drifted before,
-# so pin the confirmed ids (from the gateway orgs DB, 2026-08-18).
-KNOWN_ORGS = {
-    "capital-express": "org_37aa24eb89c1d97a",
-    "elliot-wexus": "org_18f676d91310d02f",
-    "rothco": "org_8e89a846b6f5be7d",
-}
+# so pin the confirmed ids. They are real customer orgs, so they are read from the
+# local file godmode_walkthrough names ($AMUX_CLOUD_TEST_ORGS, "known_orgs"), never
+# kept in this public repo. Absent: empty, and the admin-list match is the only path.
+KNOWN_ORGS = dict(gm.load_test_orgs().get("known_orgs") or {})
 
 
 def resolve_org_id(plan, orgs):

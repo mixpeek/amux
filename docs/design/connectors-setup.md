@@ -14,10 +14,10 @@ Status legend: [have] exists today · [build] amux work · [ethan] only Ethan ca
 
 ## 1. What already exists (so we do not redo it)
 
-- [have] **GCP project** `mixpeek-inference-463103` with **ADC** present
+- [have] **GCP project** (the operator's own) with **ADC** present
   (`~/.config/gcloud/application_default_credentials.json`) and a `GOOGLE_API_KEY`.
 - [have] **A Google OAuth client** (`~/.amux/gmail-oauth-client.json`,
-  `client_id` present, project `mixpeek-inference-463103`). One OAuth client can
+  `client_id` present, same project). One OAuth client can
   serve ALL the Google connectors by adding scopes, so we reuse this one.
 - [have] **Working Gmail OAuth** for 4 accounts
   (`~/.amux/gmail-tokens/*.json`: esteininger21@gmail.com, ethan@mixpeek.com,
@@ -81,7 +81,7 @@ This is the column to work one item at a time. Credential VALUES go into
 All four Google connectors share ONE GCP project and ONE OAuth client; the
 difference is which APIs are enabled and which scopes are consented.
 
-- [ethan] **Pick the project.** Reuse `mixpeek-inference-463103`, or create a
+- [ethan] **Pick the project.** Reuse the existing project, or create a
   dedicated `amux-connectors` project (cleaner blast radius). Tell me which.
 - [ethan] **Enable the APIs** in that project (APIs & Services → Enable):
   - Gmail API

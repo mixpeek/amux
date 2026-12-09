@@ -759,7 +759,13 @@ impl Publisher for LinkedInPublisher {
 
 const IG_MAX_CHARS: usize = 2200;
 const IG_MAX_ITEMS: usize = 10;
-const GCLOUD_ACCOUNT: &str = "amux-ops@mixpeek-inference-463103.iam.gserviceaccount.com";
+/// The gcloud account the Instagram media upload runs as, from
+/// `AMUX_SOCIAL_GCLOUD_ACCOUNT`. Unset or blank means no `--account` flag, so
+/// gcloud uses its own active account. Kept out of the source because this
+/// repo is public and an account address names the operator's cloud project.
+fn gcloud_account() -> Option<String> {
+    std::env::var("AMUX_SOCIAL_GCLOUD_ACCOUNT").ok().map(|a| a.trim().to_string()).filter(|a| !a.is_empty())
+}
 
 pub struct Instagram;
 
@@ -823,7 +829,12 @@ fn gcloud_bin() -> String {
 }
 
 async fn gcloud(args: &[&str], secs: u64) -> Result<String, Failure> {
-    let run = tokio::process::Command::new(gcloud_bin()).args(args).arg(format!("--account={GCLOUD_ACCOUNT}")).kill_on_drop(true).output();
+    let mut cmd = tokio::process::Command::new(gcloud_bin());
+    cmd.args(args);
+    if let Some(account) = gcloud_account() {
+        cmd.arg(format!("--account={account}"));
+    }
+    let run = cmd.kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(secs), run)
         .await
         .map_err(|_| Failure::retry(format!("gcloud {} timed out after {secs} s", args.join(" "))))?

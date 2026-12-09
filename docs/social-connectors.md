@@ -114,7 +114,7 @@ session policy, so YouTube uses domain-wide delegation, like Cloud mail.
 
 2. **Submit the YouTube API audit.** Form: https://support.google.com/youtube/contact/yt_api_form
    ("YouTube API Services - Audit and Quota Extension Form"), signed in as an
-   owner of GCP project `mixpeek-inference-463103`. Draft answers below.
+   owner of the GCP project that owns the client. Draft answers below.
 
 The YouTube Data API v3 and YouTube Analytics API are both enabled on that
 project (Analytics enabled 2026-10-25).
@@ -122,7 +122,7 @@ project (Analytics enabled 2026-10-25).
 ### Draft audit answers
 
 - **API client name:** amux
-- **Project number / ID:** mixpeek-inference-463103
+- **Project number / ID:** the project's id (not recorded in this public repo)
 - **Website:** https://amux.io
 - **What the client does:** amux is an open-source tool that runs and coordinates AI coding agents. It uploads short product demo videos to amux's own YouTube channel (@amux_io) and reads each video's views and engagement at 24 hours, 72 hours and 7 days to decide which demos to make next.
 - **Channels it acts on:** only @amux_io, owned by hello@amux.io in the amux.io Google Workspace. It does not act for other users or channels.

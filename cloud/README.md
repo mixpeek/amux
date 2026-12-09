@@ -269,8 +269,8 @@ runs customer code, and rewriting it was not part of the server cutover.
 
 ## Removed: the GCP box
 
-amux cloud runs on Hetzner. The GCP VM `amux-dev` (project
-`mixpeek-inference-463103`) is deleted for good, and the Terraform and scripts
+amux cloud runs on Hetzner. The GCP VM `amux-dev` (in a GCP
+project) is deleted for good, and the Terraform and scripts
 that created it (`main.tf`, `variables.tf`, `outputs.tf`, `setup.sh`,
 `deploy.sh`) were removed on 2026-10-12. A new host is bootstrapped with
 `setup-cloud.sh` (multi-tenant) or `desktop/bootstrap.sh` (one customer per

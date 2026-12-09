@@ -25,7 +25,7 @@ file contains NO secrets — see docs/credentials.md.
 
 USAGE
   python3 cloud/tests/godmode_walkthrough.py            # all three customers
-  python3 cloud/tests/godmode_walkthrough.py org_xxx    # one org
+  python3 cloud/tests/godmode_walkthrough.py org_0000000000000000    # one org
 """
 import json
 import os
@@ -47,11 +47,29 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 # org": 60 orgs exist and 56 are personal workspaces belonging to individual
 # signups. Walking those would be reading strangers' workspaces to test our own
 # demo, which is not ours to do (ethos rule 8).
-CUSTOMERS = {
-    "org_18f676d91310d02f": "Wexus Group — AR Reconciliation",
-    "org_37aa24eb89c1d97a": "Capital Express (jacob@)",
-    "org_02699c9c2866c5cf": "Capital Express — Terry (terry@)",
-}
+#
+# The ids are real customer orgs, so they live OUTSIDE this public repo, in a
+# local JSON file: $AMUX_CLOUD_TEST_ORGS, default ~/.amux/cloud-test-orgs.json,
+# shaped {"customers": {"org_0000000000000000": "label"},
+#         "known_orgs": {"plan-stem": "org_0000000000000000"}}.
+# Absent file: both maps are empty and the walkthrough says so.
+TEST_ORGS_PATH = os.path.expanduser(os.environ.get("AMUX_CLOUD_TEST_ORGS") or "~/.amux/cloud-test-orgs.json")
+
+
+def load_test_orgs():
+    """The local org map, or {} when the file is absent or unreadable."""
+    try:
+        with open(TEST_ORGS_PATH) as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"WARN: {TEST_ORGS_PATH} unreadable ({e}); no customer orgs loaded", file=sys.stderr)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+CUSTOMERS = dict(load_test_orgs().get("customers") or {})
 
 _CTX = ssl.create_default_context()
 _CTX.check_hostname = False
@@ -299,6 +317,8 @@ def walk(cookie, org, label):
 
 def main():
     targets = {a: CUSTOMERS.get(a, a) for a in sys.argv[1:]} or CUSTOMERS
+    if not targets:
+        raise SystemExit(f"no customer orgs: {TEST_ORGS_PATH} is absent or has no \"customers\"; pass org ids as arguments")
     print("GOD-MODE WALKTHROUGH — hello@amux.io")
     print("This prints EVIDENCE. It does not decide whether the evidence is sufficient.\n")
     cookie = sign_in()

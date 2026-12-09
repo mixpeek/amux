@@ -157,7 +157,7 @@ before this change needs `install.sh` rerun.
 
 Owner ask, 2026-10-27: before any lane scales, patches, restarts or load-tests
 a live tenant workload, it reads what scales it and records a gate. That day a
-worker scaled `deploy/api` in `ephemeral-r40255478404` to zero and paused its
+worker scaled `deploy/api` in an ephemeral tenant namespace to zero and paused its
 ScaledObject without reading the namespace; a second ScaledObject,
 `mvs-primary-scale-to-zero`, deactivates the mvs-primary shard when no
 `app=api` pods exist, so the shard died mid index rebuild. The same day a

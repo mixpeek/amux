@@ -320,7 +320,7 @@ spec:
     image: alpine:latest
     env:
     - name: AMUX_URL
-      value: "https://amux.default.svc.cluster.local:8824"
+      value: "https://amux.default:8824"
     - name: AMUX_TOKEN
       valueFrom:
         secretKeyRef:
@@ -332,7 +332,7 @@ spec:
       - |
         apk add --no-cache curl bash
         while true; do
-          sessions=$(wget -qO- --no-check-certificate https://amux.default.svc.cluster.local:8824/api/sessions)
+          sessions=$(wget -qO- --no-check-certificate https://amux.default:8824/api/sessions)
           echo "Active sessions: $(echo $sessions | wc -l)"
           sleep 60
         done

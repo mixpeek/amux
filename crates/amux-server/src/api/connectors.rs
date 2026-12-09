@@ -3818,7 +3818,7 @@ pub(crate) async fn accounts_rollup(
 ///   esteininger21@gmail.com               invalid_grant,
 ///                                         "Token has been expired or revoked."
 /// The two that survive are in the same Google Workspace as the Cloud project
-/// that owns the client (mixpeek-inference-463103). That is the documented
+/// that owns the client (the operator's own GCP project). That is the documented
 /// exemption from the 7-day refresh-token expiry an app in TESTING gives every
 /// other user. With this age recorded, the next occurrence says so itself.
 fn grant_last_ok_age_days(path: &std::path::Path) -> Option<f64> {

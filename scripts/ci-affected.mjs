@@ -80,6 +80,10 @@ export const RUST_FULL = [
 // calls read_dir is in neither list, so a new walker cannot be silently missed.
 export const TREE_GUARDS = {
   legacy_port_guard: { prefixes: ['crates/', 'scripts/', 'e2e/', 'tests/'], lines: /8822/ },
+  // Reads EVERY tracked file (docs included) for a real Mixpeek infrastructure
+  // identifier; the empty prefix matches any path. The regex is written so it
+  // does not match itself.
+  public_identifiers_guard: { prefixes: [''], lines: /ephemeral-r\d|\.svc\.cluster\.local|mixpeek-inference-\d|\b(?:org|col|bkt|ns)_[0-9a-f]{12}/i },
   inv_tags: { prefixes: ['crates/', 'scripts/', 'e2e/', 'docs/rust-rebuild-plan.md'], lines: /INV-/ },
   e2e_route_stub_guard: { prefixes: ['e2e/'], lines: /\.route\(|@playwright\/test|fixtures/ },
   workflow_pipefail_guard: { prefixes: ['.github/workflows/'] },
@@ -317,7 +321,7 @@ export function classify({ event, files, repo, pushBase }) {
     for (const f of nonRust) {
       const lines = f.hunks.flatMap(h => [...h.added, ...h.removed]);
       for (const [bin, g] of Object.entries(TREE_GUARDS)) {
-        if (!g.prefixes.some(pre => pre.endsWith('/') ? f.path.startsWith(pre) : f.path === pre)) continue;
+        if (!g.prefixes.some(pre => pre === '' || (pre.endsWith('/') ? f.path.startsWith(pre) : f.path === pre))) continue;
         if (g.lines && !lines.some(l => g.lines.test(l)) && f.path !== 'docs/rust-rebuild-plan.md') continue;
         note(`(package(=amux-server) & binary(=${bin}))`, f.path, `tree guard ${bin}`);
       }

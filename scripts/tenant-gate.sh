@@ -14,7 +14,7 @@
 # namespace. Context `default` means kubectl's current context (no --context),
 # which is how the guard keys a command that names no --context.
 #
-# Why (2026-10-27): deploy/api in ephemeral-r40255478404 was scaled to zero
+# Why (2026-10-27): deploy/api in an ephemeral tenant namespace was scaled to zero
 # without reading the namespace's ScaledObjects. A separate ScaledObject,
 # mvs-primary-scale-to-zero, deactivates mvs-primary when no app=api pods
 # exist, so the shard was killed mid index rebuild.

@@ -66,7 +66,7 @@ access that the current token lacks. To unblock, grant either:
 - **(recommended) a Cloudflare API token with R2 admin scope** (Account → Workers R2
   Storage: Edit) for the amux account — then this is built entirely on amux's own
   stack; or
-- GCP `storage.admin` + `compute.loadBalancerAdmin` on `mixpeek-inference-463103` for
+- GCP `storage.admin` + `compute.loadBalancerAdmin` on the GCP project for
   the GCS + Cloud CDN variant instead.
 
 With either grant, the setup is: create `amux-cdn`, bind `cdn.amux.io`, upload a test

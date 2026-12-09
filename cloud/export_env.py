@@ -12,7 +12,7 @@ YAML round-trips: export org A -> edit the org specifics -> apply to org B.
 
 Usage:
     COOKIE_SECRET=... ADMIN_USER_ID=... \
-      python3 cloud/export_env.py --org org_8e89a846b6f5be7d > cloud/verticals/foo.yaml
+      python3 cloud/export_env.py --org org_0000000000000000 > cloud/verticals/foo.yaml
     # add --files-dir /root/rothco/docs to capture the seeded docs' content
 
 Env: same as seed.py (COOKIE_SECRET, ADMIN_USER_ID, E2E_GATEWAY). Reuses seed.py's
