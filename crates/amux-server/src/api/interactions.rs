@@ -32,14 +32,26 @@ fn valid_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
+/// A page's own heartbeat or telemetry post: never a command, so it gets no
+/// interaction row and no policy receipt (policy.rs `enforce`). On 2026-12-09
+/// these were most of the database writer's queue: client-debug was 51% of
+/// recent policy receipts and presence 15%, and a presence heartbeat whose
+/// handler only updates a map in memory averaged 9 s waiting behind them.
+pub fn is_heartbeat(path: &str) -> bool {
+    path == "/api/client-debug"
+        || path == "/api/presence/where"
+        || path == "/api/dictation/events"
+        // The agent CLIs' telemetry posts every few seconds; it is stored as tool
+        // events (cli_telemetry.rs), never as commands.
+        || path.starts_with("/api/otel/")
+        || path.starts_with("/api/speedtest")
+        || (path.starts_with("/api/sessions/") && path.ends_with("/typing"))
+}
+
 pub fn tracks(method: &str, path: &str) -> bool {
     matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
         && path.starts_with("/api/")
-        && path != "/api/client-debug"
-        // The agent CLIs' telemetry posts every few seconds; it is stored as tool
-        // events (cli_telemetry.rs), never as commands.
-        && !path.starts_with("/api/otel/")
-        && !path.starts_with("/api/speedtest")
+        && !is_heartbeat(path)
 }
 
 fn primitive(path: &str) -> (&str, &str) {
@@ -504,4 +516,21 @@ async fn debug(
         let groups: Vec<_> = groups.into_iter().map(|((kind,phase),ids)| json!({"kind":kind,"phase":phase,"count":ids.len(),"sample":ids[0]})).collect();
         Ok(json!({"measured":true,"n_considered":rows.len(),"groups":groups,"sampled":rows.len()>200,"effect_coverage":{"zero":coverage[0],"one":coverage[1],"many":coverage[2]}}))
     }).await
+}
+
+#[cfg(test)]
+mod heartbeat_tests {
+    use super::*;
+
+    #[test]
+    fn heartbeats_are_not_commands_and_commands_still_are() {
+        for p in ["/api/presence/where", "/api/client-debug", "/api/otel/v1/logs", "/api/sessions/w/typing", "/api/dictation/events"] {
+            assert!(is_heartbeat(p), "{p} is a heartbeat");
+            assert!(!tracks("POST", p), "{p} gets no interaction row");
+        }
+        for p in ["/api/sessions/w/send", "/api/board", "/api/sessions/w/report", "/api/conversations/c/typing"] {
+            assert!(!is_heartbeat(p), "{p} is not a heartbeat");
+            assert!(tracks("POST", p), "{p} is still a command");
+        }
+    }
 }

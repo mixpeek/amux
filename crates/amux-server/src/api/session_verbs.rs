@@ -27715,7 +27715,11 @@ async fn dispatch_named(
     }
 
     if method == Method::GET || method == Method::HEAD {
-        return get_dispatch(&state, &name, &action, &subid, &qs).await;
+        let resp = get_dispatch(&state, &name, &action, &subid, &qs).await;
+        if action == "peek" {
+            return peek_conditional(&headers, resp).await;
+        }
+        return resp;
     }
     if action == "tracked-files" && (method == Method::POST || method == Method::DELETE) {
         return tracked_files_mutate(&name, &method, &body);
@@ -33926,6 +33930,39 @@ pub(crate) fn lane_env_exists(name: &str) -> bool {
 /// them is a store row, so that route answered 404 for essentially every lane
 /// it was asked about. `send` never had the problem because it falls back to
 /// the key and lands here; this is the same landing spot for peek.
+/// An unchanged terminal answers 304 (2026-12-09). The dashboard has always
+/// sent If-None-Match on its peek polls, and the server never set an ETag: of
+/// 233,525 live polls in a day none was a 304, so an idle terminal re-sent its
+/// whole frame two to four times a second to every open view. The ETag is a
+/// hash of the body, so it changes exactly when the frame does.
+async fn peek_conditional(headers: &HeaderMap, resp: Response) -> Response {
+    if resp.status() != StatusCode::OK {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024 * 1024).await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "peek body could not be read").into_response();
+    };
+    let etag = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut h);
+        format!("\"pk-{:016x}\"", h.finish())
+    };
+    let matched = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|inm| inm.split(',').any(|t| t.trim().trim_start_matches("W/") == etag));
+    if let Ok(v) = etag.parse() {
+        parts.headers.insert(axum::http::header::ETAG, v);
+    }
+    if matched {
+        parts.status = StatusCode::NOT_MODIFIED;
+        return Response::from_parts(parts, axum::body::Body::empty());
+    }
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
 pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, String)]) -> Response {
     let lines: i64 = qs_first(qs, "lines", "80").parse().unwrap_or(80);
     let adapter = crate::api::worker_exec::adapter_for_session(name);

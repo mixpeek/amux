@@ -529,6 +529,12 @@ pub async fn enforce(State(state): State<AppState>, mut req: Request, next: Next
     if req.uri().path() == "/api/policy/approvals" {
         return next.run(req).await;
     }
+    // A page heartbeat or telemetry post decides nothing and changes no
+    // primitive; recording a receipt for each one queued every command's
+    // receipt behind them (interactions::is_heartbeat).
+    if super::interactions::is_heartbeat(req.uri().path()) {
+        return next.run(req).await;
+    }
     let (action, reversible) = classify(req.method(), req.uri().path());
     if action == ActionClass::Read || policy_dry_run(req.method(), req.uri().path()) {
         return next.run(req).await;
