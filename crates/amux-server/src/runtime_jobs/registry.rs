@@ -926,8 +926,8 @@ pub const CATALOG: &[Doc] = &[
     Doc {
         id: ids::EMAIL_EVENTS,
         name: "Email events",
-        purpose: "Every 60 s, reads the last day of each connected Gmail inbox and writes each message that arrived since watching began as an email.received event (account, from, to, subject, snippet, thread_id, message_id), so an event subscription can wake a worker when a particular email lands. The first read of an account only records when watching began. Keyed per message, so a re-read never fires twice.",
-        env: &[EnvControl { var: "AMUX_EMAIL_EVENTS_SECS", effect: "seconds between inbox reads, default 60; 0 stops email events", off: Some("0") }],
+        purpose: "Every 15 s, lists the newest mail of the last day in each connected Gmail inbox (one list call) and reads only the messages it has not seen, writing each that arrived since watching began as an email.received event (account, from, to, subject, snippet, thread_id, message_id), so an event subscription can wake a worker when a particular email lands; when it wrote any, the CRM's capture runs at once, so a contact's reply reaches the CRM and stops their sequence in the same tick. The first read of an account only records when watching began. Keyed per message, so a re-read never fires twice.",
+        env: &[EnvControl { var: "AMUX_EMAIL_EVENTS_SECS", effect: "seconds between inbox reads, default 15; 0 stops email events", off: Some("0") }],
         pref: None,
         detail: Some("/api/subscriptions/catalog"),
     },

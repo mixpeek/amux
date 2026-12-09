@@ -146,7 +146,13 @@ on ... multi-touch ... LinkedIn, Twitter ... real time ... subscribe to a user
 - **Automatic capture:** `crm-watch` attaches new `email.received` and
   `linkedin.message_received` events, and delivered sends in the sent-mail log,
   to the people they are from or to, and emits `crm.contact.replied` with how
-  many touches are still open, so a sequence stops when someone answers.
+  many touches are still open, so a sequence stops when someone answers. The
+  inbox watcher lists each connected inbox every 15 s and runs this capture in
+  the same tick it writes new mail, so a reply reaches the CRM, stops the
+  sequence and refreshes the CRM, Outbound and Progress views about 15 to 30 s
+  after Gmail has it (it was a 60 s read plus a 2-minute capture pass, median
+  139 s and max 271 s over the last 30 replies on 2026-12-09). The 2-minute
+  `crm-watch` pass stays as the backstop.
 - **Real time** is amux's event subscriptions: the four `crm.*` events are in
   the catalog, emitted as source `crm`, so `amux subscribe "a new job at a
   company I watch"` or "when the owner approves my touch" wakes a worker.

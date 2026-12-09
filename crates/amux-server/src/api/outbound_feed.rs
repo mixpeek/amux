@@ -290,6 +290,12 @@ fn email_item(doc: &Value, id: &str, state: &str, decided: Option<f64>, links: &
     if let Some(at) = decided {
         m.insert(if state == "sent" { "sent_at" } else { "decided_at" }.into(), json!(at));
     }
+    // The CRM touch this email carries out, when its worker named one (a
+    // decided draft keeps its payload; a pending one's is not listed).
+    let touch = s(p, "crm_touch_id");
+    if !touch.trim().is_empty() {
+        m.insert("crm_touch".into(), json!(touch.trim()));
+    }
     // An email is decidable from its own endpoint whether or not a card links it.
     m.insert("decidable".into(), json!(state == "needs"));
     m.insert("editable".into(), json!(pending));
@@ -701,6 +707,53 @@ pub struct FeedQuery {
 }
 
 /// Every item from every source, newest first, with the count per state.
+/// One send, one row (owner, 2026-12-09: outbound, CRM and sequences
+/// cohesive). A worker that carries out a CRM touch through the email API
+/// leaves two records of the same email: the touch, done, and the released
+/// approval, sent. Both were listed and both counted, so the feed showed the
+/// email twice and only one row named the sequence. A sent approval whose
+/// touch is listed as sent folds into the touch row, which gains the approval
+/// id and, when it had none, the inbox. Returns how many were folded; the
+/// caller takes them out of the sent count. A waiting or declined approval is
+/// a different decision from its touch and stays its own row.
+fn fold_sent_touch_emails(items: &mut Vec<Value>) -> usize {
+    let touches: HashMap<String, usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| it["kind"] == "crm" && it["state"] == "sent")
+        .filter_map(|(i, it)| it["id"].as_str().map(|id| (id.to_string(), i)))
+        .collect();
+    let mut drop = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        if it["kind"] != "email" || it["state"] != "sent" {
+            continue;
+        }
+        if let Some(&t) = it["crm_touch"].as_str().and_then(|id| touches.get(id)) {
+            drop.push((i, t));
+        }
+    }
+    for &(i, t) in &drop {
+        let (apr, account) = (items[i]["id"].clone(), items[i]["account"].clone());
+        let touch = &mut items[t];
+        touch["email_approval"] = apr;
+        if touch["account"].as_str().is_none_or(str::is_empty) {
+            touch["account"] = account;
+        }
+    }
+    let gone: std::collections::HashSet<usize> = drop.iter().map(|(i, _)| *i).collect();
+    let mut i = 0;
+    items.retain(|_| {
+        let keep = !gone.contains(&i);
+        i += 1;
+        keep
+    });
+    if !gone.is_empty() {
+        tracing::debug!(target: "amux::outbound", folded = gone.len(), measured = true, n_considered = gone.len(),
+            verdict = "outbound_feed_touch_email_folded", "a sent approval that carried out a CRM touch is shown once, on the touch");
+    }
+    gone.len()
+}
+
 pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     let links = links_in(conn);
     let mut items = Vec::new();
@@ -712,6 +765,11 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     crm_items(conn, &links, &mut items, &mut totals, &mut crm_totals);
     social_items(conn, &links, &mut items);
     chat_items(conn, &links, &mut items);
+    let folded = fold_sent_touch_emails(&mut items);
+    if folded > 0 {
+        let n = totals.entry("sent").or_insert(0);
+        *n = n.saturating_sub(folded as u64);
+    }
     // Counts are over each source's whole record; the list keeps the
     // waiting items and the latest HISTORY decided ones per source.
     let counts: Map<String, Value> = STATES.iter().map(|s| (s.to_string(), json!(totals.get(s).copied().unwrap_or(0)))).collect();
@@ -748,7 +806,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     json!({
         "items": items, "counts": counts, "channels": channels, "states": STATES,
         "kinds": {"crm": {"counts": crm_counts, "n_considered": crm_totals.values().sum::<u64>()}},
-        "measured": true, "n_considered": n_considered, "listed": listed,
+        "measured": true, "n_considered": n_considered, "listed": listed, "folded": folded,
         "sources": ["email", "chat", "social", "outbound", "crm"],
         "history_per_source": HISTORY,
     })
@@ -971,6 +1029,35 @@ mod tests {
         assert_eq!(v["counts"]["sent"], (HISTORY + 250) as u64, "the count is every sent message");
         assert!(v["items"].as_array().unwrap().len() < HISTORY + 250, "the list is capped");
         assert_eq!(v["n_considered"], (HISTORY + 250) as u64);
+    }
+
+    #[test]
+    fn an_email_that_carried_out_a_touch_is_one_row_on_the_touch() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('c1', 'James', 'james@hatz.ai', 1, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, approved_at, done_at)
+               VALUES ('TCH-1', 'c1', 'email', 'email', 'hi', 'gtm', 'done', 'SEQ-1', 1, 10, 20, 15, 20);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-2', 'c1', 'email', 'email', 'Subject: next\nhi again', 'gtm', 'drafted', 'SEQ-1', 2, 30, 30);",
+        ).unwrap();
+        let dir = crate::api::email_approval::approvals_dir(tmp.path());
+        let doc = |id: &str, touch: &str| json!({"id": id, "session": "gtm", "endpoint": "send", "created": 12.0,
+            "preview": {"to": "james@hatz.ai", "from": "ethan@mixpeek.com", "subject": "the piece"},
+            "payload": {"body": "hi", "from": "ethan@mixpeek.com", "crm_touch_id": touch}});
+        std::fs::write(dir.join("apr_00000000000000a1.approved.json"), doc("apr_00000000000000a1", "TCH-1").to_string()).unwrap();
+        // A held email for the next step is its own decision and stays a row.
+        std::fs::write(dir.join("apr_00000000000000a2.json"), doc("apr_00000000000000a2", "TCH-2").to_string()).unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let items = v["items"].as_array().unwrap();
+        assert!(items.iter().all(|i| i["id"] != "apr_00000000000000a1"), "the sent approval is not a second row: {items:?}");
+        let t = items.iter().find(|i| i["id"] == "TCH-1").unwrap();
+        assert_eq!((t["state"].as_str(), t["email_approval"].as_str(), t["account"].as_str()),
+            (Some("sent"), Some("apr_00000000000000a1"), Some("ethan@mixpeek.com")), "{t}");
+        assert_eq!(v["counts"]["sent"], 1, "one send counts once");
+        assert_eq!(v["folded"], 1);
+        assert!(items.iter().any(|i| i["id"] == "apr_00000000000000a2" && i["state"] == "needs"), "the held one stays its own decision");
     }
 
     #[test]

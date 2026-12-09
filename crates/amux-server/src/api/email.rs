@@ -950,11 +950,15 @@ pub async fn send(
         return match res {
             Err(e) => email_err(&e),
             Ok(res) => {
-                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "send", &res, None).await;
+                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "send", &res, None, &from_acct).await;
                 email_log(
                     ctx.client.home(),
                     json!({
                         "endpoint": "send", "via": "gmail", "from": from_acct,
+                        // The touch this send carried out: the CRM's capture
+                        // skips a row that names one (crm_email::sent already
+                        // recorded it), so the person's activity shows it once.
+                        "crm_touch": (!crm_touch.is_empty()).then_some(crm_touch.clone()),
                         "to": to, "cc": if cc.is_empty() { Value::Null } else { json!(cc) },
                         "subject": subject,
                         "body_chars": message.chars().count(),
@@ -1240,11 +1244,12 @@ pub async fn reply_with(
         return match res {
             Err(e) => email_err(&e),
             Ok(res) => {
-                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "reply", &res, None).await;
+                crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "reply", &res, None, &gmail_from).await;
                 email_log(
                     ctx.client.home(),
                     json!({
                         "endpoint": "reply", "via": "gmail", "from": gmail_from,
+                        "crm_touch": (!crm_touch.is_empty()).then_some(crm_touch.clone()),
                         // Resolved by reply_send from the anchor message (GT-58):
                         // without these, no ledger consumer could attribute a
                         // reply to a recipient (AMUX-1897), and gtm's corrective
@@ -2046,7 +2051,7 @@ pub async fn approve(
         Ok(res) => {
             crate::api::approval_cards::resolved("email", &id, "approved", &approver, None).await;
             // The owner's release approves the CRM touch this email carries out.
-            crate::api::crm_email::sent(ctx.crm_store.as_ref(), &p("crm_touch_id"), &endpoint, &res, Some(&approver)).await;
+            crate::api::crm_email::sent(ctx.crm_store.as_ref(), &p("crm_touch_id"), &endpoint, &res, Some(&approver), &from).await;
             // The audit answers "who approved this", not only "which worker
             // sent it" (autodesk's point 5). The approver is the dashboard
             // origin; the SESSION on the row stays the worker that authored
@@ -2056,6 +2061,7 @@ pub async fn approve(
                 json!({
                     "endpoint": endpoint, "via": "gmail", "approved": true,
                     "approval_id": id,
+                    "crm_touch": Some(p("crm_touch_id")).filter(|t| !t.trim().is_empty()),
                     // The CLAIM, verbatim. Never "dashboard (no worker origin)",
                     // which was an inference from an absence and was false in
                     // AUTOD-48's specimen. `approver_verified` says plainly that
@@ -4335,6 +4341,20 @@ mod tests {
             "SELECT COUNT(*) FROM crm_interactions WHERE contact_id=?1 AND direction='out' AND message_id=?2",
             [&ada, &format!("touch:{touch}")], |r| r.get(0)).unwrap();
         assert_eq!(out, 1, "one outbound interaction, so the funnel counts them contacted");
+        // Owner, 12-09 (cohesion): the touch names the inbox it left from, and
+        // the send log row names the touch, so the CRM's capture of that log
+        // does not record the same email a second time on the person.
+        assert_eq!(done["mailbox"].as_str(), Some(ACCT), "the touch names the inbox the email left from: {done}");
+        let log = std::fs::read_to_string(crate::integrations::email::email_log_path(home.path())).unwrap_or_default();
+        assert!(log.lines().any(|l| l.contains(&format!("\"crm_touch\":\"{touch}\""))), "the sent row names its touch: {log}");
+        let log_path = crate::integrations::email::email_log_path(home.path());
+        store.write_async(move |c| {
+            c.execute("INSERT OR REPLACE INTO crm_capture_state (key,value) VALUES ('sent_offset','0')", [])?;
+            crate::api::crm_agent::capture_sent(c, &log_path)?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let outs: i64 = store.read().unwrap().query_row("SELECT COUNT(*) FROM crm_interactions WHERE contact_id=?1 AND direction='out'", [&ada], |r| r.get(0)).unwrap();
+        assert_eq!(outs, 1, "the email shows once on the person: not again from the send log, and the rejected draft not at all");
 
         // A done touch is refused before a second email goes for it.
         let (st, r) = send_for(&app, &touch).await;

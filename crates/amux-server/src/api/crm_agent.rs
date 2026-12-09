@@ -949,8 +949,10 @@ pub(crate) fn page_items(html: &str) -> Vec<Value> {
 /// One pass: fetch each due public page and feed, and capture new mail and
 /// LinkedIn messages into the people they came from.
 pub(crate) async fn tick(state: &AppState) {
-    watch_due(state).await;
+    // Capture first: a page fetch can take 20 s per channel, and a reply
+    // should not wait behind a slow careers page.
     capture(state).await;
+    watch_due(state).await;
     super::crm_outbound::announce_due(state).await;
     super::crm_approvals::sync(state).await;
     super::crm_voice::recheck_planned(state).await;
@@ -1026,8 +1028,22 @@ pub(crate) async fn watch_due(state: &AppState) -> usize {
 /// New email.received and linkedin.message_received events, and new rows of
 /// the sent-mail log, become activity on the person they are from or to.
 async fn capture(state: &AppState) {
+    capture_now(state).await;
+}
+
+/// The capture pass, callable at once by the inbox watcher when it writes new
+/// mail (owner, 2026-12-09: replies known "like instantly"). Two passes at once
+/// are safe: each runs in its own write transaction from the stored cursor,
+/// and each keeps its own list of replies to emit. Returns how many replies
+/// it emitted as crm.contact.replied.
+pub(crate) async fn capture_now(state: &AppState) -> usize {
     let home = crate::config::amux_home();
     let sent_log = crate::integrations::email::email_log_path(&home);
+    // Per pass, not a shared static: a second pass beside this one (the inbox
+    // watcher's and the CRM watch's) overwrote the other's list before it was
+    // emitted, which dropped crm.contact.replied events.
+    let out: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let w = out.clone();
     let res = state
         .store
         .write_async(move |conn| {
@@ -1037,7 +1053,7 @@ async fn capture(state: &AppState) {
             // to every open dashboard, as it is from the accepted route.
             let events = replied.iter().flat_map(|r| r["planned"].as_array().cloned().unwrap_or_default())
                 .filter_map(|id| id.as_str().map(|id| ev("crm_touch", id, MutationKind::Created))).collect();
-            *slot(&REPLIED) = replied;
+            *w.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = replied;
             if n_in + n_out > 0 {
                 tracing::info!(target: "amux::crm", captured_in = n_in, captured_out = n_out, measured = true, n_considered = n_in + n_out,
                     verdict = "crm_capture", "mail and messages attached to people in the CRM");
@@ -1047,9 +1063,10 @@ async fn capture(state: &AppState) {
         .await;
     if let Err(e) = res {
         tracing::warn!(target: "amux::crm", error = %e, measured = false, n_considered = 0, verdict = "crm_capture_failed", "capture could not write");
-        return;
+        return 0;
     }
-    let replied = std::mem::take(&mut *slot(&REPLIED));
+    let replied = std::mem::take(&mut *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let n = replied.len();
     for r in replied {
         emit(state, "crm.contact.replied", r).await;
     }
@@ -1059,12 +1076,11 @@ async fn capture(state: &AppState) {
             verdict = "crm_mailbox_paused_bounces", "a sending inbox bounced too much and was paused");
         emit(state, "crm.mailbox.paused", p).await;
     }
+    n
 }
 
 /// Inboxes a bounce pass paused, emitted as crm.mailbox.paused after the write.
 static PAUSED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
-
-static REPLIED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 fn state_get(conn: &rusqlite::Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM crm_capture_state WHERE key=?1", [key], |r| r.get(0)).ok()
@@ -1100,7 +1116,7 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
             // A bounce of a cold email lands in the inbox that sent it: the
             // person reads bounced, and an inbox bouncing too much is paused.
             if let Some(failed) = super::crm_mailboxes::bounce_of(&d) {
-                let inbox = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let inbox = bounced_inbox(conn, &d);
                 if let Some(p) = super::crm_mailboxes::record_bounce(conn, &inbox, &failed)? {
                     slot(&PAUSED).push(p);
                 }
@@ -1169,6 +1185,30 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
     }
     state_set(conn, "events_id", &last.to_string())?;
     Ok((n, replied))
+}
+
+/// The sending inbox a bounce belongs to: the inbox it landed in when that
+/// is one of the CRM's sending inboxes, else the sending inbox it is addressed
+/// to. A pool inbox that is an alias delivers into another inbox (live,
+/// 2026-12-09: mail to ethan@trymixpeek.com and five more arrives in
+/// ethan@mixpeek.com), so reading only the receiving account charged its
+/// bounces to no sending inbox and the bounce-rate pause could never fire.
+pub(crate) fn bounced_inbox(conn: &rusqlite::Connection, d: &Value) -> String {
+    let account = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let pooled = |a: &str| conn.query_row("SELECT 1 FROM crm_mailboxes WHERE address=?1", [a], |_| Ok(())).is_ok();
+    if pooled(&account) {
+        return account;
+    }
+    let to = d.get("to").and_then(Value::as_str).unwrap_or("");
+    let found = crate::integrations::email::parse_addresses(to).into_iter().map(|a| a.to_lowercase()).find(|a| pooled(a));
+    match found {
+        Some(a) => {
+            tracing::info!(target: "amux::crm", inbox = %a, received_in = %account, measured = true, n_considered = 1,
+                verdict = "crm_bounce_inbox_from_to", "a bounce that landed in another inbox is charged to the sending inbox it is addressed to");
+            a
+        }
+        None => account,
+    }
 }
 
 /// Mail sent by us: from the inbox that received it, from another address on
@@ -1251,7 +1291,16 @@ pub(crate) fn capture_sent(conn: &rusqlite::Connection, path: &std::path::Path) 
         let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
         // The CRM sender's own sends are recorded on their touch already
         // (record_done), and warm-up mail is between the pool's own inboxes.
-        if r.get("blocked").is_some() || r.get("delivered") == Some(&json!(false)) || r.get("crm_touch").is_some() || r.get("endpoint").and_then(Value::as_str) == Some("crm-warmup") {
+        // A row naming its touch (`crm_touch`, a non-empty string) was recorded
+        // by the touch; a null one names none.
+        let carried_touch = r.get("crm_touch").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty());
+        // A rejected draft is logged too (endpoint reject, rejected true) and
+        // never left: capturing it put declined emails on people as sent
+        // (live 12-09: "amux forwarding check 1", declined, read as sent on
+        // four people; a declined Google Cloud reply on PPL-347).
+        let endpoint = r.get("endpoint").and_then(Value::as_str).unwrap_or("");
+        let not_a_send = matches!(endpoint, "crm-warmup" | "reject" | "edit" | "approve") || r.get("rejected") == Some(&json!(true));
+        if r.get("blocked").is_some() || r.get("delivered") == Some(&json!(false)) || carried_touch || not_a_send {
             continue;
         }
         let subject = r.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
@@ -1321,6 +1370,41 @@ async fn activity(State(state): State<AppState>, Query(q): Query<HashMap<String,
 mod tests {
     use super::*;
     use crate::api::standing_approvals::tests::{call, test_state};
+
+    #[test]
+    fn a_bounce_that_landed_in_another_inbox_is_charged_to_the_pool_inbox_it_names() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::apply_all(&mut conn).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('ethan@trymixpeek.com','trymixpeek.com','active',1,1)", []).unwrap();
+        conn.execute("INSERT INTO crm_mailboxes (address,domain,status,created,updated) VALUES ('ethan@usemixpeek.com','usemixpeek.com','active',1,1)", []).unwrap();
+        // Delivered into the alias's host inbox: charged to the alias it is addressed to.
+        let fwd = json!({"account": "ethan@mixpeek.com", "to": "Ethan <ETHAN@trymixpeek.com>"});
+        assert_eq!(bounced_inbox(&conn, &fwd), "ethan@trymixpeek.com");
+        // Landed in a pool inbox's own mailbox: that inbox, whatever the To says.
+        let own = json!({"account": "ethan@usemixpeek.com", "to": "ethan@trymixpeek.com"});
+        assert_eq!(bounced_inbox(&conn, &own), "ethan@usemixpeek.com");
+        // Neither: the receiving account, as before.
+        let other = json!({"account": "ethan@mixpeek.com", "to": "someone@else.com"});
+        assert_eq!(bounced_inbox(&conn, &other), "ethan@mixpeek.com");
+    }
+
+    #[test]
+    fn a_sent_row_with_a_null_touch_is_captured_and_one_naming_a_touch_is_not() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::apply_all(&mut conn).unwrap();
+        conn.execute("INSERT INTO crm_contacts (id,name,email,created,updated) VALUES ('c1','Ada','ada@acme.io',1,1)", []).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("email-sent.jsonl");
+        conn.execute("INSERT INTO crm_capture_state (key,value) VALUES ('sent_offset','0')", []).unwrap();
+        std::fs::write(&log, [
+            json!({"ts": "t1", "to": "ada@acme.io", "subject": "a", "id": "g1", "via": "gmail", "crm_touch": null}).to_string(),
+            json!({"ts": "t2", "to": "ada@acme.io", "subject": "b", "id": "g2", "via": "gmail", "crm_touch": "TCH-9"}).to_string(),
+            json!({"ts": "t3", "to": "ada@acme.io", "subject": "c", "endpoint": "reject", "rejected": true}).to_string(),
+        ].join("\n") + "\n").unwrap();
+        assert_eq!(capture_sent(&conn, &log).unwrap(), 1, "only the sent row that names no touch is captured; a rejected draft is not a send");
+        let subj: String = conn.query_row("SELECT subject FROM crm_interactions WHERE contact_id='c1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(subj, "a");
+    }
 
     #[test]
     fn a_page_with_text_whose_case_changes_length_reads_without_a_panic() {

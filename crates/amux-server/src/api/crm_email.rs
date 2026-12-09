@@ -142,7 +142,12 @@ fn release_mismatch(status: &str, channel: &str, approved: &str, person: &str, e
 /// owner approving this touch, so a touch still drafted in the CRM is approved
 /// by them first. A send that was never held needs the touch approved in the
 /// CRM already.
-pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &str, res: &Value, approved_by: Option<&str>) {
+///
+/// `from` is the inbox it left from. A touch with no inbox yet (one a worker
+/// sent through the email API rather than the CRM's pool sender) records it,
+/// so the touch, the sequence's Progress, the Outbound feed and the send log
+/// name the same inbox, and the inbox's daily cap counts the send.
+pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &str, res: &Value, approved_by: Option<&str>, from: &str) {
     if id.is_empty() {
         return;
     }
@@ -156,6 +161,7 @@ pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &s
     let subject = res.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
     let result = format!("sent by email ({endpoint}{})", if gid.is_empty() { String::new() } else { format!(", gmail {gid}") });
     let tid = id.to_string();
+    let from_addr = crate::integrations::email::parse_addresses(from).into_iter().next().unwrap_or_default().trim().to_lowercase();
     let approver = approved_by.map(|a| if a.trim().is_empty() { "owner".to_string() } else { a.trim().to_string() });
     let out = std::sync::Arc::new(std::sync::Mutex::new(None::<Result<Value, &'static str>>));
     let w = out.clone();
@@ -181,6 +187,13 @@ pub async fn sent(store: Option<&crate::db::SharedStore>, id: &str, endpoint: &s
             if !thread.is_empty() {
                 c.execute("UPDATE crm_touches SET sent_thread=?2, sent_subject=COALESCE(NULLIF(?3,''), sent_subject) WHERE id=?1",
                     rusqlite::params![&tid, &thread, &subject])?;
+            }
+            if !from_addr.is_empty() {
+                let n = c.execute("UPDATE crm_touches SET mailbox=?2 WHERE id=?1 AND mailbox=''", rusqlite::params![&tid, &from_addr])?;
+                if n > 0 {
+                    tracing::info!(target: "amux::crm", touch = %tid, mailbox = %from_addr, measured = true, n_considered = 1, verdict = "crm_touch_mailbox_from_send",
+                        "a touch sent through the email API records the inbox it left from");
+                }
             }
             let r = crate::api::crm_agent::record_done(c, &tid, false, &result, "")?;
             let applied = r.is_ok();

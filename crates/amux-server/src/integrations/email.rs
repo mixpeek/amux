@@ -1336,7 +1336,7 @@ impl GmailClient {
         out
     }
 
-    async fn list_ids(
+    pub(crate) async fn list_ids(
         &self,
         account: &str,
         q: &str,
@@ -2180,6 +2180,20 @@ impl GmailClient {
         }
         let truncated = page_token.is_some() && ids.len() >= want;
         ids.truncate(want);
+        let out = self.summaries(account, &ids).await;
+        // AF-704: `page_token` here is whatever the loop's LAST list_ids call
+        // returned — None once Gmail has no more pages, Some(...) exactly
+        // when `truncated` is also true. Publishing it beside `truncated`
+        // gives a caller the one thing needed to walk a window in slices
+        // instead of hitting the same 500-cap on every retry.
+        Ok(json!({ "messages": out, "truncated": truncated, "next_page_token": page_token }))
+    }
+
+    /// The inbox summary of each listed message (`[{id}]` as `list_ids`
+    /// returns them), in list order; a message whose metadata could not be
+    /// read is left out and logged. `inbox_messages` and the email.received
+    /// watcher (which reads only the ids it has not seen) share it.
+    pub(crate) async fn summaries(&self, account: &str, ids: &[Value]) -> Vec<Value> {
         // AMUX-3337: per-message metadata fetches run with BOUNDED CONCURRENCY,
         // not serially. The serial loop was the latency engine behind the
         // 28s/53s/95s inbox reads the SLA tick ate every 4 hours: N messages
@@ -2262,12 +2276,7 @@ impl GmailClient {
                     || matches!(hv("precedence").trim().to_ascii_lowercase().as_str(), "bulk" | "list" | "junk"),
             }));
         }
-        // AF-704: `page_token` here is whatever the loop's LAST list_ids call
-        // returned — None once Gmail has no more pages, Some(...) exactly
-        // when `truncated` is also true. Publishing it beside `truncated`
-        // gives a caller the one thing needed to walk a window in slices
-        // instead of hitting the same 500-cap on every retry.
-        Ok(json!({ "messages": out, "truncated": truncated, "next_page_token": page_token }))
+        out
     }
 
     /// Python `_gmail_latest_matching`: resolve "the latest message

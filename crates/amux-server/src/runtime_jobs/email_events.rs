@@ -2,25 +2,62 @@
 //! worker when a particular email arrives (Ethan, 2026-11-12: "if I wanna wake
 //! a worker and do work when a particular activity happens in email").
 //!
-//! Every 60 s, each connected Gmail account's inbox (the last day) is read
-//! through the same client `/api/email/inbox` uses. A message is one event,
-//! keyed `email:<account>:<gmail id>` so a re-read never fires twice. The
-//! first read of an account only records when watching began: mail already in
-//! the inbox is history, not news. The event carries the envelope and the
-//! snippet (account, from, from_address, from_domain, to, cc, subject, snippet,
-//! thread_id, message_id, labels, unread, bulk); the body stays in Gmail.
+//! Every 15 s, each connected Gmail account's inbox (the last day, newest 25)
+//! is LISTED: one `messages.list` call, 5 quota units. Only ids this process
+//! has not seen are then read (metadata), so a quiet inbox costs one list per
+//! tick. The first tick after a start reads every listed id, as every tick
+//! did before (owner, 2026-12-09: replies should land "like instantly"; the
+//! old 60 s full read cost 130 units a minute per inbox, this costs 20 when
+//! nothing arrives). Gmail push needs a Pub/Sub topic, which is paid
+//! infrastructure; this stays inside the per-user quota of 15,000 units a
+//! minute with room to spare.
+//!
+//! A message is one event, keyed `email:<account>:<gmail id>` so a re-read
+//! never fires twice. The first read of an account only records when watching
+//! began: mail already in the inbox is history, not news. The event carries
+//! the envelope and the snippet (account, from, from_address, from_domain, to,
+//! cc, subject, snippet, thread_id, message_id, labels, unread, bulk); the
+//! body stays in Gmail. When a tick wrote any event, the CRM's capture
+//! (`crm_agent::capture_now`) runs at once, so a contact's reply reaches the
+//! CRM, stops their sequence and refreshes the views in the same tick rather
+//! than on the CRM watch's 2-minute pass.
 //!
 //! Off with AMUX_EMAIL_EVENTS_SECS=0, and in an isolated (e2e) server.
 //! Verdicts: email_events_emitted, email_events_seeded, email_events_read_failed,
-//! email_events_state_unsaved.
+//! email_events_state_unsaved, email_events_crm_capture.
 
 use super::registry::ids;
 use crate::api::AppState;
 use crate::integrations::email::GmailClient;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const JOB: &str = ids::EMAIL_EVENTS;
+const DEFAULT_SECS: i64 = 15;
+const WINDOW: usize = 25;
+
+/// The ids each account's last list returned, this process only.
+type Seen = Mutex<HashMap<String, HashSet<String>>>;
+
+/// The listed ids (`[{id}]`) to read: every one when this process has not
+/// listed the account yet, else only those the last list did not return.
+pub(crate) fn unseen(listed: &[Value], seen: Option<&HashSet<String>>) -> Vec<Value> {
+    listed
+        .iter()
+        .filter(|m| m["id"].as_str().is_some_and(|id| !id.is_empty() && seen.is_none_or(|s| !s.contains(id))))
+        .cloned()
+        .collect()
+}
+
+/// What counts as seen after this tick: every listed id except one that was
+/// to be read and was not (a dropped metadata fetch is read again next tick).
+pub(crate) fn seen_after(listed: &[Value], wanted: &[Value], read: &[Value]) -> HashSet<String> {
+    let got: HashSet<&str> = read.iter().filter_map(|m| m["gmail_id"].as_str()).collect();
+    let missed: HashSet<&str> = wanted.iter().filter_map(|m| m["id"].as_str()).filter(|id| !got.contains(id)).collect();
+    listed.iter().filter_map(|m| m["id"].as_str()).filter(|id| !missed.contains(id)).map(str::to_string).collect()
+}
 
 fn state_path(home: &Path) -> PathBuf {
     home.join("email-events.json")
@@ -84,7 +121,7 @@ pub(crate) fn event_data(account: &str, m: &Value) -> Value {
     })
 }
 
-async fn tick(state: &AppState, client: &GmailClient) {
+async fn tick(state: &AppState, client: &GmailClient, seen: &Seen) {
     let home = crate::config::amux_home();
     let mut since = load_since(&home);
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -98,8 +135,8 @@ async fn tick(state: &AppState, client: &GmailClient) {
                 verdict = "email_events_seeded", "watching this inbox from now; mail already there does not fire");
             continue;
         };
-        let read = tokio::time::timeout(std::time::Duration::from_secs(20), client.inbox_messages(&account, 25, "", 1.0, None)).await;
-        let messages = match read {
+        let q = format!("in:inbox after:{}", chrono::Utc::now().timestamp() - 86_400);
+        let listed = match tokio::time::timeout(std::time::Duration::from_secs(20), client.list_ids(&account, &q, WINDOW, None)).await {
             Ok(Ok(v)) => v["messages"].as_array().cloned().unwrap_or_default(),
             Ok(Err(e)) => {
                 tracing::warn!(target: "amux::email_events", account = %account, error = %e, measured = false,
@@ -112,6 +149,23 @@ async fn tick(state: &AppState, client: &GmailClient) {
                 continue;
             }
         };
+        let wanted = {
+            let g = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            unseen(&listed, g.get(&account))
+        };
+        let messages = if wanted.is_empty() {
+            vec![]
+        } else {
+            match tokio::time::timeout(std::time::Duration::from_secs(20), client.summaries(&account, &wanted)).await {
+                Ok(v) => v,
+                Err(_) => {
+                    tracing::warn!(target: "amux::email_events", account = %account, error = "metadata timed out after 20s", measured = false,
+                        verdict = "email_events_read_failed", "new inbox mail could not be read; it is read again next tick");
+                    continue;
+                }
+            }
+        };
+        seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.clone(), seen_after(&listed, &wanted, &messages));
         for m in fresh(&messages, start) {
             let id = m["gmail_id"].as_str().unwrap_or("");
             crate::api::session_verbs::emit_event_store(
@@ -125,8 +179,8 @@ async fn tick(state: &AppState, client: &GmailClient) {
             .await;
             emitted += 1;
         }
-        tracing::debug!(target: "amux::email_events", account = %account, measured = true, n_considered = messages.len(),
-            "inbox read");
+        tracing::debug!(target: "amux::email_events", account = %account, measured = true, n_considered = listed.len(),
+            read = wanted.len(), "inbox listed");
     }
     if changed {
         if let Err(e) = save_since(&home, &since) {
@@ -138,18 +192,28 @@ async fn tick(state: &AppState, client: &GmailClient) {
         tracing::info!(target: "amux::email_events", emitted, seeded, measured = true, n_considered = emitted,
             verdict = "email_events_emitted", "new inbox mail written as email.received events (already-seen mail is ignored by its key)");
     }
+    if emitted > 0 && crate::runtime_jobs::crm_watch::enabled() {
+        let t0 = std::time::Instant::now();
+        let replied = crate::api::crm_agent::capture_now(state).await;
+        tracing::info!(target: "amux::email_events", emitted, replied, ms = t0.elapsed().as_millis() as u64, measured = true, n_considered = emitted,
+            verdict = "email_events_crm_capture", "new mail attached to people in the CRM in the same tick it was read");
+    }
+}
+
+fn every() -> i64 {
+    crate::config::env_i64(&super::per_job_disable_var(JOB), DEFAULT_SECS)
 }
 
 pub fn spawn(state: AppState) -> super::PeriodicTask {
-    let secs = crate::config::env_i64(&super::per_job_disable_var(JOB), 60).max(1) as u64;
+    let secs = every().max(1) as u64;
     let client = std::sync::Arc::new(GmailClient::new_default());
+    let seen: std::sync::Arc<Seen> = std::sync::Arc::new(Mutex::new(HashMap::new()));
     super::spawn_periodic(JOB, secs, move || {
-        let (state, client) = (state.clone(), client.clone());
+        let (state, client, seen) = (state.clone(), client.clone(), seen.clone());
         async move {
-            let off = crate::config::env_i64(&super::per_job_disable_var(JOB), 60) <= 0
-                || std::env::var("AMUX_ISOLATED").is_ok_and(|v| v == "1");
+            let off = every() <= 0 || std::env::var("AMUX_ISOLATED").is_ok_and(|v| v == "1");
             if !off {
-                tick(&state, &client).await;
+                tick(&state, &client, &seen).await;
             }
         }
     })
@@ -168,6 +232,22 @@ mod tests {
         ];
         let ids: Vec<&str> = fresh(&msgs, 2_000).iter().map(|m| m["gmail_id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["new"]);
+    }
+
+    #[test]
+    fn a_quiet_inbox_reads_nothing_and_a_dropped_read_is_tried_again() {
+        let listed = vec![json!({"id": "a"}), json!({"id": "b"}), json!({"id": "c"})];
+        // The first list after a start reads everything, as every tick used to.
+        assert_eq!(unseen(&listed, None).len(), 3);
+        let seen: HashSet<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert!(unseen(&listed, Some(&seen)).is_empty(), "nothing new: no metadata read at all");
+        let more = vec![json!({"id": "d"}), json!({"id": "e"}), json!({"id": "a"})];
+        let wanted = unseen(&more, Some(&seen));
+        assert_eq!(wanted.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), vec!["d", "e"]);
+        // "e" could not be read: it stays unseen, so the next tick reads it.
+        let after = seen_after(&more, &wanted, &[json!({"gmail_id": "d"})]);
+        assert!(after.contains("d") && after.contains("a") && !after.contains("e"), "{after:?}");
+        assert_eq!(unseen(&more, Some(&after)).len(), 1);
     }
 
     #[test]
