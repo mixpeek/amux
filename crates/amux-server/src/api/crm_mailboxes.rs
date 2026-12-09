@@ -440,8 +440,15 @@ pub(crate) fn pick(conn: &rusqlite::Connection, touch: &str) -> Result<Option<St
     if pool.is_empty() {
         return Ok(None);
     }
-    if !current.is_empty() && pool.contains(&current) {
-        return Ok(Some(current));
+    // A PIN IS NOT A THREAD (owner, 12-09: "staggered mailbox rotation, but in
+    // the same thread"). Drafting can pin a touch to an inbox before anyone has
+    // written to the person; SEQ-33's 51 first emails all sat pinned to one
+    // inbox that way, over its 3% bounce line, so nothing rotated. Thread
+    // continuity is kept_mailbox below: the inbox that already wrote to this
+    // person. A pin without that is re-picked here, and says so.
+    if !current.is_empty() && kept_mailbox(conn, touch).is_none() {
+        tracing::info!(target: "amux::crm", touch = %touch, pinned = %current, measured = true, n_considered = 1,
+            verdict = "crm_mailbox_stale_pin_repicked", "a touch pinned to an inbox that never wrote to this person is rotated at approval");
     }
     // A PERSON KEEPS ONE MAILBOX (owner, 11-30, MSG-121582): the one that last
     // wrote to them, or the one an RB2B ledger row named (Instantly already
@@ -787,6 +794,29 @@ mod tests {
         let (_, p) = call(&app, "GET", "/mailboxes", &OWNER, None).await;
         assert_eq!((by(&p, "b@try.io")["sent_today"].as_i64(), p["health"]["sends_left_today"].as_i64(), p["measured"].as_bool()), (Some(2), Some(0), Some(true)));
         assert_eq!((p["health"]["reserve_target"].as_i64(), p["health"]["reserve_short"].as_i64()), (Some(1), Some(0)), "20% of 4 inboxes is 1 in reserve, and d@other.io is");
+    }
+
+    #[test]
+    fn a_stale_pin_rotates_and_a_person_keeps_the_inbox_that_wrote_to_them() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::apply_all(&mut conn).unwrap();
+        conn.execute("INSERT INTO crm_sequences (id,name,created,updated,mailboxes) VALUES ('S','s',1,1,'[\"a@try.io\",\"b@try.io\"]')", []).unwrap();
+        for a in ["a@try.io", "b@try.io"] {
+            conn.execute("INSERT INTO crm_mailboxes (address,domain,status,daily_cap,warmup_started,warmup_days,created,updated) VALUES (?1,'try.io','active',20,'',0,1,1)", [a]).unwrap();
+        }
+        let now = super::super::crm_accounts::now_secs();
+        // a@ already sent twice today to other people, so b@ is the least used.
+        for (id, c) in [("x1", "o1"), ("x2", "o2")] {
+            conn.execute("INSERT INTO crm_touches (id,contact_id,channel,action,status,sequence,mailbox,done_at,created,updated) VALUES (?1,?2,'email','email','done','S','a@try.io',?3,?3,?3)",
+                rusqlite::params![id, c, now]).unwrap();
+        }
+        // A first email pinned to a@ at draft time, to someone nobody has written to.
+        conn.execute("INSERT INTO crm_touches (id,contact_id,channel,action,status,sequence,mailbox,created,updated) VALUES ('t1','new','email','email','drafted','S','a@try.io',1,1)", []).unwrap();
+        assert_eq!(pick(&conn, "t1").unwrap().as_deref(), Some("b@try.io"), "a pin with no thread behind it rotates");
+        // A follow-up to someone a@ already wrote to stays with a@.
+        conn.execute("INSERT INTO crm_touches (id,contact_id,channel,action,status,sequence,mailbox,done_at,created,updated) VALUES ('f0','old','email','email','done','S','a@try.io',?1,?1,?1)", [now]).unwrap();
+        conn.execute("INSERT INTO crm_touches (id,contact_id,channel,action,status,sequence,mailbox,created,updated) VALUES ('f1','old','email','followup','drafted','S','',1,1)", []).unwrap();
+        assert_eq!(pick(&conn, "f1").unwrap().as_deref(), Some("a@try.io"), "the inbox that wrote to them, for the same thread");
     }
 
     #[test]
