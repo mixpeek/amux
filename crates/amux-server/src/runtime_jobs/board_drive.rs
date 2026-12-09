@@ -2511,8 +2511,8 @@ fn drainable_backlog_rows(
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.created.cmp(&b.1.created)).then(a.1.id.cmp(&b.1.id)));
         if let Some((top, first)) = scored.first() {
-            if tag_severity(&first.tags) > 0 {
-                tracing::debug!(target: "amux::board_drive", card = %first.id, session, score = top, measured = true,
+            if row_severity(first) > 0 {
+                tracing::info!(target: "amux::board_drive", card = %first.id, session, score = top, measured = true,
                     n_considered = scored.len(), verdict = "backlog_drain_severity_first", "the backlog drain offers a severity-tagged card first");
             }
         }
@@ -4292,6 +4292,30 @@ fn tag_severity(tags: &[String]) -> i64 {
     boost
 }
 
+/// A card's severity boost: its tags, or a `severity: S1`/`S2` field line in
+/// the top of its description. The frustration lanes write severity there, not
+/// as a tag: on 12-08 mixpeek-frustrations had 46 backlog cards reading
+/// "severity: S2" and none tagged, so the AF-1653 drain order did not reach
+/// them.
+fn row_severity(row: &bs::IssueRow) -> i64 {
+    tag_severity(&row.tags).max(desc_severity(&row.desc))
+}
+
+fn desc_severity(desc: &str) -> i64 {
+    let head: String = desc.chars().take(800).collect();
+    for line in head.lines() {
+        let l = line.trim().trim_start_matches(['-', '*', ' ']).to_ascii_lowercase();
+        if let Some(v) = l.strip_prefix("severity:") {
+            return match v.split_whitespace().next().unwrap_or("") {
+                "s1" | "s0" | "p0" | "critical" => 5_000,
+                "s2" | "p1" | "high" => 1_000,
+                _ => 0,
+            };
+        }
+    }
+    0
+}
+
 /// How many non-terminal cards depend on this one: this card is on their
 /// critical path, so working it unblocks the most downstream work. This is
 /// amux-core `orchestrator::score`'s `dependents` signal — computed there for the
@@ -4322,7 +4346,7 @@ fn count_dependents(conn: &Connection, id: &str) -> i64 {
 fn pickup_score(row: &bs::IssueRow, now: f64, dependents: i64, drag: i64) -> i64 {
     let age_hours = (((now as i64) - row.created).max(0)) / 3600;
     let pin = if row.pinned != 0 { 10_000 } else { 0 };
-    pin + age_hours + type_weight(&row.item_type) + tag_severity(&row.tags) + dependents * 5 + drag
+    pin + age_hours + type_weight(&row.item_type) + row_severity(row) + dependents * 5 + drag
 }
 
 /// A lane's dispatchable cards, best first: the one order dispatch and the goal
@@ -4396,7 +4420,7 @@ fn ranked_candidates(conn: &Connection, session: &str, now: f64, fresh_cut: i64,
 /// card `select_pickup` would claim when it would claim one, refusal guards
 /// and all; for a lane at its WIP cap, only an owner-ranked card.
 pub fn top_card(conn: &Connection, session: &str, now: f64) -> Option<(String, String, bool)> {
-    let ranked_row = |id: &str| bs::get_issue(conn, id).ok().flatten().map(|r| (r.pinned != 0 || tag_severity(&r.tags) > 0, r));
+    let ranked_row = |id: &str| bs::get_issue(conn, id).ok().flatten().map(|r| (r.pinned != 0 || row_severity(&r) > 0, r));
     if let Pickup::Claim { card, .. } = select_pickup(conn, session, now) {
         let (ranked, row) = ranked_row(&card)?;
         return Some((card, row.title, ranked));
@@ -16611,6 +16635,25 @@ mod tests {
             .collect();
         assert_eq!(dealt, vec!["NEW-S1", "OLD-S3"], "severity before age");
         assert_eq!(tag_severity(&["sev:S2".to_string()]), 1_000, "the sev:S2 form counts");
+    }
+
+    /// The frustration lanes write severity as a description field and tag
+    /// nothing (12-08: 46 mixpeek-frustrations backlog cards read
+    /// "severity: S2", none tagged). The field alone must order the drain.
+    #[test]
+    fn the_backlog_drain_reads_severity_from_the_description_field() {
+        let conn = board_db();
+        add_card(&conn, "OLD-S3", "lane", "backlog", "an old S3 defect", "FRUSTRATION\nseverity: S3\nsymptom: x");
+        add_card(&conn, "NEW-S2", "lane", "backlog", "a new S2 defect", "FRUSTRATION\nseverity: S2\nsymptom: y");
+        conn.execute("UPDATE issues SET created = created - 7200 WHERE id='OLD-S3'", []).expect("age");
+        let dealt: Vec<String> = drainable_backlog_rows(&conn, "lane", now_f64())
+            .expect("drainable")
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(dealt, vec!["NEW-S2", "OLD-S3"], "an untagged S2 by its description field, before an older S3");
+        assert_eq!(desc_severity("- severity: S1 (prod down)"), 5_000);
+        assert_eq!(desc_severity("the severity: S1 rule is discussed here"), 0, "only a field line counts");
     }
 
     #[test]
