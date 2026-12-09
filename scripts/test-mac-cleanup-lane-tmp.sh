@@ -191,6 +191,18 @@ mkdir -p "$R10/iso/cache"; head -c 2000000 /dev/zero > "$R10/iso/cache/x.bin"; f
 o5="$(LANE_TMP_ROOT="$R10" LANE_TMP_IDLE_MIN=1440 STATE_DIR="$ST10" LANE_TMP_NOTICE_KB=1500 LANE_TMP_NOTICE_CMD=false bash -c ". '$F'; reap_lane_tmp 0")"
 [ -d "$R10/iso/cache" ] && printf '%s' "$o5" | grep -qF 'could not tell iso about 1 entr(ies); they still wait 360 min (verdict=lane_tmp_notice_undelivered)' \
   && echo "ok   a lane that cannot be told is logged and its entry still waits" || { echo "FAIL undelivered: $o5"; fail=1; }
+# 2026-12-09: a lane outside the sender's groups was refused every hour, and
+# each refusal reached it and filed the owner a grant ask. A refusal at the
+# group boundary is remembered for a week; the notice goes into the lane's
+# TMPDIR instead of being sent again.
+mkdir -p "$R10/far/cache"; head -c 2000000 /dev/zero > "$R10/far/cache/x.bin"; find "$R10/far" -exec touch -t 202609300000 {} +
+SENT12="$T/sent12"; mkdir -p "$SENT12"
+refuse="cp FILE $SENT12/TARGET.\$\$.msg; echo 'refused (worker_group_boundary)' >&2; false"
+tick12() { LANE_TMP_ROOT="$R10" LANE_TMP_IDLE_MIN=1440 STATE_DIR="$ST10" LANE_TMP_NOTICE_KB=1500 LANE_TMP_NOTICE_CMD="$refuse" bash -c ". '$F'; reap_lane_tmp 0"; }
+rm -f "$ST10/lane-tmp-notice.tsv"; o6="$(tick12)"; rm -f "$ST10/lane-tmp-notice.tsv"; o7="$(tick12)"
+[ "$(ls "$SENT12" | grep -c '^far\.')" = 1 ] && grep -q '^far	' "$ST10/lane-tmp-unreachable.tsv" && [ -s "$R10/far/CLEANUP-NOTICE.txt" ] \
+  && printf '%s' "$o7" | grep -qF 'did not message far about 1 entr(ies): the group boundary refused it this week' \
+  && echo "ok   a lane the group boundary refused is not messaged again that week; its notice is in its TMPDIR" || { echo "FAIL unreachable: $(ls "$SENT12") $o6 $o7"; fail=1; }
 # mxp-presales, 2026-11-28: burst.HnLZ (103 MB, a customer proof's only raw
 # evidence) idled 13 h and was deleted with no word to its lane. An entry under
 # the notice size is held in .held for LANE_TMP_HOLD_H, its lane is told where,

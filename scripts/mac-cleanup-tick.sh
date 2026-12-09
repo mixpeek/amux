@@ -3601,7 +3601,8 @@ reap_lane_tmp() { # <dry:0|1>
   # cannot be told (no such worker, or an isolated one) is logged; its entries
   # still wait out the notice.
   if [ -n "$notice_dir" ]; then
-    local lane msg cmd nn nh what
+    local lane msg cmd nn nh what out unreach_file=""
+    [ -n "$STATE_DIR" ] && mkdir -p "$STATE_DIR" && unreach_file="$STATE_DIR/lane-tmp-unreachable.tsv"
     # One message per lane, covering both entries given notice and entries held.
     for lane in $( { ls "$notice_dir"; ls "$held_dir" 2>/dev/null; } 2>/dev/null | grep -v '\.msg$' | sort -u); do
       msg="$notice_dir/$lane.msg"
@@ -3617,10 +3618,23 @@ reap_lane_tmp() { # <dry:0|1>
         fi
         echo "To keep a directory: touch <dir>/.amux-keep. To keep a file: touch it, or move it into a kept directory."; } > "$msg"
       what=""; [ "$nn" -gt 0 ] && what="$nn entr(ies)"; [ "$nh" -gt 0 ] && what="${what:+$what and }$nh held entr(ies)"
+      # The notice also lands in the lane's own TMPDIR, so a lane that cannot
+      # be messaged still finds it where the entries are.
+      [ -d "$root/$lane" ] && cp -f -- "$msg" "$root/$lane/CLEANUP-NOTICE.txt" 2>/dev/null
+      # A lane the group boundary refused is not messaged again for a week
+      # (2026-12-09). Each refused notice reached the lane as "a message to you
+      # was refused" and filed the owner a grant ask, so workers outside this
+      # sender's groups wrote back asking what it was, hourly.
+      if [ -n "$unreach_file" ] && awk -F'\t' -v l="$lane" -v t="$(( $(date +%s) - 7*86400 ))" '$1==l && $2>=t{f=1} END{exit !f}' "$unreach_file" 2>/dev/null; then
+        echo "mac-cleanup:   lane tmp did not message $lane about $what: the group boundary refused it this week; the notice is in its TMPDIR as CLEANUP-NOTICE.txt (verdict=lane_tmp_notice_skipped_unreachable)"
+        continue
+      fi
       cmd=${LANE_TMP_NOTICE_CMD:-amux send TARGET --file FILE}; cmd=${cmd//TARGET/$lane}; cmd=${cmd//FILE/$msg}
-      if eval "$cmd" >/dev/null 2>&1; then
+      if out=$(eval "$cmd" 2>&1); then
         echo "mac-cleanup:   lane tmp told $lane about $what (verdict=lane_tmp_notice_sent)"
       else
+        case "$out" in *worker_group_boundary*|*"group boundary"*)
+          [ -n "$unreach_file" ] && printf '%s\t%s\n' "$lane" "$(date +%s)" >> "$unreach_file" ;; esac
         echo "mac-cleanup:   lane tmp WARN could not tell $lane about $what;$([ "$nn" -gt 0 ] && echo " they still wait ${notice_min} min")$([ "$nh" -gt 0 ] && echo " held ones stay in $held_root/$lane for ${hold_h} h") (verdict=lane_tmp_notice_undelivered)"
       fi
     done
