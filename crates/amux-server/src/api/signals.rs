@@ -1737,12 +1737,19 @@ pub struct SignalDispatch;
 async fn execute_schedule_action(state: &AppState, schedule_id: &str, ev: &Value) -> String {
     let url = format!("/api/schedules/{schedule_id}/run");
     let event_type = ev.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-    let req = axum::http::Request::builder()
+    let mut builder = axum::http::Request::builder()
         .method("POST")
         .uri(&url)
         .header("content-type", "application/json")
-        .header("x-amux-session", DISPATCHER_SESSION)
-        .body(axum::body::Body::from(json!({ "event": ev }).to_string()));
+        .header("x-amux-session", DISPATCHER_SESSION);
+    // The server calling itself presents its own owner token. Without it the
+    // auth middleware answered 401 on any server with a token set, so no
+    // schedule trigger ever ran in production (prod probe 2026-12-09:
+    // SCHED-3490 matched, outcome http_401); the tests run with no token.
+    if let Some(token) = &state.auth_token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    let req = builder.body(axum::body::Body::from(json!({ "event": ev }).to_string()));
     match req {
         Ok(mut r) => {
             r.extensions_mut().insert(SignalDispatch);
