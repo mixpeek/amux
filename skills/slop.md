@@ -45,6 +45,26 @@ Before delivering prose:
 - Vague declarative ("The implications are significant")? Name the specific implication.
 - Narrator-from-a-distance ("Nobody designed this")? Put the reader in the scene.
 - Meta-joiners ("The rest of this essay...")? Delete. Let the essay move.
+- Opens by narrating the reader's own job back to them ("Your team does X")? Cut it. Say why you are writing, or ask the question.
+- Read it aloud: does every sentence sing? List the ones that don't (see **Read It Aloud**).
+
+## Read It Aloud (mandatory last pass, Ethan 2026-12-09)
+
+"Read it out aloud, make sure every sentence sings. Tell me where it doesn't."
+
+After the checks above, read the text aloud one sentence at a time, as you would say it across
+a table. A sentence sings when you can say it in one breath, the stress lands on the word that
+matters, and the next sentence follows from it without a jolt. It fails when you stumble, run
+out of breath, hear the same beat as the sentence before, or would never say it out loud.
+
+Report the result every time, as part of the output:
+
+- **Where it doesn't sing:** quote each sentence that fails, say what is wrong with it in a few
+  words (stumble, too long, flat, same rhythm as the last one, written-only phrasing), and give
+  the rewrite.
+- If every sentence passes, say so in one line.
+
+Fix the failing sentences before the text ships, then read the fixed ones aloud again.
 
 ## Scoring
 
@@ -118,6 +138,36 @@ matters, the content carries it without narration.
 Reference the prior exchange only when the reader needs it to act, for example a
 date, a number or a decision they owe you. Recapping to set up your own point is
 the banned use.
+
+#### Narrating the Reader's Job Back to Them
+
+Do not open by describing what the reader's team does, in their own terms, as if
+reporting it to them. "Your X does Y" is the research dossier pasted into the
+message. The reader knows what their team does, so the line tells them only that a
+model read their job post. Ethan flagged it on 2026-10-27:
+
+> "Your performance content pod cuts paid social for Live Conscious, 1MD and
+> Essential Elements, with assets and editor feedback living in iconik."
+
+- "Your team does X with Y"
+- "Your [team/pod/studio] [verb]s [their product] for [their brands]"
+- "You run X on Y" / "You manage X TB in Z"
+- "[Company] puts out N things a week from M"
+
+The tell is the shape: second-person subject, their own process as the predicate,
+and a stack of proper nouns from their website or job post. It survives every other
+check because nothing in it is a banned phrase.
+
+**Instead:** say why you are writing, in one line, as a person would. Mention one
+specific only if it is the reason you wrote, and put it in your own sentence.
+
+> Before: "Your performance content pod cuts paid social for Live Conscious, 1MD and
+> Essential Elements, with assets and editor feedback living in iconik."
+>
+> After: "Saw Scale Media keeps its ad creative in iconik. Quick question about it."
+
+One specific beats four. If you would not say the sentence to their face across a
+table, cut it.
 
 #### Emphasis Crutches
 
