@@ -4140,12 +4140,19 @@ pub fn host_no_process_hoards_memory(m: Option<&crate::runtime_jobs::host_guard:
     let Some(m) = m else {
         return vec![InvariantResult::unknown(ID, "the host guard has not sampled process footprints yet")];
     };
-    if !m.measured || m.ram_total_mb.is_none() {
+    if !m.measured {
         return vec![InvariantResult::unknown(
             ID,
             m.why_unmeasured.clone().unwrap_or_else(|| "process footprints were not measured".into()),
         )
         .evidence(json!({"measured": false, "n_considered": m.n_considered}))];
+    }
+    if m.ram_total_mb.is_none() {
+        // Footprints were read; only the RAM total that turns them into a
+        // share was not, so the share test is what went unmeasured.
+        return vec![InvariantResult::unknown(ID, "the host's RAM total was not read, so no footprint can be judged as a share of it")
+            .evidence(json!({"measured": true, "n_considered": m.n_considered, "ram_total_mb": null,
+                             "why_unmeasured": "RAM total unread"}))];
     }
     let mut out: Vec<InvariantResult> = m
         .hogs
