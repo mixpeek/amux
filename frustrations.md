@@ -6957,3 +6957,14 @@ CARD: AF-1693
 SYMPTOM: reported by gtm-engine, forwarded by mixpeek-frustrations: a GTM cockpit email from info@mixpeek.com to ethan@mixpeek.com fired crm.contact.replied on PPL-12889 (email info@mixpeek.com, name "info"), with the digest body as the reply snippet; a Calendly "New Event" notice from notifications@calendly.com did the same on PPL-7873. capture_events attached any email.received to the contact whose email matched the sender, whoever sent it.
 COST: phantom replied events in the engagement stream; any touch or nudge logic keyed on a reply could queue a touch to our own inbox or stop a sequence on a robot's mail. Benign on 12-08 (open and stopped touches 0 on both).
 FIX: mail from the receiving inbox's own domain or from one of the CRM's sending inboxes (crm_mailboxes) is internal and attaches to no one (verdict=crm_capture_internal_skipped); mail from an automated sender (local part no-reply, notifications, mailer-daemon and the like) likewise (verdict=crm_capture_automated_skipped). crm_agent test: both cases produce no interaction and no event; disabling either rule fails it at its own line. The two existing contacts are left for the owner to remove.
+
+## Every Rust land leg is refused target_size although the cleanup sweep has nothing left to take
+AREA: build
+SEVERITY: blocks-work
+STATUS: fixed
+DATE: 2026-12-09
+SESSION: amux-frustrations
+CARD: AF-1714
+SYMPTOM: land gates for 1701, enroll, 505a and the AF-1672 retry each reported rust_unmeasured after 7 to 18 s: cargo_budget_refused reason=target_size, debug 72.4G against the 64G cap. debug/deps held 459 test executables over 154 stems, three per stem, which is what mac-cleanup-tick keeps; its superseded arm pruned 0 executables on the same ticks.
+COST: four lands failed without running a Rust test, and each re-queue waited hours for a gate slot (one waited 4h20m); every lane sharing the target was refused the same way.
+FIX: cargo-budget asks what the sweep would leave. When the sweep cannot bring the target under the cap, the cap grows by the kept test executables past their 60% share and logs verdict=cargo_budget_cap_below_floor; other growth still refuses. scripts/test-cargo-budget.py covers both arms, each mutated red.
