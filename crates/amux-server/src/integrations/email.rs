@@ -268,6 +268,15 @@ fn push_addr(out: &mut Vec<String>, token: &str) {
 }
 
 /// Percent-encode a query-string value (RFC 3986 unreserved set kept).
+/// A Gmail API error worth one more try: a 5xx, a 429, or a dropped
+/// connection. A 4xx other than 429 is an answer, not an outage.
+fn gmail_error_is_transient(e: &str) -> bool {
+    let l = e.to_ascii_lowercase();
+    ["gmail api 5", "gmail api 429", "timed out", "timeout", "error sending request", "connection", "reset by peer", "broken pipe"]
+        .iter()
+        .any(|m| l.contains(m))
+}
+
 pub fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -1574,6 +1583,38 @@ impl GmailClient {
     }
 
     pub async fn find_message_by_rfc822(&self, account: &str, rfc822_id: &str) -> Option<Value> {
+        self.find_message_by_rfc822_r(account, rfc822_id).await.ok().flatten()
+    }
+
+    /// `find_message_by_rfc822` that tells a failed lookup from a missing
+    /// message: Ok(None) is "Gmail answered and has no such message", Err is
+    /// "Gmail did not answer". A transient failure (5xx, 429, a dropped
+    /// connection) is retried twice. 2026-12-09 18:10-18:19Z: Gmail answered
+    /// 502 25 times, and three releases of an owner-approved reply said
+    /// "message not found in any connected account" while the message existed.
+    pub async fn find_message_by_rfc822_r(&self, account: &str, rfc822_id: &str) -> Result<Option<Value>, String> {
+        let mut last = String::new();
+        for attempt in 0..3u64 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(800 * attempt)).await;
+            }
+            match self.find_message_by_rfc822_once(account, rfc822_id).await {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    let transient = gmail_error_is_transient(&e);
+                    tracing::warn!(account, attempt, transient, error = %e.chars().take(200).collect::<String>(),
+                        verdict = "email_rfc822_lookup_failed", "a message-id lookup failed at Gmail");
+                    last = e;
+                    if !transient {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(last)
+    }
+
+    async fn find_message_by_rfc822_once(&self, account: &str, rfc822_id: &str) -> Result<Option<Value>, String> {
         let rid = rfc822_id
             .trim()
             .trim_start_matches('<')
@@ -1584,15 +1625,17 @@ impl GmailClient {
             // (2026-10-16: every Claude sign-in link filed as spam was unreadable,
             // and account rotation stalled the fleet for 80 minutes).
             .list_ids(account, &format!("rfc822msgid:{rid} in:anywhere"), 1, None)
-            .await
-            .ok()?;
-        let mid = list
-            .get("messages")?
-            .as_array()?
-            .first()?
-            .get("id")?
-            .as_str()?
-            .to_string();
+            .await?;
+        let Some(mid) = list
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|m| m.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Ok(None);
+        };
         let url = self.metadata_url(
             &mid,
             &[
@@ -1605,7 +1648,7 @@ impl GmailClient {
                 "In-Reply-To",
             ],
         );
-        self.api(account, "GET", &url, None).await.ok()
+        self.api(account, "GET", &url, None).await.map(Some)
     }
 
     /// Fetch ONE message with `format=full` and return its FULL parsed body (not
@@ -2045,23 +2088,37 @@ impl GmailClient {
         attachments: &[Attachment],
         extra_cc: &str,
     ) -> Result<Value, String> {
-        let mut orig = self
-            .find_message_by_rfc822(account, rfc822_message_id)
-            .await;
+        let mut failed: Option<String> = None;
+        let mut orig = match self.find_message_by_rfc822_r(account, rfc822_message_id).await {
+            Ok(v) => v,
+            Err(e) => {
+                failed = Some(e);
+                None
+            }
+        };
         let mut thread_account = account.to_string();
         if orig.is_none() {
             for acct in self.connected_accounts() {
                 if acct == account {
                     continue;
                 }
-                if let Some(found) = self.find_message_by_rfc822(&acct, rfc822_message_id).await {
-                    orig = Some(found);
-                    thread_account = acct;
-                    break;
+                match self.find_message_by_rfc822_r(&acct, rfc822_message_id).await {
+                    Ok(Some(found)) => {
+                        orig = Some(found);
+                        thread_account = acct;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => failed = failed.or(Some(e)),
                 }
             }
         }
         let Some(orig) = orig else {
+            // A lookup that failed is not a missing message: say which, so a
+            // caller retries a Gmail outage instead of doubting the id.
+            if let Some(e) = failed {
+                return Err(format!("could not look up the message at Gmail (it may exist; retry): {e}"));
+            }
             return Err("message not found in any connected account — check message_id".into());
         };
         let headers = header_map(&orig);
@@ -4212,6 +4269,24 @@ mod tests {
             err,
             "message not found in any connected account — check message_id"
         );
+    }
+
+    // 2026-12-09 18:10-18:19Z: Gmail answered 502 and three releases of an
+    // approved reply said the parent was "not found". A failed lookup is
+    // reported as one, so the caller retries instead of doubting the id.
+    #[tokio::test]
+    async fn reply_send_reports_a_failed_lookup_as_a_failure_not_a_missing_message() {
+        let home = temp_home_with_token("acct@example.com", true);
+        let http = MockHttp::new(vec![("GET", "q=rfc822msgid", 502, json!({ "error": "bad gateway" }))]);
+        let client = GmailClient::new(http, home.path().to_path_buf());
+        let err = client
+            .reply_send("acct@example.com", "<CAPK+uBso@mail.gmail.com>", "b", false, false, false, &[])
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("could not look up the message at Gmail"), "{err}");
+        assert!(!err.contains("not found in any connected account"), "{err}");
+        assert!(gmail_error_is_transient("gmail api 502 after retries: x"));
+        assert!(!gmail_error_is_transient("gmail api 404: nope"));
     }
 
     #[tokio::test]
