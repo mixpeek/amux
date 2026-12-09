@@ -130,5 +130,15 @@ python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transport"]
 python3 "$BOX" ssh "$ID" bash -lc 'uptime; df -h /' > "$T/out" 2>&1 || true
 ok "tailscale ssh gets the command as one quoted argument" '[[ $(grep -c ARG "$FAKE_LOG.ts") == 3 ]] && grep -qF "ARG<bash -lc '"'"'uptime; df -h /'"'"'>" "$FAKE_LOG.ts"'
 
+# A project that reserves account creation: AMUX_BOX_SERVICE_ACCOUNT, made ahead of time.
+export AMUX_BOX_SERVICE_ACCOUNT=ci-box@proj.iam.gserviceaccount.com
+echo RUNNING > "$T/state"; up --check "exit 0"; ID=$(box_id)
+ok "a fixed account: the box runs as it and none is created" '[[ $(cat "$T/rc") == 0 ]] && ! grep -q "service-accounts create" "$T/log" && grep "instances create" "$T/log" | grep -q -- "--service-account=ci-box@proj.iam.gserviceaccount.com"'
+up --check "exit 0"
+ok "a fixed account holds one box at a time" '[[ $(cat "$T/rc") == 4 ]] && grep -q "verdict=box_refused_account_held account=ci-box@proj.iam.gserviceaccount.com held_by=$ID" "$T/out" && ! grep -q "instances create" "$T/log"'
+: > "$T/log"; python3 "$BOX" reap "$ID" > "$T/out" 2>&1 || true
+ok "teardown removes the grants and leaves the fixed account" '[[ $(grep -c "remove-iam-policy-binding" "$T/log") == 2 ]] && ! grep -q "service-accounts delete" "$T/log" && grep -q "verdict=box_deleted" "$T/out"'
+unset AMUX_BOX_SERVICE_ACCOUNT
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts)"
 exit $fail

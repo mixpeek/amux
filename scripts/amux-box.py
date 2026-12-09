@@ -317,6 +317,20 @@ def cmd_up(a):
     box_id = f"box-{slug(owner, 30)}-{secrets.token_hex(3)}"
     sa_name = f"amux-{box_id[-6:]}-{secrets.token_hex(2)}"
     sa = f"{sa_name}@{g.project}.iam.gserviceaccount.com"
+    # A PROJECT THAT RESERVES ACCOUNT CREATION (mixpeek's deny policy
+    # substrate-writes-reconcile-only, 12-09): AMUX_BOX_SERVICE_ACCOUNT names an
+    # account made ahead of time on the sanctioned path. The box runs as it,
+    # leaves it in place at teardown, and one box holds it at a time, so one
+    # box's teardown never removes a grant a sibling still uses.
+    fixed = env("AMUX_BOX_SERVICE_ACCOUNT").strip()
+    if fixed:
+        held = [x["id"] for x in (json.loads(p.read_text()) for p in box_dir().glob("box-*.json"))
+                if x.get("service_account") == fixed and x.get("state") not in ("deleted", "failed")]
+        if held:
+            say(f"verdict=box_refused_account_held account={fixed} held_by={','.join(held)}")
+            return 4
+        sa = fixed
+        say(f"verdict=box_fixed_account account={fixed}")
     now = int(time.time())
     end = dt.datetime.fromtimestamp(now + ttl, dt.timezone.utc).date().isoformat()
     labels = {"owner": owner, "amux-box": box_id, "end-date": end}
@@ -328,12 +342,14 @@ def cmd_up(a):
     st = {"id": box_id, "owner": owner, "goal": a.goal, "check": check or "", "cwd": os.getcwd(),
           "project": g.project, "zone": g.zone, "account": g.account, "machine": machine, "spot": spot,
           "disk_gb": disk_gb, "ttl_s": ttl, "created": now, "expires": now + ttl, "service_account": sa,
-          "grants": grants, "labels": labels, "quote": q, "state": "creating", "transport": "iap"}
+          "grants": grants, "labels": labels, "quote": q, "state": "creating", "transport": "iap",
+          "fixed_account": bool(fixed)}
     if not a.dry_run:
         save(st)
     try:
-        g.run(["iam", "service-accounts", "create", sa_name, f"--display-name=amux box {box_id}",
-               f"--description=goal: {a.goal[:200]}"])
+        if not fixed:
+            g.run(["iam", "service-accounts", "create", sa_name, f"--display-name=amux box {box_id}",
+                   f"--description=goal: {a.goal[:200]}"])
         for gr in grants:
             g.run(grant_args(gr, f"serviceAccount:{sa}", "add", g.project))
         ts = None if a.dry_run else tailscale_key(ttl, box_id)
@@ -460,7 +476,8 @@ def teardown(st, why, inst=None) -> bool:
         except RuntimeError as e:
             errors.append(f"grant {gr}: {e}")
     try:
-        g.run(["iam", "service-accounts", "delete", st["service_account"]])
+        if not st.get("fixed_account"):
+            g.run(["iam", "service-accounts", "delete", st["service_account"]])
     except RuntimeError as e:
         if "NOT_FOUND" not in str(e) and "does not exist" not in str(e):
             errors.append(f"service account: {e}")

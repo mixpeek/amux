@@ -78,6 +78,7 @@ The account is deleted with the box. No secret reaches the box unless the goal b
 | `AMUX_BOX_ACCOUNT` | the gcloud default | `gcloud --account` |
 | `AMUX_BOX_NETWORK`, `AMUX_BOX_SUBNET` | `default` | needs Cloud NAT for outbound |
 | `AMUX_BOX_IMAGE` / `AMUX_BOX_SNAPSHOT` | Debian 12 | a snapshot gives a warm disk |
+| `AMUX_BOX_SERVICE_ACCOUNT` | | an account made ahead of time, for a project that reserves account creation: the box runs as it, teardown leaves it, one box holds it at a time |
 | `AMUX_BOX_DISK_GB` | 50 | |
 | `AMUX_BOX_LABELS` | | `k=v,k=v` |
 | `AMUX_BOX_CAP_CHECK` | | shell command |
