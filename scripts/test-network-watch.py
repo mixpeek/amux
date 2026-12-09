@@ -116,6 +116,9 @@ check("a test binary's child under a custom CARGO_TARGET_DIR shares one key",
 orphan = nw.evaluate({**snap, "wide": [kid(12, "60751", "/bin/zsh"), kid(12, "60748", "")]}, base, reqs)
 check("the same target/ binary without a test parent keeps one key per port",
       len({r["key"] for r in orphan if r["kind"] == "LISTENER"}) == 2)
+inproc = nw.evaluate(snap, base, {**reqs, "clients": [("", 1, 1, 0)]})
+check("an in-process request (empty client_ip) is not an UNKNOWN-CLIENT",
+      not any(r["kind"] == "UNKNOWN-CLIENT" for r in inproc), str([nw.line(r) for r in inproc]))
 check("loopback burst is an AUTH-BURST, not an UNKNOWN-CLIENT",
       not any(r["kind"] == "UNKNOWN-CLIENT" and r["ip"] == "127.0.0.1" for r in nw.evaluate(snap, base, reqs)))
 check("known peer below the burst threshold is quiet",
