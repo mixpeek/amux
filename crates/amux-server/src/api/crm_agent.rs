@@ -1607,7 +1607,7 @@ mod tests {
         let app = crate::api::crm::routes().merge(routes()).with_state(state.clone());
         let owner = [("authorization", "Bearer owner-secret")];
         let w = [("x-amux-session", "gtm-engine")];
-        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io"}))).await;
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io", "linkedin": "linkedin.com/in/ada"}))).await;
         let ada = p["id"].as_str().unwrap().to_string();
         let (st, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada"}))).await;
         assert_eq!((st, t["status"].as_str()), (StatusCode::CREATED, Some("drafted")));
@@ -1736,8 +1736,8 @@ mod tests {
         let app = crate::api::crm::routes().merge(crate::api::crm_accounts::routes()).merge(routes()).with_state(state.clone());
         let owner = [("authorization", "Bearer owner-secret")];
         let w = [("x-amux-session", "gtm-engine")];
-        let (_, a) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io", "company": "Acme"}))).await;
-        let (_, b) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Bo", "email": "bo@acme.io"}))).await;
+        let (_, a) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Ada", "email": "ada@acme.io", "company": "Acme", "linkedin": "linkedin.com/in/ada"}))).await;
+        let (_, b) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Bo", "email": "bo@acme.io", "linkedin": "linkedin.com/in/bo"}))).await;
         let (ada, bo) = (a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string());
         let (_, t1) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ada, "channel": "linkedin", "action": "dm", "body": "Hi Ada"}))).await;
         let (_, t2) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": bo, "channel": "linkedin", "action": "dm", "body": "Hi Bo"}))).await;
