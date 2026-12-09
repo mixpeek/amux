@@ -43,8 +43,8 @@
     "vinext": "1.0.0-beta.9"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.54.6",
-    "@cloudflare/workers-types": "5.20260908.1",
+    "@cloudflare/vite-plugin": "1.72.1",
+    "@cloudflare/workers-types": "5.20261207.1",
     "@openai/sites-vite-plugin": "0.2.0",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/postcss": "4.2.1",
@@ -59,7 +59,7 @@
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "vite": "8.3.8",
-    "wrangler": "4.130.0"
+    "wrangler": "4.171.0"
   },
   "type": "module",
   "overrides": {
