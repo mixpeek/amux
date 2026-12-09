@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install a validated snapshot of the Bash client, never a symlink into edits.
 # Usage: scripts/install-cli.sh [BIN_DIR [SOURCE]]
-# SOURCE defaults to this checkout's amux. An amux source includes its grid helper
+# SOURCE defaults to this checkout's amux. An amux source includes its grid and box helpers
 # and, when present beside it, amux-remote and amux-cloud.
 set -euo pipefail
 
@@ -16,6 +16,8 @@ destinations=("$destination")
 if [[ "$(basename "$source_cli")" == amux ]]; then
   source_files+=("$(dirname "$source_cli")/scripts/amux-grid.sh")
   destinations+=("$bin_dir/scripts/amux-grid.sh")
+  source_files+=("$(dirname "$source_cli")/scripts/amux-box.py")
+  destinations+=("$bin_dir/scripts/amux-box.py")
   # The remote clients ship beside it when the checkout has them
   # (amux-cloud runs the amux-remote installed next to it).
   for extra in amux-remote amux-cloud; do
@@ -90,11 +92,18 @@ for ((i=0; i<${#source_files[@]}; i++)); do
   # and copying. Explicit markers also catch otherwise valid quoted/heredoc text.
   stage=validation
   IFS= read -r shebang < "$candidate" || refuse missing_shebang
-  case "$shebang" in '#!/usr/bin/env bash'|'#!/bin/bash') ;; *) refuse not_a_bash_script ;; esac
+  lang=bash
+  case "$shebang" in
+    '#!/usr/bin/env bash'|'#!/bin/bash') ;;
+    '#!/usr/bin/env python3') [[ $i -ne 0 ]] || refuse not_a_bash_script; lang=python ;;
+    *) refuse not_a_bash_script ;;
+  esac
   marker_result=0
   LC_ALL=C grep -aEq '^(<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)( |$)' "$candidate" || marker_result=$?
   case "$marker_result" in 0) refuse conflict_markers ;; 1) ;; *) refuse marker_check_failed ;; esac
-  if ! bash -n "$candidate"; then
+  if [[ $lang == python ]]; then
+    python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$candidate" || refuse python_syntax
+  elif ! bash -n "$candidate"; then
     refuse bash_syntax
   fi
   chmod 0755 "$candidate"

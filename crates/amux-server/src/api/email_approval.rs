@@ -206,6 +206,7 @@ pub fn request_approval(
                        "last_draft_changed": draft_changed})
                 .to_string(),
             );
+            crate::api::live::touch("outbound");
             return Ok(Requested {
                 id,
                 reused: true,
@@ -351,6 +352,8 @@ pub fn create_approval(
         approvals_dir(home).join(format!("{id}.json")),
         doc.to_string(),
     )?;
+    // A held email is a file the store never sees: say so to the Outbound tab.
+    crate::api::live::touch("outbound");
     Ok(id)
 }
 
@@ -413,12 +416,14 @@ pub fn consume(home: &Path, id: &str) -> Consume {
     };
     if expired(&doc, now_f64()) {
         let _ = std::fs::rename(&live, dir.join(format!("{id}.expired.json")));
+        crate::api::live::touch("outbound");
         return Consume::Expired;
     }
     let claimed = dir.join(format!("{id}.approved.json"));
     if std::fs::rename(&live, &claimed).is_err() {
         return Consume::Gone; // raced: the other approver's rename won
     }
+    crate::api::live::touch("outbound");
     // Return the bytes the rename claimed, not the ones read above: an edit
     // that replaced the live file in between is what the caller now holds.
     match std::fs::read_to_string(&claimed).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
@@ -435,6 +440,9 @@ pub fn unconsume(home: &Path, id: &str) -> bool {
     }
     let dir = approvals_dir(home);
     let ok = std::fs::rename(dir.join(format!("{id}.approved.json")), dir.join(format!("{id}.json"))).is_ok();
+    if ok {
+        crate::api::live::touch("outbound");
+    }
     if !ok {
         tracing::warn!(approval = %id, measured = true, n_considered = 1, verdict = "email_approval_unconsume_failed",
             "[email] a refused release could not be put back to pending");
@@ -498,6 +506,7 @@ pub fn reopen_after_failed_send(home: &Path, id: &str, error: &str) -> bool {
     tracing::warn!(approval = %id, measured = true, n_considered = 1,
         verdict = "email_approval_reopened_after_failed_send",
         "[email] the release failed before anything was sent; the approval is pending again");
+    crate::api::live::touch("outbound");
     true
 }
 
@@ -591,6 +600,7 @@ pub fn discard(home: &Path, id: &str, by: &str) -> Option<Value> {
     // than a vanished draft.
     std::fs::write(&dest, serde_json::to_string(&doc).ok()?).ok()?;
     std::fs::remove_file(&live).ok()?;
+    crate::api::live::touch("outbound");
     Some(doc)
 }
 
@@ -684,6 +694,7 @@ pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
         after_bytes = new_body.len(), measured = true, n_considered = 1,
         verdict = "email_approval_edited_by_worker",
         "[email] the lane that queued a held email edited it before approval");
+    crate::api::live::touch("outbound");
     Edit::Done { rev: rev + 1, unchanged: false, before_bytes: before.len(), after_bytes: new_body.len() }
 }
 
@@ -762,6 +773,7 @@ pub fn schedule(
     fs_logged("remove_schedule_claim", id, std::fs::remove_file(&claim));
     tracing::info!(approval = %id, send_at, measured = true, n_considered = 1,
         verdict = "email_approval_scheduled", "[email] a held send was scheduled by its approver");
+    crate::api::live::touch("outbound");
     Ok(doc)
 }
 
@@ -946,6 +958,19 @@ mod tests {
 
     /// A schedule never resurrects a released draft, and a schedule a crash
     /// interrupted is put back to pending (land review, 2026-11-08).
+    /// MSG-133820: a held email is a file, so it announces itself to the
+    /// Outbound tab; held, then released, each says `outbound`.
+    #[test]
+    fn holding_and_releasing_an_email_tells_the_outbound_view() {
+        let home = tempfile::tempdir().unwrap();
+        let mut rx = crate::api::live::channel().subscribe();
+        let mut saw = || std::iter::from_fn(|| rx.try_recv().ok()).any(|k| k == "outbound");
+        let id = create_approval(home.path(), "lane", "send", json!({ "body": "b" }), json!({})).unwrap();
+        assert!(saw(), "a new held email publishes the outbound key");
+        assert!(matches!(consume(home.path(), &id), Consume::Ready(_)));
+        assert!(saw(), "releasing it publishes the outbound key");
+    }
+
     #[test]
     fn schedule_claims_the_draft_and_a_crashed_claim_is_recovered() {
         let home = tempfile::tempdir().unwrap();

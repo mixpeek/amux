@@ -109,13 +109,16 @@ out6="$(PATH="$STUB:$PATH" LANE_TMP_ROOT="$R6" LANE_TMP_IDLE_MIN=1440 LANE_TMP_W
 [ -d "$R6/lane/aSLOW" ] && echo "ok   an entry whose idle walk runs past the walk limit is kept" || { echo "FAIL a slow-walk entry was removed"; fail=1; }
 [ ! -e "$R6/lane/bold" ] && echo "ok   and the pass goes on to judge the next entry" || { echo "FAIL the pass stopped at the slow entry: $out6"; fail=1; }
 printf '%s' "$out6" | grep -q 'kept 1 whose idle walk ran past 1s' && echo "ok   the unknown entry is counted in the log" || { echo "FAIL unknown count: $out6"; fail=1; }
+# A 10s step floor: these cells test where the pass stops and resumes, not
+# timing, and with the 5s default two 2s stubbed finds under a loaded pre-push
+# (12 suites at once, load 22-28) ran out of floor and kept the entry (12-08).
 R7="$T/root7"; ST7="$T/state7"; mkdir -p "$R7/lane/aSLOW" "$R7/lane/bSLOW" "$R7/lane/cSLOW"
 touch -t 202609300000 "$R7/lane/aSLOW" "$R7/lane/bSLOW" "$R7/lane/cSLOW"
-out7="$(PATH="$STUB:$PATH" SLOW_FIND_S=2 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 bash -c ". '$F'; reap_lane_tmp 0")"
+out7="$(PATH="$STUB:$PATH" SLOW_FIND_S=2 LANE_TMP_STEP_MIN_S=10 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 bash -c ". '$F'; reap_lane_tmp 0")"
 [ ! -e "$R7/lane/aSLOW" ] && [ -d "$R7/lane/bSLOW" ] && [ -d "$R7/lane/cSLOW" ] && echo "ok   a pass stops judging once its budget is spent" || { echo "FAIL budget: $(ls "$R7/lane" | tr '\n' ' ') $out7"; fail=1; }
 printf '%s' "$out7" | grep -q '2 not reached inside the 1s budget, the next tick starts at lane/bSLOW' && echo "ok   and says where the next tick resumes" || { echo "FAIL budget log: $out7"; fail=1; }
 mkdir -p "$R7/lane/0first"; touch -t 202609300000 "$R7/lane/0first"
-PATH="$STUB:$PATH" SLOW_FIND_S=2 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 bash -c ". '$F'; reap_lane_tmp 0" >/dev/null
+PATH="$STUB:$PATH" SLOW_FIND_S=2 LANE_TMP_STEP_MIN_S=10 STATE_DIR="$ST7" LANE_TMP_ROOT="$R7" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 bash -c ". '$F'; reap_lane_tmp 0" >/dev/null
 [ ! -e "$R7/lane/bSLOW" ] && [ -d "$R7/lane/0first" ] && echo "ok   the next pass resumes at the cursor, ahead of an earlier entry" || { echo "FAIL cursor: $(ls "$R7/lane" | tr '\n' ' ')"; fail=1; }
 # Mac self RCA 20261130-140620: once the budget was spent, each step of the
 # entry in progress still got a 5s floor, so one slow entry ran the arm 51-63s
@@ -212,6 +215,37 @@ mkdir -p "$R11/pre/now/html"; for i in $(seq 1 80); do echo $i > "$R11/pre/now/h
 o11d="$(tick11 env LANE_TMP_HOLD_H=0)"
 [ ! -e "$R11/pre/now" ] && ! ls -d "$R11"/.held/pre/now.* >/dev/null 2>&1 && printf '%s' "$o11d" | grep -qF "lane tmp removed $R11/pre/now" \
   && echo "ok   LANE_TMP_HOLD_H=0 deletes at once, as before" || { echo "FAIL hold off: $o11d"; fail=1; }
+# Mac self RCA 20261208-014626: the budget started after the held purge and the
+# two open-file scans, which had no bound of their own, so the arm took 73s of
+# an 8s share and the worktrees arm after it was skipped in three ticks. Setup
+# now spends the same budget: a slow lsof waits one step floor and reaps
+# nothing, and held entries past their hold wait once the budget is spent.
+printf '#!/bin/sh\nexec sleep 20\n' > "$T/slow-lsof"; chmod +x "$T/slow-lsof"
+s12=$SECONDS
+o12="$(tick11 env LSOF_BIN="$T/slow-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
+e12=$(( SECONDS - s12 ))
+[ "$e12" -le 6 ] && printf '%s' "$o12" | grep -q 'verdict=lane_tmp_cwd_unmeasured' \
+  && echo "ok   a slow open-file scan waits what the budget leaves, one step floor, and reaps nothing (${e12}s)" || { echo "FAIL setup bound: ${e12}s; $(printf '%s' "$o12" | tail -1 | cut -c1-200)"; fail=1; }
+mkdir -p "$R11/.held/pre/a.1000" "$R11/.held/pre/b.1000"
+o12b="$(tick11 env LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=0)"
+[ -d "$R11/.held/pre/a.1000" ] && [ -d "$R11/.held/pre/b.1000" ] && printf '%s' "$o12b" | grep -qF '2 held past 48 h left for the next tick, the 0s budget spent (verdict=lane_tmp_held_purge_deferred)' \
+  && printf '%s' "$o12b" | grep -qE 'setup \(held purge, schedules, open files\) [0-9]+s of the 0s budget' \
+  && echo "ok   held entries past their hold wait for the next tick once the budget is spent, and the summary says so" || { echo "FAIL held purge bound: $(printf '%s' "$o12b" | tail -1 | cut -c1-300)"; fail=1; }
+o12c="$(tick11 env LSOF_BIN="$T/fast-lsof")"
+[ ! -e "$R11/.held/pre/a.1000" ] && [ ! -e "$R11/.held/pre/b.1000" ] && echo "ok   the next tick with time deletes them" || { echo "FAIL deferred purge never ran: $(printf '%s' "$o12c" | tail -1 | cut -c1-200)"; fail=1; }
+# One delete is bounded too: on 12-08 08:43Z six held trees took the arm to
+# 275s of 47s. An rm that hangs is cut at the step floor and the entry waits.
+RMSTUB="$T/rmstub"; mkdir -p "$RMSTUB"
+printf '#!/bin/sh\ncase "$*" in *SLOWRM*) exec sleep 20 ;; esac\nexec /bin/rm "$@"\n' > "$RMSTUB/rm"; chmod +x "$RMSTUB/rm"
+mkdir -p "$R11/.held/pre/SLOWRM.1000/x"
+s13=$SECONDS
+o13="$(tick11 env PATH="$RMSTUB:$PATH" LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
+e13=$(( SECONDS - s13 ))
+[ "$e13" -le 8 ] && [ -d "$R11/.held/pre/SLOWRM.1000" ] && printf '%s' "$o13" | grep -qF '1 held past 48 h left for the next tick' \
+  && ! printf '%s' "$o13" | grep -qF 'deleted held '"$R11"'/.held/pre/SLOWRM' \
+  && echo "ok   a held entry whose delete hangs is cut at the step floor and left for the next tick (${e13}s)" || { echo "FAIL purge rm bound: ${e13}s; $(printf '%s' "$o13" | tail -1 | cut -c1-200)"; fail=1; }
+o13b="$(tick11 env LSOF_BIN="$T/fast-lsof")"
+[ ! -e "$R11/.held/pre/SLOWRM.1000" ] && printf '%s' "$o13b" | grep -qF "deleted held $R11/.held/pre/SLOWRM.1000" && echo "ok   the next tick deletes it" || { echo "FAIL slow purge never finished: $(printf '%s' "$o13b" | tail -1 | cut -c1-200)"; fail=1; }
 kill "$holder" 2>/dev/null; wait 2>/dev/null
 rm -f "$F"; rm -rf -- "${T:?}"
 exit $fail

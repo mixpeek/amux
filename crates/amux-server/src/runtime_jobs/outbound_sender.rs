@@ -16,7 +16,6 @@
 //! Switch: AMUX_OUTBOUND_SENDER_SECS (default 15; 0 stops it).
 
 use crate::api::AppState;
-use rusqlite::OptionalExtension;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const JOB: &str = super::registry::ids::OUTBOUND_SENDER;
@@ -89,20 +88,42 @@ pub fn recover(conn: &rusqlite::Connection, at: i64) -> rusqlite::Result<usize> 
 pub type Claimed = (i64, String, String, String, String, i64);
 
 pub fn claim(conn: &rusqlite::Connection, at: i64) -> rusqlite::Result<Option<Claimed>> {
-    let row = conn
-        .query_row(
-            "SELECT id, channel, recipient, body, state, COALESCE(send_at, decided_at, created_at) FROM outbound_requests
-             WHERE channel IN ('whatsapp', 'imessage', 'sms')
-               AND (state='approved' OR (state='scheduled' AND send_at <= ?1))
-               AND COALESCE(next_try_at, 0) <= ?1
-             ORDER BY COALESCE(send_at, decided_at) LIMIT 1",
-            [at],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?)),
-        )
-        .optional()?;
-    let Some((id, ch, to, body, prev, due)) = row else { return Ok(None) };
-    let k = conn.execute("UPDATE outbound_requests SET state='sending' WHERE id=?1 AND state=?2", rusqlite::params![id, prev])?;
-    Ok((k == 1).then_some((id, ch, to, body, prev, due)))
+    // Pacing (api/outbound_pace.rs): a due message whose account has sent its
+    // day's share, or sent one moments ago, waits for its slot in
+    // next_try_at. That costs it no attempt, and the next due message on
+    // another channel or account is still considered.
+    let mut st = conn.prepare(
+        "SELECT id, channel, recipient, body, state, COALESCE(send_at, decided_at, created_at), action, COALESCE(account, '')
+           FROM outbound_requests
+          WHERE channel IN ('whatsapp', 'imessage', 'sms')
+            AND (state='approved' OR (state='scheduled' AND send_at <= ?1))
+            AND COALESCE(next_try_at, 0) <= ?1
+          ORDER BY COALESCE(send_at, decided_at) LIMIT 20",
+    )?;
+    let rows: Vec<_> = st
+        .query_map([at], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?))
+        })?
+        .flatten()
+        .collect();
+    drop(st);
+    for (id, ch, to, body, prev, due, action, account) in rows {
+        if crate::api::outbound_pace::enabled() {
+            let (pch, kind, p) = crate::api::outbound_pace::judge_outbound(conn, &ch, &action, &account, at, id);
+            if !p.allowed {
+                conn.execute("UPDATE outbound_requests SET next_try_at=?2, result_note=?3 WHERE id=?1",
+                    rusqlite::params![id, p.next_at, p.explain(&pch, kind)])?;
+                crate::api::outbound_pace::log_held("outbound_sender", &crate::api::outbound::id_label(id), &pch, kind, &p);
+                continue;
+            }
+        }
+        let k = conn.execute("UPDATE outbound_requests SET state='sending' WHERE id=?1 AND state=?2", rusqlite::params![id, prev])?;
+        if k == 1 {
+            return Ok(Some((id, ch, to, body, prev, due)));
+        }
+    }
+    Ok(None)
 }
 
 pub fn finish(conn: &rusqlite::Connection, id: i64, prev: &str, due: i64, out: &Outcome, at: i64) -> rusqlite::Result<&'static str> {
@@ -248,6 +269,29 @@ mod tests {
 
     fn state(c: &rusqlite::Connection, id: i64) -> String {
         c.query_row("SELECT state FROM outbound_requests WHERE id=?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    /// Pacing: a second WhatsApp message right after one was sent waits for
+    /// its slot in next_try_at (no attempt spent) while an iMessage still
+    /// goes; once the slot comes it is claimed.
+    #[test]
+    fn a_message_too_soon_after_the_last_waits_for_its_slot_and_others_still_go() {
+        let c = conn();
+        let sent = add(&c, "whatsapp", "approved", None);
+        assert_eq!(claim(&c, 1000).unwrap().map(|r| r.0), Some(sent));
+        c.execute("UPDATE outbound_requests SET state='sent', done_at=1000 WHERE id=?1", [sent]).unwrap();
+        let next = add(&c, "whatsapp", "approved", None);
+        let other = add(&c, "imessage", "approved", None);
+        assert_eq!(claim(&c, 1010).unwrap().map(|r| r.0), Some(other), "the paced WhatsApp is skipped, the iMessage goes");
+        let (st, at, note): (String, i64, String) = c
+            .query_row("SELECT state, next_try_at, result_note FROM outbound_requests WHERE id=?1", [next], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(st, "approved", "held, not failed and not sending");
+        let gap = crate::api::outbound_pace::rule("whatsapp", "message").gap_s;
+        assert!(at >= 1000 + gap && at <= 1000 + gap + gap / 2, "next try {at} is the gap plus jitter after the last send");
+        assert!(note.contains("apart"), "{note}");
+        assert!(claim(&c, at - 1).unwrap().is_none());
+        assert_eq!(claim(&c, at).unwrap().map(|r| r.0), Some(next));
     }
 
     /// Approved goes now, scheduled only at its time, held and browser

@@ -1812,6 +1812,11 @@ pub(crate) fn enabled_schedule_clocks(
             scope.one_shot += 1;
             continue;
         }
+        // Fires only on events (schedule_trigger.rs): no clock to be late on.
+        if sched_type == "event" && expr.trim().is_empty() {
+            scope.event_only += 1;
+            continue;
+        }
         let not_before = not_before
             .as_deref()
             .filter(|s| !s.is_empty())

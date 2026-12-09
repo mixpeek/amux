@@ -2121,13 +2121,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         let f = fragment.hasPrefix("#") ? String(fragment.dropFirst()) : fragment
         return String(f.split(separator: "&").first ?? "")
     }
+    /// The place a tab shows, by address: its page, or the page it will load
+    /// when shown. A tab unloaded to free memory (discardHiddenTabs) or
+    /// restored and not yet loaded sits on about:blank with its page in
+    /// deferredURL; reading only webView.url left it out, so ⌘K opened a
+    /// second copy of a worker whose tab was open (owner, 2026-12-08 18:13:
+    /// mixpeek-legal's tab, unloaded 35528s, read as palette_focus_none).
+    static func placeOf(_ c: DashboardWindowController) -> String {
+        placeKey((c.deferredURL ?? c.webView.url)?.fragment ?? "")
+    }
     /// The places ("peek=<worker>", "view=<tab>") every tab and pane other
     /// than `asker` shows, once each.
     func openPlaces(except asker: DashboardWindowController) -> [String] {
         var seen = Set<String>()
         return controllers.compactMap { c -> String? in
             guard c !== asker else { return nil }
-            let k = AppDelegate.placeKey(c.webView.url?.fragment ?? "")
+            let k = AppDelegate.placeOf(c)
             guard k.hasPrefix("peek=") || k.hasPrefix("view="), seen.insert(k).inserted else { return nil }
             return k
         }
@@ -2138,7 +2147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     func focusOpenPage(hash: String, asker: DashboardWindowController) -> Bool {
         let want = AppDelegate.placeKey(hash)
         guard want.hasPrefix("peek=") || want.hasPrefix("view=") else { return false }
-        guard let c = controllers.first(where: { $0 !== asker && AppDelegate.placeKey($0.webView.url?.fragment ?? "") == want }) else {
+        guard let c = controllers.first(where: { $0 !== asker && AppDelegate.placeOf($0) == want }) else {
             dlog("verdict=palette_focus_none place=\(want)")
             return false
         }
@@ -2152,7 +2161,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
             w.tabGroup?.selectedWindow = w
             w.makeKeyAndOrderFront(nil)
         }
-        dlog("verdict=palette_focus_existing place=\(want) pane=\(c.paneHost != nil ? 1 : 0)")
+        dlog("verdict=palette_focus_existing place=\(want) pane=\(c.paneHost != nil ? 1 : 0) unloaded=\(c.deferredURL != nil ? 1 : 0)")
         return true
     }
 

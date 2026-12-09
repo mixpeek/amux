@@ -2500,6 +2500,24 @@ fn drainable_backlog_rows(
         }
         eligible.push(row);
     }
+    // AF-1653: the drain hands out cards in the order the todo pickup would,
+    // so a severity tag, a pin or a card others wait on outranks age here too.
+    // It took them oldest-first: mixpeek-frustrations closed 13 S1 and 144 S3
+    // cards in the week to 12-07 with 63 S1/S2 cards waiting in its backlog.
+    if pickup_scoring_enabled() {
+        let mut scored: Vec<(i64, bs::IssueRow)> = eligible
+            .into_iter()
+            .map(|r| (pickup_score(&r, now, count_dependents(conn, &r.id), 0), r))
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.created.cmp(&b.1.created)).then(a.1.id.cmp(&b.1.id)));
+        if let Some((top, first)) = scored.first() {
+            if tag_severity(&first.tags) > 0 {
+                tracing::debug!(target: "amux::board_drive", card = %first.id, session, score = top, measured = true,
+                    n_considered = scored.len(), verdict = "backlog_drain_severity_first", "the backlog drain offers a severity-tagged card first");
+            }
+        }
+        return Ok(scored.into_iter().map(|(_, r)| r).collect());
+    }
     Ok(eligible)
 }
 
@@ -4264,8 +4282,10 @@ fn tag_severity(tags: &[String]) -> i64 {
     let mut boost = 0;
     for t in tags {
         match t.to_ascii_lowercase().as_str() {
-            "p0" | "sev0" | "sev1" | "critical" | "urgent" => boost = boost.max(5_000),
-            "p1" | "sev2" | "high" => boost = boost.max(1_000),
+            // `s1` and `sev:s1` are the forms the frustration lanes write
+            // (FRUSTRATION blocks carry "severity: S1"), AF-1653.
+            "p0" | "sev0" | "sev1" | "s1" | "sev:s1" | "critical" | "urgent" => boost = boost.max(5_000),
+            "p1" | "sev2" | "s2" | "sev:s2" | "high" => boost = boost.max(1_000),
             _ => {}
         }
     }
@@ -16573,6 +16593,26 @@ mod tests {
     /// of `is_capture_shell` end to end, which the predicate-level cells in
     /// `board_store` cannot: they compare the two, and agreeing wrongly is a
     /// state they both pass.
+    /// AF-1653: the backlog drain offers cards in pickup order, so a newer
+    /// card tagged S1 comes before an older untagged one. It took them
+    /// oldest-first, and mixpeek-frustrations closed 13 S1 and 144 S3 cards
+    /// in a week with 63 S1/S2 cards waiting.
+    #[test]
+    fn the_backlog_drain_offers_a_severity_tagged_card_before_an_older_untagged_one() {
+        let conn = board_db();
+        add_card(&conn, "OLD-S3", "lane", "backlog", "an old S3 defect", "severity: S3");
+        add_card(&conn, "NEW-S1", "lane", "backlog", "a new S1 defect", "severity: S1");
+        conn.execute("UPDATE issues SET created = created - 7200 WHERE id='OLD-S3'", []).expect("age");
+        tag(&conn, "NEW-S1", "s1", now_f64());
+        let dealt: Vec<String> = drainable_backlog_rows(&conn, "lane", now_f64())
+            .expect("drainable")
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(dealt, vec!["NEW-S1", "OLD-S3"], "severity before age");
+        assert_eq!(tag_severity(&["sev:S2".to_string()]), 1_000, "the sev:S2 form counts");
+    }
+
     #[test]
     fn a_captured_delegation_is_dispatchable_and_captured_chatter_is_not() {
         let conn = board_db();

@@ -1423,7 +1423,8 @@ fn approval_required_response(
                     to anyone outside the internal domains without explicit per-message human \
                     approval",
             "what_to_do": "surface the preview to Ethan (board card or your turn output) and \
-                           STOP — do not resend, do not rephrase, do not approve it yourself. \
+                           STOP — do not send it again and do not approve it yourself. To change \
+                           the words, edit this draft in place (below); a second send parks nothing new. \
                            A human approves from the dashboard origin: \
                            POST /api/email/approve/<approval_id> (no X-Amux-Session header). \
                            The approval stays pending until a human approves or discards it, \

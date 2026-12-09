@@ -721,6 +721,7 @@
 .chat-offline-note { margin:var(--space-2) auto; padding:var(--space-1-5) var(--space-2-5); max-width:560px; border-radius:var(--radius-control); background:color-mix(in srgb, var(--yellow) 12%, transparent); color:var(--yellow); font-size:var(--fs-md); text-align:center; }
 .chat-msg.chat-pending .chat-bubble { opacity:0.7; border-style:dashed; }
 .chat-msg.chat-pending .chat-meta { color:var(--yellow); }
+.chat-msg.chat-queued-msg .chat-bubble { opacity:0.7; border-style:dashed; }
 .chat-queued { text-align: center; color: var(--dim); font-size: var(--fs-lg); padding: var(--space-4) var(--space-2); }
   .chat-queued { padding: var(--space-1); font-size: var(--fs-sm); }
   .chat-typing { display: inline-flex; gap: var(--space-1); padding: var(--space-1) 0; }
@@ -1796,6 +1797,25 @@
   .fe-drawer-card-fact { display: flex; gap: var(--space-2); font-size: var(--fs-sm); color: var(--dim); }
   .fe-drawer-card-fact span:last-child { color: var(--text); }
   .fe-drawer-card-open { margin-top: var(--space-2); }
+  .fe-drawer-card-why { font-size: var(--fs-sm); color: var(--dim); max-width: 28em; overflow-wrap: anywhere; }
+  /* Every other kind: the viewer's own renderer in a box that fills the drawer
+     (video, audio, PDF, Office, spreadsheets, binaries, HTML). Nothing inside
+     may be wider or taller than the drawer; each scrolls in its own box. */
+  .fe-drawer-body.fe-drawer-body-rich, .fe-drawer-body.fe-drawer-body-pdf, .fe-drawer-body.fe-drawer-body-html { flex-direction: column; align-items: stretch; justify-content: flex-start; }
+  #fe-drawer-body > .file-overlay-body { flex: 1; min-height: 0; min-width: 0; border: 0; border-radius: 0; }
+  #fe-drawer-body > .file-overlay-body.file-video { padding: var(--space-2); background: var(--shade); }
+  #fe-drawer-body .file-video-wrap { width: 100%; max-width: 100%; min-width: 0; height: 100%; min-height: 0; justify-content: center; }
+  #fe-drawer-body video.file-video { flex: 0 1 auto; min-height: 0; max-height: 100%; max-width: 100%; object-fit: contain; }
+  #fe-drawer-body .file-video-meta { font-size: var(--fs-xs); }
+  #fe-drawer-body .pdf-native { min-height: 0 !important; height: 100% !important; border-radius: 0 !important; display: block; }
+  #fe-drawer-body > .file-overlay-body.file-pdf { overflow: hidden; }
+  #fe-drawer-body > .file-overlay-body.file-office .office-panel { max-width: 45%; }
+  #fe-drawer-body > .file-overlay-body.fe-drawer-sheet { padding: 0; white-space: normal; font-family: inherit; }
+  #fe-drawer-body > .file-overlay-body.fe-drawer-audio { display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: var(--space-3); padding: var(--space-4); white-space: normal; font-family: inherit; }
+  .fe-drawer-audio-icon { font-size: var(--fs-6xl); line-height: 1; }
+  .fe-drawer-audio audio { width: 100%; max-width: 420px; }
+  .fe-drawer-audio-meta { font-size: var(--fs-sm); color: var(--dim); }
   @media (max-width: 600px) { .fe-drawer { display: none !important; } }
   .fe-col-headers {
     display: grid; grid-template-columns: minmax(0,1fr) 60px 92px 92px 30px;
@@ -10715,6 +10735,12 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 /* Worker groups editor (the edit modal's multiselect): a phone needs a real
    target to remove a group, not a 10px x. */
 #eg-groups .be-tag-suggestions { max-height: 220px; overflow-y: auto; }
+/* Expiring membership: the deadline picker under the chips, and each chip's
+   time left. */
+#eg-groups .eg-expiry-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--fs-base); color: var(--dim); }
+#eg-groups .eg-expiry-row > span { white-space: nowrap; }
+#eg-groups .eg-expiry-row select { flex: 0 0 auto; width: auto; max-width: 60%; min-height: 32px; }
+.be-tag-chip-note { margin-left: var(--space-1); font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; }
 @media (max-width: 600px) {
   #eg-groups .be-tag-chip { font-size: var(--fs-md); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2-5); }
   #eg-groups .be-tag-chip-remove { min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-2xl); }
@@ -11736,6 +11762,18 @@ body.light #file-overlay .mdx-out .file-overlay-body { background: var(--bg); co
 /* A sequence, opened: its steps as a numbered timeline, its From chips, its stats. */
 .crm-seq-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .crm-seq-stat { cursor: default; }
+/* Sequence progress: people by step (_crmSeqProgressHtml), on the shared .metrics-table. */
+.crm-prog-wrap { max-height: 70vh; overflow: auto; }
+.crm-prog th, .crm-prog td { vertical-align: top; white-space: normal; min-width: 130px; max-width: 200px; }
+.crm-prog th { text-transform: none; letter-spacing: 0; }
+.crm-prog thead th { position: sticky; top: 0; z-index: 2; }
+.crm-prog thead tr.crm-prog-total th, .crm-prog thead tr.crm-prog-total td { position: sticky; top: 30px; z-index: 2; background: var(--card); font-size: var(--fs-xs); font-weight: 400; color: var(--text); border-bottom: 1px solid var(--border); }
+.crm-prog th:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); min-width: 110px; text-align: left; font-weight: 600; color: var(--text); }
+.crm-prog thead th:first-child { z-index: 3; }
+.crm-prog-l { font-size: var(--fs-xs); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; }
+.crm-prog-from, .crm-prog-wait { color: var(--dim); }
+.crm-prog-ok { color: var(--green); }
+.crm-prog-bad { color: var(--red); }
 .crm-seq-stat:hover { border-color: var(--border); }
 .crm-ssteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .crm-sstep { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
@@ -12330,4 +12368,33 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 @media (max-width: 600px) {
   .mdx-sc-edit { min-width: 0; }
   .mdx-sc-row .mdx-sc-del, .mdx-sc-add { min-width: 44px; min-height: 44px; }
+}
+
+/* AF-1652: the Ask answer renders Markdown. The answer box keeps pre-wrap for
+   its plain-text states, so the rendered block resets it, and MSG ids in the
+   prose are inline buttons that open the message. */
+.ask-md { white-space: normal; }
+.ask-md > :first-child { margin-top: 0; }
+.ask-msg-link { font: inherit; font-size: .92em; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 600px) { #ask-answer { font-size: var(--fs-lg); } }
+
+/* Boxes tab (api/boxes.rs): reuses the Policies section layout (.pol-bar, .pol-sec). */
+.box-filter { width:auto; max-width:12rem; flex-shrink:0; }
+.box-sum { display:flex; gap:var(--space-4); flex-wrap:wrap; font-size:var(--fs-md); }
+.box-card { padding:var(--space-2) 0; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:var(--space-1); }
+.pol-sec h3 + .box-card { border-top:none; }
+.box-card.ended { opacity:.6; }
+.box-head { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; }
+.box-id { font-family:var(--font-mono); font-size:var(--fs-md); overflow-wrap:anywhere; }
+.box-owner { color:var(--accent); cursor:pointer; font-size:var(--fs-sm); }
+.box-goal { font-size:var(--fs-md); }
+.box-connect { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
+.box-connect code { overflow-x:auto; white-space:nowrap; min-width:0; font-size:var(--fs-sm); }
+.box-btns { display:flex; gap:var(--space-1); flex-wrap:wrap; }
+.box-out { margin:0; padding:var(--space-2); background:var(--bg); border:1px solid var(--border); border-radius:var(--radius-md); font-size:var(--fs-sm); white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow-y:auto; }
+.box-dim { color:var(--dim); }
+@media (max-width: 600px) {
+  .box-filter { max-width:5.5rem; padding-left:var(--space-1); padding-right:var(--space-1); }
+  .box-btns .btn, .box-connect .btn, .box-owner { min-height:44px; min-width:44px; }
+  .box-owner { display:inline-flex; align-items:center; }
 }

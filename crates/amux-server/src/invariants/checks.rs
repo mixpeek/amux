@@ -1456,6 +1456,8 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("cmd_history", "queued_at", true),
     ("cmd_history", "ts", true),
     ("dictation_history", "ts", true),
+    // 0197: api/dictation_events.rs writes epoch seconds (now_f64() as i64).
+    ("dictation_events", "ts", false),
     ("guard_verdicts", "outcome_ts", false),
     ("guard_verdicts", "ts", false),
     // 28cdee7b added the table; `record` stamps chrono::Utc::now().timestamp(), which is seconds.
@@ -10132,6 +10134,8 @@ pub struct ScheduleFiringScope {
     pub total_enabled: i64,
     /// `sched_type='once'`: no cadence by design, nothing to be late against.
     pub one_shot: i64,
+    /// `sched_type='event'` with no expression: fires on events only.
+    pub event_only: i64,
     /// `not_before` still in the future: not due to have fired yet.
     pub not_started: i64,
     /// Seconds since this server process started.
@@ -10216,6 +10220,7 @@ pub fn enabled_schedules_are_firing(
             .map(|r| json!({"schedule_id": r.schedule_id, "expr": r.expr}))
             .collect::<Vec<_>>(),
         "one_shot": scope.one_shot,
+        "event_only": scope.event_only,
         "not_started": scope.not_started,
         "within_startup_grace": grace.len(),
         "uptime_s": uptime_s,

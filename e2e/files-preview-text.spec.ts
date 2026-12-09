@@ -4,8 +4,9 @@
 // Now a click on any file shows it there: text formatted with the viewer's own
 // renderers (markdown rendered, JSON pretty-printed with a note when it does not
 // parse, code highlighted, CSV as a table, .txt/.log as wrapped monospace), only
-// the head of a big file (a Range request, with a bar to open it all), and a
-// card for anything else. Up/Down and Left/Right always step through every file;
+// the head of a big file (a Range request, with a bar to open it all), and the
+// viewer's own renderers for anything else (files-drawer-every-type.spec.ts).
+// Up/Down and Left/Right always step through every file;
 // Space, PgUp/PgDn, Home/End and the wheel scroll a text preview. The full
 // viewer keeps its arrow keys for text and gets no ‹ › there. Phones: no drawer.
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -117,24 +118,26 @@ test('desktop: every kind of file shows in the drawer, formatted', async ({ page
     await page.keyboard.press('Escape');
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
 
-    // Anything else is a card: what it is, and Open.
+    // Anything else is drawn by the viewer's own renderer (owner, 2026-12-08:
+    // "the preview always shows a preview for every file type"): an archive
+    // lists its entries, with the viewer one Enter away.
     await show(page, 'k.zip');
-    const card = page.locator('#fe-drawer-body .fe-drawer-card');
-    await expect(card).toContainText('k.zip');
-    await expect(card).toContainText('ZIP file');
-    await expect(card).toContainText('Size');
-    await page.screenshot({ path: info.outputPath('card.png') });
-    await card.getByRole('button', { name: 'Open' }).click();
+    await expect(page.locator('#fe-drawer-body .file-binprev')).toBeVisible();
+    await expect(page.locator('#fe-drawer-body .fe-drawer-card')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('archive.png') });
+    await page.keyboard.press('Enter');
     await expect(page.locator('#file-overlay')).toHaveClass(/active/);
     await expect(page.locator('#file-title')).toHaveText('k.zip');
     await page.keyboard.press('Escape');
     await expect(page.locator('#file-overlay')).not.toHaveClass(/active/);
-    // HTML opens as a site in the viewer, so the drawer only says so.
+    // HTML is the page itself, in the viewer's sandboxed frame.
     await show(page, 'page.html');
-    await expect(card).toContainText('Web page');
-    // An unknown extension whose bytes are binary is a card, not garbage text.
+    await expect(page.locator('#fe-drawer-body iframe')).toHaveCount(1);
+    // An unknown extension whose bytes are binary shows its bytes, not garbage
+    // text (after Quick Look, where the server has it, declines).
     await show(page, 'blob.dat');
-    await expect(card).toContainText('Binary file');
+    await expect(page.locator('#fe-drawer-body .binprev-hex')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('#fe-drawer-meta .fe-drawer-keys')).not.toContainText('PgUp');
     await expect(text(page)).toHaveCount(0);
     // The image is still an image.
     await show(page, 'a.png');

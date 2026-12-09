@@ -879,6 +879,14 @@ pub(crate) fn smtp_probe(addr: &str) -> Option<(Option<bool>, bool, String)> {
     Some((Some(true), a.contains("@catchall."), "250 2.1.5 OK".into()))
 }
 
+/// A 5xx that names a blocklist refuses the connecting IP, not the recipient.
+pub(crate) fn blocklist_refusal(detail: &str) -> bool {
+    let d = detail.to_ascii_lowercase();
+    ["spamhaus", "listed by pbl", " pbl", "zen.", "rbl", "blocklist", "blacklist", "listed by", "client host blocked", "ip blocked", "blocked using"]
+        .iter()
+        .any(|k| d.contains(k))
+}
+
 /// Fold the mailbox probe into a check: a refused mailbox fails it, as a
 /// bounce would; a catch-all domain passes with `catch_all` set.
 pub(crate) fn with_mailbox(mut v: Value, probe: Option<(Option<bool>, bool, String)>) -> Value {
@@ -886,6 +894,20 @@ pub(crate) fn with_mailbox(mut v: Value, probe: Option<(Option<bool>, bool, Stri
         None => {
             v["mailbox"] = Value::Null;
             v["mailbox_measured"] = json!(false);
+        }
+        // A refusal of the PROBING MACHINE, not the mailbox (mxp-brand-a-day,
+        // 12-08): mimecast answered "550 ... Listed by PBL, see
+        // check.spamhaus..." because this Mac's residential IP is on the
+        // Spamhaus PBL, and 58 of 59 SEQ-33 approvals were refused as "no such
+        // mailbox". The real send goes through Gmail, which that list does
+        // not touch. Unmeasured, the address check stands on its own.
+        Some((Some(false), _, detail)) if blocklist_refusal(&detail) => {
+            tracing::info!(target: "amux::crm", detail = %detail, measured = false, n_considered = 1,
+                verdict = "crm_mailbox_probe_blocklisted", "the mail server refused this machine (a blocklist), not the mailbox");
+            v["mailbox"] = Value::Null;
+            v["mailbox_measured"] = json!(false);
+            v["mailbox_detail"] = json!(detail);
+            v["mailbox_unmeasured_why"] = json!("the mail server refused this machine's address (a blocklist), so the mailbox was not checked");
         }
         Some((exists, catch_all, detail)) => {
             v["mailbox"] = json!(exists);
@@ -1096,6 +1118,15 @@ mod tests {
         assert!(!safe_address(inj) && email_verdict(inj, Some(true))["ok"] == json!(false), "CR/LF never reaches an SMTP command");
         let v = with_mailbox(email_verdict("ada@acme.io", Some(true)), None);
         assert_eq!((v["ok"].as_bool(), v["mailbox_measured"].as_bool()), (Some(true), Some(false)), "a probe that could not run refuses nothing: {v}");
+        // mxp-brand-a-day, 12-08: mimecast refused this Mac's residential IP
+        // (Spamhaus PBL), which read as "no such mailbox" and refused 58
+        // approvals. A blocklist refusal leaves the mailbox unmeasured.
+        let pbl = "550 zen.mimecast.org Listed by PBL, see https://check.spamhaus.org/query/ip/1.2.3.4".to_string();
+        let v = with_mailbox(email_verdict("jane@elfbeauty.com", Some(true)), Some((Some(false), false, pbl)));
+        assert_eq!((v["ok"].as_bool(), v["mailbox_measured"].as_bool(), v["mailbox"].is_null()), (Some(true), Some(false), true), "{v}");
+        assert!(v["mailbox_unmeasured_why"].as_str().unwrap_or("").contains("blocklist"), "{v}");
+        let v = with_mailbox(email_verdict("jane@elfbeauty.com", Some(true)), Some((Some(false), false, "550 5.1.1 User unknown".into())));
+        assert_eq!(v["ok"].as_bool(), Some(false), "a real no-such-user still fails: {v}");
     }
 
     use super::*;

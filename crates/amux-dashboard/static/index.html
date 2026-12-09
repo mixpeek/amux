@@ -803,6 +803,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-calls" title="Calls: phone calls workers placed, held calls to approve, transcripts" onclick="switchView('calls')"><span class="tab-ico">&#x260E;</span><span class="tab-lbl">Calls</span></button>
   <button id="tab-connectors" onclick="switchView('connectors')"><span class="tab-ico">🔌</span><span class="tab-lbl">Connectors</span></button>
   <button id="tab-policies" title="Policies: what workers, groups and apps may do, and what waits for you" onclick="switchView('policies')"><span class="tab-ico">&#x2696;</span><span class="tab-lbl">Policies</span></button>
+  <button id="tab-boxes" title="Boxes: cloud machines for one goal each, which end on their own" onclick="switchView('boxes')"><span class="tab-ico">&#x2601;</span><span class="tab-lbl">Boxes</span></button>
   <button id="tab-vault" onclick="switchView('vault')"><span class="tab-ico">&#x1F510;</span><span class="tab-lbl">Vault</span></button>
   <button id="tab-hotkeys" onclick="switchView('hotkeys')"><span class="tab-ico">&#x2318;</span><span class="tab-lbl">Hotkeys</span></button>
   <button id="tab-logs" onclick="switchView('logs')"><span class="tab-ico">≡</span><span class="tab-lbl">Logs</span></button>
@@ -1632,6 +1633,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="btn primary" id="pol-save" onclick="_polSave()" disabled>Saved</button>
   </div>
   <div id="policies-body" class="pol-body"></div>
+</div>
+<div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
+  <div class="pol-bar">
+    <div class="pol-title">Boxes</div>
+    <select class="input box-filter" id="box-group" aria-label="Group" onchange="_boxFilter()"></select>
+    <select class="input box-filter" id="box-worker" aria-label="Worker" onchange="_boxFilter()"></select>
+    <button class="btn primary" onclick="_boxNew()">+ Box</button>
+  </div>
+  <div id="boxes-body" class="pol-body"></div>
 </div>
 <div id="connectors-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;">
   <div class="cx-page">
@@ -3070,6 +3080,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               <button type="button" class="sx-preset" data-preset="weekly" onclick="_sxSetPreset('weekly')">Weekly</button>
               <button type="button" class="sx-preset" data-preset="monthly" onclick="_sxSetPreset('monthly')">Monthly</button>
               <button type="button" class="sx-preset" data-preset="once" onclick="_sxSetPreset('once')">Once</button>
+              <button type="button" class="sx-preset" data-preset="event" onclick="_sxSetPreset('event')">On an event</button>
               <button type="button" class="sx-preset" data-preset="custom" onclick="_sxSetPreset('custom')">Custom (cron)</button>
             </div>
             <div class="sx-preset-fields">
@@ -3091,6 +3102,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               </label>
               <label class="sx-pf sx-pf-wide" data-for="once">Run at
                 <input id="sched-run-at" type="datetime-local" class="input amux-dp" oninput="_sxSchedTouched()">
+              </label>
+              <label class="sx-pf sx-pf-wide" data-for="event">Event
+                <select id="sched-trigger-on" class="input sx-mono" onchange="_sxSchedTouched()"></select>
+              </label>
+              <label class="sx-pf sx-pf-wide" data-for="event">Only when
+                <input id="sched-trigger-criteria" class="input" type="text" placeholder="optional, in plain words: a message from Raj Das" autocomplete="off" oninput="_sxSchedTouched()">
               </label>
               <label class="sx-pf sx-pf-wide" data-for="custom">Expression
                 <input id="sched-expr" class="input sx-mono" type="text" placeholder='"0 9 * * 1-5", "every 45m", "every morning"' autocomplete="off" oninput="_sxSchedTouched()">
@@ -4066,6 +4083,16 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           onkeydown="_beTagKeydown(event,'eg')">
       </div>
       <div id="eg-tag-suggestions" class="be-tag-suggestions"></div>
+      <label class="eg-expiry-row" title="Applies to the groups you add in this edit. When the time is up amux takes the worker out of the group." aria-label="When the groups added in this edit expire">
+        <span>Expires</span>
+        <select id="eg-expiry" onchange="_beTagRenderChips('eg')">
+          <option value="">Never</option>
+          <option value="3600">In 1 hour</option>
+          <option value="86400">In 1 day</option>
+          <option value="604800">In 7 days</option>
+          <option value="2592000">In 30 days</option>
+        </select>
+      </label>
     </div>
     <div id="edit-effort-wrap" style="display:none;margin-top:var(--space-3);">
       <label class="field-label" style="display:block;margin-bottom:var(--space-1);font-size:var(--fs-base);color:var(--dim);">Reasoning effort</label>

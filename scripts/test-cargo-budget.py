@@ -136,6 +136,37 @@ class CargoBudgetTests(unittest.TestCase):
         row = subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], capture_output=True, text=True)
         self.assertTrue(not row.stdout.strip() or row.stdout.strip().startswith('Z'))
 
+    def make_test_binaries(self, stems, copies, kilobytes):
+        deps = self.target / 'debug' / 'deps'
+        deps.mkdir(parents=True, exist_ok=True)
+        for stem in range(stems):
+            for copy in range(copies):
+                path = deps / f'stem{stem}-{copy:016x}'
+                path.write_bytes(b'\0' * (kilobytes * 1024))
+                path.chmod(0o755)
+                os.utime(path, (time.time() - copy, time.time() - copy))
+        return deps
+
+    def test_a_cap_below_the_sweep_floor_rises_to_it_instead_of_refusing_forever(self):
+        # 6 stems x 3 kept copies x 64K: nothing for the sweep to take, ~1.1M on disk.
+        self.make_test_binaries(6, 3, 64)
+        marker = self.base / 'ran'
+        rc, log = self.run_budget(f'open({str(marker)!r},"w").close()',
+                                  max_target=512 * 1024, profile='debug')
+        self.assertEqual(rc, 0, log)
+        self.assertTrue(marker.exists())
+        self.assertIn('"verdict": "cargo_budget_cap_below_floor"', log)
+        self.assertIn('"n_considered": 6', log)
+
+    def test_a_target_the_sweep_can_bring_under_the_cap_still_refuses(self):
+        # 2 stems x 8 copies x 64K: the sweep would delete 10 of 16 copies.
+        self.make_test_binaries(2, 8, 64)
+        rc, log = self.run_budget('raise Exception("must not run")',
+                                  max_target=512 * 1024, profile='debug')
+        self.assertEqual(rc, 75)
+        self.assertIn('"reason": "target_size"', log)
+        self.assertNotIn('cargo_budget_cap_below_floor', log)
+
     def test_oversize_target_refuses_before_execution(self):
         (self.target / 'cache').write_bytes(b'x' * 8192)
         marker = self.base / 'ran'

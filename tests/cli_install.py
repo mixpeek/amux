@@ -276,7 +276,9 @@ class CLIVersion(unittest.TestCase):
         (repo / "scripts").mkdir(parents=True)
         (repo / "amux").write_bytes((ROOT / "amux").read_bytes())
         (repo / "amux").chmod(0o755)
-        (repo / "scripts/amux-grid.sh").write_bytes((ROOT / "scripts/amux-grid.sh").read_bytes())
+        # Every helper install-cli.sh publishes beside the CLI, or preflight refuses the checkout.
+        for helper in ("scripts/amux-grid.sh", "scripts/amux-box.py"):
+            (repo / helper).write_bytes((ROOT / helper).read_bytes())
         self.git(self.root, "init", "-q", str(repo))
         ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         self.git(repo, "add", ".")

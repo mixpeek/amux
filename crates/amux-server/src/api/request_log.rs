@@ -1949,6 +1949,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET", "POST"],
     },
     RouteEntry {
+        path: "/api/boxes",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/verify",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/exec",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/down",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/policy",
         methods: &["GET", "PUT"],
     },
@@ -3609,6 +3625,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/crm/sequences/{id}/progress",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/crm/contacts/{id}/brief",
         methods: &["GET"],
     },
@@ -4431,6 +4451,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/dictation/settings",
         methods: &["GET", "PUT"],
     },
+    RouteEntry { path: "/api/dictation/events", methods: &["POST"] },
+    RouteEntry { path: "/api/dictation/diagnostics", methods: &["GET"] },
     RouteEntry {
         path: "/api/dictate",
         methods: &["POST"],
@@ -4768,6 +4790,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     },
     RouteEntry {
         path: "/api/outbound/{id}/done",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/outbound/{id}/edit",
         methods: &["POST"],
     },
     RouteEntry {

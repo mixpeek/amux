@@ -92,6 +92,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/events", "SSE stream"),
     ("/api/rt", "realtime rooms: one WebSocket per tab multiplexing ephemeral per-resource rooms, SSE + POST fallback (api/rt.rs)"),
     ("/api/board", "board/tasks CRUD, gates, contract"),
+    ("/api/boxes", "amux box records, start, verify, run a command and stop, owner-only actions (api/boxes.rs)"),
     ("/api/board-lifecycle", "durable command decisions and measured planning costs"),
     ("/api/lookup", "explain-selection helper (peek view)"),
     ("/api/tts", "text-to-speech read-aloud synthesis (+ /api/tts/voices)"),

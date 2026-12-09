@@ -105,6 +105,29 @@ because isolation means no amux routing.
   `amux subscribe`. Without it, no worker will ever use this (rule 1, as the
   0 subscriptions show).
 
+## Schedules (2026-12-08)
+
+A schedule can fire on an event instead of, or as well as, the clock. Its
+`trigger_on` is an event type glob (`linkedin.*`, `linkedin.message_received`),
+with an optional `trigger_filter` (the filter shape above) or
+`trigger_criteria` (plain words, compiled once). `trigger_cooldown` is the
+dedupe window in seconds and `trigger_sessions` the session filter. With no
+`schedule_expr` and no `once` it is event-only (`sched_type: event`, empty
+`next_run`), and the scheduler tick never fires it.
+
+Each one is backed by one managed subscription named `schedule:<id>` (action
+`schedule`), kept in step inside the schedule's own writes: PATCH updates it,
+disable disables it, delete removes it. The dispatcher posts the event to
+`/api/schedules/<id>/run`, so a prompt schedule gets `[event <type>]` and the
+event as JSON at the end of its prompt, and a shell schedule gets `AMUX_EVENT`
+and `AMUX_EVENT_TYPE`. The run's source is `event:<type>`. Code:
+`api/schedule_trigger.rs`; test: `tests/schedule_event_trigger.rs`.
+
+LinkedIn activity comes from `runtime_jobs/linkedin_events.rs`:
+`linkedin.message_received`, `linkedin.notification` (comments, reactions,
+mentions, profile views on the owner's posts and profile; reading that page
+clears LinkedIn's unread badge) and `linkedin.invitation_received`.
+
 ## How we know it works (rule 4)
 
 - Every fire is a `signal_fires` row with its outcome, plus a

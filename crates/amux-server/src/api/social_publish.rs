@@ -568,9 +568,9 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
             "the kill switch is engaged; queued posts wait");
         return json!({"measured": true, "n_considered": 0, "held_by_kill_switch": true});
     }
-    let due: Vec<i64> = match state.store.read().map_err(|e| e.to_string()).and_then(|c| {
-        c.prepare("SELECT id FROM social_queue WHERE status = 'queued' AND next_attempt_at <= ?1 ORDER BY next_attempt_at, id LIMIT 20")
-            .and_then(|mut st| Ok(st.query_map([at], |r| r.get(0))?.flatten().collect()))
+    let due: Vec<(i64, String, String)> = match state.store.read().map_err(|e| e.to_string()).and_then(|c| {
+        c.prepare("SELECT id, platform, account FROM social_queue WHERE status = 'queued' AND next_attempt_at <= ?1 ORDER BY next_attempt_at, id LIMIT 20")
+            .and_then(|mut st| Ok(st.query_map([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.flatten().collect()))
             .map_err(|e| e.to_string())
     }) {
         Ok(d) => d,
@@ -580,7 +580,33 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
         }
     };
     let (mut posted, mut retried, mut failed, mut uncertain) = (0, 0, 0, 0);
-    for id in &due {
+    let mut paced = 0;
+    for (id, platform, account) in &due {
+        // Pacing (api/outbound_pace.rs): one account posts at most its day's
+        // share on a platform, spaced out, so a backlog does not go out in
+        // one pass. A held post moves to its slot; it is not an attempt.
+        if crate::api::outbound_pace::enabled() {
+            let held = state.store.read().ok().and_then(|c| {
+                let times = crate::api::outbound_pace::social_times(&c, platform, account, at, *id).ok()?;
+                let ch = crate::api::outbound_pace::channel_of(platform);
+                let p = crate::api::outbound_pace::judge(&times, crate::api::outbound_pace::rule(&ch, "post"), at, *id);
+                (!p.allowed).then_some((ch, p))
+            });
+            if let Some((ch, p)) = held {
+                paced += 1;
+                crate::api::outbound_pace::log_held("social_publish", &id.to_string(), &ch, "post", &p);
+                let (rid, next, note) = (*id, p.next_at, p.explain(&ch, "post"));
+                if let Err(e) = state.store.write_async(move |conn| {
+                    let n = conn.execute("UPDATE social_queue SET next_attempt_at = ?2, notes = ?3 WHERE id = ?1 AND status = 'queued'",
+                        rusqlite::params![rid, next, note])?;
+                    Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+                }).await {
+                    tracing::warn!(job = "social-publish", id = rid, error = %e, measured = true, n_considered = 1, verdict = "social_pace_not_recorded",
+                        "a paced post's next slot was not saved; it is judged again next pass");
+                }
+                continue;
+            }
+        }
         let Some(c) = claim(state, *id, &me).await else { continue };
         // The job acts for the worker that queued the post: the worker's
         // connector scope applies, and the job's policy mark proves the call
@@ -635,9 +661,9 @@ pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
         }
     }
     if !due.is_empty() {
-        tracing::info!(job = "social-publish", measured = true, n_considered = due.len(), posted, retried, failed, uncertain, "social queue pass");
+        tracing::info!(job = "social-publish", measured = true, n_considered = due.len(), posted, retried, failed, uncertain, paced, "social queue pass");
     }
-    json!({"measured": true, "n_considered": due.len(), "posted": posted, "retried": retried, "failed": failed, "uncertain": uncertain})
+    json!({"measured": true, "n_considered": due.len(), "posted": posted, "retried": retried, "failed": failed, "uncertain": uncertain, "paced": paced})
 }
 
 /// Take one due row for this process. A row another pass already took is skipped.

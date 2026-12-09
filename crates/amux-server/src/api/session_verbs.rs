@@ -27664,6 +27664,30 @@ async fn dispatch_named(
             .unwrap_or("")
             .to_string();
         let person = super::chat_worker::caller_is_person(&headers, &caller);
+        // THE OWNER'S CHAT MESSAGE TAKES THE TERMINAL'S PATH (Ethan, 2026-12-08:
+        // "make sure chat messages go through the same shit as terminal"). A Chat
+        // tab send used to reach the worker only when the companion's turn got to
+        // it and relayed it: measured on mxp-decomp, sent 14:30:21, delivered by
+        // the companion's `amux send` at 14:34:40, with no delivery receipt on the
+        // owner's row. The same body now goes through this worker's own /send (or
+        // /steer in Queue mode), the handler the terminal composer uses, and the
+        // companion is told it was delivered so it answers without relaying.
+        // A stopped worker keeps the companion path: its send would refuse the
+        // message, and the Chat tab is how the owner asks about a stopped worker.
+        if method == Method::POST
+            && action == "send"
+            && (person || caller.trim().is_empty())
+            && super::chat_worker::direct_delivery_on(&worker)
+            && running_measured(&worker).await != Some(false)
+        {
+            let queue = body.get("queue").map(py_truthy).unwrap_or(false);
+            let r = if queue {
+                steer_mutate(&state, &worker, &Method::POST, &headers, &body).await
+            } else {
+                post_dispatch(&state, &worker, "send", &headers, &body).await
+            };
+            return super::chat_worker::companion_after_direct(&state, &worker, &body, &caller, person, queue, r).await;
+        }
         return super::chat_worker::companion_route(
             &state, &worker, method == Method::POST, &action, receipt, &body, &caller, person,
         )
@@ -28438,6 +28462,7 @@ async fn get_dispatch(
                 "desc": cfg.get_or("CC_DESC", ""),
                 "pinned": cfg.get("CC_PINNED") == Some("1"),
                 "tags": cfg.get_or("CC_TAGS", "").split(',').map(str::trim).filter(|t| !t.is_empty()).collect::<Vec<_>>(),
+                "tag_expires": crate::runtime_jobs::group_expiry::parse(cfg.get_or(crate::runtime_jobs::group_expiry::KEY, "")),
                 "flags": cfg.get_or("CC_FLAGS", ""),
                 "provider": cfg.get_or("CC_PROVIDER", "claude"),
                 "running": is_running(name).await,
@@ -34898,21 +34923,34 @@ pub(crate) fn lifecycle_transcript_path(name: &str, lifecycle_session: &str) -> 
     Some(hit)
 }
 
-/// At most one walk of `projects` per conversation a minute. The walk is one
-/// stat per project directory (8,262 on 2026-11-01) and a worker whose report
-/// names a transcript that is not on disk repeated it on every fleet build:
-/// these stats were 83% of `build_array`, which held every signal that does not
-/// come from a hook 6-12 s behind.
+/// At most one walk of `projects` per conversation a minute, and less as it
+/// keeps missing. The walk is one stat per project directory (8,262 on
+/// 2026-11-01) and a worker whose report names a transcript that is not on
+/// disk repeated it on every fleet build: these stats were 83% of
+/// `build_array`, which held every signal that does not come from a hook 6-12 s
+/// behind.
+///
+/// THE MINUTE WAS STILL TOO OFTEN (desktop perf, 2026-12-08). 49 of 307 reports
+/// named a conversation with no transcript anywhere, mostly e2e and idle lanes
+/// whose transcripts are gone for good, and `projects` had grown to 9,017
+/// directories: ~7,400 stats a second, 2,513 of a 10 s server sample. A walk
+/// that finds nothing now doubles the wait before the next, up to 30 minutes.
+/// A conversation that does appear is still found at once when it is under one
+/// of the worker's own directories, which `find_transcript` checks first.
 fn transcript_walk_due(id: &str, now: std::time::Instant) -> bool {
-    static WALKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+    use std::time::Duration;
+    static WALKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Duration)>>> =
         std::sync::OnceLock::new();
-    const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+    const FIRST: Duration = Duration::from_secs(60);
+    const MAX: Duration = Duration::from_secs(30 * 60);
     let mut walked = WALKED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if walked.get(id).is_some_and(|at| now.duration_since(*at) < EVERY) {
-        return false;
-    }
-    walked.retain(|_, at| now.duration_since(*at) < EVERY);
-    walked.insert(id.to_string(), now);
+    let next = match walked.get(id) {
+        Some((at, wait)) if now.duration_since(*at) < *wait => return false,
+        Some((_, wait)) => (*wait * 2).min(MAX),
+        None => FIRST,
+    };
+    walked.retain(|_, (at, _)| now.duration_since(*at) < MAX * 2);
+    walked.insert(id.to_string(), (now, next));
     true
 }
 
@@ -35849,7 +35887,7 @@ pub(crate) async fn report_post(
 // ---------------------------------------------------------------------------
 
 async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value, headers: &HeaderMap) -> Response {
-    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some()) { return refusal; }
+    if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some()) { return refusal; }
     match action {
         "commit-guard" => commit_guard_patch_verb(name, body),
         "config" => config_patch(state, name, &with_desc_writer(body, headers)).await,
@@ -36952,7 +36990,7 @@ pub(crate) async fn config_patch(state: &AppState, name: &str, body: &Value) -> 
     // instead (overlay_session_fields, set on a successful write) and the next
     // routine build reads them from the env file. Message reach is enforced
     // from the env file itself, never from this list.
-    let tags_only = body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "tags"));
+    let tags_only = body.as_object().is_some_and(|o| !o.is_empty() && o.keys().all(|k| k == "tags" || k == "tag_expires"));
     if !tags_only {
         crate::api::sessions_legacy::invalidate_sessions_cache();
     }
@@ -36998,7 +37036,7 @@ const CONFIG_PATCH_OPS: &[&[&str]] = &[
     &["worktree_verify"], &["worktree_base"], &["rename"], &["worker_type"],
     &["provider"], &["model", "effort"], &["dir"], &["task_summary"], &["desc"],
     &["toggle_pin"], &["isolated"], &["peers"], &["toggle_yolo"], &["external_email_allowed"],
-    &["send_allow", "spans_groups"], &["worktree_profile"], &["branch"], &["tags"],
+    &["send_allow", "spans_groups"], &["worktree_profile"], &["branch"], &["tags", "tag_expires"],
     &["mcp"], &["new_conversation", "restart"],
 ];
 
@@ -38194,7 +38232,11 @@ async fn config_patch_with_liveness(
     // stays reachable, but only by ASKING for it (`[]`, `""` or null) — the
     // rule being that destroying data must be requested, never inferred from a
     // type the handler failed to understand.
-    if let Some(tv) = body.get("tags") {
+    // `tag_expires` alone sets deadlines on the groups the worker already has.
+    let tags_value = body.get("tags").cloned().or_else(|| {
+        body.get("tag_expires").map(|_| Value::String(cfg.get_or("CC_TAGS", "").to_string()))
+    });
+    if let Some(tv) = tags_value.as_ref() {
         let joined = match tv {
             Value::Array(items) => {
                 let mut bad = None;
@@ -38230,12 +38272,35 @@ async fn config_patch_with_liveness(
             }
         };
         cfg.set("CC_TAGS", &joined);
+        // Expiring membership (owner, 2026-12-08): `tag_expires` names a
+        // deadline per group (unix seconds, or null for never). Deadlines of
+        // groups the worker no longer has are forgotten, so a group re-added
+        // later starts without one. runtime_jobs::group_expiry removes a
+        // group whose deadline passed through this same handler.
+        {
+            use crate::runtime_jobs::group_expiry as gx;
+            let asked = match body.get("tag_expires") {
+                None => Default::default(),
+                Some(v) => match gx::asked_from(v) {
+                    Ok(a) => a,
+                    Err(e) => return jresp(StatusCode::BAD_REQUEST, json!({"error": e, "wrote": false})),
+                },
+            };
+            let now = chrono::Utc::now().timestamp();
+            if let Some((g, _)) = asked.iter().find(|(_, t)| t.is_some_and(|t| t <= now)) {
+                return jresp(StatusCode::BAD_REQUEST, json!({"error": format!("tag_expires.{g} is already in the past"), "wrote": false}));
+            }
+            let tags: Vec<String> = joined.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            let exp = gx::merged(&gx::parse(cfg.get_or(gx::KEY, "")), &asked, &tags);
+            if exp.is_empty() { cfg.remove(gx::KEY) } else { cfg.set(gx::KEY, &gx::render(&exp)) }
+        }
         if let Err(e) = cfg.write(&f) {
             return jresp(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": env_write_error(&f, &e)}),
             );
         }
+        let tag_expires = crate::runtime_jobs::group_expiry::parse(cfg.get_or(crate::runtime_jobs::group_expiry::KEY, ""));
         // The list the dashboard polls can be a snapshot built before this
         // write; carry the new groups over it until a newer build lands.
         let mut f = serde_json::Map::new();
@@ -38246,7 +38311,7 @@ async fn config_patch_with_liveness(
         crate::api::sessions_legacy::overlay_session_fields(name, f);
         // Echo what was stored: the caller sent an array and a bare "ok" is what
         // let the silent clear go unnoticed for as long as it did.
-        return j200(json!({"ok": true, "message": "tags updated", "tags": joined}));
+        return j200(json!({"ok": true, "message": "tags updated", "tags": joined, "tag_expires": tag_expires}));
     }
 
     // MCP config (py:76731).
@@ -38606,13 +38671,25 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_transcript_walks_the_projects_once_a_minute() {
+    fn a_missing_transcript_walks_the_projects_less_often_each_time_it_misses() {
+        let s = std::time::Duration::from_secs;
         let t = std::time::Instant::now();
         let id = "walk-test-conversation";
         assert!(transcript_walk_due(id, t));
-        assert!(!transcript_walk_due(id, t + std::time::Duration::from_secs(59)));
+        assert!(!transcript_walk_due(id, t + s(59)));
         assert!(transcript_walk_due("walk-test-other", t), "per conversation");
-        assert!(transcript_walk_due(id, t + std::time::Duration::from_secs(60)));
+        assert!(transcript_walk_due(id, t + s(60)));
+        assert!(!transcript_walk_due(id, t + s(60 + 119)), "the second miss waits two minutes");
+        assert!(transcript_walk_due(id, t + s(180)));
+        let mut at = t + s(180);
+        let mut wait = s(240);
+        for _ in 0..8 {
+            at += wait;
+            assert!(transcript_walk_due(id, at));
+            wait = (wait * 2).min(s(1800));
+        }
+        assert!(!transcript_walk_due(id, at + s(1799)), "the wait stops growing at 30 minutes");
+        assert!(transcript_walk_due(id, at + s(1800)));
     }
 
     #[test]
@@ -58520,7 +58597,8 @@ mod config_patch_operation_tests {
     #[test]
     fn a_body_naming_two_settings_is_named_in_full_and_companions_count_once() {
         let multi = super::config_patch_operations(&json!({"isolated": false, "tags": ["a"], "desc": "d"}));
-        assert_eq!(multi, vec!["desc", "isolated", "tags"]);
+        assert_eq!(multi, vec!["desc", "isolated", "tags+tag_expires"]);
+        assert_eq!(super::config_patch_operations(&json!({"tag_expires": {"a": 1}})), vec!["tags+tag_expires"], "a deadline alone is the tags operation");
         assert_eq!(super::config_patch_operations(&json!({"model": "m", "effort": "high"})), vec!["model+effort"]);
         assert_eq!(super::config_patch_operations(&json!({"new_conversation": true, "restart": true})).len(), 1);
         assert_eq!(super::config_patch_operations(&json!({"send_allow": "x", "spans_groups": true})).len(), 1);

@@ -47,6 +47,7 @@ grep -oE '^[A-Z0-9_]+=' ~/.amux/server.env | tr -d '=' | sort
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID` | DNS + WAF for amux.io. Relevant to the bot-challenge rules on `accounts.amux.io`. |
 | `AMUX_S3_BUCKET`, `AMUX_S3_KEY`, `AMUX_S3_REGION` | Public iCal feed. `AMUX_S3_KEY` is a random token and must NEVER be committed — a guessable key leaked once. |
 | `AMUX_TUNNEL_TOKEN` | Reverse proxy for exposing a localhost service. |
+| `AMUX_BOX_TAILSCALE_CLIENT_ID`, `AMUX_BOX_TAILSCALE_CLIENT_SECRET` | Tailscale OAuth client (scope `auth_keys`, tag `AMUX_BOX_TAILSCALE_TAG`) that `amux box` uses to mint a one-time, ephemeral key per box. Unset: boxes connect over an IAP tunnel. |
 | `AMUX_MIXPEEK_OPS_TOKEN`, `AMUX_MIXPEEK_OPS_URL` | mixpeek ops API. |
 
 ## Third-party APIs

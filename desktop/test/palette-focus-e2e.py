@@ -58,10 +58,10 @@ def log():
     return open(LOG, errors="replace").read() if os.path.exists(LOG) else ""
 
 
-def start():
+def start(**extra):
     global p
     n = log().count("verdict=windows_restored")
-    p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST),
+    p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST, **extra),
                          stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
     end = time.time() + 30
     while time.time() < end and log().count("verdict=windows_restored") <= n:
@@ -139,6 +139,33 @@ try:
     r = json.loads(js(0, PICK % "'#view=messages'") or "{}")
     check("a place open nowhere opens where you are", r.get("opened") == 1, r)
     check("and that is logged", "verdict=palette_focus_none place=view=messages" in log(), log()[-400:])
+    stop()
+
+    # A tab unloaded to free memory sits on about:blank with its page in
+    # deferredURL, and the palette must still find it (owner, 2026-12-08:
+    # mixpeek-legal's tab, unloaded for 35528s, read as palette_focus_none and
+    # ⌘K opened a second copy). Two tabs; the hidden one is discarded within
+    # seconds by a 1 MB budget, a 3s hidden floor and a 2s tick.
+    json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "cleanExit": True, "launch": "last",
+               "windows": [{"url": url + "/#view=board", "frame": "{{60, 60}, {1300, 820}}", "tabGroup": 1, "selected": True},
+                           {"url": url + "/#view=calendar", "frame": "{{60, 60}, {1300, 820}}", "tabGroup": 1}]}, open(CFG, "w"))
+    start(AMUX_DESKTOP_DISCARD_HIDDEN_S="3", AMUX_DESKTOP_WEB_BUDGET_MB="1", AMUX_DESKTOP_MEM_TICK_S="2")
+    end = time.time() + 60
+    while time.time() < end and "verdict=tab_discarded" not in log():
+        time.sleep(0.5)
+    check("the hidden tab is unloaded", "verdict=tab_discarded" in log(), log()[-400:])
+    # Which of the two is hidden is AppKit's tab order, so read it from the log.
+    m = re.search(r"verdict=tab_discarded .* view=#(view=[a-z]+)", log())
+    gone = m.group(1) if m else "view=calendar"
+    shown = "view=board" if gone == "view=calendar" else "view=calendar"
+    r = json.loads(js(0, PICK % ("'#" + gone + "'")) or "{}")
+    check("picking the unloaded tab's place from the shown tab finds it", r.get("used") is True and r.get("opened") == 0, r)
+    check("the shown tab keeps its own place", shown in r.get("hash", ""), r)
+    check("it is logged as an unloaded tab", "verdict=palette_focus_existing place=" + gone + " pane=0 unloaded=1" in log(), log()[-600:])
+    end = time.time() + 15
+    while time.time() < end and "verdict=discarded_tab_restored" not in log():
+        time.sleep(0.5)
+    check("and the tab loads again once it is brought forward", "verdict=discarded_tab_restored" in log(), log()[-600:])
 finally:
     if p and p.poll() is None:
         stop()

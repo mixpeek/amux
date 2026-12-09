@@ -68,6 +68,10 @@ pub fn routes() -> Router<AppState> {
         // What dictation listens with and knows about, kept on the server so every device
         // (browser, Mac app, phone) dictates the same way (DictSettings).
         .route("/settings", get(get_settings).put(put_settings))
+        // Every take's story, kept 30 days, and what it adds up to
+        // (api/dictation_events.rs; owner, 2026-12-08: "the mic is unreliable").
+        .route("/events", axum::routing::post(super::dictation_events::record))
+        .route("/diagnostics", get(super::dictation_events::diagnostics))
         .route(
             "/dict/{id}",
             axum::routing::patch(patch_dict).delete(delete_dict),

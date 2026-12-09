@@ -298,7 +298,24 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
         }
         let headers = crate::api::crm_email::unsubscribe_headers(&s.touch, &s.mailbox);
         let body = crate::api::crm_email::with_unsubscribe_footer(&s.body);
-        match gmail.compose_send_with_headers(&s.mailbox, &s.to, &s.subject, &body, "", "", "", &s.thread, true, &[], &headers).await {
+        // A follow-up threads for the RECIPIENT through In-Reply-To and
+        // References (mxp-brand-a-day, 12-08: SEQ-32's follow-up landed in its
+        // own thread at ethan@mixpeek.com; the threadId threads only the
+        // sending inbox). Unreadable, it still goes, unthreaded, and says so.
+        let (in_reply_to, references) = if s.thread.is_empty() {
+            (String::new(), String::new())
+        } else {
+            match gmail.thread_message_ids(&s.mailbox, &s.thread).await {
+                Ok(ids) if !ids.is_empty() => (ids.last().cloned().unwrap_or_default(), ids.join(" ")),
+                other => {
+                    tracing::warn!(target: "amux::crm", touch = %s.touch, mailbox = %s.mailbox, thread = %s.thread, measured = false, n_considered = 1,
+                        why_unmeasured = %other.err().unwrap_or_else(|| "the thread has no Message-ID headers".into()),
+                        verdict = "crm_sender_thread_headers_unread", "a follow-up goes without In-Reply-To: the recipient may see a new thread");
+                    (String::new(), String::new())
+                }
+            }
+        };
+        match gmail.compose_send_with_headers(&s.mailbox, &s.to, &s.subject, &body, "", &in_reply_to, &references, &s.thread, true, &[], &headers).await {
             Ok(r) => {
                 let gid = r["id"].as_str().unwrap_or("").to_string();
                 let tid = r["thread_id"].as_str().unwrap_or("").to_string();

@@ -28,6 +28,11 @@
 //!   POST /api/crm/sequences/{id}/stop    {contact_id}
 //!   GET  /api/crm/sequences/{id}/preview?step=N&contact=PPL-N   step N's template filled for one person
 //!        (the first enrolled one when no contact is named), as the drafter's touch would start
+//!   GET  /api/crm/sequences/{id}/progress  each enrolled person by step: what happened (sent, from which
+//!        inbox, bounced, replied, connect accepted, DM sent) and per-step totals and rates. Counted as the
+//!        mailbox pool counts (crm_mailboxes::pool): sent = touch done; bounced = the person's bounced_at at or
+//!        after the send; replied = an inbound interaction from them at or after the send. Opens and clicks are
+//!        not tracked, so they read null with "not_tracked", never 0. Verdict crm_sequence_progress_read.
 //!   GET  /api/crm/contacts/{id}/brief    everything a drafter needs to make a touch personal, and the voice to write it in
 //!
 //! Timely: enrolling plans step 1; a step done plans the next, due its days later;
@@ -66,6 +71,7 @@ pub fn routes() -> Router<AppState> {
         .route("/sequences/{id}", get(get_sequence).patch(patch_sequence).delete(delete_sequence))
         .route("/sequences/{id}/enroll", post(enroll))
         .route("/sequences/{id}/preview", get(preview_route))
+        .route("/sequences/{id}/progress", get(progress_route))
         .route("/sequences/{id}/stop", post(stop))
         .route("/contacts/{id}/brief", get(brief_route))
 }
@@ -987,6 +993,139 @@ fn sequence_view(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Opti
     seq["measured"] = json!(true);
     seq["n_considered"] = json!(enrollments.len());
     Ok(Some(seq))
+}
+
+/// A share rounded to three places; null when nothing was counted under it.
+fn share(n: i64, of: i64) -> Value {
+    if of > 0 { json!((n as f64 / of as f64 * 1000.0).round() / 1000.0) } else { Value::Null }
+}
+
+/// Every person in a sequence by step: what happened to the touch for that
+/// step, and per step how many were sent, bounced, replied, accepted.
+///
+/// Counted exactly as the mailbox pool counts a mailbox (crm_mailboxes::pool),
+/// so the two views agree: sent is a touch marked done, bounced is the person's
+/// bounced_at at or after that send, replied is an inbound interaction from
+/// them at or after it. A reply after step 2 is also "after" step 1, as it is
+/// for a mailbox. Opens and clicks have no pixel or redirect behind them, so
+/// they are null with "not_tracked" rather than a 0 nobody measured.
+fn sequence_progress(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+    let Some((name, steps_json)) = conn
+        .query_row("SELECT name, steps FROM crm_sequences WHERE id=?1 AND deleted IS NULL", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .ok()
+    else {
+        return Ok(None);
+    };
+    let steps: Vec<Value> = serde_json::from_str(&steps_json).unwrap_or_default();
+    // People: everyone enrolled, then anyone with a touch in it who is not.
+    let mut people: Vec<(String, Value)> = Vec::new();
+    let mut idx: std::collections::HashMap<String, usize> = Default::default();
+    for e in query_rows_json(conn,
+        "SELECT e.contact_id, e.status, e.step, e.created, COALESCE(c.name,'') AS name, COALESCE(c.email,'') AS email, c.bounced_at \
+         FROM crm_enrollments e LEFT JOIN crm_contacts c ON c.id=e.contact_id WHERE e.sequence_id=?1 ORDER BY e.created, e.contact_id",
+        &[&id as &dyn rusqlite::ToSql])?
+    {
+        let cid = e["contact_id"].as_str().unwrap_or("").to_string();
+        idx.insert(cid.clone(), people.len());
+        people.push((cid.clone(), json!({ "contact_id": cid, "name": e["name"], "email": e["email"], "enrollment": e["status"],
+            "at_step": e["step"], "enrolled_at": e["created"], "bounced_at": e["bounced_at"], "steps": {} })));
+    }
+    // One touch per person per step: the one that went out if any did, else the newest.
+    let touches = query_rows_json(conn,
+        "SELECT t.id, t.contact_id, t.step, t.channel, t.action, t.status, t.done_at, t.mailbox, t.sent_subject, t.send_via, t.result, t.accepted_at, t.due_date, \
+         COALESCE(c.name,'') AS name, COALESCE(c.email,'') AS email, c.bounced_at, \
+         (SELECT MIN(i.created) FROM crm_interactions i WHERE i.contact_id=t.contact_id AND i.direction='in' AND t.done_at IS NOT NULL AND i.created>=t.done_at) AS replied_at \
+         FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id WHERE t.sequence=?1 AND t.deleted IS NULL \
+         ORDER BY t.contact_id, t.step, (t.status='done') DESC, t.updated DESC, t.id DESC",
+        &[&id as &dyn rusqlite::ToSql])?;
+    let n_touches = touches.len();
+    let mut max_step = steps.len() as i64;
+    for t in touches {
+        let cid = t["contact_id"].as_str().unwrap_or("").to_string();
+        let step = t["step"].as_i64().unwrap_or(0);
+        max_step = max_step.max(step);
+        let i = *idx.entry(cid.clone()).or_insert_with(|| {
+            people.push((cid.clone(), json!({ "contact_id": cid, "name": t["name"], "email": t["email"], "enrollment": Value::Null,
+                "at_step": Value::Null, "enrolled_at": Value::Null, "bounced_at": t["bounced_at"], "steps": {} })));
+            people.len() - 1
+        });
+        let key = step.to_string();
+        if people[i].1["steps"].get(&key).is_some() {
+            continue;
+        }
+        let status = t["status"].as_str().unwrap_or("");
+        let (channel, action) = (t["channel"].as_str().unwrap_or(""), t["action"].as_str().unwrap_or(""));
+        let sent = status == "done" && t["done_at"].is_i64();
+        let email = channel == "email";
+        let bounced = sent && email && matches!((t["bounced_at"].as_i64(), t["done_at"].as_i64()), (Some(b), Some(d)) if b >= d);
+        let replied = sent && !t["replied_at"].is_null();
+        people[i].1["steps"][key] = json!({
+            "touch_id": t["id"], "channel": channel, "action": action, "status": status, "due_date": t["due_date"], "result": t["result"],
+            "sent": sent, "sent_at": if sent { t["done_at"].clone() } else { Value::Null },
+            "mailbox": if t["mailbox"].as_str().unwrap_or("").is_empty() { Value::Null } else { t["mailbox"].clone() },
+            "subject": t["sent_subject"], "send_via": t["send_via"],
+            "delivered": if email && sent { json!(!bounced) } else { Value::Null },
+            "bounced": bounced,
+            "opened": Value::Null, "opened_reason": "not_tracked",
+            "clicked": Value::Null, "clicked_reason": "not_tracked",
+            "replied": replied, "replied_at": if replied { t["replied_at"].clone() } else { Value::Null },
+            "connect_sent": sent && action == "connect",
+            "accepted": action == "connect" && !t["accepted_at"].is_null(),
+            "accepted_at": if action == "connect" { t["accepted_at"].clone() } else { Value::Null },
+            "dm_sent": sent && action == "dm",
+        });
+    }
+    let enrolled = people.len() as i64;
+    let mut per_step = Vec::new();
+    for n in 1..=max_step {
+        let key = n.to_string();
+        let cells: Vec<&Value> = people.iter().filter_map(|(_, p)| p["steps"].get(&key)).collect();
+        let c = |f: &dyn Fn(&Value) -> bool| cells.iter().filter(|x| f(x)).count() as i64;
+        let flag = |k: &'static str| move |x: &Value| x[k] == json!(true);
+        let st = |s: &'static str| move |x: &Value| x["status"] == s;
+        let sent = c(&flag("sent"));
+        let email_sent = c(&|x: &Value| x["sent"] == json!(true) && x["channel"] == "email");
+        let (bounced, replied, connects, accepted) = (c(&flag("bounced")), c(&flag("replied")), c(&flag("connect_sent")), c(&flag("accepted")));
+        let def = steps.get(n as usize - 1);
+        per_step.push(json!({
+            "step": n, "channel": def.map(|s| s["channel"].clone()).unwrap_or(Value::Null), "action": def.map(|s| s["action"].clone()).unwrap_or(Value::Null),
+            "enrolled": enrolled, "touched": cells.len(),
+            "planned": c(&st("planned")), "drafted": c(&st("drafted")), "approved": c(&st("approved")), "skipped": c(&st("skipped")), "failed": c(&st("failed")),
+            "sent": sent, "email_sent": email_sent, "delivered": email_sent - bounced, "bounced": bounced, "replied": replied,
+            "connects_sent": connects, "accepted": accepted, "dms_sent": c(&flag("dm_sent")),
+            "opened": Value::Null, "clicked": Value::Null,
+            "bounce_rate": share(bounced, email_sent), "reply_rate": share(replied, sent), "accept_rate": share(accepted, connects),
+        }));
+    }
+    let replied_people = people.iter().filter(|(_, p)| p["steps"].as_object().is_some_and(|m| m.values().any(|x| x["replied"] == json!(true)))).count() as i64;
+    let reached = people.iter().filter(|(_, p)| p["steps"].as_object().is_some_and(|m| m.values().any(|x| x["sent"] == json!(true)))).count() as i64;
+    Ok(Some(json!({
+        "id": id, "name": name, "steps": steps, "people": people.into_iter().map(|(_, p)| p).collect::<Vec<_>>(), "per_step": per_step,
+        "totals": { "enrolled": enrolled, "reached": reached, "replied": replied_people, "reply_rate": share(replied_people, reached) },
+        "not_tracked": { "opened": "not_tracked", "clicked": "not_tracked",
+            "why": "No open pixel or link redirect is in the email amux sends, so opens and clicks are not measured. They read null, never 0." },
+        "definitions": { "sent": "touch marked done", "bounced": "the person's bounce recorded at or after the send (email only)",
+            "replied": "an inbound message from the person at or after the send", "accepted": "the LinkedIn connect was accepted" },
+        "measured": true, "n_considered": n_touches, "n_people": enrolled,
+    })))
+}
+
+async fn progress_route(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let store = state.store.clone();
+    let sid = id.clone();
+    match tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Value>> { Ok(sequence_progress(&*store.read()?, &sid)?) }).await {
+        Ok(Ok(Some(v))) => {
+            tracing::info!(target: "amux::crm", sequence = %id, people = v["n_people"].as_i64().unwrap_or(0), measured = true,
+                n_considered = v["n_considered"].as_i64().unwrap_or(0), verdict = "crm_sequence_progress_read", "a sequence's per-person progress was read");
+            Json(v).into_response()
+        }
+        Ok(Ok(None)) => err(StatusCode::NOT_FOUND, json!({ "error": "no such sequence", "measured": false, "n_considered": 0, "why_unmeasured": "sequence not found" })),
+        Ok(Err(e)) => {
+            tracing::warn!(target: "amux::crm", sequence = %id, error = %e, measured = false, n_considered = 0, verdict = "crm_sequence_progress_unreadable", "a sequence's progress could not be read");
+            internal(e)
+        }
+        Err(e) => internal(anyhow::anyhow!(e)),
+    }
 }
 
 /// Step `step`'s template filled for one person: what the planned touch would
@@ -1956,5 +2095,104 @@ mod tests {
             "SELECT e.status, (SELECT COUNT(*) FROM crm_touches t WHERE t.sequence=e.sequence_id AND t.contact_id=e.contact_id AND t.step=2) \
              FROM crm_enrollments e WHERE e.sequence_id=?1 AND e.contact_id=?2", [&s2, &cy], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((status.as_str(), n), ("stopped", 0));
+    }
+
+    // Owner, 2026-12-08: per person and step, what happened in a sequence, and
+    // per step the totals and rates, counted as the mailbox pool counts.
+    #[tokio::test]
+    async fn progress_shows_each_person_by_step_with_totals_and_rates_and_touches_filter_by_sequence() {
+        let (app, state, mut ids) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "amux-gtm")];
+        for (n, e) in [("Dee Ell", "dee@delta.io"), ("Eve Fox", "eve@eps.io"), ("Fay Gee", "fay@zeta.io")] {
+            let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": n, "email": e, "company": "Acme"}))).await;
+            ids.push(p["id"].as_str().unwrap().to_string());
+        }
+        let mk = |name: &str| json!({"name": name, "steps": [{"day": 0, "channel": "email", "action": "email"},
+            {"day": 2, "channel": "linkedin", "action": "connect"}, {"day": 1, "channel": "linkedin", "action": "dm", "after": "accepted"}]});
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(mk("Progress"))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, s2) = call(&app, "POST", "/sequences", &w, Some(mk("Other"))).await;
+        let other = s2["id"].as_str().unwrap().to_string();
+        let (_, empty) = call(&app, "GET", &format!("/sequences/{other}/progress"), &w, None).await;
+        assert_eq!((empty["measured"].clone(), empty["n_considered"].clone(), empty["per_step"][0]["bounce_rate"].clone()), (json!(true), json!(0), Value::Null), "{empty}");
+        let (st, _) = call(&app, "GET", "/sequences/SEQ-NOPE/progress", &w, None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        let (ada, bo, cy, dee, eve, fay) = (ids[0].clone(), ids[1].clone(), ids[2].clone(), ids[3].clone(), ids[4].clone(), ids[5].clone());
+        let (sq, ot) = (seq.clone(), other.clone());
+        let people = ids.clone();
+        state.store.write_async(move |c| {
+            for p in &people {
+                c.execute("INSERT INTO crm_enrollments (sequence_id,contact_id,status,step,created,updated) VALUES (?1,?2,'active',1,1,1)", [&sq, p])?;
+            }
+            // (id, contact, step, channel, action, status, done_at, mailbox, accepted_at, sequence)
+            let rows = vec![
+                ("TT-1", &people[0], 1i64, "email", "email", "done", Some(1000i64), "a@try.io", None::<i64>, &sq),
+                ("TT-2", &people[1], 1, "email", "email", "done", Some(1000), "b@try.io", None, &sq),
+                ("TT-3", &people[2], 1, "email", "email", "skipped", None, "", None, &sq),
+                ("TT-4", &people[3], 1, "email", "email", "drafted", None, "", None, &sq),
+                ("TT-5", &people[4], 1, "email", "email", "done", Some(1000), "a@try.io", None, &sq),
+                ("TT-6", &people[4], 2, "linkedin", "connect", "done", Some(2000), "", Some(3000), &sq),
+                ("TT-7", &people[4], 3, "linkedin", "dm", "done", Some(4000), "", None, &sq),
+                ("TT-8", &people[5], 1, "email", "email", "done", Some(1000), "b@try.io", None, &sq),
+                ("TT-9", &people[0], 1, "email", "email", "planned", None, "", None, &ot),
+            ];
+            for (id, who, step, ch, ac, st, done, mb, acc, sid) in rows {
+                c.execute("INSERT INTO crm_touches (id,contact_id,channel,action,status,sequence,step,done_at,mailbox,accepted_at,created,updated) \
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,1)", rusqlite::params![id, who, ch, ac, st, sid, step, done, mb, acc])?;
+            }
+            // Bo bounced after his send; Fay's bounce and message both came before hers.
+            c.execute("UPDATE crm_contacts SET bounced_at=1200 WHERE id=?1", [&people[1]])?;
+            c.execute("UPDATE crm_contacts SET bounced_at=500 WHERE id=?1", [&people[5]])?;
+            c.execute("INSERT INTO crm_interactions (id,contact_id,date,created,updated,direction) VALUES ('IX-1',?1,'2026-12-08',1500,1500,'in')", [&people[0]])?;
+            c.execute("INSERT INTO crm_interactions (id,contact_id,date,created,updated,direction) VALUES ('IX-2',?1,'2026-12-08',900,900,'in')", [&people[5]])?;
+            c.execute("INSERT INTO crm_interactions (id,contact_id,date,created,updated,direction) VALUES ('IX-3',?1,'2026-12-08',5000,5000,'out')", [&people[4]])?;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+
+        let (st, v) = call(&app, "GET", &format!("/sequences/{seq}/progress"), &w, None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!((v["measured"].clone(), v["n_considered"].clone(), v["n_people"].clone()), (json!(true), json!(8), json!(6)), "{v}");
+        let person = |id: &str| v["people"].as_array().unwrap().iter().find(|p| p["contact_id"] == id).unwrap().clone();
+        let a1 = person(&ada)["steps"]["1"].clone();
+        assert_eq!((a1["sent"].clone(), a1["sent_at"].clone(), a1["mailbox"].clone(), a1["delivered"].clone(), a1["replied"].clone(), a1["replied_at"].clone()),
+            (json!(true), json!(1000), json!("a@try.io"), json!(true), json!(true), json!(1500)), "{a1}");
+        assert_eq!((a1["opened"].clone(), a1["opened_reason"].clone(), a1["clicked"].clone(), a1["clicked_reason"].clone()),
+            (Value::Null, json!("not_tracked"), Value::Null, json!("not_tracked")), "opens and clicks are never a measured 0: {a1}");
+        let b1 = person(&bo)["steps"]["1"].clone();
+        assert_eq!((b1["bounced"].clone(), b1["delivered"].clone(), b1["replied"].clone()), (json!(true), json!(false), json!(false)), "{b1}");
+        let c1 = person(&cy)["steps"]["1"].clone();
+        assert_eq!((c1["status"].clone(), c1["sent"].clone(), c1["delivered"].clone()), (json!("skipped"), json!(false), Value::Null), "{c1}");
+        assert_eq!(person(&dee)["steps"]["1"]["status"], "drafted");
+        let f1 = person(&fay)["steps"]["1"].clone();
+        assert_eq!((f1["bounced"].clone(), f1["replied"].clone()), (json!(false), json!(false)), "a bounce or message before the send is not this send's: {f1}");
+        let e = person(&eve);
+        assert_eq!((e["steps"]["2"]["connect_sent"].clone(), e["steps"]["2"]["accepted"].clone(), e["steps"]["2"]["accepted_at"].clone(), e["steps"]["2"]["delivered"].clone()),
+            (json!(true), json!(true), json!(3000), Value::Null), "{e}");
+        assert_eq!((e["steps"]["3"]["dm_sent"].clone(), e["steps"]["3"]["replied"].clone()), (json!(true), json!(false)), "an outbound message is not a reply: {e}");
+        assert!(person(&ada)["steps"].get("2").is_none(), "no touch, no cell");
+
+        let s1 = v["per_step"][0].clone();
+        assert_eq!((s1["enrolled"].clone(), s1["touched"].clone(), s1["sent"].clone(), s1["delivered"].clone(), s1["bounced"].clone(), s1["replied"].clone(),
+            s1["skipped"].clone(), s1["drafted"].clone()), (json!(6), json!(6), json!(4), json!(3), json!(1), json!(1), json!(1), json!(1)), "{s1}");
+        assert_eq!((s1["bounce_rate"].clone(), s1["reply_rate"].clone(), s1["accept_rate"].clone()), (json!(0.25), json!(0.25), Value::Null), "{s1}");
+        let s2 = v["per_step"][1].clone();
+        assert_eq!((s2["connects_sent"].clone(), s2["accepted"].clone(), s2["accept_rate"].clone(), s2["bounce_rate"].clone(), s2["reply_rate"].clone()),
+            (json!(1), json!(1), json!(1.0), Value::Null, json!(0.0)), "no email sent at a LinkedIn step: its bounce rate is null, not 0: {s2}");
+        let s3 = v["per_step"][2].clone();
+        assert_eq!((s3["dms_sent"].clone(), s3["accept_rate"].clone(), s3["opened"].clone()), (json!(1), Value::Null, Value::Null), "{s3}");
+        assert_eq!(v["totals"], json!({"enrolled": 6, "reached": 4, "replied": 1, "reply_rate": 0.25}), "{v}");
+
+        // GET /touches?sequence= filters by sequence, and still by person.
+        let (_, t) = call(&app, "GET", &format!("/touches?sequence={seq}"), &w, None).await;
+        assert_eq!(t.as_array().unwrap().len(), 8, "{t}");
+        assert!(t.as_array().unwrap().iter().all(|x| x["sequence"] == seq.as_str()));
+        let (_, t) = call(&app, "GET", &format!("/touches?sequence={other}"), &w, None).await;
+        assert_eq!(t.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect::<Vec<_>>(), vec!["TT-9"]);
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={ada}"), &w, None).await;
+        assert_eq!(t.as_array().unwrap().len(), 2, "{t}");
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={ada}&sequence={seq}"), &w, None).await;
+        assert_eq!(t.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect::<Vec<_>>(), vec!["TT-1"]);
     }
 }

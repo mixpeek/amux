@@ -33,9 +33,12 @@ pub mod customer_isolation;
 pub mod at_rest;
 pub mod approval_cards;
 pub mod outbound;
+pub mod outbound_pace;
+pub mod dictation_events;
 pub mod outbound_feed;
 pub mod whatsapp;
 pub mod schedule_authority;
+pub mod schedule_trigger;
 pub mod connector_scope;
 pub mod email_scope;
 pub mod human_proof;
@@ -177,6 +180,7 @@ pub mod palette_history;
 pub mod pinned;
 pub mod planning;
 pub mod policy;
+pub mod boxes;
 pub mod prefs;
 pub mod py_proxy;
 pub mod reclaim;
@@ -215,6 +219,7 @@ pub mod standing_approvals;
 pub mod skin;
 pub mod speedtest;
 pub mod sql;
+pub mod live;
 pub mod sse;
 pub mod typing;
 pub mod rt;
@@ -358,6 +363,7 @@ pub fn router_with_connector_transport(
                 .merge(reconciliation::routes()),
         )
         .nest("/api/policy", policy::routes())
+        .nest("/api/boxes", boxes::routes())
         .nest("/api/prefs", prefs::routes())
         .nest("/api/clipboard", clipboard::routes())
         .nest("/api/brex", brex::routes())
@@ -1224,6 +1230,9 @@ async fn debug_sse(
         // opened >> live within one process is reconnect churn, which is the
         // shape a degrading backbone makes.
         "reconnect_churn_ratio": if live > 0 { opened as f64 / live as f64 } else { 0.0 },
+        // Live-view invalidate keys this process published (api/live.rs), per
+        // key; null when the counter could not be read.
+        "live_invalidates": crate::api::live::stats(),
         "stale_reconnects": stale,
         "stale_window_h": since_h,
         "recent_stale_beacons": sample,

@@ -194,6 +194,10 @@ pub(crate) struct Config {
     /// A folder that came back stays at least this long before moving out again.
     #[serde(default = "default_residency")]
     pub residency_hours: u32,
+    /// Watch every worker's scratch, `~/.amux/tmp/<worker>`, without anyone
+    /// adding it. See `discover_scratch`.
+    #[serde(default = "yes")]
+    pub watch_scratch: bool,
 }
 
 fn default_recall() -> u32 {
@@ -220,6 +224,7 @@ impl Default for Config {
             pressure_free_pct: default_pressure(),
             target_free_pct: default_target(),
             residency_hours: default_residency(),
+            watch_scratch: true,
         }
     }
 }
@@ -271,6 +276,10 @@ pub(crate) struct Folder {
     /// stayed on the cold drive: a person or worker deleted the link.
     #[serde(default)]
     pub orphaned_at: Option<i64>,
+    /// A subfolder given an idle limit of its own, which an edit of its root
+    /// leaves alone. False means it follows the root, whatever the numbers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_idle_days: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1029,6 +1038,7 @@ fn child(path: String, root: &Folder, adopted: Option<String>, now: i64) -> Fold
         each_subfolder: false,
         parent: Some(root.path.clone()),
         orphaned_at: None,
+        own_idle_days: false,
     }
 }
 
@@ -1074,6 +1084,66 @@ pub(crate) fn discover(c: &mut Config) -> (usize, usize) {
         Some(r) => root_paths.contains(r) && (f.op.is_some() || f.dest.is_some() || std::fs::symlink_metadata(&f.path).is_ok()),
     });
     (added, before - c.folders.len())
+}
+
+/// Idle limit for a worker's scratch root found by `discover_scratch`: the same
+/// 3 days the scratch roots added by hand used.
+const SCRATCH_IDLE_DAYS: u32 = 3;
+
+/// Make every worker's scratch folder (`<scratch>/<worker>`) a root whose
+/// subfolders age and move one by one, so a new worker's scratch is covered the
+/// day it appears. On 2026-12-08 scratch held 297 GB across 60 workers with the
+/// Mac at 6% free, and none of it could move: each root had to be added by
+/// hand, and a new worker's never was. Nothing changes for what may move:
+/// `gate_to_hdd` still keeps anything a running worker used within the limit.
+/// A worker whose scratch is already watched, or holds or sits inside a
+/// watched folder, keeps that setup. `watch_scratch: false` turns this off.
+/// Returns how many roots were added.
+pub(crate) fn discover_scratch(c: &mut Config, scratch: &Path) -> usize {
+    if !c.watch_scratch || c.cold_root.is_empty() {
+        return 0;
+    }
+    let Ok(rd) = std::fs::read_dir(scratch) else { return 0 };
+    let now = now_secs();
+    let mut added = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || [OLD, NEW, LINK].iter().any(|s| name.ends_with(s)) {
+            continue;
+        }
+        let p = e.path();
+        if !std::fs::symlink_metadata(&p).map(|m| m.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        if c.folders.iter().any(|x| {
+            let xp = Path::new(&x.path);
+            xp.starts_with(&p) || p.starts_with(xp)
+        }) {
+            continue;
+        }
+        c.folders.push(Folder {
+            path: p.to_string_lossy().to_string(),
+            idle_days: SCRATCH_IDLE_DAYS,
+            promote_on_use: true,
+            added_at: now,
+            dest: None,
+            demoted_at: None,
+            baseline_used: None,
+            op: None,
+            stats: None,
+            last_refusal: None,
+            last_move: None,
+            last_error: None,
+            read_days: Vec::new(),
+            promoted_at: None,
+            each_subfolder: true,
+            parent: None,
+            orphaned_at: None,
+            own_idle_days: false,
+        });
+        added += 1;
+    }
+    added
 }
 
 // ── orphaned cold copies ────────────────────────────────────────────────────
@@ -1213,6 +1283,12 @@ pub(crate) async fn tick(trigger: &'static str) -> Option<TickReport> {
 }
 
 async fn tick_inner(trigger: &'static str) -> Option<TickReport> {
+    let scratch = crate::config::amux_home().join("tmp");
+    match update(|c| discover_scratch(c, &scratch)) {
+        Ok(n) if n > 0 => tracing::info!(added = n, scratch = %scratch.display(), verdict = "tier_scratch_watched", "tiering: watching new worker scratch"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, verdict = "tier_state_write_failed", "tiering: could not add worker scratch"),
+    }
     match update(discover) {
         Ok((a, d)) if a + d > 0 => tracing::info!(added = a, dropped = d, verdict = "tier_discovered", "tiering: subfolders of watched roots changed"),
         Ok(_) => {}
@@ -1598,6 +1674,7 @@ async fn status() -> Response {
         "n_considered": folders.len(),
         "cold_root": cold_status,
         "auto": cfg.auto,
+        "watch_scratch": cfg.watch_scratch,
         "interval_s": TICK_SECS,
         "ticking": TICKING.load(Ordering::SeqCst),
         "volumes": volumes(),
@@ -1638,6 +1715,8 @@ struct ConfigReq {
     target_free_pct: Option<u32>,
     #[serde(default)]
     residency_hours: Option<u32>,
+    #[serde(default)]
+    watch_scratch: Option<bool>,
 }
 
 async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response {
@@ -1698,6 +1777,9 @@ async fn set_config(headers: HeaderMap, Json(body): Json<ConfigReq>) -> Response
         c.target_free_pct = target;
         if let Some(h) = body.residency_hours {
             c.residency_hours = h;
+        }
+        if let Some(w) = body.watch_scratch {
+            c.watch_scratch = w;
         }
     }) {
         Ok(()) => {
@@ -1781,6 +1863,7 @@ async fn add_folder(headers: HeaderMap, Json(body): Json<AddReq>) -> Response {
             each_subfolder: body.each_subfolder.unwrap_or(false) && adopted.is_none(),
             parent: None,
             orphaned_at: None,
+            own_idle_days: false,
         });
         Ok(())
     });
@@ -1804,30 +1887,40 @@ struct EditReq {
     promote_on_use: Option<bool>,
 }
 
-/// Apply an edit to a folder and, for a root, every folder under it. Returns
-/// how many entries changed.
+/// Apply an edit to a folder and, for a root, every folder under it that has
+/// no idle limit of its own (`own_idle_days`). A subfolder may take its own
+/// idle limit, which a later edit of its root leaves alone: on 2026-12-08 a worker needed one
+/// folder of its scratch kept on the Mac while the rest moved, and the only
+/// edit allowed changed all of them. Returns how many entries changed.
 fn apply_edit(c: &mut Config, path: &str, idle_days: Option<u32>, promote_on_use: Option<bool>) -> Result<usize, (StatusCode, String)> {
     let Some(i) = c.folders.iter().position(|x| x.path == path) else {
         return Err((StatusCode::NOT_FOUND, "not watched".to_string()));
     };
-    if let Some(root) = &c.folders[i].parent {
-        return Err((StatusCode::CONFLICT, format!("it follows the rules of {root}; change that folder instead")));
+    if c.folders[i].parent.is_some() && promote_on_use.is_some() {
+        return Err((StatusCode::CONFLICT, "a subfolder recalls as its root does; change the root instead".to_string()));
     }
+    let is_sub = c.folders[i].parent.is_some();
     let mut n = 0;
     for x in c.folders.iter_mut().filter(|x| x.path == path || x.parent.as_deref() == Some(path)) {
+        let mut changed = false;
         if let Some(d) = idle_days {
-            x.idle_days = d;
+            if x.path == path || !x.own_idle_days {
+                x.idle_days = d;
+                x.own_idle_days = is_sub;
+                changed = true;
+            }
         }
         if let Some(p) = promote_on_use {
             x.promote_on_use = p;
+            changed = true;
         }
-        n += 1;
+        n += usize::from(changed);
     }
     Ok(n)
 }
 
 /// Change a watched folder's rules in place. Editing a root changes every
-/// folder under it, so subfolders, their history and anything already on the
+/// folder under it that has no limit of its own, so subfolders, their history and anything already on the
 /// drive stay as they are. Before this existed the only way to change a limit
 /// was to stop watching and add the folder again, which drops read history.
 async fn edit_folder(headers: HeaderMap, Json(body): Json<EditReq>) -> Response {
@@ -1996,6 +2089,7 @@ mod tests {
             each_subfolder: false,
             parent: None,
             orphaned_at: None,
+            own_idle_days: false,
         }
     }
 
@@ -2224,7 +2318,15 @@ mod tests {
         assert!(c.folders.iter().filter(|f| f.path.starts_with(&rp)).all(|f| f.idle_days == 1));
         assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().read_days, vec![5, 6], "history survives an edit");
         assert_eq!(c.folders.iter().find(|f| f.path == other.to_string_lossy()).unwrap().idle_days, 14, "another folder is untouched");
-        assert_eq!(apply_edit(&mut c, &a, Some(3), None).unwrap_err().0, StatusCode::CONFLICT, "a subfolder follows its root");
+        assert_eq!(apply_edit(&mut c, &a, Some(3650), None), Ok(1), "a subfolder takes its own limit");
+        assert_eq!(apply_edit(&mut c, &a, None, Some(false)).unwrap_err().0, StatusCode::CONFLICT, "recall follows the root");
+        assert_eq!(apply_edit(&mut c, &rp, Some(2), None), Ok(2), "the count leaves out the subfolder it skipped");
+        assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().idle_days, 3650, "a root edit keeps a subfolder's own limit");
+        assert_eq!(c.folders.iter().find(|f| f.path.ends_with("/b")).unwrap().idle_days, 2, "and still reaches the rest");
+        // A limit of its own that happens to equal the root's is still its own.
+        assert_eq!(apply_edit(&mut c, &a, Some(2), None), Ok(1));
+        apply_edit(&mut c, &rp, Some(9), None).unwrap();
+        assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().idle_days, 2, "an own limit equal to the root's survives a root edit");
         assert_eq!(apply_edit(&mut c, "/nope", Some(3), None).unwrap_err().0, StatusCode::NOT_FOUND);
     }
 
@@ -2260,6 +2362,30 @@ mod tests {
         assert_eq!(discover(&mut c), (1, 1));
         assert!(c.folders.iter().any(|f| f.path.ends_with("/r4")));
         assert!(!c.folders.iter().any(|f| f.path.ends_with("/r1")));
+    }
+
+    #[test]
+    fn every_workers_scratch_becomes_a_root_unless_already_covered() {
+        let d = tempfile::tempdir().unwrap();
+        let scratch = d.path().join("tmp");
+        for n in ["new-worker", "hand-added", "has-watched-child/work", ".hidden", "w.amux-tier-new"] {
+            fs::create_dir_all(scratch.join(n)).unwrap();
+        }
+        fs::write(scratch.join("stray.log"), "a file").unwrap();
+        let mut c = Config { cold_root: "/Volumes/Bulk/amux/tier".into(), ..Config::default() };
+        c.folders.push(folder(&scratch.join("hand-added"), None));
+        c.folders.push(folder(&scratch.join("has-watched-child/work"), None));
+        assert_eq!(discover_scratch(&mut c, &scratch), 1);
+        let added = c.folders.last().unwrap();
+        assert!(added.path.ends_with("/new-worker"), "{}", added.path);
+        assert!(added.each_subfolder && added.parent.is_none() && added.idle_days == SCRATCH_IDLE_DAYS);
+        assert_eq!(discover_scratch(&mut c, &scratch), 0, "idempotent");
+        fs::create_dir(scratch.join("later")).unwrap();
+        c.watch_scratch = false;
+        assert_eq!(discover_scratch(&mut c, &scratch), 0, "switched off");
+        c.watch_scratch = true;
+        c.cold_root.clear();
+        assert_eq!(discover_scratch(&mut c, &scratch), 0, "no cold drive chosen");
     }
 
     #[test]

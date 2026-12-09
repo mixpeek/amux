@@ -106,6 +106,7 @@ const NONCLICK_EXEMPT = {
   peekCheckSelection: 'text selection in the terminal; the selection itself is the feedback',
   _graphStartDrag: 'graph node drag; the node follows the finger',
   _graphEndDrag: 'graph node drop; the node stays where it was dropped',
+  _tapRescueEnd: 'presses a button whose click iOS dropped by calling el.click(), so the press itself runs through the click layer',
 };
 const HELPERS = new Set(['esc', 'escJs', 'escAttr', 'encodeURIComponent', 'decodeURIComponent', 'String', 'Number', 'JSON', 'parseInt', 'Boolean',
   'event', 'stopPropagation', 'preventDefault', 'if', 'for', 'while', 'switch', 'function', 'return', 'this']);

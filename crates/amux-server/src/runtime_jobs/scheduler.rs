@@ -2506,6 +2506,18 @@ impl LiveDeliverer {
                 }
             }
         });
+        // A run fired by an event gets it as AMUX_EVENT (the event view as
+        // JSON) and AMUX_EVENT_TYPE. A clock or manual fire sets neither.
+        let event_env: std::sync::Arc<Vec<(String, String)>> = std::sync::Arc::new(
+            crate::api::schedule_trigger::event_of(sched)
+                .map(|ev| {
+                    vec![
+                        ("AMUX_EVENT".to_string(), ev.to_string()),
+                        ("AMUX_EVENT_TYPE".to_string(), ev.get("type").and_then(Value::as_str).unwrap_or("").to_string()),
+                    ]
+                })
+                .unwrap_or_default(),
+        );
         let run_id = adopted.as_ref().and_then(|(_, m)| m.run_id).or_else(det::current_run_id);
         // One attempt: spawn it (or take over the adopted one) and watch it.
         let run_once = |cmd: String, attempt: u32, adopt: Option<(det::RunFiles, det::RunMeta)>| {
@@ -2513,6 +2525,7 @@ impl LiveDeliverer {
             let owner = owner.clone();
             let vault_vals = vault_vals.clone();
             let lane_env = lane_env.clone();
+            let event_env = event_env.clone();
             async move {
                 let _in_flight = ShellRunInFlight::enter(&sid);
                 let _watched = det::Watched::enter(run_id);
@@ -2536,6 +2549,9 @@ impl LiveDeliverer {
                             command.env(k, v);
                         }
                         for (k, v) in vault_vals.iter() {
+                            command.env(k, v);
+                        }
+                        for (k, v) in event_env.iter() {
                             command.env(k, v);
                         }
                         if owner.is_empty() {
@@ -2846,7 +2862,9 @@ pub fn delivered_text(command: &str, source: &str) -> String {
     if source.is_empty() || source == "cron" || source == "cron-rs" {
         return command.to_string();
     }
-    let why = if let Some(who) = source.strip_prefix("manual:") {
+    let why = if let Some(t) = source.strip_prefix("event:") {
+        format!("[amux] Fired by the event {t}, not the clock. The event is at the end of this message.")
+    } else if let Some(who) = source.strip_prefix("manual:") {
         format!(
             "[amux] Run-now, triggered by {} just now — NOT the scheduled fire. Treat this as an \
              active ask for a fresh look, not a duplicate to decline.",
@@ -2979,8 +2997,13 @@ impl Deliverer for LiveDeliverer {
             super::schedule_wake::brief_min_chars(),
         );
         let home = crate::api::session_verbs::home();
-        let (text, carried) =
-            super::receipts::attach(&home, &session, &delivered_text(&super::schedule_wake::with_when_output(&brief.text, sched), source));
+        // A fire by an event carries the event, after the prompt (schedule_trigger.rs).
+        let base = super::schedule_wake::with_when_output(&brief.text, sched);
+        let base = match crate::api::schedule_trigger::event_of(sched) {
+            Some(ev) => format!("{base}\n\n{}", crate::api::schedule_trigger::prompt_block(ev)),
+            None => base,
+        };
+        let (text, carried) = super::receipts::attach(&home, &session, &delivered_text(&base, source));
         let d = crate::api::session_verbs::deliver_automated(
             &self.state,
             &session,

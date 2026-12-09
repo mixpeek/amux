@@ -142,6 +142,49 @@ pub(crate) fn filter_matches(filter: &Value, ev: &Value) -> bool {
     }
 }
 
+/// Why `filter` cannot be read, if it cannot. [`filter_matches`] fails closed
+/// on a shape it does not know, so a typo there saves as a trigger that never
+/// fires and says nothing; this names the problem when the filter is written.
+pub(crate) fn filter_problem(filter: &Value) -> Option<String> {
+    const OPS: [&str; 8] = ["eq", "ne", "in", "contains", "regex", "gt", "lt", "exists"];
+    match filter {
+        Value::Null => None,
+        Value::Object(o) if o.is_empty() => None,
+        Value::Object(o) => {
+            for k in ["all", "any"] {
+                if let Some(v) = o.get(k) {
+                    let Some(items) = v.as_array() else {
+                        return Some(format!("\"{k}\" must be a list of filters"));
+                    };
+                    return items.iter().find_map(filter_problem);
+                }
+            }
+            if let Some(n) = o.get("not") {
+                return filter_problem(n);
+            }
+            let field = o.get("field").and_then(Value::as_str).map(str::trim).unwrap_or("");
+            if field.is_empty() {
+                return Some(format!("a condition needs \"field\" (or all/any/not): {filter}"));
+            }
+            let op = o.get("op").and_then(Value::as_str).unwrap_or("");
+            if !OPS.contains(&op) {
+                return Some(format!("op {op:?} on {field} is not one of {}", OPS.join(", ")));
+            }
+            let want = o.get("value").unwrap_or(&Value::Null);
+            if op == "in" && !want.is_array() {
+                return Some(format!("op \"in\" on {field} needs a list value"));
+            }
+            if op == "regex" {
+                if let Err(e) = regex::RegexBuilder::new(&as_text(want)).size_limit(1 << 16).build() {
+                    return Some(format!("regex on {field} does not compile: {e}"));
+                }
+            }
+            None
+        }
+        other => Some(format!("a filter is a JSON object, not {other}")),
+    }
+}
+
 /// `{{field}}` placeholders filled from the event view; unknown ones become
 /// empty, so a dedupe key never carries a literal `{{...}}`.
 pub(crate) fn fill(template: &str, ev: &Value) -> String {
@@ -205,6 +248,8 @@ const MEANINGS: &[(&str, &str)] = &[
     ("email.received", "a new email arrived in a connected Gmail inbox: fields account (the inbox), from (\"Name <addr>\"), from_address, from_domain, to, cc, subject, snippet (the first lines), thread_id, message_id, labels, unread, bulk (true for a mailing list or newsletter). Match a sender with eq on from_address or from_domain, an inbox with eq on account, drop newsletters with bulk eq false; judge when the request is about what the mail means"),
     ("slack.message", "a person wrote in a Slack channel or DM the amux app's bot is in (Events API at /api/bridge/hook/slack, signature-checked; the bot's own posts are not events): fields team (workspace id), channel (id), channel_type (channel, group, im, mpim), user (Slack user id), text, ts, thread_ts (the thread's parent ts, empty for a top-level message), is_reply, key. Match a channel with eq on channel, a workspace with eq on team, top-level only with is_reply eq false; judge when the request is about what the message means. A reply is posted through the chat bridge (link the channel with /link) and held for the owner's approval"),
     ("linkedin.message_received", "a new LinkedIn message (read or not) to the owner (read from the ethan browser profile about every 45 minutes, without opening it): fields account, from_name, snippet (the list preview), time_label (LinkedIn's own label, such as 3:45 PM or Nov 14), is_inmail, sponsored, conversation_url (the inbox; the list has no per-thread link), key. Match a sender with eq on from_name, drop InMail with is_inmail eq false; judge when the request is about what the message means"),
+    ("linkedin.notification", "a new card on the owner's LinkedIn notifications page (read from the ethan browser profile about every 45 minutes; opening that page clears LinkedIn's unread notification badge, for the owner too): fields account, kind (comment, reaction, mention, profile_view, repost, endorsement, connection_accepted, post_stats, post, milestone, job or other, classified from the text), actor (the first bold name, may be empty), text (the card's sentence), time_label, url (when the card links a post or profile), key. Match comments on the owner's posts with eq on kind comment, a person with contains on text or eq on actor; judge when the request is about what was said"),
+    ("linkedin.invitation_received", "a new pending LinkedIn connection invitation to the owner (read from the ethan browser profile's received-invitations page about every 45 minutes; nothing is accepted or ignored): fields account, name, headline, note (the invitation's message, often empty), key. Match a person with eq on name, invitations with a message with ne on note \"\"; judge when the request is about who they are"),
     ("crm.channel.changed", "a watched CRM channel shows something new (a company's careers page lists a new job, a person's profile a new post): fields channel_id, kind (careers, website, linkedin, x, instagram, ...), owner_kind (contact or account), owner_id, owner_name, url, added (the new items, each with title and maybe url), n_added, summary, checked_by. Match a company or person with eq on owner_name or owner_id, a kind with eq on kind; judge when the request is about what the change means"),
     ("crm.touch.approved", "the owner approved a planned outreach touch in the CRM, so its assignee does it now (except an email with mailbox set, which the CRM sends itself from its sending pool, and a message with send_via set (imessage, sms, whatsapp, slack, telegram, discord), which the CRM sends itself: for those the assignee does nothing): fields id, contact_id, contact_name, account_name, channel (linkedin, x, email, ...), action (dm, comment, connect, email, ...), body (the approved text), target_url, assignee. A worker matches its own with eq on assignee"),
     ("crm.touch.done", "a CRM touch was done or failed: fields id, contact_id, contact_name, channel, action, status (done or failed), result, result_url, done_by"),
@@ -331,6 +376,8 @@ pub(crate) const DECLARED_FIELDS: &[(&str, &[&str])] = &[
         "linkedin.message_received",
         &["account", "from_name", "snippet", "time_label", "is_inmail", "sponsored", "conversation_url", "key"],
     ),
+    ("linkedin.notification", &["account", "kind", "actor", "text", "time_label", "url", "key"]),
+    ("linkedin.invitation_received", &["account", "name", "headline", "note", "key"]),
     ("crm.channel.changed", &["channel_id", "kind", "owner_kind", "owner_id", "owner_name", "url", "added", "n_added", "summary", "checked_by"]),
     ("crm.touch.approved", &["id", "contact_id", "contact_name", "account_id", "account_name", "channel", "action", "body", "target_url", "assignee", "due_date", "sequence", "step", "mailbox", "send_via"]),
     ("crm.touch.done", &["id", "contact_id", "contact_name", "channel", "action", "status", "result", "result_url", "done_by"]),
