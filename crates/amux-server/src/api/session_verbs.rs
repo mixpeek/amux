@@ -32003,6 +32003,11 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
         result
     };
     let no_effect = ok && msg == "no suggestion found";
+    // The cmd_history row this send recorded, returned as `history_id` so a
+    // caller can read the worker's correlated reply at
+    // GET /api/history/{id}/reply (AF-1719). `id` above is the dedup receipt,
+    // a different key; 0 from the recorder means the write did not land.
+    let mut history_id: i64 = 0;
     if no_effect {
         // A NO-OP IS NOT A SEND (ATE-75). Before this branch, the generic `ok`
         // arm advanced last_send, emitted message.sent(chars=0), and classified
@@ -32110,6 +32115,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             let row_id =
                 cmd_hist_record_with_id(state, name, &orig_text, history_type, author, skip_board, meta)
                     .await;
+            history_id = row_id;
             if let Some(id) = queue_id.as_deref() {
                 link_queued_message(state, name, row_id, id).await;
             }
@@ -32134,6 +32140,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                 state, name, &orig_text, "session", &origin, skip_board, meta,
             )
             .await;
+            history_id = row_id;
             if let Some(id) = queue_id.as_deref() {
                 link_queued_message(state, name, row_id, id).await;
             }
@@ -32144,6 +32151,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                 state, name, &orig_text, "session", &origin, skip_board, meta,
             )
             .await;
+            history_id = row_id;
             if let Some(id) = queue_id.as_deref() {
                 link_queued_message(state, name, row_id, id).await;
             }
@@ -32154,6 +32162,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             // "api (no worker identity)" and the row read Human.
             let row_id =
                 cmd_hist_record_with_id(state, name, &orig_text, "chat", by, skip_board, meta).await;
+            history_id = row_id;
             if let Some(id) = queue_id.as_deref() {
                 link_queued_message(state, name, row_id, id).await;
             }
@@ -32183,6 +32192,7 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
                 state, name, &orig_text, "user", UNIDENTIFIED_SEND_ORIGIN, skip_board, meta,
             )
             .await;
+            history_id = row_id;
             if let Some(id) = queue_id.as_deref() {
                 link_queued_message(state, name, row_id, id).await;
             }
@@ -32273,6 +32283,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
     };
     let send_id = send_response_id(name, &msg_id);
     let mut resp = json!({"ok": ok, "message": msg, "id": send_id});
+    if history_id > 0 {
+        resp["history_id"] = json!(history_id);
+    }
     if let Some(e) = elsewhere_json {
         resp["same_request_elsewhere"] = e;
     }
@@ -41060,6 +41073,32 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 1, "an unidentified send must leave exactly one row: {rows:?} (send answered {status} {body})");
         assert_eq!(rows[0], ("user".to_string(), UNIDENTIFIED_SEND_ORIGIN.to_string()));
+    }
+
+    /// AF-1719: a send answers with the cmd_history row it recorded, as
+    /// `history_id`, so the caller can read the worker's reply at
+    /// GET /api/history/{id}/reply. `id` is the dedup receipt and is not it.
+    #[tokio::test]
+    async fn a_send_returns_the_history_row_it_recorded() {
+        let (state, dir) = state();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("hid-lane.env"), "CC_PAUSED=1\n").unwrap();
+        let text = "what does the reply route return for a paused worker";
+        let resp = send_post(&state, "hid-lane", &HeaderMap::new(),
+            &json!({"text": text, "msg_id": "hid-1"})).await;
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let hid = v["history_id"].as_i64().unwrap_or_else(|| panic!("the send response carries history_id: {v}"));
+        assert!(hid > 0, "{v}");
+        assert_ne!(v["id"], json!(hid), "history_id is the row, not the dedup receipt: {v}");
+        let app = axum::Router::new().nest("/api/history", crate::api::history::routes()).with_state(state.clone());
+        let req = axum::http::Request::get(format!("/api/history/{hid}")).body(axum::body::Body::empty()).unwrap();
+        let res = tower::ServiceExt::oneshot(app, req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let row: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(row["session"], "hid-lane", "{row}");
+        assert_eq!(row["text"], text, "/api/history/{hid} is the row the send recorded: {row}");
     }
 
     /// The owner's words relayed by the worker's own Chat tab are delivered as

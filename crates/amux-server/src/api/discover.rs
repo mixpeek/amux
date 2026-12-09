@@ -349,6 +349,13 @@ pub(crate) fn tool_defs() -> Value {
         { "name": "troubleshoot", "title": "What is wrong right now",
           "description": "The server's health and commit, whether a deploy is in progress, the failing invariants, and the error groups in the logs over since_h hours (default 1), together, with what to read next.",
           "inputSchema": { "type": "object", "properties": { "since_h": { "type": "number" } } }, "annotations": ro },
+        { "name": "ask", "title": "Ask a worker and wait for its answer",
+          "description": "Send text to a worker as yourself (POST /api/sessions/<worker>/send) and wait up to wait_s seconds (default 120, 5 to 600) for that worker's reply to this message (GET /api/history/<history_id>/reply, read every 3 s). Returns history_id, found, reply_text, ended and waited_s. When the worker has not answered in time, found is false: keep the history_id and read GET /api/history/<history_id>/reply later with call.",
+          "inputSchema": { "type": "object", "properties": {
+              "worker": { "type": "string", "description": "the worker's name" },
+              "text": { "type": "string" },
+              "wait_s": { "type": "number", "description": "seconds to wait for the reply, default 120, 5 to 600" } }, "required": ["worker", "text"] },
+          "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false } },
         { "name": "events", "title": "Events you can subscribe to",
           "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
           "inputSchema": { "type": "object", "properties": { "type": { "type": "string" } } }, "annotations": ro },
@@ -421,12 +428,79 @@ pub(crate) fn call_refusal(method: &str, path: &str) -> Option<&'static str> {
     None
 }
 
+/// The ask tool's arguments: worker, text and how long to wait, or why not.
+pub(crate) fn ask_args(args: &Value) -> Result<(String, String, u64), &'static str> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let worker = s("worker");
+    if worker.is_empty() {
+        return Err("worker is the worker's name");
+    }
+    // It becomes a path segment of the send route.
+    if !worker.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || worker.starts_with('.') {
+        return Err("worker is a worker name: letters, digits, '-', '_' and '.'");
+    }
+    let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    if text.trim().is_empty() {
+        return Err("text is what to ask the worker");
+    }
+    let wait = args.get("wait_s").and_then(Value::as_f64).filter(|w| w.is_finite()).unwrap_or(120.0).clamp(5.0, 600.0);
+    Ok((worker, text, wait as u64))
+}
+
+/// Ask: the send route, then the correlated reply route, both as the caller.
+/// No new primitive: a send and a history read an agent could make with
+/// `call`, joined so a question is not fire-and-forget (AF-1719).
+async fn ask(headers: &HeaderMap, args: &Value) -> Value {
+    let (worker, text, wait_s) = match ask_args(args) {
+        Ok(a) => a,
+        Err(why) => return text_result(&json!({ "error": why, "code": "mcp_ask_refused" }), true),
+    };
+    let id = identity(headers);
+    let (code, sent) = local(&id, "POST", &format!("/api/sessions/{worker}/send"), Some(json!({ "text": text }))).await;
+    if !(200..300).contains(&code) || sent.get("ok").and_then(Value::as_bool) == Some(false) {
+        return text_result(&json!({ "error": "the send did not go", "status": code, "send": sent }), true);
+    }
+    let Some(hid) = sent.get("history_id").and_then(Value::as_i64) else {
+        tracing::warn!(target: "amux::discover", worker = %worker, measured = false, n_considered = 0, verdict = "mcp_ask_unrecorded",
+            "ask: the send answered without a history_id, so no reply can be correlated");
+        return text_result(&json!({ "error": "the send recorded no history row, so its reply cannot be read", "send": sent }), true);
+    };
+    let reply_path = format!("/api/history/{hid}/reply");
+    let started = std::time::Instant::now();
+    let deadline = std::time::Duration::from_secs(wait_s);
+    loop {
+        let (rc, r) = local(&id, "GET", &reply_path, None).await;
+        let waited_s = started.elapsed().as_secs();
+        let measured = r.get("measured").and_then(Value::as_bool).unwrap_or(false);
+        let n_considered = r.get("n_considered").and_then(Value::as_u64).unwrap_or(0);
+        if rc == 200 && r.get("found").and_then(Value::as_bool) == Some(true) {
+            tracing::info!(target: "amux::discover", worker = %worker, history_id = hid, waited_s, measured, n_considered,
+                verdict = "mcp_ask_answered", "ask: the worker answered");
+            return text_result(&json!({ "history_id": hid, "found": true, "reply_text": r.get("text").cloned().unwrap_or(Value::Null),
+                "ended": r.get("ended").cloned().unwrap_or(Value::Null), "at": r.get("at").cloned().unwrap_or(Value::Null),
+                "waited_s": waited_s, "measured": measured, "n_considered": n_considered }), false);
+        }
+        if started.elapsed() + std::time::Duration::from_secs(3) > deadline {
+            tracing::info!(target: "amux::discover", worker = %worker, history_id = hid, waited_s, measured, n_considered,
+                verdict = "mcp_ask_timed_out", "ask: no reply within the wait");
+            let mut out = json!({ "history_id": hid, "found": false, "reply_text": Value::Null, "ended": Value::Null,
+                "waited_s": waited_s, "measured": measured, "n_considered": n_considered,
+                "next": format!("GET {reply_path} later (call), or ask again with a longer wait_s") });
+            if let Some(why) = r.get("why_unmeasured").or_else(|| r.get("error")) {
+                out["why_unmeasured"] = why.clone();
+            }
+            return text_result(&out, false);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
 async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     // A published app is held to its own allowlist, and its token is consumed
     // before this handler, so the loopback hop could not carry it: the call
     // would reach the API as nobody. An app calls the API directly instead.
-    if matches!(name, "call" | "troubleshoot" | "events") && headers.contains_key(super::app_identity::ACTOR_HEADER) {
+    if matches!(name, "call" | "ask" | "troubleshoot" | "events") && headers.contains_key(super::app_identity::ACTOR_HEADER) {
         tracing::warn!(target: "amux::discover", tool = name, measured = true, n_considered = 1, verdict = "mcp_call_app_refused",
             "a published app asked the MCP server to call the API for it; refused");
         return text_result(&json!({ "error": "a published app calls the amux API directly, within its allowlist", "code": "mcp_call_app_refused" }), true);
@@ -454,6 +528,7 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
             tracing::info!(target: "amux::discover", method = %method, path = %path, status = code, measured = true, n_considered = 1, verdict = "mcp_call", "an MCP client called the amux API");
             text_result(&json!({ "status": code, "body": body }), !(200..300).contains(&code))
         }
+        "ask" => ask(headers, args).await,
         "troubleshoot" => {
             let since = args.get("since_h").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.1, 168.0);
             let id = identity(headers);
@@ -486,7 +561,7 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
                 }
             }
         }
-        other => text_result(&json!({ "error": format!("no tool {other}"), "tools": ["discover", "search", "call", "troubleshoot", "events"] }), true),
+        other => text_result(&json!({ "error": format!("no tool {other}"), "tools": ["discover", "search", "call", "ask", "troubleshoot", "events"] }), true),
     }
 }
 
@@ -637,7 +712,23 @@ mod tests {
         assert!(t.starts_with("# amux for agents"));
         assert!(t.contains("- `crm` ("), "the family index follows the guide");
         let names: Vec<String> = tool_defs().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names, vec!["discover", "search", "call", "troubleshoot", "events"]);
+        assert_eq!(names, vec!["discover", "search", "call", "troubleshoot", "ask", "events"]);
+        let ask = &tool_defs()[4];
+        assert_eq!(ask["inputSchema"]["required"], json!(["worker", "text"]));
+        assert_eq!(ask["annotations"]["readOnlyHint"], false, "ask sends a message");
+    }
+
+    #[test]
+    fn ask_takes_a_worker_and_text_and_a_bounded_wait() {
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi"})), Ok(("amux".into(), "hi".into(), 120)));
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 1})).unwrap().2, 5);
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 9000})).unwrap().2, 600);
+        assert_eq!(ask_args(&json!({"worker": "amux", "text": "hi", "wait_s": 30})).unwrap().2, 30);
+        assert!(ask_args(&json!({"text": "hi"})).is_err());
+        assert!(ask_args(&json!({"worker": "amux", "text": "  "})).is_err());
+        for bad in ["../oauth", "a/b", "a?x=1", ".hidden", "a b"] {
+            assert!(ask_args(&json!({"worker": bad, "text": "hi"})).is_err(), "{bad} must be refused");
+        }
     }
 
     #[test]
@@ -672,15 +763,18 @@ mod tests {
         let (st, _) = rpc(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await;
         assert_eq!(st, StatusCode::ACCEPTED);
         let (_, tools) = rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
-        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+        assert!(tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "ask"), "tools/list carries ask");
+        let (_, a) = rpc(json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"ask","arguments":{"text":"hi"}}})).await;
+        assert_eq!((a["result"]["isError"].as_bool(), a["result"]["structuredContent"]["code"].as_str()), (Some(true), Some("mcp_ask_refused")));
         let (_, d) = rpc(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"discover","arguments":{"family":"schedules"}}})).await;
         assert_eq!(d["result"]["structuredContent"]["family"], "schedules");
         let (_, c) = rpc(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"call","arguments":{"method":"GET","path":"/oauth/token"}}})).await;
         assert_eq!((c["result"]["isError"].as_bool(), c["result"]["structuredContent"]["code"].as_str()), (Some(true), Some("mcp_call_refused")));
-        for tool in ["call", "troubleshoot", "events"] {
+        for tool in ["call", "ask", "troubleshoot", "events"] {
             let req = axum::http::Request::post("/api/mcp-server").header("content-type", "application/json")
                 .header(super::super::app_identity::ACTOR_HEADER, "app:x")
-                .body(axum::body::Body::from(json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":tool,"arguments":{"method":"GET","path":"/api/board"}}}).to_string())).unwrap();
+                .body(axum::body::Body::from(json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":tool,"arguments":{"method":"GET","path":"/api/board","worker":"amux","text":"hi"}}}).to_string())).unwrap();
             let res = tower::ServiceExt::oneshot(app.clone(), req).await.unwrap();
             let v: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4 << 20).await.unwrap()).unwrap();
             assert_eq!(v["result"]["structuredContent"]["code"], "mcp_call_app_refused", "{tool}: an app's call never takes the loopback hop");
