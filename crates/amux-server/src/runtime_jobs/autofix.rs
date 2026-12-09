@@ -7884,14 +7884,22 @@ async fn fetch_ci_runs(now: f64) -> (Vec<CiRun>, Vec<Suppressed>) {
             timeout_s,
         )
         .await
-        .map(|log| (ci_failing_test_paths(&log), ci_playwright_summary(&log)))
-        .unwrap_or_default();
-        let (tests, summary) = tests;
+        .map(|log| (ci_failing_test_paths(&log), ci_playwright_summary(&log)));
+        // An unread log (rate limit, network, 404) is unmeasured, never "no
+        // specs failed" (land review on the GitHub #506 change).
+        let unread = tests.as_ref().err().cloned();
+        let (tests, summary) = tests.unwrap_or_default();
         let fmt = |v: &[(String, String)]| v.iter().map(|(p, f)| format!("{f} [{p}]")).collect::<Vec<_>>();
         let (hard, flaky) = (fmt(&summary.failed), fmt(&summary.flaky));
-        tracing::info!(run = run_id, workflow = %wf_name_for_log(&runs, run_id), hard_failed = hard.len(), flaky = flaky.len(),
-            measured = true, n_considered = hard.len() + flaky.len(), verdict = "ci_red_specs_split",
-            "ci: a red run's Playwright summary read: hard failures and flaky specs apart");
+        if unread.is_none() {
+            tracing::info!(run = run_id, workflow = %wf_name_for_log(&runs, run_id), hard_failed = hard.len(), flaky = flaky.len(),
+                measured = true, n_considered = hard.len() + flaky.len(), verdict = "ci_red_specs_split",
+                "ci: a red run's Playwright summary read: hard failures and flaky specs apart");
+        } else {
+            tracing::warn!(run = run_id, workflow = %wf_name_for_log(&runs, run_id), measured = false, n_considered = 0,
+                why_unmeasured = %unread.unwrap_or_default(), verdict = "ci_red_specs_unread",
+                "ci: a red run's failed-job log could not be read, so its specs are unknown");
+        }
         let owners = ci_test_owners(&repo, &tests).await;
         for r in runs.iter_mut().filter(|r| r.run_id == run_id) {
             r.failing_tests = tests.clone();
