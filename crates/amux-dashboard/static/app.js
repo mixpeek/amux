@@ -1,3 +1,27 @@
+// ── A tab hidden for a minute goes dormant (Ethan, 2026-12-09: "tabs should be
+// more light weight") ─────────────────────────────────────────────────────
+// One Mac app ran ~29 copies of this page (tabs, Workspace tiles, split panes),
+// and a tab out of sight still ran every periodic timer and held its event
+// stream: about 80,000 requests an hour from one device, while workers opened
+// with `amux attach` stayed fast. Every setInterval made after this line skips
+// its tick while the page is dormant; the few that must keep going in the
+// background (uploads, queued dictation, recordings) are marked with
+// _amuxWakeful(fn). Dormancy itself, the stream close and the wake-up live
+// beside _onClientResume, which already reconnects and refreshes a page that
+// comes back into view. window._dormantSkips counts the skipped ticks.
+(function () {
+  const raw = window.setInterval.bind(window);
+  window._amuxDormant = false;
+  window._dormantSkips = 0;
+  window._amuxWakeful = fn => { fn._wakeful = true; return fn; };
+  window.setInterval = function (fn, ms, ...args) {
+    if (typeof fn !== 'function' || fn._wakeful) return raw(fn, ms, ...args);
+    return raw(function () {
+      if (window._amuxDormant) { window._dormantSkips++; return; }
+      return fn.apply(this, arguments);
+    }, ms, ...args);
+  };
+})();
 // ── localStorage write guard (disk RCA 2026-10-14, 2026-10-15) ──────────────
 // WebKit keeps localStorage in SQLite and appends every write to its WAL, which
 // it does not shrink while the app runs. The dashboard rewrote its caches on
@@ -14286,12 +14310,13 @@ function _homeEnsureTimer() {
   // or automated browser can report hidden while a person is looking at it
   // (the first Dana run sat on "Working on it" for minutes over a finished
   // answer). Coming back to the tab refreshes at once.
-  _home.timer = setInterval(() => {
+  // Kept awake through dormancy for the same reason (_amuxWakeful).
+  _home.timer = setInterval(_amuxWakeful(() => {
     if (!_HOME_VIEWS[activeView]) return;
     tick++;
     const hurry = _home.open && _home.openStatus !== 'ready';
     if (document.hidden ? tick % 8 === 0 : (hurry || tick % 2 === 0)) _homeRefresh();
-  }, 2000);
+  }), 2000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && _HOME_VIEWS[activeView]) _homeRefresh(); });
 function _homeLeave() {
@@ -33281,7 +33306,7 @@ function _dictOutboxHTML(q) {
 // Queued clips go out with the outbox's own pass (runSyncBanner), which already
 // runs on reconnect and on its backoff timer; this tick only wakes it for clips.
 window.addEventListener('online', () => { setTimeout(() => { if (_dictPendingN) runSyncBanner(true); }, 1500); });
-setInterval(() => { if ((typeof online === 'undefined' || online) && _dictPendingN) runSyncBanner(true); }, 45000);
+setInterval(_amuxWakeful(() => { if ((typeof online === 'undefined' || online) && _dictPendingN) runSyncBanner(true); }), 45000);
 // The Mac app is told the saved microphone on each take's start; read it now so
 // the first take has it without waiting.
 if (typeof _dictNativeBridge === 'function' && _dictNativeBridge()) setTimeout(() => { _dictSettingsLoad(); }, 0);
@@ -63988,7 +64013,35 @@ function _onClientResume(reason) {
   }
 }
 setTimeout(_resumePendingUploads, 1000);
-setInterval(_resumePendingUploads, 30000);
+// Dormancy (see the top of this file). The stream is closed so the server
+// stops pushing to a tab nobody sees; _onClientResume reopens it and refreshes
+// the data when the tab is shown, as it already does after sleep.
+// localStorage amux_dormant_after_ms shortens it (e2e/tab-dormant.spec.ts).
+const _DORMANT_AFTER_MS = (() => { try { return Number(localStorage.getItem('amux_dormant_after_ms')) || 60000; } catch (e) { return 60000; } })();
+let _dormantTimer = 0, _dormantAt = 0, _dormantSkipsAtSleep = 0, _pageWokeAt = 0;
+function _pageSleep() {
+  _dormantTimer = 0;
+  if (!document.hidden || window._amuxDormant) return;
+  window._amuxDormant = true;
+  _dormantAt = Date.now();
+  _dormantSkipsAtSleep = window._dormantSkips;
+  if (_sse) { try { _sse.close(); } catch (e) {} _sse = null; _liveSSE = false; }
+  // An offline-copy pass in flight stops too; the shown tab's next pass resumes it.
+  if (_prefetchRunning) _prefetchAbort = true;
+}
+function _pageWake() {
+  if (!window._amuxDormant) return;
+  window._amuxDormant = false;
+  _pageWokeAt = Date.now();
+  try { _interactionDiagnostic({kind: 'page-dormant', verdict: 'page_woke', dormant_ms: Date.now() - _dormantAt,
+    ticks_skipped: window._dormantSkips - _dormantSkipsAtSleep, measured: true, n_considered: 1}); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (!_dormantTimer) _dormantTimer = setTimeout(_pageSleep, _DORMANT_AFTER_MS); return; }
+  clearTimeout(_dormantTimer); _dormantTimer = 0;
+  _pageWake();
+});
+setInterval(_amuxWakeful(() => _resumePendingUploads()), 30000);
 document.addEventListener('visibilitychange', () => _onClientResume('visibility'));
 window.addEventListener('pageshow',  e => _onClientResume(e.persisted ? 'bfcache' : 'pageshow'));
 window.addEventListener('focus',     () => _onClientResume('focus'));
@@ -64018,7 +64071,9 @@ setInterval(() => {
   // Silence is the only evidence a hang produces, so latch on silence. This is
   // deliberately generous — well past the 18s zombie threshold and a poll cycle
   // behind it — so an ordinary slow response can never trip it.
-  if (online && (Date.now() - (_lastDataTime || _pageLoadTime)) > _NO_CONTACT_MS) {
+  // A tab just woken from dormancy had no stream on purpose; give the
+  // reconnect 15 s before silence counts as lost contact.
+  if (online && Date.now() - _pageWokeAt > 15000 && (Date.now() - (_lastDataTime || _pageLoadTime)) > _NO_CONTACT_MS) {
     setOnline(false);
   }
   // Repaint every tick. updateConnectionStatus ran on events, and a hung tunnel
@@ -78703,7 +78758,7 @@ async function _recorderScheduleSync() {
   // `recording` counts: another window's recording is adopted here once its lease lapses.
   const liveId = _recorderLive && _recorderLive.id;
   try { pending = (await _recorderList()).filter(m => ['local', 'failed', 'syncing'].includes(m.state) || (m.state === 'recording' && m.id !== liveId)).length; } catch (e) {}
-  if (pending && !_recorderSyncTimer) _recorderSyncTimer = setInterval(() => _recorderSync(), 60000);
+  if (pending && !_recorderSyncTimer) _recorderSyncTimer = setInterval(_amuxWakeful(() => _recorderSync()), 60000);
   if (!pending && _recorderSyncTimer) { clearInterval(_recorderSyncTimer); _recorderSyncTimer = 0; }
 }
 

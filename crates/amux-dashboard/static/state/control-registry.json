@@ -4734,6 +4734,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pageWake": {
+      "kind": "command._pageWake",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pagesEnter": {
       "kind": "command._pagesEnter",
       "feedback_required": true,
