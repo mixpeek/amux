@@ -205,7 +205,7 @@ test('a worker plans a touch, the owner approves it, the worker records it done,
   test.setTimeout(90_000);
   const R = info.project.name + '-' + Math.random().toString(36).slice(2, 6);
   await openCrm(page);
-  const made = await api(page, 'POST', '/contacts', { name: 'Agent Target ' + R, email: `target.${R}@example.com` });
+  const made = await api(page, 'POST', '/contacts', { name: 'Agent Target ' + R, email: `target.${R}@example.com`, linkedin: 'linkedin.com/in/target-' + R });
   const id = made.body.id;
   // A worker: plans a LinkedIn DM with a draft (its own session header).
   const asWorker = (m: string, p: string, b?: any) => page.evaluate(async ([mm, pp, bb]) => {
@@ -383,7 +383,7 @@ test('outbound review: a draft is read with its brief and checks, edited, approv
     const r = await fetch('/api/crm' + pp, { method: mm, headers: (window as any)._authHeaders({ 'Content-Type': 'application/json', 'X-Amux-Session': w }), body: bb ? JSON.stringify(bb) : undefined });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   }, [m, p, b, W] as const);
-  const person = async (name: string, extra: any = {}) => (await api(page, 'POST', '/contacts', { name, email: `${name.split(' ')[0].toLowerCase()}.${R}@renderwell-${R}.io`, company: 'Renderwell ' + R, role: 'Founder', icp_grade: 'A', notes: 'Starred amux after exploring tools for concurrent coding sessions ' + R, ...extra })).body.id;
+  const person = async (name: string, extra: any = {}) => (await api(page, 'POST', '/contacts', { name, email: `${name.split(' ')[0].toLowerCase()}.${R}@renderwell-${R}.io`, company: 'Renderwell ' + R, role: 'Founder', icp_grade: 'A', notes: 'Starred amux after exploring tools for concurrent coding sessions ' + R, linkedin: `linkedin.com/in/${name.split(' ')[0].toLowerCase()}-${R}`, ...extra })).body.id;
   const nina = await person('Nina Park'), jon = await person('Jon Bell'), sam = await person('Sam Reed');
   const draft = async (id: string, text: string) => { const t = await asWorker('POST', '/touches', { contact_id: id, channel: 'linkedin', action: 'dm', body: text }); expect(t.status).toBe(201); return t.body.id; };
   // Sam's first: waiting drafts list oldest first, so Jon's is the one after Nina's.
@@ -613,7 +613,7 @@ test('bulk: the owner approves two drafts at once and declines one with a note',
   await openCrm(page);
   const ids: string[] = [];
   for (const n of ['A', 'B', 'C']) {
-    const p = (await api(page, 'POST', '/contacts', { name: 'Bulk ' + n + ' ' + R, email: `bulk${n}.${R}@example.com` })).body.id;
+    const p = (await api(page, 'POST', '/contacts', { name: 'Bulk ' + n + ' ' + R, email: `bulk${n}.${R}@example.com`, linkedin: `linkedin.com/in/bulk${n}-${R}` })).body.id;
     const t = await page.evaluate(async ([id, r]) => (await (await fetch('/api/crm/touches', { method: 'POST', headers: (window as any)._authHeaders({ 'Content-Type': 'application/json', 'X-Amux-Session': 'crm-bulk' }), body: JSON.stringify({ contact_id: id, channel: 'linkedin', action: 'dm', body: 'Hi there ' + r }) })).json()).id, [p, R] as const);
     ids.push(t);
   }
