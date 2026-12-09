@@ -752,11 +752,27 @@ pane_agent_state() {
   comm=$(ps -p "$pid" -o comm= 2>/dev/null) || return 2
   comm="${comm##*/}"; comm="${comm#-}"
   case "$comm" in bash|zsh|sh|dash|fish|ksh|tcsh|csh) ;; *) return 0 ;; esac
-  kids=$(pgrep -P "$pid" 2>/dev/null | paste -sd, -) || kids=""
-  [[ -n "$kids" ]] || return 1
-  local stats
-  stats=$(ps -p "$kids" -o stat= 2>/dev/null) || return 2
-  grep -qv '^[[:space:]]*Z' <<<"$stats" && return 0
+  # An agent is a live process below the pane that is not itself a shell. The
+  # launch line runs the agent inside `/bin/sh -c "cd ... && claude ..."`, and
+  # after a stop that wrapper can outlive the agent it ran: 2026-12-09, a pane
+  # holding only the wrapper read as an agent, so `amux start` answered
+  # "already running" for a stopped worker (mixpeek-general). Three levels
+  # cover pane shell -> wrapper -> agent with one to spare.
+  local frontier="$pid" depth next k st kc
+  for depth in 1 2 3; do
+    next=""
+    for k in $(pgrep -P "$frontier" 2>/dev/null | tr '\n' ' '); do
+      st=$(ps -p "$k" -o stat= 2>/dev/null) || continue
+      [[ "$st" == *Z* ]] && continue
+      kc=$(ps -p "$k" -o comm= 2>/dev/null); kc="${kc##*/}"; kc="${kc#-}"
+      case "$kc" in
+        bash|zsh|sh|dash|fish|ksh|tcsh|csh) next="${next:+$next,}$k" ;;
+        *) return 0 ;;
+      esac
+    done
+    [[ -n "$next" ]] || return 1
+    frontier="$next"
+  done
   return 1
 }
 # A worker whose session exists AND whose pane still runs its agent.

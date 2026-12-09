@@ -92,6 +92,27 @@ else
   bad "B: a live worker was not reported as running, or its pane changed" "$OUT"
 fi
 
+# ── E: a launch wrapper left with no agent under it (2026-12-09) ──────────────
+# The launch runs the agent inside `/bin/sh -c "cd ... && claude ..."`, and a
+# stop can leave that wrapper alive with nothing under it. mixpeek-general read
+# "already running" in that shape after a stop.
+fresh_session bash --noprofile --norc -c 'sh -c "read x"; true'
+if run_start "$AMUX_BIN"; then RC=0; else RC=$?; fi; OUT=$(cat "$WORK/out"); AFTER=$(pane_pid)
+if [ "$RC" -eq 0 ] && ! grep -q "already running" <<<"$OUT" && [ -n "$AFTER" ] && has_live_child "$AFTER"; then
+  ok "E: a wrapper shell with no agent under it is replaced and the worker launches"
+else
+  bad "E: a stopped worker's leftover wrapper read as running (rc=$RC)" "$OUT"
+fi
+# E2: the same wrapper with a live agent under it is a running worker.
+fresh_session bash --noprofile --norc -c 'sh -c "sleep 300; true"; true'
+BEFORE=$(pane_pid)
+if run_start "$AMUX_BIN"; then RC=0; else RC=$?; fi; OUT=$(cat "$WORK/out")
+if grep -q "already running" <<<"$OUT" && [ "$(pane_pid)" = "$BEFORE" ]; then
+  ok "E2: a wrapper with a live agent under it is left alone"
+else
+  bad "E2: a wrapped live agent was replaced" "$OUT"
+fi
+
 # ── C: the agent is the pane process itself, with no children ─────────────────
 fresh_session sleep 300
 BEFORE=$(pane_pid)
