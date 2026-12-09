@@ -1112,6 +1112,16 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
     for (id, ty, data) in rows {
         last = id;
         let d: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+        // Only amux's own readers say mail or a message arrived (outbound e2e
+        // test, 12-09): a worker may emit email.received as itself, and before
+        // this its event attached to the contact, emitted crm.contact.replied
+        // and stopped their sequence. A worker's event carries _emitted_by;
+        // the inbox and LinkedIn readers write none.
+        if let Some(by) = d.get(super::signals::EMITTED_BY).and_then(Value::as_str) {
+            tracing::warn!(target: "amux::crm", event = id, event_type = %ty, emitted_by = %by, measured = true, n_considered = 1,
+                verdict = "crm_capture_worker_event_ignored", "a worker-emitted inbound event is no contact's reply");
+            continue;
+        }
         let (contact, name, channel, subject, snippet, msg) = if ty == "email.received" {
             // A bounce of a cold email lands in the inbox that sent it: the
             // person reads bounced, and an inbox bouncing too much is paused.
@@ -1554,6 +1564,11 @@ mod tests {
         }
         let (n, replied) = capture_events(&conn).unwrap();
         assert_eq!(n, 2, "one mail and one message; the newsletter and the repeat are not");
+
+        // A worker's own email.received (it carries _emitted_by) is no reply.
+        conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'lane')",
+            rusqlite::params![now as f64, json!({"from_address": "ada@acme.io", "subject": "fake", "message_id": "<w1>", "_emitted_by": "lane"}).to_string()]).unwrap();
+        assert_eq!(capture_events(&conn).unwrap(), (0, vec![]), "a worker cannot make a contact reply");
 
         // AF-1693: our own mail is no reply. A digest from info@ (a contact by
         // accident) to ethan@ on the same domain, and mail from a CRM sending
