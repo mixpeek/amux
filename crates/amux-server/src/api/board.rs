@@ -10237,6 +10237,217 @@ mod progress_notify_dedupe_tests {
     }
 }
 
+/// Shared per-lane window for qualifying note wakes. Ordinary peer progress
+/// stays on the card; state changes and verdicts retain immediate delivery.
+const WAKE_WINDOW_SECS: f64 = 900.0;
+
+fn wake_author_is_privileged(author: &str) -> bool {
+    let a = author.trim().to_ascii_lowercase();
+    a.starts_with("coordinator") || matches!(a.as_str(), "james" | "human" | "ethan" | "badschaff")
+}
+
+#[derive(Default)]
+struct WakeLaneState {
+    last_delivered_at: Option<f64>,
+    pending: usize,
+}
+
+static WAKE_STATE: std::sync::Mutex<Option<std::collections::HashMap<String, WakeLaneState>>> =
+    std::sync::Mutex::new(None);
+
+/// A pending wake reserves the shared lane slot while its asynchronous enqueue
+/// runs. Dropping the permit (including cancellation) releases the reservation.
+struct WakePermit {
+    lane: String,
+    tracked: bool,
+}
+
+impl WakePermit {
+    fn finish(mut self, delivered_at: Option<f64>) {
+        self.release(delivered_at);
+    }
+
+    fn release(&mut self, delivered_at: Option<f64>) {
+        if !self.tracked {
+            return;
+        }
+        if let Ok(mut guard) = WAKE_STATE.lock() {
+            if let Some(lanes) = guard.as_mut() {
+                if let Some(state) = lanes.get_mut(&self.lane) {
+                    if let Some(at) = delivered_at {
+                        state.last_delivered_at = Some(
+                            state.last_delivered_at.map_or(at, |last| last.max(at)),
+                        );
+                    }
+                    state.pending = state.pending.saturating_sub(1);
+                }
+            }
+        }
+        self.tracked = false;
+    }
+}
+
+impl Drop for WakePermit {
+    fn drop(&mut self) {
+        self.release(None);
+    }
+}
+
+/// Reserve the shared lane slot until enqueue succeeds or fails. State changes,
+/// verdicts and review requests bypass the window. Human/coordinator notes are
+/// limited per lane; ordinary peer progress does not wake.
+/// FAIL OPEN on a poisoned lock only for qualifying notes.
+fn wake_reserve_at(
+    lane: &str,
+    author: &str,
+    state_changed: bool,
+    verdict_note: bool,
+    now: f64,
+) -> Result<WakePermit, String> {
+    let urgent = state_changed || verdict_note;
+    if !urgent && !wake_author_is_privileged(author) {
+        return Err("ordinary progress is saved on the card without waking the lane".to_string());
+    }
+    let Ok(mut guard) = WAKE_STATE.lock() else {
+        return Ok(WakePermit { lane: lane.to_string(), tracked: false });
+    };
+    let lanes = guard.get_or_insert_with(Default::default);
+    let state = lanes.entry(lane.to_string()).or_default();
+    if !urgent {
+        let last = state.last_delivered_at;
+        if state.pending > 0 || last.is_some_and(|at| now - at < WAKE_WINDOW_SECS) {
+            return Err(format!(
+                "{lane} was already woken or is being woken within the last 15 minutes and this note changes no status or \
+                 blocked_on (batched, AMUX-364); the note is saved on the card and they will see it \
+                 on their next card read. Use a status change or `amux board ask` if it is urgent."
+            ));
+        }
+    }
+    state.pending += 1;
+    Ok(WakePermit { lane: lane.to_string(), tracked: true })
+}
+
+fn wake_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Reserve + commit in one step (tests and replay model a delivered wake).
+#[cfg(test)]
+fn wake_throttle_at(
+    lane: &str,
+    author: &str,
+    state_changed: bool,
+    verdict_note: bool,
+    now: f64,
+) -> Option<String> {
+    match wake_reserve_at(lane, author, state_changed, verdict_note, now) {
+        Ok(permit) => {
+            permit.finish(Some(now));
+            None
+        }
+        Err(reason) => Some(reason),
+    }
+}
+
+fn wake_throttle(lane: &str, author: &str, state_changed: bool, verdict_note: bool) -> Result<WakePermit, String> {
+    wake_reserve_at(lane, author, state_changed, verdict_note, wake_now())
+}
+
+fn is_review_verdict_note(note: &str) -> bool {
+    note.lines()
+        .any(|line| line.trim_start().starts_with("VERDICT:"))
+}
+
+/// An explicit request for review appended to a card already in review. It is
+/// delivered to the reviewer immediately, unlike ordinary progress.
+fn is_explicit_review_request(note: &str) -> bool {
+    let lower = note.to_ascii_lowercase();
+    ["review request", "request review", "please review", "ready for review"]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+}
+
+/// AMUX-364 item 2: a reviewer's progress note on a card in review is saved on
+/// the card but never wakes the author lane. Verdict notes still wake.
+fn review_progress_stays_on_card(
+    reviewer: Option<&str>,
+    caller: &str,
+    in_review: bool,
+    note: Option<&str>,
+) -> bool {
+    let is_reviewer = reviewer.map(str::trim).is_some_and(|r| !r.is_empty() && r == caller);
+    in_review && is_reviewer && note.is_some_and(|n| !is_review_verdict_note(n))
+}
+
+#[cfg(test)]
+mod wake_throttle_tests {
+    use super::*;
+
+    #[test]
+    fn reviewer_progress_notes_do_not_wake_author_but_verdicts_do() {
+        let p = Some("review progress: tests running");
+        let v = Some("VERDICT: MERGE at abc");
+        assert!(review_progress_stays_on_card(Some("rev"), "rev", true, p));
+        assert!(!review_progress_stays_on_card(Some("rev"), "rev", true, v));
+        assert!(!review_progress_stays_on_card(Some("rev"), "peer", true, p));
+        assert!(!review_progress_stays_on_card(Some("rev"), "rev", false, p));
+        assert!(!review_progress_stays_on_card(None, "rev", true, p));
+    }
+
+    #[test]
+    fn ordinary_progress_never_wakes_either_path() {
+        let t0 = 1_000_000.0;
+        for lane in ["owner-progress", "reviewer-progress"] {
+            assert!(wake_reserve_at(lane, "peer", false, false, t0).is_err());
+            assert!(wake_reserve_at(lane, "peer", false, false, t0 + 901.0).is_err());
+        }
+    }
+
+    #[test]
+    fn qualifying_notes_share_lane_window_and_urgent_events_bypass_it() {
+        let t0 = 2_000_000.0;
+        assert!(wake_throttle_at("lane-shared", "human", false, false, t0).is_none());
+        assert!(wake_throttle_at("lane-shared", "coordinator-1", false, false, t0 + 1.0).is_some());
+        assert!(wake_throttle_at("lane-shared", "peer", true, false, t0 + 2.0).is_none());
+        assert!(wake_throttle_at("lane-shared", "peer", false, true, t0 + 3.0).is_none());
+        assert!(wake_throttle_at("lane-shared", "human", false, false, t0 + 904.0).is_none());
+        assert!(wake_throttle_at("lane-other", "human", false, false, t0).is_none());
+    }
+
+    #[test]
+    fn reservation_is_atomic_and_failed_enqueue_releases_slot() {
+        let t0 = 4_000_000.0;
+        let pending = wake_reserve_at("lane-pending", "human", false, false, t0).unwrap();
+        assert!(wake_reserve_at("lane-pending", "coordinator", false, false, t0 + 1.0).is_err());
+        drop(pending);
+        let delivered = wake_reserve_at("lane-pending", "human", false, false, t0 + 2.0).unwrap();
+        delivered.finish(Some(t0 + 2.0));
+        assert!(wake_reserve_at("lane-pending", "human", false, false, t0 + 3.0).is_err());
+    }
+
+    #[test]
+    fn review_verdict_is_recognized() {
+        assert!(is_review_verdict_note("VERDICT: CHANGES at abc - fix this"));
+        assert!(is_review_verdict_note("context first\n  VERDICT: MERGE at abc"));
+        assert!(!is_review_verdict_note("review progress: tests are still running"));
+    }
+
+    #[test]
+    fn explicit_review_request_on_card_in_review_is_urgent_progress_is_not() {
+        let t0 = 5_000_000.0;
+        // A peer's explicit request appended to a card already in review passes.
+        assert!(is_explicit_review_request("Please review the reservation fix"));
+        assert!(wake_reserve_at("lane-rr", "peer", is_explicit_review_request("Review request: rebased"), false, t0).is_ok());
+        // Ordinary peer progress on the same card is still throttled.
+        assert!(!is_explicit_review_request("tests are green locally"));
+        assert!(wake_reserve_at("lane-rr-progress", "peer", false, false, t0).is_err());
+    }
+
+}
+
 enum PatchOut {
     NotFound,
     /// Any pre-write refusal (400/409) with its exact body.
@@ -10273,7 +10484,7 @@ enum PatchOut {
         /// (session, from_status, to_status) when a status change happened,
         /// for reactive pickup: if the transition freed the lane (done/verified/
         /// discarded), fire an immediate pickup instead of waiting 60s.
-        status_transition: Option<(String, String, String)>,
+        status_transition: Option<Box<(String, String, String)>>,
         /// (owner_session, title, note) when a NON-owner appended a progress
         /// note to someone else's card (AVE-36). `amux board progress`
         /// reported success while notifying nobody, and `ask` notified — with
@@ -10282,7 +10493,13 @@ enum PatchOut {
         /// a row on a card they were actively working. The write that already
         /// happens gains its consequence: a named consumer (the owner), at
         /// the next turn boundary, deduped.
-        progress_notify: Option<(String, String, String)>,
+        progress_notify: Option<Box<(String, String, String)>>,
+        /// AMUX-364: status or blocked_on moved in this same PATCH. Only such
+        /// a note, a review verdict, or one from a human/coordinator may wake
+        /// the owner more than once per WAKE_WINDOW_SECS.
+        wake_state_changed: bool,
+        /// Review verdict notes are actionable even during the batching window.
+        wake_verdict: bool,
         /// The REVIEWER a note in `review` is actually for (AMUX-3771). Separate
         /// from `progress_notify` because owner and reviewer are different roles
         /// and the workaround this replaces was to conflate them.
@@ -11246,7 +11463,10 @@ pub async fn patch_item(
     };
     let slot_w = slot.clone();
     let id_w = id.clone();
-    let caller_for_notify = caller_lane.clone();
+    // AMUX-364: a verified local human has an empty caller_lane (kept empty on
+    // purpose for the guards), but their notes DO qualify to wake the owner.
+    let notify_human = is_local_member;
+    let caller_for_notify = if notify_human { "human".to_string() } else { caller_lane.clone() };
     // AMUX-5238: the prose this PATCH adds, kept for capture reconciliation
     // after the write lands. Read before `map` moves into the closure.
     let capture_note: String = ["desc_append", "evidence"]
@@ -15069,11 +15289,11 @@ pub async fn patch_item(
             };
             let event = ev_snap(&next, mutation);
             let st = status_event.as_ref().map(|(f, t)| {
-                (
+                Box::new((
                     next.session.clone().unwrap_or_default(),
                     f.clone(),
                     t.clone(),
-                )
+                ))
             });
             // AVE-36: a non-owner's append earns the owner a notice. Self-notes
             // and unattributed callers notify nobody (the automation that
@@ -15100,10 +15320,19 @@ pub async fn patch_item(
                 .filter(|r| !r.is_empty() && *r != caller_lane)
                 .filter(|r| Some(r.as_str()) != next.session.as_deref())
                 .filter(|_| bs::parse_status(&next.status) == Some(TaskStatus::Review));
+            let reviewer_progress_only = review_progress_stays_on_card(
+                next.reviewer.as_deref(),
+                &caller_lane,
+                bs::parse_status(&next.status) == Some(TaskStatus::Review),
+                appended_note_for_reviewer.as_deref(),
+            );
             let progress_notify = appended_note.and_then(|note| {
                 let owner = next.session.clone().unwrap_or_default();
-                (!owner.is_empty() && !caller_lane.is_empty() && owner != caller_lane)
-                    .then(|| (owner, next.title.clone(), note))
+                (!owner.is_empty()
+                    && (!caller_lane.is_empty() || notify_human)
+                    && owner != caller_lane
+                    && !reviewer_progress_only)
+                    .then(|| Box::new((owner, next.title.clone(), note)))
             });
             // A NOTE ON AN ARCHIVED CARD REACHES NOBODY, AND THE WRITE SUCCEEDS
             // (ts-gke, 2026-08-31).
@@ -15160,6 +15389,12 @@ pub async fn patch_item(
                     advisories,
                     status_transition: st,
                     progress_notify,
+                    wake_state_changed: status_event.is_some()
+                        || row.blocked_on.as_deref().map(str::trim).unwrap_or("")
+                            != next.blocked_on.as_deref().map(str::trim).unwrap_or(""),
+                    wake_verdict: appended_note_for_reviewer
+                        .as_deref()
+                        .is_some_and(is_review_verdict_note),
                     // FIRE ON THE TRANSITION INTO REVIEW, not only on a note
                     // append (AMUX-3771, second pass, found by backend).
                     //
@@ -15349,6 +15584,8 @@ pub async fn patch_item(
             advisories,
             status_transition,
             progress_notify,
+            wake_state_changed,
+            wake_verdict,
             reviewer_notify,
         }) => {
             body["applied"] = json!(true);
@@ -15373,7 +15610,7 @@ pub async fn patch_item(
             // AVE-36: the note landed; now say honestly whether the OWNER was
             // told. "progress noted" with nobody notified is how three confirms
             // in a row went unread on a card its owner was actively working.
-            if let Some((owner, title, note)) = progress_notify {
+            if let Some((owner, title, note)) = progress_notify.map(|b| *b) {
                 if !crate::api::session_verbs::is_running(&owner).await {
                     body["owner_notified"] = json!(false);
                     body["owner_notify_reason"] = json!(format!(
@@ -15381,43 +15618,57 @@ pub async fn patch_item(
                          nobody was told; re-run `amux board ask {id}` when they are up if it \
                          needs their attention"
                     ));
-                    // THE NOTE'S CONTENT IS PART OF THE KEY (AMUX-3935).
-                    //
-                    // The key was (owner, card, author) with a 10-minute window, which
-                    // collapses "the same note twice" and "a second, DIFFERENT note
-                    // about the same card" into one case. A review conversation is
-                    // necessarily the second kind: context first, then the verdict that
-                    // rests on it — so the later message is systematically the
-                    // higher-value one, and it is the one that was dropped.
-                    //
-                    // Two instances on 2026-08-30, both from mixpeek-homepage-claude,
-                    // both with that ordering. The first dropped a review verdict
-                    // carrying a BLOCKING condition on how AMUX-3920 should close; it
-                    // reached me only because they appended a pointer to a third card.
-                    // The second dropped a verification result on AMUX-3933 — and the
-                    // note it suppressed was their close-out on THIS defect, which is
-                    // as self-demonstrating as it gets.
-                    //
-                    // Flood protection is preserved exactly: a burst of IDENTICAL
-                    // appends still collapses to one notice. What no longer collapses is
-                    // a note that says something new.
-                } else if !progress_notify_once(&format!(
-                    "{owner}|{id}|{caller_for_notify}|{:x}",
-                    {
-                        use std::hash::{Hash, Hasher};
-                        let mut h = std::collections::hash_map::DefaultHasher::new();
-                        note.hash(&mut h);
-                        h.finish()
-                    }
-                )) {
-                    body["owner_notified"] = json!(false);
-                    body["owner_notify_reason"] = json!(
+                } else {
+                    match wake_throttle(
+                        &owner,
+                        &caller_for_notify,
+                        wake_state_changed,
+                        wake_verdict,
+                    ) {
+                        Err(why) => {
+                            // AMUX-364: batched wakes. The note is saved; only the
+                            // extra turn-boundary interruption is withheld.
+                            body["owner_notified"] = json!(false);
+                            body["owner_notify_reason"] = json!(why);
+                        }
+                        Ok(wake_permit) => {
+                            // THE NOTE'S CONTENT IS PART OF THE KEY (AMUX-3935).
+                            //
+                            // The key was (owner, card, author) with a 10-minute window, which
+                            // collapses "the same note twice" and "a second, DIFFERENT note
+                            // about the same card" into one case. A review conversation is
+                            // necessarily the second kind: context first, then the verdict that
+                            // rests on it — so the later message is systematically the
+                            // higher-value one, and it is the one that was dropped.
+                            //
+                            // Two instances on 2026-08-30, both from mixpeek-homepage-claude,
+                            // both with that ordering. The first dropped a review verdict
+                            // carrying a BLOCKING condition on how AMUX-3920 should close; it
+                            // reached me only because they appended a pointer to a third card.
+                            // The second dropped a verification result on AMUX-3933 — and the
+                            // note it suppressed was their close-out on THIS defect, which is
+                            // as self-demonstrating as it gets.
+                            //
+                            // Flood protection is preserved exactly: a burst of IDENTICAL
+                            // appends still collapses to one notice. What no longer collapses is
+                            // a note that says something new.
+                            if !progress_notify_once(&format!(
+                                "{owner}|{id}|{caller_for_notify}|{:x}",
+                                {
+                                    use std::hash::{Hash, Hasher};
+                                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                                    note.hash(&mut h);
+                                    h.finish()
+                                }
+                            )) {
+                                body["owner_notified"] = json!(false);
+                                body["owner_notify_reason"] = json!(
                         "an IDENTICAL note from you on this card was already delivered in the \
                          last 10 minutes (deduped); the note itself is saved. A note with \
                          different text always delivers (AMUX-3935)."
                     );
-                } else {
-                    let prompt = format!(
+                            } else {
+                                let prompt = format!(
                         // "[board note on ...]", NOT "[amux board note on ...]".
                         // There is no `note` verb; the old header read as a
                         // command a lane could run, in the one position — the
@@ -15430,45 +15681,49 @@ pub async fn patch_item(
                          is delivery of a peer's note, not a status request.)",
                         title.chars().take(60).collect::<String>()
                     );
-                    // REPORT WHAT THE ENQUEUE ACTUALLY DID (AMUX-3938). This
-                    // was `let _ =` followed by an unconditional
-                    // `owner_notified: true`, so the sender was told the owner
-                    // had been notified even when the chokepoint REFUSED — an
-                    // isolated lane, an archived lane, a permanently blocked
-                    // target. That is the same sender/recipient disagreement
-                    // this card family is about: from the sender it looked
-                    // delivered, from the owner it never arrived, and neither
-                    // side could see the mismatch. `steer_enqueue` is
-                    // `#[must_use]` precisely so this is a decision, not an
-                    // oversight; the honest handling is to pass the refusal on.
-                    match crate::api::session_verbs::steer_enqueue(
-                        &state,
-                        &owner,
-                        &prompt,
-                        "board-progress",
-                        &caller_for_notify,
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            body["owner_notified"] = json!(true);
-                            body["owner_notify_note"] = json!(format!(
-                                "{owner} will see the note at their next turn boundary"
-                            ));
-                        }
-                        Err(reason) => {
-                            body["owner_notified"] = json!(false);
-                            body["owner_notify_reason"] = json!(format!(
+                                // REPORT WHAT THE ENQUEUE ACTUALLY DID (AMUX-3938). This
+                                // was `let _ =` followed by an unconditional
+                                // `owner_notified: true`, so the sender was told the owner
+                                // had been notified even when the chokepoint REFUSED — an
+                                // isolated lane, an archived lane, a permanently blocked
+                                // target. That is the same sender/recipient disagreement
+                                // this card family is about: from the sender it looked
+                                // delivered, from the owner it never arrived, and neither
+                                // side could see the mismatch. `steer_enqueue` is
+                                // `#[must_use]` precisely so this is a decision, not an
+                                // oversight; the honest handling is to pass the refusal on.
+                                match crate::api::session_verbs::steer_enqueue(
+                                    &state,
+                                    &owner,
+                                    &prompt,
+                                    "board-progress",
+                                    &caller_for_notify,
+                                )
+                                .await
+                                {
+                                    Ok(_) => {
+                                        wake_permit.finish(Some(wake_now()));
+                                        body["owner_notified"] = json!(true);
+                                        body["owner_notify_note"] = json!(format!(
+                                            "{owner} will see the note at their next turn boundary"
+                                        ));
+                                    }
+                                    Err(reason) => {
+                                        body["owner_notified"] = json!(false);
+                                        body["owner_notify_reason"] = json!(format!(
                                 "the note is saved on the card, but {owner} could NOT be \
                                  notified: {reason}"
                             ));
-                            tracing::warn!(
-                                board_note_undelivered = %owner,
-                                card = %id,
-                                sender = %caller_for_notify,
-                                reason = reason,
-                                "board note saved but owner not notified"
-                            );
+                                        tracing::warn!(
+                                            board_note_undelivered = %owner,
+                                            card = %id,
+                                            sender = %caller_for_notify,
+                                            reason = reason,
+                                            "board note saved but owner not notified"
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -15543,33 +15798,54 @@ pub async fn patch_item(
                             body.get("id").and_then(Value::as_str).unwrap_or(""),
                             title.chars().take(60).collect::<String>()
                         );
-                        match crate::api::session_verbs::steer_enqueue(
-                            &state,
+                        // AMUX-364: same per-lane 15 minute limit as the owner
+                        // path. Entering review (empty note), a status or
+                        // blocked_on change or a verdict always delivers, so a
+                        // review request is never stranded by the throttle.
+                        let review_request =
+                            note.trim().is_empty() || is_explicit_review_request(&note);
+                        let reservation = wake_throttle(
                             &reviewer,
-                            &prompt,
-                            "board-progress",
                             &caller_for_notify,
-                        )
-                        .await
-                        {
-                            Ok(_) => {
-                                body["reviewer_notified"] = json!(true);
-                                body["reviewer_notify_note"] = json!(format!(
-                                    "{reviewer} will see the review request at their next turn \
-                                     boundary"
-                                ));
-                            }
-                            Err(reason) => {
+                            wake_state_changed || review_request,
+                            wake_verdict,
+                        );
+                        match reservation {
+                            Err(why) => {
                                 body["reviewer_notified"] = json!(false);
-                                body["reviewer_notify_reason"] = json!(format!(
-                                    "the note is on the card, but reviewer '{reviewer}' could \
-                                     NOT be notified: {reason}"
-                                ));
-                                tracing::warn!(
-                                    reviewer_undelivered = %reviewer,
-                                    reason = reason,
-                                    "board note: review request not delivered"
-                                );
+                                body["reviewer_notify_reason"] = json!(why);
+                            }
+                            Ok(wake_permit) => {
+                                match crate::api::session_verbs::steer_enqueue(
+                                    &state,
+                                    &reviewer,
+                                    &prompt,
+                                    "board-progress",
+                                    &caller_for_notify,
+                                )
+                                .await
+                                {
+                                    Ok(_) => {
+                                        wake_permit.finish(Some(wake_now()));
+                                        body["reviewer_notified"] = json!(true);
+                                        body["reviewer_notify_note"] = json!(format!(
+                                            "{reviewer} will see the review request at their next turn \
+                                             boundary"
+                                        ));
+                                    }
+                                    Err(reason) => {
+                                        body["reviewer_notified"] = json!(false);
+                                        body["reviewer_notify_reason"] = json!(format!(
+                                            "the note is on the card, but reviewer '{reviewer}' could \
+                                             NOT be notified: {reason}"
+                                        ));
+                                        tracing::warn!(
+                                            reviewer_undelivered = %reviewer,
+                                            reason = reason,
+                                            "board note: review request not delivered"
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -15606,7 +15882,7 @@ pub async fn patch_item(
             // no-ops unless the text names a MSG id.
             let reached_done = status_transition
                 .as_ref()
-                .is_some_and(|(_, _, to)| matches!(to.as_str(), "done" | "verified"));
+                .is_some_and(|b| matches!(b.2.as_str(), "done" | "verified"));
             if capture_note.contains("MSG-") || reached_done {
                 let st = state.clone();
                 let (card, note) = (id.clone(), capture_note.clone());
@@ -15628,7 +15904,7 @@ pub async fn patch_item(
                 });
             }
             // REACTIVE DRIVE through the same gates as the periodic sweep.
-            if let Some((session, _from, to)) = status_transition {
+            if let Some((session, _from, to)) = status_transition.map(|b| *b) {
                 if matches!(to.as_str(), "done" | "verified" | "discarded") && !session.is_empty() {
                     let st = state.clone();
                     crate::db::interactions::spawn(async move {
