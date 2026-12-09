@@ -21540,6 +21540,29 @@ async fn tmux_pane_geometry(name: &str) -> Option<(i64, i64)> {
     parse_pane_geometry(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// [`tmux_pane_geometry`] for the peek, kept five seconds per worker
+/// (2026-12-09). Every live poll, two to four a second per open view, spawned
+/// a second tmux process just to read a size that changes when a pane is
+/// resized; with tmux control mode off each spawn is ~18 ms, far more on a
+/// loaded Mac. A resize shows within five seconds.
+async fn peek_pane_geometry(name: &str) -> Option<(i64, i64)> {
+    type Cache = std::collections::HashMap<String, (std::time::Instant, Option<(i64, i64)>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<Cache>> = std::sync::LazyLock::new(Default::default);
+    if let Some((at, g)) = CACHE.lock().ok().and_then(|c| c.get(name).copied()) {
+        if at.elapsed() < Duration::from_secs(5) {
+            return g;
+        }
+    }
+    let g = tmux_pane_geometry(name).await;
+    if let Ok(mut c) = CACHE.lock() {
+        if c.len() > 1000 {
+            c.clear();
+        }
+        c.insert(name.to_string(), (std::time::Instant::now(), g));
+    }
+    g
+}
+
 /// The parse half of [`tmux_pane_geometry`], split out so it is testable without
 /// tmux. Every rejection below is a shape tmux really produces: an unknown format
 /// specifier comes back as the literal string, a dead session gives empty stdout,
@@ -34003,7 +34026,7 @@ pub(crate) async fn peek_verb(state: &AppState, name: &str, qs: &[(String, Strin
     } else {
         peek_response_at(name, lines, table_cols).await
     };
-    if let (Some((cols, rows)), Some(obj)) = (tmux_pane_geometry(name).await, resp.as_object_mut())
+    if let (Some((cols, rows)), Some(obj)) = (peek_pane_geometry(name).await, resp.as_object_mut())
     {
         obj.insert("pane_cols".into(), json!(cols));
         obj.insert("pane_rows".into(), json!(rows));

@@ -5704,7 +5704,7 @@ pub async fn list_sessions_legacy(
         Ok(json) => {
             let body = filter_isolated_for_peer(&json, &headers);
             let body = filter_for_local_member(&body, &headers);
-            let body = if dashboard_view { dashboard_slim(&body) } else { body };
+            let (body, etag) = sessions_body_etag(body, dashboard_view);
             // CONTENT-hash ETag (AMUX-3504), not a store-rev one: this payload
             // is part store, part scrape (pane previews, token counts), so a
             // rev ETag would serve stale 304s when scrape state moved. The
@@ -5715,12 +5715,6 @@ pub async fn list_sessions_legacy(
             // real changes (age_s/task_board_age churn fixed above); hashed
             // over the FILTERED body, since peers and the owner see different
             // fleets and must never share a validator.
-            let etag = {
-                use sha2::Digest;
-                let mut h = sha2::Sha256::new();
-                h.update(body.as_bytes());
-                format!("\"sess-{}\"", &hex::encode(h.finalize())[..16])
-            };
             if let Some(inm) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
                 if inm == etag || inm == format!("W/{etag}") {
                     let mut h = axum::http::HeaderMap::new();
@@ -5738,10 +5732,45 @@ pub async fn list_sessions_legacy(
             if let Ok(v) = etag.parse() {
                 h.insert("etag", v);
             }
-            (StatusCode::OK, h, body).into_response()
+            (StatusCode::OK, h, String::clone(&body)).into_response()
         }
         Err(e) => discovery_failure(&e, e.to_string()),
     }
+}
+
+/// The body to send and its ETag, reused while the list is unchanged
+/// (2026-12-09). Every request, a 304 included, re-parsed and re-serialized the
+/// 1.17 MB list in `dashboard_slim` and SHA-256'd it: 676 ms on average for
+/// the Mac app, which asks on every worker change. A fast hash of the filtered
+/// list now finds the last answer for the same view; only a changed list pays
+/// for the slim and the content hash. Keyed per view, so owner, peer and
+/// member bodies never share an entry's validator unless their bytes match.
+fn sessions_body_etag(body: String, dashboard_view: bool) -> (std::sync::Arc<String>, String) {
+    type Memo = std::collections::HashMap<bool, (u64, usize, std::sync::Arc<String>, String)>;
+    static MEMO: std::sync::LazyLock<std::sync::Mutex<Memo>> = std::sync::LazyLock::new(Default::default);
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        body.hash(&mut h);
+        h.finish()
+    };
+    if let Some((k, len, out, etag)) = MEMO.lock().ok().and_then(|m| m.get(&dashboard_view).cloned()) {
+        if k == key && len == body.len() {
+            return (out, etag);
+        }
+    }
+    let len = body.len();
+    let out = std::sync::Arc::new(if dashboard_view { dashboard_slim(&body) } else { body });
+    let etag = {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        h.update(out.as_bytes());
+        format!("\"sess-{}\"", &hex::encode(h.finalize())[..16])
+    };
+    if let Ok(mut m) = MEMO.lock() {
+        m.insert(dashboard_view, (key, len, out.clone(), etag.clone()));
+    }
+    (out, etag)
 }
 
 /// Fields the dashboard never reads, dropped from `?view=dashboard`.
@@ -12522,5 +12551,23 @@ mod spawn_group_tests {
         assert!(s.is_success());
         assert_eq!(groups_of("mine"), set(&["gtm"]));
         assert!(!env_of("mine").contains("CC_SPAWNED_BY"));
+    }
+}
+
+#[cfg(test)]
+mod sessions_body_memo_tests {
+    use super::*;
+
+    #[test]
+    fn an_unchanged_list_reuses_its_body_and_a_changed_one_does_not() {
+        let a = r#"[{"name":"w","status":"idle","status_evidence":{"x":1}}]"#.to_string();
+        let (b1, e1) = sessions_body_etag(a.clone(), true);
+        assert!(!b1.contains("status_evidence"), "the dashboard view is slimmed");
+        let (b2, e2) = sessions_body_etag(a, true);
+        assert!(std::sync::Arc::ptr_eq(&b1, &b2), "an unchanged list is not slimmed again");
+        assert_eq!(e1, e2);
+        let (b3, e3) = sessions_body_etag(r#"[{"name":"w","status":"active"}]"#.to_string(), true);
+        assert_ne!(e1, e3, "a changed list gets a new validator");
+        assert!(b3.contains("active"));
     }
 }
