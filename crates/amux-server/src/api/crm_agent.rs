@@ -1109,6 +1109,8 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
     let rows: Vec<(i64, String, String)> = st.query_map([cursor], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))?.filter_map(Result::ok).collect();
     let mut last = cursor;
     let (mut n, mut replied) = (0, Vec::new());
+    // Our connected mailboxes (12-09): mail between two of them is ours too.
+    let own = if rows.is_empty() { Vec::new() } else { crate::integrations::email::connected_accounts_in(&crate::config::amux_home()) };
     for (id, ty, data) in rows {
         last = id;
         let d: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
@@ -1141,7 +1143,7 @@ pub(crate) fn capture_events(conn: &rusqlite::Connection) -> rusqlite::Result<(u
             // contact. Mail from the receiving inbox's own domain, or from one
             // of the CRM's sending inboxes, is internal and attaches to no one.
             let inbox = d.get("account").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            if internal_mail(conn, &addr, &inbox) {
+            if internal_mail(conn, &addr, &inbox, &own) {
                 tracing::info!(target: "amux::crm", from = %addr, inbox = %inbox, measured = true, n_considered = 1,
                     verdict = "crm_capture_internal_skipped", "our own mail is not a contact's reply");
                 continue;
@@ -1223,13 +1225,19 @@ pub(crate) fn bounced_inbox(conn: &rusqlite::Connection, d: &Value) -> String {
 
 /// Mail sent by us: from the inbox that received it, from another address on
 /// that inbox's domain, or from one of the CRM's own sending inboxes (they sit
-/// on other domains, so the domain test alone misses them).
-fn internal_mail(conn: &rusqlite::Connection, from: &str, inbox: &str) -> bool {
+/// on other domains, so the domain test alone misses them), or from any mailbox
+/// connected to amux (`own`). 12-09: a probe from ethan@mixpeek.com to the pool
+/// inbox ethan@runmixpeek.com fired crm.contact.replied on Ethan's own contact,
+/// as amux's connection checks from hello@amux.io had on PPL-5754 all week.
+fn internal_mail(conn: &rusqlite::Connection, from: &str, inbox: &str, own: &[String]) -> bool {
     let domain = |a: &str| a.rsplit_once('@').map(|(_, d)| d.to_string()).filter(|d| !d.is_empty());
     if from.is_empty() {
         return false;
     }
     if !inbox.is_empty() && (from == inbox || (domain(from).is_some() && domain(from) == domain(inbox))) {
+        return true;
+    }
+    if own.iter().any(|a| a.eq_ignore_ascii_case(from)) {
         return true;
     }
     conn.query_row("SELECT 1 FROM crm_mailboxes WHERE address=?1", [from], |_| Ok(())).is_ok()
@@ -1586,7 +1594,11 @@ mod tests {
         assert_eq!((n_int, replied_int.len()), (0, 0), "internal mail is no contact's reply");
         let ours: i64 = conn.query_row("SELECT COUNT(*) FROM crm_interactions WHERE contact_id IN ('PPL-9','PPL-10')", [], |r| r.get(0)).unwrap();
         assert_eq!(ours, 0);
-        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@mixpeek.com"), "an outside sender is not internal");
+        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@mixpeek.com", &[]), "an outside sender is not internal");
+        let own = vec!["ethan@mixpeek.com".to_string(), "hello@amux.io".to_string()];
+        assert!(internal_mail(&conn, "hello@amux.io", "ethan@runmixpeek.com", &own), "a connected mailbox writing to another of ours is internal");
+        assert!(internal_mail(&conn, "Ethan@Mixpeek.com", "ethan@runmixpeek.com", &own));
+        assert!(!internal_mail(&conn, "ada@acme.io", "ethan@runmixpeek.com", &own), "a person stays a person");
         conn.execute("INSERT INTO crm_contacts (id,name,company,email,created,updated) VALUES ('PPL-11','notifications','Calendly','notifications@calendly.com',?1,?1)", [now]).unwrap();
         conn.execute("INSERT INTO session_events (ts,type,data,source) VALUES (?1,'email.received',?2,'x')", rusqlite::params![now as f64,
             json!({"account": "ethan@mixpeek.com", "from_address": "notifications@calendly.com", "subject": "New Event: Demo", "snippet": "booked", "message_id": "<c1>"}).to_string()]).unwrap();
