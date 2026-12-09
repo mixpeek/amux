@@ -1895,15 +1895,18 @@ fn apply_edit(c: &mut Config, path: &str, idle_days: Option<u32>, promote_on_use
     let root_days = c.folders[i].idle_days;
     let mut n = 0;
     for x in c.folders.iter_mut().filter(|x| x.path == path || x.parent.as_deref() == Some(path)) {
+        let mut changed = false;
         if let Some(d) = idle_days {
             if x.path == path || x.idle_days == root_days {
                 x.idle_days = d;
+                changed = true;
             }
         }
         if let Some(p) = promote_on_use {
             x.promote_on_use = p;
+            changed = true;
         }
-        n += 1;
+        n += usize::from(changed);
     }
     Ok(n)
 }
@@ -2308,7 +2311,7 @@ mod tests {
         assert_eq!(c.folders.iter().find(|f| f.path == other.to_string_lossy()).unwrap().idle_days, 14, "another folder is untouched");
         assert_eq!(apply_edit(&mut c, &a, Some(3650), None), Ok(1), "a subfolder takes its own limit");
         assert_eq!(apply_edit(&mut c, &a, None, Some(false)).unwrap_err().0, StatusCode::CONFLICT, "recall follows the root");
-        apply_edit(&mut c, &rp, Some(2), None).unwrap();
+        assert_eq!(apply_edit(&mut c, &rp, Some(2), None), Ok(2), "the count leaves out the subfolder it skipped");
         assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().idle_days, 3650, "a root edit keeps a subfolder's own limit");
         assert_eq!(c.folders.iter().find(|f| f.path.ends_with("/b")).unwrap().idle_days, 2, "and still reaches the rest");
         assert_eq!(apply_edit(&mut c, "/nope", Some(3), None).unwrap_err().0, StatusCode::NOT_FOUND);
