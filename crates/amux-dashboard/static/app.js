@@ -2066,20 +2066,27 @@ function _syncBannerBeacon(phase, items) {
 // "is slow" next to amux attach). One Mac app posted 2,400 diagnostics in ten
 // minutes, the same few verdicts over and over (a hidden window's outbox lock
 // wait, a muted notification), and each POST waited on a busy web view for
-// ~625 ms. The same kind/verdict/action/reason now goes out at most once a
-// minute per page, carrying `suppressed`: how many identical beacons it stands
-// for, which the server adds into its counts. `var`, set on first use: a
-// diagnostic can fire while the script is still evaluating above this line.
+// ~625 ms. The first 5 of one kind/verdict/action/reason in a minute go out
+// as before, so a single event is never held back; past that they are counted,
+// and the next one sent carries `suppressed`, how many it stands for, which
+// the server adds into its counts. `var`, set on first use: a diagnostic can
+// fire while the script is still evaluating above this line.
 var _beaconSeen;
 function _beaconGate(body) {
   const seenAll = _beaconSeen || (_beaconSeen = new Map());
   const key = [body.kind, body.verdict, body.action, body.reason, body.notification_kind].join('|');
   const now = Date.now();
-  const seen = seenAll.get(key);
-  if (seen && now - seen.at < 60000) { seen.held++; return null; }
-  seenAll.set(key, {at: now, held: 0});
-  if (seenAll.size > 500) seenAll.delete(seenAll.keys().next().value);
-  return seen && seen.held ? {...body, suppressed: seen.held} : body;
+  let seen = seenAll.get(key);
+  if (!seen || now - seen.at >= 60000) {
+    const held = seen ? seen.held : 0;
+    seen = {at: now, sent: 0, held: 0};
+    seenAll.set(key, seen);
+    if (seenAll.size > 500) seenAll.delete(seenAll.keys().next().value);
+    if (held) { seen.sent++; return {...body, suppressed: held}; }
+  }
+  if (seen.sent >= 5) { seen.held++; return null; }
+  seen.sent++;
+  return body;
 }
 function _outboxDiagnostic(verdict, fields) {
   try {
