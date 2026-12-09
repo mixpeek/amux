@@ -235,10 +235,7 @@ pub(crate) fn sync(conn: &Connection, s: &DurableSchedule, r: &Resolved) -> rusq
             Ok(Synced::Updated(id))
         }
         None => {
-            let owner = match s.str_field("created_by").trim() {
-                "" => "owner".to_string(),
-                o => o.to_string(),
-            };
+            let owner = subscription_owner(s.str_field("created_by"));
             conn.execute(
                 "INSERT INTO signal_subscriptions \
                  (name, pattern, source_filter, session_filter, action, action_target, action_template, created_by, \
@@ -332,8 +329,35 @@ pub(crate) fn event_of(s: &DurableSchedule) -> Option<&Value> {
     s.raw().get(EVENT_KEY).filter(|v| v.is_object())
 }
 
+/// The owner a schedule's subscription is stored under, in the form every other
+/// subscription uses: the bare worker name, or "owner". A schedule's
+/// created_by is "worker:<name>" (schedule_authority::creator_of), and that
+/// prefix kept a worker's own emitted events from firing its own schedule:
+/// signals::worker_event_reaches compares the owner with the bare emitter name
+/// (prod probe 2026-12-09: verdict=worker_event_held_to_emitter for
+/// schedule:SCHED-3490 created by amux).
+pub(crate) fn subscription_owner(created_by: &str) -> String {
+    let c = created_by.trim();
+    match c.strip_prefix("worker:").unwrap_or(c) {
+        "" => "owner".to_string(),
+        o => o.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_schedules_subscription_is_owned_by_the_bare_worker_name() {
+        use super::subscription_owner;
+        assert_eq!(subscription_owner("worker:amux"), "amux", "the form worker_event_reaches compares");
+        assert_eq!(subscription_owner("gtm-engine"), "gtm-engine");
+        assert_eq!(subscription_owner(""), "owner");
+        assert_eq!(subscription_owner("worker:"), "owner");
+        // The worker's own emitted event reaches the subscription it owns.
+        let emitter = "amux";
+        assert_eq!(subscription_owner("worker:amux"), emitter);
+    }
+
     use super::*;
 
     #[test]
