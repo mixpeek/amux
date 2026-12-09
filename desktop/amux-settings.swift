@@ -554,6 +554,12 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
 
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxSettings")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxNotifyPrefs")
+        // The page's zoom row (app.js _zoomShare): + and − (amuxZoom) and Reset
+        // (amuxZoomAll) reach the tabs of the window Settings belongs to. With
+        // neither registered here the page's postMessage threw, its catch hid
+        // it, and only the Settings window itself changed (2026-12-09).
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoom")
+        cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoomAll")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
@@ -585,6 +591,8 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
                 guard let self = self else { return }
                 if (r as? Bool) == true {
                     dlog("verdict=settings_window_shown source=server")
+                    // Its zoom row starts at the level of the window it belongs to.
+                    self.app?.settingsZoomSync(webView)
                     self.runAfterLoad()
                 } else {
                     self.fallBack("server_has_no_settings_window")
@@ -639,6 +647,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             if server == base, isSettingsPage(webView.url) {
                 app.tellMacSettings(webView)
                 app.tellNotifications(webView)
+                app.settingsZoomSync(webView)
                 runAfterLoad()
                 return
             }
@@ -696,6 +705,11 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "amuxZoom" || message.name == "amuxZoomAll" {
+            guard let app = app, server != nil, isSettingsPage(webView.url), let n = message.body as? NSNumber else { return }
+            app.zoomFromSettings(level: n.intValue, reset: message.name == "amuxZoomAll")
+            return
+        }
         guard let app = app, let m = message.body as? [String: Any] else { return }
         // A server page speaks only from that server; the app's own page from about:blank.
         if server != nil, !isSettingsPage(webView.url) { return }

@@ -1375,20 +1375,43 @@ extension AppDelegate {
             case "all": toggleZoomAllWindows(nil)
             default: break
             }
+        // One tab's own zoom (?view=board&level=80), as its page's controls set
+        // it, without telling the app: tabs at different levels for a test.
+        case "/zoom-set":
+            let want = "#" + (q.first { $0.name == "view" }?.value ?? "")
+            let lv = Int(q.first { $0.name == "level" }?.value ?? "") ?? 100
+            for c in allPages where c.viewHash == want {
+                c.webView.evaluateJavaScript("typeof _applyZoom === 'function' ? (_zoomLevel = \(lv), _applyZoom(), 1) : 0")
+            }
         // Every page's zoom, in allPages order, to <state file>.zoom:
-        // {"all": on, "levels": [dashboard level, or pageZoom percent as a negative]}.
+        // {"all": on, "levels": [dashboard level, or pageZoom percent as a negative],
+        //  "windows": [the window each page is in, by its tab group's lowest window number],
+        //  "views": [each page's #view], "settings": the Settings window's level, 0 when closed}.
         case "/zoom-levels":
             guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"] else { break }
             let pages = allPages
-            var levels = [Int](repeating: 0, count: pages.count), left = pages.count
+            let windows = pages.map { c -> Int in
+                let w = c.paneHost?.window ?? c.webView.window ?? c.window
+                return (w?.tabbedWindows ?? w.map { [$0] } ?? []).map { $0.windowNumber }.min() ?? 0
+            }
+            let views = pages.map { $0.viewHash }
+            var settingsLevel = 0
+            var levels = [Int](repeating: 0, count: pages.count), left = pages.count + 1
+            func write() {
+                left -= 1
+                if left == 0, let data = try? JSONSerialization.data(withJSONObject: ["all": zoomAllWindows, "levels": levels, "windows": windows,
+                                                                                       "views": views, "settings": settingsLevel]) {
+                    try? data.write(to: URL(fileURLWithPath: path + ".zoom"), options: .atomic)
+                }
+            }
+            if let sw = settings?.webView, settings?.window?.isVisible == true {
+                sw.evaluateJavaScript("typeof _zoomLevel === 'number' ? _zoomLevel : 0") { r, _ in settingsLevel = (r as? NSNumber)?.intValue ?? 0; write() }
+            } else { write() }
             for (i, c) in pages.enumerated() {
-                c.webView.evaluateJavaScript("typeof _zoomLevel === 'number' ? _zoomLevel : 0") { [weak self] r, _ in
+                c.webView.evaluateJavaScript("typeof _zoomLevel === 'number' ? _zoomLevel : 0") { r, _ in
                     let n = (r as? NSNumber)?.intValue ?? 0
                     levels[i] = n > 0 ? n : -Int((c.webView.pageZoom * 100).rounded())
-                    left -= 1
-                    if left == 0, let data = try? JSONSerialization.data(withJSONObject: ["all": self?.zoomAllWindows ?? false, "levels": levels]) {
-                        try? data.write(to: URL(fileURLWithPath: path + ".zoom"), options: .atomic)
-                    }
+                    write()
                 }
             }
         // A click on the Split button of the focused pane (or the only page).

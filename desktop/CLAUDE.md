@@ -65,6 +65,10 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   window shows the app's own page (`verdict=settings_window_shown source=app reason=`).
   `mac-settings-e2e.py` proves it; `amux://test/settings-action` sends one action and
   `amux://test/js-pane?in=settings` runs script in the window.
+- Settings' zoom row (+, − and Reset) puts every tab of the amux window it belongs to (the one
+  Arrange acts on) at the level; other windows follow View > Zoom All Windows, and Reset reaches
+  them all (`zoomFromSettings`, `verdict=settings_zoom_window ... n_considered= reached=`).
+  `settings-zoom-window-e2e.py` proves it.
 - A tab that has not loaded (waiting behind others at launch, or unloaded to free memory) shows the
   name its page had last, from `TabNames` (`<config>-tab-names.json` beside the config, by the link
   the tab reopens), never plain "amux". `verdict=tab_name_from_cache` logs each use;

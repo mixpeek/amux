@@ -1832,13 +1832,17 @@ function resetZoom() { _zoomLevel = 100; _applyZoom(); }
 // through _applyZoom, which does not share, so nothing echoes.
 // A reset (`all`) reaches every window and tab even with that switch off, so
 // one tab can be zoomed alone and Reset still puts them all back (Ethan,
-// 2026-11-28). The Settings window is a page of its own, so its + and − zoom
-// every window too. An app without amuxZoomAll gets the plain share.
+// 2026-11-28). An app without amuxZoomAll gets the plain share.
+// The Settings window sends the same two: the app puts every tab of the amux
+// window Settings belongs to at the level, and other windows follow the rule
+// above (Ethan, 2026-12-09: "when I change zoom/reset it should change it for
+// all tabs for that window"; amux-desktop.swift zoomFromSettings).
 function _zoomShare(all) {
   const h = window.webkit && window.webkit.messageHandlers;
   if (!h) return;
-  const wide = all || (typeof _settingsWindowMode === 'function' && _settingsWindowMode());
-  try { ((wide && h.amuxZoomAll) || h.amuxZoom).postMessage(_zoomLevel); } catch (e) {}
+  const to = (all && h.amuxZoomAll) || h.amuxZoom;
+  if (!to) { console.warn('zoom: this app has no amuxZoom handler here; only this page changed'); return; }
+  try { to.postMessage(_zoomLevel); } catch (e) { console.warn('zoom share failed', e); }
 }
 if (_zoomLevel !== 100) _applyZoom();
 // Keyboard shortcuts: Cmd/Ctrl +/- for zoom.
