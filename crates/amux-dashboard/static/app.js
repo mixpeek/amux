@@ -2038,8 +2038,29 @@ function _syncBannerBeacon(phase, items) {
   } catch (e) {}
 }
 
+// REPEAT BEACONS ARE COUNTED, NOT EACH SENT (Ethan, 2026-12-09: the Mac app
+// "is slow" next to amux attach). One Mac app posted 2,400 diagnostics in ten
+// minutes, the same few verdicts over and over (a hidden window's outbox lock
+// wait, a muted notification), and each POST waited on a busy web view for
+// ~625 ms. The same kind/verdict/action/reason now goes out at most once a
+// minute per page, carrying `suppressed`: how many identical beacons it stands
+// for, which the server adds into its counts. `var`, set on first use: a
+// diagnostic can fire while the script is still evaluating above this line.
+var _beaconSeen;
+function _beaconGate(body) {
+  const seenAll = _beaconSeen || (_beaconSeen = new Map());
+  const key = [body.kind, body.verdict, body.action, body.reason, body.notification_kind].join('|');
+  const now = Date.now();
+  const seen = seenAll.get(key);
+  if (seen && now - seen.at < 60000) { seen.held++; return null; }
+  seenAll.set(key, {at: now, held: 0});
+  if (seenAll.size > 500) seenAll.delete(seenAll.keys().next().value);
+  return seen && seen.held ? {...body, suppressed: seen.held} : body;
+}
 function _outboxDiagnostic(verdict, fields) {
   try {
+    const body = _beaconGate({kind:'outbox-storage', verdict, measured:true, n_considered:1, ver:APP_VER, ...fields});
+    if (!body) return;
     fetch(API + '/api/client-debug', {method:'POST', _skipOutbox:true,
       headers:{'Content-Type':'application/json'},
       // DEFAULTS FIRST, then the caller's fields, so a caller that knows its
@@ -2048,8 +2069,7 @@ function _outboxDiagnostic(verdict, fields) {
       // one — a constant standing where the diagnostic contract asks for a
       // measurement, which is the shape that cannot disagree with the run
       // whatever happened (found while building the banner beacon, AMUX-4682).
-      body:JSON.stringify({kind:'outbox-storage', verdict,
-        measured:true, n_considered:1, ver:APP_VER, ...fields})}).catch(() => {});
+      body:JSON.stringify(body)}).catch(() => {});
   } catch (_) {}
 }
 function _writeUserStorage(key, value) {
@@ -6407,9 +6427,11 @@ function _interactionDiagnostic(event) {
   console.warn('[amux] interaction', event.verdict, event.interaction_id || '');
   let version = 'initializing';
   try { version = APP_VER; } catch (_) {}
+  const body = _beaconGate({...event, kind:event.kind || 'interaction-receipt', ver:version});
+  if (!body) return;
   _origFetch(API + '/api/client-debug', {method:'POST',
     headers:_authHeaders({'Content-Type':'application/json'}), signal:AbortSignal.timeout(5000),
-    body:JSON.stringify({...event, kind:event.kind || 'interaction-receipt', ver:version})}).catch(() => {});
+    body:JSON.stringify(body)}).catch(() => {});
 }
 let _receiptStorage;
 try { _receiptStorage = localStorage; } catch (_) {}
@@ -9896,7 +9918,15 @@ function _goalTile(g) {
 // render on a throttled phone. An identical write is skipped. Every write to
 // #cards in render() goes through here, so the comparison is against what the
 // list actually holds.
-const _cardsRenderStats = { written: 0, skipped: 0 };
+//
+// A changed list is PATCHED, not rewritten (Ethan, 2026-12-09: the app is slow
+// next to amux attach). One worker's status flip rewrote all 235 cards: ~7,400
+// elements re-parsed, re-styled and laid out, 70-200 ms a render in a profile
+// of the live fleet, several times a minute. The new HTML is parsed off-page
+// and only the nodes that differ replace their old copies (_peekMorphChildren,
+// the same patch the terminal tail uses). `patched` counts nodes replaced.
+const _cardsRenderStats = { written: 0, skipped: 0, morphed: 0, patched: 0 };
+const _cardsTpl = document.createElement('template');
 
 // The peek's live tail is re-rendered on every poll, about 3 times a second
 // while a worker runs, and almost every frame differs from the last only in a
@@ -9940,10 +9970,18 @@ function _peekSetLiveHtml(el, html) {
 window._peekLiveStats = _peekLiveStats;
 function _setCardsHtml(el, html) {
   if (el._cardsHtml === html && el.childNodes.length) { _cardsRenderStats.skipped++; return; }
-  el.innerHTML = html;
+  if (el.childNodes.length && el._cardsHtml !== undefined) {
+    _cardsTpl.innerHTML = html;
+    _cardsRenderStats.patched += _peekMorphChildren(el, _cardsTpl.content);
+    _cardsTpl.innerHTML = '';
+    _cardsRenderStats.morphed++;
+  } else {
+    el.innerHTML = html;
+    _cardsRenderStats.written++;
+  }
   el._cardsHtml = html;
-  _cardsRenderStats.written++;
 }
+window._cardsRenderStats = _cardsRenderStats;
 // HOVER PREVIEW OF AN @WORKER (owner, 2026-11-09: "when I hover a tagged
 // worker it shows a preview of the card of that worker like in the worker
 // list page. I want to see the task, status, etc."). Any .md-worker-link, in a

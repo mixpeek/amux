@@ -1387,7 +1387,9 @@ async fn client_debug_post(
             payload = %body, "client UI stuck: a control or view did not settle (ui.controls_do_not_stick)");
         if let Ok(mut t) = UI_STUCK.lock() {
             let e = t.entry(verdict.to_string()).or_insert((0, 0, String::new(), String::new()));
-            e.0 += 1;
+            // A client sends a repeated verdict once a minute with how many
+            // identical ones it held back (`suppressed`, app.js _beaconGate).
+            e.0 += 1 + body.get("suppressed").and_then(|v| v.as_u64()).unwrap_or(0);
             e.1 = ts;
             e.2 = kind.clone();
             e.3 = client.chars().take(120).collect();

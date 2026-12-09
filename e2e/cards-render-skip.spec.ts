@@ -29,10 +29,14 @@ test('an unchanged worker list keeps its card nodes; a changed one repaints', as
   expect(kept.same).toBe(true);
   expect(kept.skipped).toBe(5);
 
-  // A real change repaints.
+  // A real change repaints, and only what changed: the other card keeps its
+  // node (2026-12-09: one status flip used to rewrite every card).
+  await page.evaluate(() => { (window as any).__cardB = document.querySelector('#cards .card[data-session="e2e-skip-b"]'); });
   list = [row('e2e-skip-a', 'waiting'), row('e2e-skip-b', 'idle')];
   await page.evaluate(() => (window as any).fetchSessions());
   await expect(card).toHaveAttribute('data-worker-status', /waiting/);
+  expect(await page.evaluate(() => (window as any).__cardB === document.querySelector('#cards .card[data-session="e2e-skip-b"]'))).toBe(true);
+  expect(await page.evaluate(() => (globalThis as any).eval('_cardsRenderStats').morphed)).toBeGreaterThan(0);
 
   // An empty state in between, then the same cards: they must come back.
   const back = await page.evaluate(() => {
