@@ -81,6 +81,7 @@ The account is deleted with the box. No secret reaches the box unless the goal b
 | `AMUX_BOX_SERVICE_ACCOUNT` | | an account made ahead of time, for a project that reserves account creation: the box runs as it, teardown leaves it, one box holds it at a time |
 | `AMUX_BOX_DISK_GB` | 50 | |
 | `AMUX_BOX_LABELS` | | `k=v,k=v` |
+| `AMUX_BOX_RM_TAGS` | | resource-manager tags at create, `<project or org>/<key>=<value>,...`; an IAM condition or deny exception can match these, not labels |
 | `AMUX_BOX_CAP_CHECK` | | shell command |
 | `AMUX_BOX_IDLE_MIN` | 30 | |
 | `AMUX_BOX_REAP_EVERY` | `every 5m` | |

@@ -140,5 +140,13 @@ ok "a fixed account holds one box at a time" '[[ $(cat "$T/rc") == 4 ]] && grep 
 ok "teardown removes the grants and leaves the fixed account" '[[ $(grep -c "remove-iam-policy-binding" "$T/log") == 2 ]] && ! grep -q "service-accounts delete" "$T/log" && grep -q "verdict=box_deleted" "$T/out"'
 unset AMUX_BOX_SERVICE_ACCOUNT
 
+# A resource-manager tag (security gates the runner's create on a tag, not a label).
+export AMUX_BOX_RM_TAGS="mixpeek-inference-463103/amux-box=ci"
+echo RUNNING > "$T/state"; up --check "exit 1"
+ok "the resource-manager tag is set at create" 'grep "instances create" "$T/log" | grep -q -- "--resource-manager-tags=mixpeek-inference-463103/amux-box=ci"'
+unset AMUX_BOX_RM_TAGS
+up --check "exit 1"
+ok "no tag flag when none is configured" '! grep "instances create" "$T/log" | grep -q -- "--resource-manager-tags"'
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts)"
 exit $fail

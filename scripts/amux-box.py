@@ -362,6 +362,7 @@ def cmd_up(a):
         goal_file.write_text(a.goal)
         if ts:
             meta["amux-box-ts-key"] = ts
+        rm_tags = ",".join(t.strip() for t in env("AMUX_BOX_RM_TAGS").split(",") if t.strip())
         create = ["compute", "instances", "create", box_id, f"--zone={g.zone}", f"--machine-type={machine}", "--no-address",
                   f"--network={env('AMUX_BOX_NETWORK', 'default')}", f"--tags={env('AMUX_BOX_TAG', 'amux-box')}",
                   "--labels=" + ",".join(f"{k}={v}" for k, v in labels.items()),
@@ -370,6 +371,9 @@ def cmd_up(a):
                   f"--metadata-from-file=startup-script={script},amux-box-goal={goal_file}",
                   f"--provisioning-model={'SPOT' if spot else 'STANDARD'}", "--instance-termination-action=DELETE",
                   f"--max-run-duration={ttl}s", f"--boot-disk-size={disk_gb}GB", "--boot-disk-type=pd-balanced",
+                  # Resource-manager tags (security, 12-09): an IAM condition or deny
+                  # exception can match a tag; it cannot match a label.
+                  *([f"--resource-manager-tags={rm_tags}"] if rm_tags else []),
                   "--shielded-secure-boot"]
         if env("AMUX_BOX_SUBNET"):
             create.append(f"--subnet={env('AMUX_BOX_SUBNET')}")
