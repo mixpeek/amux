@@ -370,18 +370,29 @@ pub(crate) async fn deliver_delegate_result(state: &AppState, name: &str, text: 
         return false;
     }
     let lane = lane(name);
-    {
+    let len = {
         let mut q = lane.queue.lock().unwrap();
         q.push_back(Queued { text: text.to_string(), origin: "delegate".to_string(), msg_id: None, delivered: None });
         persist_queue(name, &q);
-    }
-    if !lane.busy.swap(true, Ordering::SeqCst) {
+        q.len()
+    };
+    let turn_running = lane.busy.swap(true, Ordering::SeqCst);
+    if !turn_running {
         let st = state.clone();
         let n = name.to_string();
         tokio::spawn(async move { pump(st, n).await });
     }
-    lane.publish_with_queue(json!({"type": "queued", "ahead": 0, "waiting": 0, "busy": true}));
+    // The count and the list come from the same queue: this used to say
+    // waiting 0 beside a two-item list when a delegate answer arrived behind
+    // an owner message (land review, 2026-12-09).
+    lane.publish_with_queue(json!({"type": "queued", "ahead": len - 1, "waiting": waiting_behind(len, turn_running), "busy": true}));
     true
+}
+
+/// How many queued messages wait behind a running turn: all of them while one
+/// runs, every one but the first (which starts now) when none was running.
+fn waiting_behind(queued: usize, turn_running: bool) -> usize {
+    if turn_running { queued } else { queued.saturating_sub(1) }
 }
 
 pub(crate) struct ChatAdapter;
@@ -448,7 +459,7 @@ impl ChatAdapter {
         }
         // `waiting` = messages queued behind the running turn, which is what
         // the view shows; `ahead` alone read 0 for the first queued message.
-        let waiting = if turn_running { ahead + 1 } else { 0 };
+        let waiting = waiting_behind(ahead + 1, turn_running);
         lane.publish_with_queue(json!({"type": "queued", "ahead": ahead, "waiting": waiting, "busy": turn_running}));
         Dispatch::Handled((
             true,
@@ -2974,6 +2985,15 @@ mod companion_tests {
         assert!(p.starts_with("export FOO=1; "), "the worker's prelude still runs first: {p}");
         assert!(p.contains("export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1;"), "{p}");
         assert!(p.contains("export AMUX_SESSION='gs-probe@chat';") || p.contains("export AMUX_SESSION=gs-probe@chat;"), "{p}");
+    }
+
+    #[test]
+    fn the_waiting_count_matches_the_queue_it_is_published_with() {
+        assert_eq!(waiting_behind(1, false), 0, "a message to an idle chat starts now");
+        assert_eq!(waiting_behind(1, true), 1);
+        assert_eq!(waiting_behind(2, true), 2, "an owner message and a delegate answer both wait");
+        assert_eq!(waiting_behind(2, false), 1);
+        assert_eq!(waiting_behind(0, false), 0);
     }
 
     #[test]
