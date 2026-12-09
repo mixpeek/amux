@@ -71,7 +71,10 @@ pub fn touch(key: &'static str) {
     if let Ok(mut c) = counts().lock() {
         *c.entry(key).or_insert(0) += 1;
     }
-    let _ = channel().send(key);
+    // An Err only means no dashboard holds a stream right now: nothing to tell.
+    if channel().send(key).is_err() {
+        tracing::trace!(target: "amux::live", key, verdict = "live_invalidate_unheard", "no open dashboard to tell");
+    }
 }
 
 /// Per-key publish counts since this process started (volatile, like the rest
