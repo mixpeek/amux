@@ -13396,6 +13396,22 @@ async fn verify_submitted(
                 // the user message there before the first tool call. If two
                 // frame reads say Cleared but the JSONL has no record, something
                 // accepted the Enter and then unwound it.
+                //
+                // THE TRANSCRIPT SPEAKS FIRST WHEN IT CAN (2026-12-09). The
+                // extra reads and cool-off cost ~900 ms of fixed sleeps on
+                // every send, and the owner saw messages "stuck for a while".
+                // They exist for an Enter that clears and unwinds, which
+                // writes no user record. So the record since the send is
+                // checked on the first Cleared read; when it is not there
+                // yet, the frame checks below run as before.
+                if !confirmed && sent_at > 0.0
+                    && (jsonl_submission_since(name, text, sent_at) || muse_user_intent_since(name, text, sent_at))
+                {
+                    tracing::debug!(session = %name, verdict = "confirmed_by_transcript_first_clear",
+                        measured = true, n_considered = 1, "send confirmed by the transcript on the first cleared frame");
+                    crate::api::send_profile::mark("transcript_confirmed");
+                    return (Submission::Confirmed, retried);
+                }
                 if confirmed {
                     // Cool-off: two more frame reads to catch restorations
                     // up to ~900ms (200-800ms measured range).
