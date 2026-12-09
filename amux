@@ -10526,12 +10526,36 @@ print(d.get("title") or ""); print(d.get("desc") or "")' 2>/dev/null)"
     done
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "priority fix-forward unproven: no card in the reason names $me as an owner$([ -n "$url" ] || echo " (no amux url to read cards)"); reason: $reason" >> "$log"
   fi
+  # OWNER BLOCKED (AF-1727): a land that unblocks the owner may go ahead of
+  # ordinary waiters when the card the reason cites is this lane's and says
+  # the owner is held on it (status needsyou, or tagged blocks-owner). On
+  # 12-08 the fix behind 58 refused owner approvals (AF-1704) waited 4h20m
+  # for a gate slot at place 4 of 6, because none of the rules above fit it.
+  if printf '%s' "$reason" | _grep_all -qiE -- "${AMUX_LAND_PRIORITY_OWNER_BLOCKED_RE:-owner[- ]?blocked}"; then
+    local ob_card ob_url ob_why
+    ob_url="${AMUX_URL:-$(amux url 2>/dev/null || true)}"
+    for ob_card in $(printf '%s' "$reason" | grep -oE '\b[A-Z][A-Z0-9]*-[0-9]+\b' | sort -u); do
+      [ -n "$ob_url" ] || break
+      ob_why="$(curl -sk --connect-timeout 5 --max-time 10 "$ob_url/api/board/$ob_card" 2>/dev/null | ME="$me" python3 -c 'import json,os,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+tags=[str(t).lower() for t in (d.get("tags") or [])]
+if (d.get("session") or "") != os.environ["ME"]: sys.exit(0)
+if d.get("status") == "needsyou": print("status needsyou")
+elif "blocks-owner" in tags: print("tagged blocks-owner")' 2>/dev/null)"
+      if [ -n "$ob_why" ]; then
+        printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "priority allowed: owner blocked, $ob_card is $me's card, $ob_why; reason: $reason" >> "$log"
+        return 0
+      fi
+    done
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "priority owner-blocked unproven: no card in the reason is $me's and in needsyou or tagged blocks-owner$([ -n "$ob_url" ] || echo " (no amux url to read cards)"); reason: $reason" >> "$log"
+  fi
   if printf '%s' "$reason" | _grep_all -qiE -- "${AMUX_LAND_PRIORITY_GRANT_RE:-grant}"; then
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "priority allowed by grant; reason: $reason" >> "$log"
     return 0
   fi
   printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "priority refused: range touches no gate path and the reason names no grant; reason: $reason" >> "$log"
-  echo "amux land: --priority refused: this range touches no gate path (${AMUX_LAND_PRIORITY_PATHS:-.githooks/ scripts/ci/ .github/workflows/ scripts/graft-push.sh}) and --reason names no grant. Queue it without --priority, ask the orchestrator for a grant and name it in --reason, or for a fix forward of a red on main cite the card that names you as its owner (--reason \"fix forward <CARD>\"): one line of that card must carry your lane name ($me) with owns, owner, routed to or fix forward, e.g. \"$me owns the red\"." >&2
+  echo "amux land: --priority refused: this range touches no gate path (${AMUX_LAND_PRIORITY_PATHS:-.githooks/ scripts/ci/ .github/workflows/ scripts/graft-push.sh}) and --reason names no grant. Queue it without --priority, ask the orchestrator for a grant and name it in --reason, or for a fix forward of a red on main cite the card that names you as its owner (--reason \"fix forward <CARD>\"): one line of that card must carry your lane name ($me) with owns, owner, routed to or fix forward, e.g. \"$me owns the red\". For a fix the owner is held on, cite your card in needsyou or tagged blocks-owner (--reason \"owner blocked <CARD>\")." >&2
   return 1
 }
 

@@ -11,6 +11,17 @@ python3 - "$H/srv/api/board/GG-41" <<'PY'
 import json,sys
 json.dump({"title":"Fast Checks red on main","desc":"test_x is routed to lane-mvs\n22:15Z lane-spend owns the red test_y. Fix forward: abc\n22:17Z lane-obs: not mine, no revert from this lane"},open(sys.argv[1],"w"))
 PY
+# AF-1727: an owner-blocked fix. GG-50 is lane-spend's and tagged blocks-owner;
+# GG-51 is lane-spend's with no tag and not in needsyou; GG-52 is in needsyou
+# but belongs to another lane.
+python3 - "$H/srv/api/board" <<'PY'
+import json,os,sys
+d=sys.argv[1]
+for cid,card in {"GG-50":{"session":"lane-spend","status":"doing","tags":["blocks-owner"]},
+                 "GG-51":{"session":"lane-spend","status":"doing","tags":[]},
+                 "GG-52":{"session":"lane-obs","status":"needsyou","tags":[]}}.items():
+    json.dump(dict(card,title=cid),open(os.path.join(d,cid),"w"))
+PY
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 (cd "$H/srv" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1) & srv=$!
 for _ in $(seq 1 20); do curl -s "http://127.0.0.1:$port/api/board/GG-41" >/dev/null 2>&1 && break; sleep 0.5; done
@@ -41,6 +52,17 @@ mkdir -p server/scripts/ci; echo '{}' > server/scripts/ci/baseline.json; git add
 run lane-other "baseline for a check that reds every commit"
 # The gate decision is the claim; the land itself may conflict on f above.
 grep -q "lane-other priority allowed: range touches gate path server/scripts/ci/baseline.json" "$H/.amux/logs/land.log" && echo "ok   a nested scripts/ci/ path is a gate path" || { echo "FAIL nested gate path refused"; fail=1; }
+# AF-1727: owner blocked. The owner-held card is the land's own; anything else is refused.
+# Start from the fixture's main again: the nested baseline commit above is
+# still unlanded, and its gate path would allow everything below on its own.
+git fetch -q origin; git checkout -q --detach origin/main
+echo d > f; git commit -qm three -- f
+run lane-spend "owner blocked GG-50: the fix behind refused approvals"
+grep -q "lane-spend priority allowed: owner blocked, GG-50 is lane-spend's card, tagged blocks-owner" "$H/.amux/logs/land.log" && echo "ok   an owner-blocked card of the lane's own lets it jump" || { echo "FAIL owner-blocked refused"; fail=1; }
+run lane-spend "owner blocked GG-51"; rc=$?
+[ "$rc" != 0 ] && grep -q "lane-spend priority owner-blocked unproven" "$H/.amux/logs/land.log" && echo "ok   a card not held on the owner is refused, and the log says why" || { echo "FAIL untagged card allowed rc=$rc"; fail=1; }
+run lane-spend "owner blocked GG-52"; rc=$?
+[ "$rc" != 0 ] && echo "ok   another lane's needsyou card is refused" || { echo "FAIL another lane's card allowed"; fail=1; }
 kill "$srv" 2>/dev/null; wait 2>/dev/null
 cd / && rm -rf -- "${H:?}"
 exit $fail
