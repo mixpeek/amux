@@ -276,6 +276,10 @@ pub(crate) struct Folder {
     /// stayed on the cold drive: a person or worker deleted the link.
     #[serde(default)]
     pub orphaned_at: Option<i64>,
+    /// A subfolder given an idle limit of its own, which an edit of its root
+    /// leaves alone. False means it follows the root, whatever the numbers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_idle_days: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1034,6 +1038,7 @@ fn child(path: String, root: &Folder, adopted: Option<String>, now: i64) -> Fold
         each_subfolder: false,
         parent: Some(root.path.clone()),
         orphaned_at: None,
+        own_idle_days: false,
     }
 }
 
@@ -1134,6 +1139,7 @@ pub(crate) fn discover_scratch(c: &mut Config, scratch: &Path) -> usize {
             each_subfolder: true,
             parent: None,
             orphaned_at: None,
+            own_idle_days: false,
         });
         added += 1;
     }
@@ -1857,6 +1863,7 @@ async fn add_folder(headers: HeaderMap, Json(body): Json<AddReq>) -> Response {
             each_subfolder: body.each_subfolder.unwrap_or(false) && adopted.is_none(),
             parent: None,
             orphaned_at: None,
+            own_idle_days: false,
         });
         Ok(())
     });
@@ -1880,9 +1887,9 @@ struct EditReq {
     promote_on_use: Option<bool>,
 }
 
-/// Apply an edit to a folder and, for a root, every folder under it that still
-/// has the root's idle limit. A subfolder may take its own idle limit, which a
-/// later edit of its root leaves alone: on 2026-12-08 a worker needed one
+/// Apply an edit to a folder and, for a root, every folder under it that has
+/// no idle limit of its own (`own_idle_days`). A subfolder may take its own
+/// idle limit, which a later edit of its root leaves alone: on 2026-12-08 a worker needed one
 /// folder of its scratch kept on the Mac while the rest moved, and the only
 /// edit allowed changed all of them. Returns how many entries changed.
 fn apply_edit(c: &mut Config, path: &str, idle_days: Option<u32>, promote_on_use: Option<bool>) -> Result<usize, (StatusCode, String)> {
@@ -1892,13 +1899,14 @@ fn apply_edit(c: &mut Config, path: &str, idle_days: Option<u32>, promote_on_use
     if c.folders[i].parent.is_some() && promote_on_use.is_some() {
         return Err((StatusCode::CONFLICT, "a subfolder recalls as its root does; change the root instead".to_string()));
     }
-    let root_days = c.folders[i].idle_days;
+    let is_sub = c.folders[i].parent.is_some();
     let mut n = 0;
     for x in c.folders.iter_mut().filter(|x| x.path == path || x.parent.as_deref() == Some(path)) {
         let mut changed = false;
         if let Some(d) = idle_days {
-            if x.path == path || x.idle_days == root_days {
+            if x.path == path || !x.own_idle_days {
                 x.idle_days = d;
+                x.own_idle_days = is_sub;
                 changed = true;
             }
         }
@@ -2081,6 +2089,7 @@ mod tests {
             each_subfolder: false,
             parent: None,
             orphaned_at: None,
+            own_idle_days: false,
         }
     }
 
@@ -2314,6 +2323,10 @@ mod tests {
         assert_eq!(apply_edit(&mut c, &rp, Some(2), None), Ok(2), "the count leaves out the subfolder it skipped");
         assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().idle_days, 3650, "a root edit keeps a subfolder's own limit");
         assert_eq!(c.folders.iter().find(|f| f.path.ends_with("/b")).unwrap().idle_days, 2, "and still reaches the rest");
+        // A limit of its own that happens to equal the root's is still its own.
+        assert_eq!(apply_edit(&mut c, &a, Some(2), None), Ok(1));
+        apply_edit(&mut c, &rp, Some(9), None).unwrap();
+        assert_eq!(c.folders.iter().find(|f| f.path == a).unwrap().idle_days, 2, "an own limit equal to the root's survives a root edit");
         assert_eq!(apply_edit(&mut c, "/nope", Some(3), None).unwrap_err().0, StatusCode::NOT_FOUND);
     }
 
