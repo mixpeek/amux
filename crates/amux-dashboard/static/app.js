@@ -2069,11 +2069,11 @@ function _syncBannerBeacon(phase, items) {
 // ~625 ms. The first 5 of one kind/verdict/action/reason in a minute go out
 // as before, so a single event is never held back; past that they are counted,
 // and the next one sent carries `suppressed`, how many it stands for, which
-// the server adds into its counts. `var`, set on first use: a diagnostic can
-// fire while the script is still evaluating above this line.
-var _beaconSeen;
+// the server adds into its counts. The state lives on the function, made on
+// first use: a diagnostic can fire while the script is still evaluating above
+// this line, and the outbox unit sandboxes load functions by name.
 function _beaconGate(body) {
-  const seenAll = _beaconSeen || (_beaconSeen = new Map());
+  const seenAll = _beaconGate.seen || (_beaconGate.seen = new Map());
   const key = [body.kind, body.verdict, body.action, body.reason, body.notification_kind].join('|');
   const now = Date.now();
   let seen = seenAll.get(key);
