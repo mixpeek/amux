@@ -52,8 +52,18 @@ check "and reported"                                  yes   "$(has "$out" "cpu h
 check "a listed name owned by another user is never touched" alive "$(alive "$ROOTISH")"
 check "under the escalation line nothing escalates"   ""    "$HEALTH_VERDICTS"
 printf '%s 1 %s 450.0 2:00:00 %s\n' "$OTHER" "$ME" "$FIX/bin/builder" > "$FIX/ps.cpu"
-HEALTH_VERDICTS=""; check_cpu_hogs 0 >/dev/null; HEALTH_VERDICTS=""; check_cpu_hogs 0 >/dev/null
+# CPU seconds and the clock come from fixtures: 600 s apart, the builder used 2700 CPU-s (450%).
+echo 1000 > "$FIX/clock"; echo "10:00" > "$FIX/cputime"
+HOG_CLOCK_CMD="cat $FIX/clock"; HOG_CPUTIME_CMD="$FIX/cputime-of"; printf '#!/bin/sh\ncat %s\n' "$FIX/cputime" > "$FIX/cputime-of"; chmod +x "$FIX/cputime-of"
+HEALTH_VERDICTS=""; check_cpu_hogs 0 >/dev/null; echo 1600 > "$FIX/clock"; echo "55:00" > "$FIX/cputime"; HEALTH_VERDICTS=""; check_cpu_hogs 0 >/dev/null
 check "a sustained hog over the escalation line is a constraint" yes "$(has "$HEALTH_VERDICTS" "^hog builder pid $OTHER at 450.0% CPU")"
+echo "1b. a spike that reads 450% now but averaged little since the last tick is not escalated (RCA hog 20261209-233214)"
+rm -rf -- "${STATE_DIR:?}"; echo 1000 > "$FIX/clock"; echo "10:00" > "$FIX/cputime"
+HEALTH_VERDICTS=""; check_cpu_hogs 0 >/dev/null; echo 1600 > "$FIX/clock"; echo "13:00" > "$FIX/cputime"
+HEALTH_VERDICTS=""; check_cpu_hogs 0 > "$FIX/cpu.out"
+check "a 30% average since the last tick escalates nothing" "" "$HEALTH_VERDICTS"
+check "and says why"                                  yes   "$(has "$(cat "$FIX/cpu.out")" 'averaged 30% since the last tick, a spike not a sustained hog')"
+HOG_CLOCK_CMD="date +%s"; HOG_CPUTIME_CMD="ps -o time= -p"
 printf '%s 1 %s 95.0 1:00:00 %s\n' "$RC" "$ME" "$FIX/bin/ReportCrash" > "$FIX/ps.cpu"; spawn RC "$FIX/bin/ReportCrash"
 printf '%s 1 %s 95.0 1:00:00 %s\n' "$RC" "$ME" "$FIX/bin/ReportCrash" > "$FIX/ps.cpu"
 rm -rf -- "${STATE_DIR:?}"; check_cpu_hogs 1 >/dev/null; check_cpu_hogs 1 > "$FIX/cpu.out"

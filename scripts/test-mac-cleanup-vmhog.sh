@@ -16,6 +16,11 @@ has() { if printf '%s' "$1" | grep -q -- "$2"; then echo yes; else echo no; fi; 
 export AMUX_CLEANUP_SCOPE_FILE=/dev/null AMUX_CLEANUP_SESSIONS_CMD=false AMUX_CLEANUP_PRESSURE_CMD="echo 1" AMUX_CLEANUP_HEALTH_PROBES=off
 AMUX_CLEANUP_LIB_ONLY=1 . "$TICK"
 STATE_DIR="$FIX/state"; mkdir -p "$STATE_DIR"
+# The fixture pids (777, 1083) are not processes of ours, and on a busy Mac a real
+# process can hold that pid: its own CPU time would then decide the escalation
+# average (hog RCA 20261209-233214). This test is about the VM caps line, so it
+# gives no CPU-time reading and the escalation keeps its ps-only behaviour.
+HOG_CPUTIME_CMD=false
 
 # A fake docker: `stats` prints "name cpu%" from $FIX/stats, `inspect` the cap from $FIX/caps.
 D="$FIX/docker"

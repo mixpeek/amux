@@ -720,6 +720,14 @@ CPU_HOG_PCT=${AMUX_CLEANUP_CPU_HOG_PCT:-80}
 CPU_HOG_ESCALATE_PCT=${AMUX_CLEANUP_CPU_HOG_ESCALATE_PCT:-300}
 CPU_RESTART_NAMES=${AMUX_CLEANUP_CPU_RESTART_NAMES:-ReportCrash ecosystemanalyticsd mediaanalysisd photoanalysisd mdworker_shared spotlightknowledged}
 HEALTH_PS_CMD=${AMUX_CLEANUP_HEALTH_PS_CMD:-ps -Ao pid=,ppid=,uid=,pcpu=,etime=,comm=}
+# A hog escalates on its AVERAGE over the ticks, from CPU time, not on ps's
+# %CPU (desktop hog RCA 20261209-233214): ps reads a decaying recent average,
+# so amux-server's 20-80 s warm-up after each in-place deploy read 354.6% six
+# minutes later while it averaged 10-110% between restarts, and 20 deploys in
+# 10 h made two ticks in a row likely. <pid> -> CPU seconds; the clock is
+# injectable for the tests.
+HOG_CPUTIME_CMD=${AMUX_CLEANUP_HOG_CPUTIME_CMD:-ps -o time= -p}
+HOG_CLOCK_CMD=${AMUX_CLEANUP_HOG_CLOCK_CMD:-date +%s}
 # Leftover test helpers: a process whose command runs out of a pytest temp dir,
 # whose parent has exited (ppid 1), and that is older than TEST_ORPHAN_MIN. On
 # 2026-10-12, 99 fake kubectl stubs from mixpeek tests had sat 4-22h this way.
@@ -1328,14 +1336,24 @@ vm_within_caps() { # <pcpu> <vm_cpu_budget output>
 }
 VM_BUDGET=""
 
+# CPU seconds a process has used, from HOG_CPUTIME_CMD ([[dd-]hh:]mm:ss[.cc]); empty when unreadable.
+hog_cpu_secs() { # <pid>
+  $HOG_CPUTIME_CMD "$1" 2>/dev/null | tr -d ' ' | awk -F'[-:]' 'NF { s=0; n=split($0, a, /[-:]/); m=1
+    for (i=n; i>=1; i--) { if (i==n) s+=a[i]; else if (i==n-1) s+=a[i]*60; else if (i==n-2) s+=a[i]*3600; else s+=a[i]*86400 }
+    printf "%d\n", s }'
+}
+
 check_cpu_hogs() { # <dry:0|1>
   local DRY=${1:-0} prev="$STATE_DIR/cpu-hogs.prev" cur pid ppid puid pcpu et comm name n=0 sus=0 cpu_restart=0 i
-  cur=$(mktemp "${TMPDIR:-/tmp}/cpu-hogs.XXXXXX")
+  local prevt="$STATE_DIR/cpu-hogs.cputime" curt now secs pline avg
+  cur=$(mktemp "${TMPDIR:-/tmp}/cpu-hogs.XXXXXX"); curt=$(mktemp "${TMPDIR:-/tmp}/cpu-hogs-t.XXXXXX")
+  now=$($HOG_CLOCK_CMD 2>/dev/null || true)
   while read -r pid ppid puid pcpu et comm; do
     [ -n "$comm" ] || continue
     awk -v c="$pcpu" -v t="$CPU_HOG_PCT" 'BEGIN{exit !(c+0 >= t+0)}' || continue
     name=$(basename "$comm")
     printf '%s %s\n' "$pid" "$name" >> "$cur"; n=$((n+1))
+    secs=$(hog_cpu_secs "$pid" || true); [ -n "$secs" ] && [ -n "$now" ] && printf '%s %s %s\n' "$pid" "$secs" "$now" >> "$curt"
     if ! grep -qx "$pid $name" "$prev" 2>/dev/null; then continue; fi
     sus=$((sus+1))
     if [ "$puid" = "$(id -u)" ] && in_list "$name" "$CPU_RESTART_NAMES"; then
@@ -1350,6 +1368,14 @@ check_cpu_hogs() { # <dry:0|1>
       echo "mac-cleanup: cpu hog $name pid=$pid at ${pcpu}% for two ticks, reported, not touched ($(owner_label_for_pid "$pid"))"
       if awk -v c="$pcpu" -v t="$CPU_HOG_ESCALATE_PCT" 'BEGIN{exit !(c+0 >= t+0)}'; then
         local guest="" pnice
+        pline=$(awk -v p="$pid" '$1==p {print $2, $3; exit}' "$prevt" 2>/dev/null || true)
+        if [ -n "$pline" ] && [ -n "$secs" ] && [ -n "$now" ]; then
+          avg=$(awk -v a="$secs" -v b="${pline% *}" -v t1="$now" -v t0="${pline#* }" 'BEGIN{ d=t1-t0; if (d<=0) print ""; else printf "%.0f", (a-b)*100/d }')
+          if [ -n "$avg" ] && [ "$avg" -lt "${CPU_HOG_ESCALATE_PCT%.*}" ]; then
+            echo "mac-cleanup: cpu hog $name pid=$pid at ${pcpu}% now averaged ${avg}% since the last tick, a spike not a sustained hog: reported, not escalated (verdict=hog_spike_not_sustained)"
+            continue
+          fi
+        fi
         pnice=$($HOG_NICE_CMD "$pid" 2>/dev/null | tr -d ' ' || true)
         case "$pnice" in ''|*[!0-9-]*) pnice="" ;; esac
         if [ -n "$pnice" ] && [ "$pnice" -ge "$NICED_MIN" ]; then
@@ -1368,7 +1394,7 @@ check_cpu_hogs() { # <dry:0|1>
       fi
     fi
   done < <($HEALTH_PS_CMD 2>/dev/null)
-  if [ "$DRY" != 1 ]; then mkdir -p "$STATE_DIR" && mv -f "$cur" "$prev"; else rm -f -- "${cur:?}"; fi
+  if [ "$DRY" != 1 ]; then mkdir -p "$STATE_DIR" && mv -f "$cur" "$prev" && mv -f "$curt" "$prevt"; else rm -f -- "${cur:?}" "${curt:?}"; fi
   CPU_RESTARTED=$cpu_restart
   echo "mac-cleanup: cpu hogs: ${n} at or over ${CPU_HOG_PCT}% now, ${sus} also last tick, restarted ${cpu_restart}"
 }
