@@ -15,6 +15,8 @@ import CoreAudio
 // {type: "started"}, {type: "level", v}, {type: "notice", why}, {type: "unavailable", why} (the
 // page then records the take itself, as in a browser), {type: "error", why},
 // and {type: "done", text, audio (base64 AAC), mime, ms, finish_ms}.
+// Every event carries the page's `take` id from its start, so a page that is
+// sent an event for a take it does not hold passes it on (AF-1783).
 
 final class NativeDictation {
     static let shared = NativeDictation()
@@ -24,6 +26,8 @@ final class NativeDictation {
     private var stopAsked = false
     private var cancelled = false
     private var feeding = false
+    private var takeTag = ""         // the page's id for the running take
+
 
     /// The page whose take is running, if any. 🌐 goes there rather than to the
     /// focused page (owner, 2026-11-17: a take kept running in one worker's page
@@ -32,49 +36,53 @@ final class NativeDictation {
 
     func message(_ d: [String: Any], from c: DashboardWindowController) {
         switch d["op"] as? String {
-        case "start": start(hints: (d["hints"] as? [String]) ?? [], input: (d["input"] as? String) ?? "", page: c)
+        case "start": start(hints: (d["hints"] as? [String]) ?? [], input: (d["input"] as? String) ?? "",
+                            tag: (d["take"] as? String) ?? "", page: c)
         case "stop": stop()
         case "cancel": cancel()
         default: break
         }
     }
 
-    private func send(_ ev: [String: Any], to c: DashboardWindowController? = nil) {
+    private func send(_ ev: [String: Any], to c: DashboardWindowController? = nil, tag: String? = nil) {
+        var ev = ev
+        if ev["take"] == nil, let t = tag ?? (takeTag.isEmpty ? nil : takeTag) { ev["take"] = t }
         guard let c = c ?? page, let data = try? JSONSerialization.data(withJSONObject: ev),
               let json = String(data: data, encoding: .utf8) else { return }
         c.webView.evaluateJavaScript("typeof window._dictNativeEvent === 'function' && window._dictNativeEvent(\(json))", completionHandler: nil)
     }
 
-    private func start(hints: [String], input: String, page c: DashboardWindowController) {
+    private func start(hints: [String], input: String, tag: String, page c: DashboardWindowController) {
         guard take == nil, !starting else {
             // One take per app. The asking page is told, or its pill would sit
             // on "recording" with nothing behind it.
             dlog("verdict=dictation_native_busy view=\(c.viewHash)")
-            if c !== page { send(["type": "busy"], to: c) }
+            if c !== page { send(["type": "busy"], to: c, tag: tag) }
             return
         }
         guard #available(macOS 26.0, *) else {
-            send(["type": "unavailable", "why": "on-device dictation needs macOS 26"], to: c)
+            send(["type": "unavailable", "why": "on-device dictation needs macOS 26"], to: c, tag: tag)
             return
         }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .denied, .restricted:
             dlog("verdict=dictation_native_mic_denied view=\(c.viewHash)")
-            send(["type": "error", "why": "The microphone is off for amux. Turn it on in System Settings → Privacy & Security → Microphone."], to: c)
+            send(["type": "error", "why": "The microphone is off for amux. Turn it on in System Settings → Privacy & Security → Microphone."], to: c, tag: tag)
             return
         case .notDetermined:
             activateApp()
             AVCaptureDevice.requestAccess(for: .audio) { ok in
                 DispatchQueue.main.async {
                     dlog("verdict=mic_permission_\(ok ? "granted" : "refused") view=\(c.viewHash) for=dictation")
-                    if ok { self.start(hints: hints, input: input, page: c) }
-                    else { self.send(["type": "error", "why": "amux was not allowed the microphone."], to: c) }
+                    if ok { self.start(hints: hints, input: input, tag: tag, page: c) }
+                    else { self.send(["type": "error", "why": "amux was not allowed the microphone."], to: c, tag: tag) }
                 }
             }
             return
         default: break
         }
         page = c
+        takeTag = tag
         starting = true
         stopAsked = false
         cancelled = false
@@ -101,10 +109,10 @@ final class NativeDictation {
                 self.starting = false
                 if case DictationError.unavailable(let why) = error {
                     dlog("verdict=dictation_native_unavailable why=\(why)")
-                    self.send(["type": "unavailable", "why": why], to: c)
+                    self.send(["type": "unavailable", "why": why], to: c, tag: tag)
                 } else {
                     dlog("verdict=dictation_native_failed stage=start error=\(error.localizedDescription)")
-                    self.send(["type": "error", "why": "Dictation could not start: \(error.localizedDescription)"], to: c)
+                    self.send(["type": "error", "why": "Dictation could not start: \(error.localizedDescription)"], to: c, tag: tag)
                 }
             }
         }
@@ -156,17 +164,17 @@ final class NativeDictation {
         take = nil
         feeding = false
         chime("Pop")
-        let c = page
+        let c = page, tag = takeTag
         Task { @MainActor in
             do {
                 let r = try await t.finish()
                 let words = r.text.split(whereSeparator: { $0.isWhitespace }).count
                 dlog("verdict=dictation_native_done words=\(words) ms=\(r.ms) finish_ms=\(r.finishMs) audio_bytes=\(r.audio?.count ?? 0)")
                 self.send(["type": "done", "text": r.text, "audio": r.audio?.base64EncodedString() ?? "", "mime": "audio/mp4",
-                           "ms": r.ms, "finish_ms": r.finishMs], to: c)
+                           "ms": r.ms, "finish_ms": r.finishMs], to: c, tag: tag)
             } catch {
                 dlog("verdict=dictation_native_failed stage=finish error=\(error.localizedDescription)")
-                self.send(["type": "error", "why": "Dictation failed: \(error.localizedDescription)"], to: c)
+                self.send(["type": "error", "why": "Dictation failed: \(error.localizedDescription)"], to: c, tag: tag)
             }
         }
     }

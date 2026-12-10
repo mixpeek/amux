@@ -1698,6 +1698,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictNativeWatch": {
+      "kind": "command._dictNativeWatch",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictOfferCorrection": {
       "kind": "command._dictOfferCorrection",
       "feedback_required": true,
@@ -1808,6 +1814,12 @@
     },
     "_dictStoreHung": {
       "kind": "command._dictStoreHung",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dictTakeStuck": {
+      "kind": "command._dictTakeStuck",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -603,6 +603,20 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        // A window opened by window.open is handed its opener's configuration,
+        // so both share ONE content controller, and each init re-points its
+        // handlers at the newest window. A message from the older page then
+        // arrived here as `self`, and its answers (dictation's started, levels,
+        // done) went to the wrong page while its pill recorded forever (AF-1783).
+        // Answer as the page that actually sent it.
+        if let wv = message.webView, wv !== webView {
+            if let owner = app?.controllers.first(where: { $0.webView === wv }) {
+                dlog("verdict=script_message_rerouted name=\(message.name) to=\(owner.viewHash) via=\(viewHash)")
+                owner.userContentController(c, didReceive: message)
+                return
+            }
+            dlog("verdict=script_message_sender_unknown name=\(message.name) via=\(viewHash)")
+        }
         if message.name == "amuxPrint" {
             if webView.url.map({ app?.isServerURL($0) ?? false }) ?? false, let d = message.body as? [String: Any], let w = window {
                 FilePrint.run(d, in: w)

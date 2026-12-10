@@ -32624,8 +32624,11 @@ let _dictAudioCtx = null, _dictAnalyser = null, _dictRafId = 0, _dictPopupOpen =
 // reads it back). The client-debug ring empties on each deploy and the log
 // rolls over in hours, so a bad take used to leave nothing to look at.
 let _dictTakeId = '';
+// Which page of this client said it: two windows of the Mac app share one
+// client id, so without this their beacons read as one page (AF-1783).
+const _dictTabId = Math.random().toString(36).slice(2);
 function _dictBeacon(verdict, extra) {
-  const body = JSON.stringify(Object.assign({ kind: 'dictation', verdict, take: _dictTakeId, measured: true, n_considered: 1, ver: APP_VER }, extra || {}));
+  const body = JSON.stringify(Object.assign({ kind: 'dictation', verdict, take: _dictTakeId, tab: _dictTabId, measured: true, n_considered: 1, ver: APP_VER }, extra || {}));
   try {
     fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
   } catch (e) { console.warn('dictation: beacon not sent', verdict, e); }
@@ -32672,17 +32675,32 @@ let _dictCancelled = false;
 // dictation running per amux client"). Each tab or pane is its own page with
 // its own recorder; starting a take here stops one running in any other page
 // of this browser or app, which inserts what it heard where it was started.
-const _dictTabId = Math.random().toString(36).slice(2);
 const _dictBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('amux-dictation') : null;
+// Another page of this client recording a take in the Mac app: {tab, at}.
+let _dictElsewhere = null;
+function _dictElsewhereLive() { return !!_dictElsewhere && Date.now() - _dictElsewhere.at < 30 * 60000; }
+function _dictTell(m) {
+  try { _dictBus?.postMessage(Object.assign({ tab: _dictTabId }, m)); } catch (e) { console.warn('dictation: could not tell other tabs', m.op, e); }
+}
 if (_dictBus) _dictBus.onmessage = e => {
   const m = e.data || {};
-  if (m.op !== 'start' || m.tab === _dictTabId || !_dictRecording) return;
+  if (m.tab === _dictTabId) return;
+  // The Mac app answered another page about a take this page holds (AF-1783).
+  if (m.op === 'native_event') { window._dictNativeEvent(m.ev, true); return; }
+  if (m.op === 'native_take') {
+    if (m.on) _dictElsewhere = { tab: m.tab, at: Date.now() };
+    else if (_dictElsewhere && _dictElsewhere.tab === m.tab) _dictElsewhere = null;
+    return;
+  }
+  // 🌐 the app gave another page while this one records: it ends this take.
+  if (m.op === 'hotkey') { if (_dictNative && _dictRecording) window._hkNativeKey(m.combo, m.info, true); return; }
+  if (m.op !== 'start' || !_dictRecording) return;
   _dictBeacon('dict_stopped_for_other_tab', {});
   _dictStopRec();
 };
 async function _dictStartRec() {
   if (_dictRecording) return;
-  try { _dictBus?.postMessage({ op: 'start', tab: _dictTabId }); } catch (e) { console.warn('dictation: could not tell other tabs', e); }
+  _dictTell({ op: 'start' });
   const nat = _dictNativeBridge();
   // Never wait on the settings read here: a take that started late let a quick
   // hold-and-release of the Globe key land before its start, so the take ran on.
@@ -32818,7 +32836,7 @@ function _dictStopRec() {
   _dictRecording = false;
   document.getElementById('dict-rec-btn')?.classList.remove('recording');
   document.getElementById('dict-popup')?.classList.add('dict-busy');
-  if (_dictNative) { _dictNativeStop(); return; }
+  if (_dictNative) { _dictTell({ op: 'native_take', on: false }); _dictNativeStop(); return; }
   try { _dictRecorder && _dictRecorder.state !== 'inactive' && _dictRecorder.stop(); } catch(e) {}
   // Keep the mic warm for a short window so a follow-up take is instant, then
   // release it — an indefinitely open mic leaves the browser's recording
@@ -32861,19 +32879,60 @@ function _dictNativeStart(bridge) {
   _dictCancelled = false;
   _dictNewTake('native');
   _dictBeacon('dict_take_started', { path: 'native', mic_asked: _dictMic() || '' });
-  _dictNative = { at: Date.now() };
+  _dictNative = { at: Date.now(), take: _dictTakeId, heardAt: 0 };
   _dictRecording = true; _dictStartedAt = Date.now();
   document.getElementById('dict-rec-btn')?.classList.add('recording');
   _dictTick();
-  bridge.postMessage({ op: 'start', hints: _dictNativeHints(), input: _dictMic() });
+  _dictTell({ op: 'native_take', on: true });
+  _dictNativeWatch();
+  bridge.postMessage({ op: 'start', take: _dictTakeId, hints: _dictNativeHints(), input: _dictMic() });
   if (_dictSettings && _dictSettings.mic) _dictSettingsEnsure();
 }
 function _dictNativeStop() {
   if (_dictNative) _dictNative.stopAt = Date.now();
   window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'stop' });
 }
+// The take this page held is over: stop watching it and tell the other pages.
+function _dictNativeEnd() {
+  const take = _dictNative;
+  _dictNative = null;
+  if (_dictWatchTimer) { clearInterval(_dictWatchTimer); _dictWatchTimer = 0; }
+  if (take) _dictTell({ op: 'native_take', on: false });
+  return take;
+}
+// STUCK TAKES (AF-1783, owner 2026-12-10: "dictation sometimes gets stuck").
+// A take the app has stopped answering about used to record forever: the pill
+// kept its waveform and clock with nothing behind it. Past _dictStuckMs with
+// no word from the app (not started, no levels, or no text after the stop),
+// the take ends, says so, and beacons dict_take_stuck with the reason.
+let _dictStuckMs = 10000, _dictWatchTimer = 0;
+function _dictNativeWatch() {
+  if (_dictWatchTimer) clearInterval(_dictWatchTimer);
+  _dictWatchTimer = setInterval(() => {
+    const n = _dictNative;
+    if (!n) { clearInterval(_dictWatchTimer); _dictWatchTimer = 0; return; }
+    const now = Date.now();
+    let reason = '';
+    if (n.stopAt) { if (now - n.stopAt > _dictStuckMs * 1.5) reason = 'native_never_finished'; }
+    else if (now - (n.heardAt || n.at) > _dictStuckMs) reason = n.heardAt ? 'native_went_quiet' : 'native_never_started';
+    if (reason) _dictTakeStuck(reason);
+  }, Math.min(1000, Math.max(100, _dictStuckMs / 4)));
+}
+function _dictTakeStuck(reason) {
+  const n = _dictNativeEnd();
+  if (!n) return;
+  const ms = Date.now() - n.at;
+  console.warn('dictation: take stuck, ended', reason, n.take, ms);
+  _dictBeacon('dict_take_stuck', { path: 'native', reason, ms, stopped: !!n.stopAt, other_tab_recording: _dictElsewhereLive() });
+  _dictRecording = false; _dictCancelled = true;
+  document.getElementById('dict-rec-btn')?.classList.remove('recording');
+  if (!n.stopAt) { try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel' }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); } }
+  _dictPillSays(n.stopAt ? 'Dictation stopped: the Mac app never sent the text. Try again.' : 'Dictation stopped: the Mac app stopped answering. Try again.', 4000);
+}
+// A page closed mid-take no longer records: the others stop passing 🌐 to it.
+window.addEventListener('pagehide', () => { if (_dictNative) _dictTell({ op: 'native_take', on: false }); });
 function _dictNativeCancel() {
-  _dictNative = null; _dictRecording = false; _dictCancelled = true;
+  _dictNativeEnd(); _dictRecording = false; _dictCancelled = true;
   document.getElementById('dict-rec-btn')?.classList.remove('recording');
   try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel' }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
   _dictStatus('Cancelled');
@@ -32886,8 +32945,20 @@ function _dictPillSays(t, ms) {
   _dictStatus(t);
   setTimeout(() => { if (!_dictRecording && !_dictNative) _dictClosePopup(false); }, ms || 3500);
 }
-window._dictNativeEvent = function (ev) {
+window._dictNativeEvent = function (ev, relayed) {
   if (!ev || !ev.type) return;
+  // The app answers the page it thinks asked. Two windows sharing one
+  // configuration (window.open) sent every answer to the newest window, so the
+  // page that started the take never heard it finish (AF-1783). An answer for a
+  // take this page does not hold goes to the page that does.
+  const mine = !!_dictNative && (!ev.take || ev.take === _dictNative.take);
+  if (!mine && _dictBus) {
+    if (relayed) return;
+    _dictTell({ op: 'native_event', ev });
+    if (ev.type !== 'level') _dictBeacon('dict_native_event_rerouted', { type: ev.type, ev_take: ev.take || '' });
+    return;
+  }
+  if (_dictNative) _dictNative.heardAt = Date.now();
   if (ev.type === 'level') {
     if (_dictNative) { const lv = +ev.v || 0; _dictFrames++; if (lv > _dictPeak) _dictPeak = lv; if (lv > 0.12) _dictVoiced++; _dictCtxState = 'native'; _dictLevel(ev.v); }
     return;
@@ -32899,8 +32970,7 @@ window._dictNativeEvent = function (ev) {
     if (_dictMicWarned !== String(ev.why)) { _dictMicWarned = String(ev.why); showToast(ev.why); }
     return;
   }
-  const take = _dictNative;
-  _dictNative = null;
+  const take = _dictNativeEnd();
   if (ev.type === 'done') { _dictNativeDone(ev, take); return; }
   _dictRecording = false;
   document.getElementById('dict-rec-btn')?.classList.remove('recording');
@@ -86639,8 +86709,20 @@ document.addEventListener('keydown', e => {
 // to it runs. `info.mac_dictation` is true when macOS also starts its own
 // dictation on 🌐🌐, which the owner is told once.
 let _hkMacDictWarned = false, _hkWisprWarned = false, _hkGlobeStoppedAt = 0;
-window._hkNativeKey = function (combo, info) {
+window._hkNativeKey = function (combo, info, relayed) {
   combo = String(combo || '');
+  // While a take runs the app gives 🌐 to the page it thinks owns the take; an
+  // app build with AF-1783's misroute picked the wrong window, so the stopping
+  // 🌐 landed on a page with no take and the take ran on. It goes to the page
+  // that records. 🌐🌐 is not passed on: it starts a take here, which stops
+  // the other one (one take per client); the tail of a stopping double tap
+  // ("Globe" then "Globe Globe") is swallowed below.
+  if (!relayed && !_dictRecording && !_dictNative && _dictElsewhereLive() && (combo === 'Globe' || combo === 'Globe Release')) {
+    _dictTell({ op: 'hotkey', combo, info: info || {} });
+    if (combo === 'Globe') _hkGlobeStoppedAt = Date.now();
+    _hkBeacon('hotkey_globe_relayed', { trigger: combo });
+    return 'relayed';
+  }
   // Letting go of a held 🌐 ends the take holding it started.
   if (combo === 'Globe Release') {
     if (_dictPtt && _dictRecording) { _dictStopRec(); return 'released'; }

@@ -31,7 +31,7 @@ const MAX_BODY: usize = 4_000;
 pub const FAILED: &[&str] = &[
     "dict_take_failed", "dict_take_silent", "dict_native_error", "dict_native_empty", "dict_native_save_failed",
     "mic_permission_refused", "dict_recorder_error", "dict_track_ended", "dict_send_failed", "dict_storage_hung",
-    "dict_live_recover_failed",
+    "dict_live_recover_failed", "dict_take_stuck",
 ];
 
 fn now() -> i64 {
@@ -109,6 +109,9 @@ pub fn summarize(evs: &[Ev]) -> Value {
             "ok"
         } else if t.iter().any(|e| e.verdict == "dict_take_silent") {
             "silent"
+        } else if t.iter().any(|e| e.verdict == "dict_take_stuck") {
+            // The page's watchdog ended a take the app stopped answering (AF-1783).
+            "stuck"
         } else if t.iter().any(|e| FAILED.contains(&e.verdict.as_str())) {
             "failed"
         } else if t.iter().any(|e| e.verdict == "dict_cancelled") {
@@ -122,7 +125,7 @@ pub fn summarize(evs: &[Ev]) -> Value {
     for t in &started {
         let how = ended_how(t);
         *outcomes.entry(how).or_default() += 1;
-        if matches!(how, "silent" | "failed" | "no_end_reported") {
+        if matches!(how, "silent" | "failed" | "stuck" | "no_end_reported") {
             let start = t.iter().find(|e| e.verdict == "dict_take_started").map(|e| e.body.clone()).unwrap_or(Value::Null);
             recent_failures.push(json!({
                 "take": t[0].take, "ts": t[0].ts, "outcome": how,
@@ -135,7 +138,7 @@ pub fn summarize(evs: &[Ev]) -> Value {
     recent_failures.reverse();
     recent_failures.truncate(20);
     let n = started.len() as i64;
-    let bad = outcomes.get("silent").copied().unwrap_or(0) + outcomes.get("failed").copied().unwrap_or(0);
+    let bad = ["silent", "failed", "stuck"].iter().map(|k| outcomes.get(k).copied().unwrap_or(0)).sum::<i64>();
     json!({
         "takes_started": n,
         "outcomes": outcomes,
@@ -223,6 +226,19 @@ mod tests {
         assert_eq!(s["outcomes"], json!({"ok": 1}));
         assert_eq!(s["failure_rate"], json!(0.0));
         assert_eq!(s["recent_failures"], json!([]));
+    }
+
+    #[test]
+    fn a_take_the_watchdog_ended_reads_as_stuck() {
+        let evs = vec![
+            ev(1, "dict_take_started", "s", json!({"path": "native"})),
+            ev(2, "dict_take_stuck", "s", json!({"reason": "native_never_started", "ms": 10000})),
+        ];
+        let s = summarize(&evs);
+        assert_eq!(s["outcomes"], json!({"stuck": 1}));
+        assert_eq!(s["failure_rate"], json!(1.0));
+        assert_eq!(s["recent_failures"][0]["last"]["reason"], "native_never_started");
+        assert!(FAILED.contains(&"dict_take_stuck"), "logged at WARN");
     }
 
     #[test]
