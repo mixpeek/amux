@@ -1167,9 +1167,35 @@ pub async fn task_links(
         let owner: std::collections::HashMap<i64, String> = st
             .query_map(rusqlite::params![who, ((start - 30.0 * 86400.0) * 1000.0) as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
             .flatten().collect();
-        Ok(Some((start, serde_json::from_str::<Value>(&d).unwrap_or(json!({})), ended, handoff, owner)))
+        let end = ended.unwrap_or(f64::MAX);
+        // What the task made: the cards and schedules this worker created
+        // while it ran, and its last finished turn, whose reply says what it
+        // answered or reported.
+        let span = ((start - 120.0) as i64, end.min(9e15) as i64);
+        let cards: Vec<Value> = c.prepare(
+            "SELECT id, title, status FROM issues WHERE creator = ?1 AND created >= ?2 AND created < ?3 ORDER BY created LIMIT 50",
+        )
+        .and_then(|mut st| st.query_map(rusqlite::params![who, span.0, span.1], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "status": r.get::<_, Option<String>>(2)?}))
+        }).map(|rows| rows.flatten().collect()))
+        .unwrap_or_default();
+        let schedules: Vec<Value> = c.prepare(
+            "SELECT id, title, COALESCE(schedule_expr, ''), COALESCE(kind, ''), enabled FROM schedules \
+             WHERE created_by = ?1 AND created >= ?2 AND created < ?3 AND COALESCE(deleted, 0) = 0 ORDER BY created LIMIT 50",
+        )
+        .and_then(|mut st| st.query_map(rusqlite::params![format!("worker:{who}"), span.0, span.1], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "when": r.get::<_, String>(2)?,
+                "kind": r.get::<_, String>(3)?, "enabled": r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0}))
+        }).map(|rows| rows.flatten().collect()))
+        .unwrap_or_default();
+        let stop: Option<(f64, String)> = c.query_row(
+            "SELECT ts, COALESCE(json_extract(data,'$.session_id'),'') FROM session_events \
+             WHERE session = ?1 AND type = 'session.native_status' AND json_extract(data,'$.event') = 'Stop' \
+             AND ts >= ?2 AND ts < ?3 ORDER BY ts DESC LIMIT 1",
+            rusqlite::params![who, start, end], |r| Ok((r.get(0)?, r.get(1)?))).ok();
+        Ok(Some((start, serde_json::from_str::<Value>(&d).unwrap_or(json!({})), ended, handoff, owner, (cards, schedules, stop))))
     }).await;
-    let (start, data, ended, handoff, owner) = match task {
+    let (start, data, ended, handoff, owner, (cards, schedules, stop)) = match task {
         Ok(Some(t)) => t,
         Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({"error": "no such task", "session": session, "ts": ts, "measured": false, "n_considered": 0}))).into_response(),
         Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"measured": false, "n_considered": 0, "why_unmeasured": e.to_string()}))).into_response(),
@@ -1217,11 +1243,37 @@ pub async fn task_links(
         }
     };
     requests.sort_by(|a, b| a["at"].as_f64().partial_cmp(&b["at"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
-    Json(json!({"measured": true, "n_considered": commits_json.len() + requests.len(), "session": session,
+    let reply = task_reply(start, stop).await;
+    let outcome = json!({"reply": reply, "cards": cards, "schedules": schedules,
+        "note": "cards and schedules this worker created while the task ran; reply is the last thing its last finished turn said"});
+    Json(json!({"measured": true, "n_considered": commits_json.len() + requests.len(), "session": session, "outcome": outcome,
         "task": data["to"], "ts": start, "ended": ended, "repo": repo_s,
         "commits": commits_json, "commits_measured": commits_measured, "commits_why_unmeasured": why,
         "commits_note": "origin/main as last fetched, matched by this worker's Amux-Session trailer and committer time",
         "requests": requests, "handoff": handoff.and_then(|h| serde_json::from_str::<Value>(&h).ok())})).into_response()
+}
+
+/// The task's last finished turn's reply, read from its transcript, or why it
+/// could not be: a running task has no finished turn yet, and a worker with no
+/// Claude Code transcript (Codex, a shell) has nothing to read.
+async fn task_reply(start: f64, stop: Option<(f64, String)>) -> Value {
+    let Some((at, sid)) = stop else {
+        return json!({"measured": false, "why_unmeasured": "no turn of this task has finished yet"});
+    };
+    if sid.is_empty() {
+        return json!({"measured": false, "why_unmeasured": "the turn's stop named no transcript"});
+    }
+    let text = tokio::task::spawn_blocking(move || {
+        let path = transcript_for(&sid)?;
+        last_assistant_text_in_file(&path, start - 5.0, at + 5.0)
+    })
+    .await
+    .ok()
+    .flatten();
+    match text {
+        Some(t) => json!({"measured": true, "at": at, "text": t.chars().take(4000).collect::<String>()}),
+        None => json!({"measured": false, "at": at, "why_unmeasured": "the transcript for that turn could not be read"}),
+    }
 }
 
 /// One owner request and where it stands, as `amux requests <worker>` reports it.
@@ -3952,6 +4004,45 @@ fn recent_subagents(dirs: &[SubagentDir], now: f64) -> Vec<(std::path::PathBuf, 
 #[cfg(test)]
 mod subagent_walk_tests {
     use super::*;
+
+    /// Owner, 2026-12-10: a task says what it created. The cards and
+    /// schedules the worker made while the task ran are in `outcome`, and a
+    /// peer's, or one made before the task, are not; a task with no finished
+    /// turn says why it has no reply rather than reading as an empty one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_names_the_cards_and_schedules_it_created() {
+        use axum::extract::{Query, State};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState {
+            store: std::sync::Arc::new(crate::db::Store::open(&dir.path().join("t.db")).unwrap()),
+            started: std::time::Instant::now(),
+            build_hash: "test".into(),
+            auth_token: None,
+            reconciled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let t0 = 1_800_000_000.0_f64;
+        state.store.write_async(move |c| {
+            c.execute("INSERT INTO session_events (ts, session, type, data) VALUES (?1, 'w1', 'task.renamed', '{\"to\":\"ship it\"}')", [t0])?;
+            c.execute("INSERT INTO session_events (ts, session, type, data) VALUES (?1, 'w1', 'task.renamed', '{\"to\":\"next\"}')", [t0 + 1000.0])?;
+            for (id, who, at) in [("W-1", "w1", t0 + 10.0), ("W-2", "peer", t0 + 10.0), ("W-3", "w1", t0 - 5000.0), ("W-4", "w1", t0 + 2000.0)] {
+                c.execute("INSERT INTO issues (id, title, status, session, creator, created, updated) VALUES (?1, ?1, 'todo', ?2, ?2, ?3, ?3)",
+                    rusqlite::params![id, who, at as i64])?;
+            }
+            c.execute("INSERT INTO schedules (id, title, session, command, created, updated, created_by, schedule_expr, kind, enabled) \
+                VALUES ('SCHED-9', 'nightly', 'w1', 'x', ?1, ?1, 'worker:w1', 'daily at 3am', 'shell', 1)", [(t0 + 20.0) as i64])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let q: std::collections::HashMap<String, String> = [("session".to_string(), "w1".to_string()), ("ts".to_string(), t0.to_string())].into();
+        let resp = task_links(State(state), Query(q)).await;
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        let ids: Vec<&str> = v["outcome"]["cards"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
+        assert_eq!(ids, vec!["W-1"], "only this worker's cards made during the task: {v}");
+        assert_eq!(v["outcome"]["schedules"][0]["id"], "SCHED-9");
+        assert_eq!(v["outcome"]["schedules"][0]["when"], "daily at 3am");
+        assert_eq!(v["outcome"]["reply"]["measured"], false);
+        assert!(v["outcome"]["reply"]["why_unmeasured"].as_str().unwrap().contains("no turn"), "{v}");
+    }
 
     /// AF-1060: the worker card's request line uses the same states as
     /// `amux requests`, including a repo the server never deploys.

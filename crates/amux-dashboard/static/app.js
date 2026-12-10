@@ -73331,6 +73331,44 @@ function _tasksLinksHtml(links) {
   }
   return html;
 }
+// What came of the task, first: what the owner asked, what the worker answered
+// (its last finished turn's reply), and what it landed, closed and created.
+// Each part says when it could not be read rather than reading as nothing
+// (owner, 2026-12-10: "these tasks need to have a sense of exactly what was
+// created, done, answered").
+function _tasksOutcomeHtml(t, msgs, links) {
+  const o = (links && links.outcome) || null;
+  const asks = (msgs || []).filter(m => m.type === 'human' || m.sender === 'owner');
+  const rows = [];
+  const row = (label, body) => rows.push('<div class="task-outcome-row"><span class="tasks-dim">' + label + '</span><div class="task-outcome-body">' + body + '</div></div>');
+  if (asks.length) {
+    row('Asked', asks.slice(0, 3).map(m => '<div>' + (m.id ? '<button type="button" class="task-link" onclick="event.stopPropagation();_tasksOpenMessage(\'' + escJs(String(m.id)) + '\')">MSG-' + esc(String(m.id)) + '</button> ' : '')
+      + esc(String(m.text || '').replace(/\s+/g, ' ').slice(0, 240)) + '</div>').join('') + (asks.length > 3 ? '<div class="tasks-dim">and ' + (asks.length - 3) + ' more below</div>' : ''));
+  }
+  const r = o && o.reply;
+  if (r && r.measured && r.text) {
+    const full = String(r.text).trim(), short = full.length > 600 ? full.slice(0, 600) + '…' : full;
+    row(t.ended ? 'Answered' : 'Latest reply', '<div class="task-outcome-reply">' + esc(short) + '</div>'
+      + (full.length > 600 ? '<details onclick="event.stopPropagation()"><summary class="tasks-dim">Show the whole reply</summary><div class="task-outcome-reply">' + esc(full) + '</div></details>' : '')
+      + (r.at ? '<div class="tasks-dim">' + esc(_tasksWhen(r.at)) + '</div>' : ''));
+  } else if (o) {
+    row(t.ended ? 'Answered' : 'Latest reply', '<span class="tasks-dim">' + esc((r && r.why_unmeasured) || 'not read') + '</span>');
+  }
+  const reqs = (links && links.requests) || [], cs = (links && links.commits) || [];
+  const done = [];
+  if (cs.length) done.push(cs.length + ' commit' + (cs.length === 1 ? '' : 's') + ' on main: ' + cs.slice(0, 3).map(c => '<code>' + esc(c.sha.slice(0, 9)) + '</code> ' + esc(c.subject || '')).join('; ') + (cs.length > 3 ? '; …' : ''));
+  reqs.forEach(q => done.push(esc(q.id) + ' ' + (q.how === 'landed' ? 'landed in <code>' + esc(String(q.sha || '').slice(0, 9)) + '</code>' : 'closed: ' + esc(String(q.reason || '').slice(0, 160)))));
+  if (links && links.commits_measured === false) done.push('<span class="tasks-dim">commits not read: ' + esc(String(links.commits_why_unmeasured || '')) + '</span>');
+  if (done.length) row('Done', done.map(d => '<div>' + d + '</div>').join(''));
+  if (o) {
+    const made = [];
+    (o.cards || []).forEach(c => made.push('card <button type="button" class="task-link" onclick="event.stopPropagation();_tasksOpenCard(\'' + escJs(String(c.id)) + '\')">' + esc(c.id) + '</button> ' + esc(c.title || '') + (c.status ? ' <span class="msg-tag">' + esc(c.status) + '</span>' : '')));
+    (o.schedules || []).forEach(x => made.push('schedule <code>' + esc(x.id) + '</code> ' + esc(x.title || '') + (x.when ? ' <span class="tasks-dim">' + esc(x.when) + (x.kind ? ', ' + esc(x.kind) : '') + (x.enabled ? '' : ', off') + '</span>' : '')));
+    if (made.length) row('Created', made.map(d => '<div>' + d + '</div>').join(''));
+  }
+  if (!rows.length) return '';
+  return '<div class="task-outcome" aria-label="What came of this task"><div class="task-outcome-head">What came of it</div>' + rows.join('') + '</div>';
+}
 async function _tasksFillDetail(sc, key, rerender) {
   const s = _tasksScopes[sc];
   const det = _tasksEl(sc, 'detail-' + key);
@@ -73368,6 +73406,7 @@ async function _tasksFillDetail(sc, key, rerender) {
     + (t.previous ? '<div><span class="tasks-dim">Before this</span> ' + esc(t.previous) + '</div>' : '')
     + (t.source ? '<div><span class="tasks-dim">Named from</span> ' + esc(String(t.source).replace(/_/g, ' ')) + '</div>' : '')
     + '</div>';
+  html += _tasksOutcomeHtml(t, msgErr ? [] : msgs, links);
   if (links.handoff && links.handoff.from) {
     html += '<div class="task-handoff"><span class="tasks-dim">Started by</span> a message from '
       + '<button type="button" class="msg-sess-link" onclick="event.stopPropagation();openPeek(\'' + escJs(links.handoff.from) + '\')">' + esc(links.handoff.from) + '</button> '
