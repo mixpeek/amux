@@ -755,7 +755,14 @@ fn challenge(base: &str, error: Option<&str>) -> String {
 fn unauthorized(base: &str, why: &str) -> Response {
     tracing::warn!(target: "amux::chatgpt_app", verdict = "chatgpt_mcp_unauthorized", why, measured = true, n_considered = 1,
         "chatgpt app: /mcp refused a request without a live access token");
-    let mut r = (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized", "why": why}))).into_response();
+    // THE OTHER MCP ENDPOINT (AF-1718). /mcp takes only tokens this ChatGPT
+    // app issued through OAuth. An amux token sent here read as a bare
+    // "unknown_token", and Muse concluded on 12-07 that MCP auth was broken
+    // while the same token worked at /api/mcp-server. Say which endpoint
+    // takes it.
+    let mut r = (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized", "why": why,
+        "endpoint": "/mcp is the ChatGPT app's MCP endpoint and takes only access tokens issued by its own OAuth flow",
+        "amux_mcp": "for amux's own MCP server with an amux token or session, POST /api/mcp-server"}))).into_response();
     if let Ok(v) = HeaderValue::from_str(&challenge(base, (why != "missing_token").then_some("invalid_token"))) {
         r.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, v);
     }
@@ -1366,8 +1373,11 @@ mod tests {
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         let w = h.get("www-authenticate").unwrap().to_str().unwrap();
         assert!(w.contains("resource_metadata=\"https://amux.test/.well-known/oauth-protected-resource\""), "{w}");
-        let (s, _, _) = call(&a, rpc("tools/list", Some("amuxat_bogus"))).await;
+        let (s, _, body) = call(&a, rpc("tools/list", Some("amuxat_bogus"))).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
+        // AF-1718: a token from elsewhere is told where amux's own MCP server is.
+        assert_eq!(body["why"], "unknown_token", "{body}");
+        assert!(body["amux_mcp"].as_str().unwrap_or("").contains("/api/mcp-server"), "{body}");
     }
 
     #[tokio::test]
