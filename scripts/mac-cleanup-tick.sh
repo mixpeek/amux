@@ -347,6 +347,10 @@ LANE_TMP_NOTICE_KB=${AMUX_CLEANUP_LANE_TMP_NOTICE_KB:-512000}
 LANE_TMP_NOTICE_MIN=${AMUX_CLEANUP_LANE_TMP_NOTICE_MIN:-360}
 # Seam: TARGET is the lane, FILE the message path. The tests point it at a recorder.
 LANE_TMP_NOTICE_CMD=${AMUX_CLEANUP_LANE_TMP_NOTICE_CMD:-amux send TARGET --file FILE}
+# Days a lane the group boundary refused goes unmessaged. Groups change only by
+# the owner's hand, so a week only meant every outside lane was refused again,
+# and wrote back about it, each week (2026-12-10: four lanes in four hours).
+LANE_TMP_UNREACHABLE_DAYS=${AMUX_CLEANUP_LANE_TMP_UNREACHABLE_DAYS:-30}
 # An idle entry under LANE_TMP_NOTICE_KB is HELD, not deleted (mxp-presales,
 # 2026-11-28): ~/.amux/tmp/mxp-presales/burst.HnLZ, 103 MB and the only raw
 # evidence for a customer proof, idled 13 h and was removed with no word to
@@ -3647,12 +3651,13 @@ reap_lane_tmp() { # <dry:0|1>
       # The notice also lands in the lane's own TMPDIR, so a lane that cannot
       # be messaged still finds it where the entries are.
       [ -d "$root/$lane" ] && cp -f -- "$msg" "$root/$lane/CLEANUP-NOTICE.txt" 2>/dev/null
-      # A lane the group boundary refused is not messaged again for a week
-      # (2026-12-09). Each refused notice reached the lane as "a message to you
-      # was refused" and filed the owner a grant ask, so workers outside this
-      # sender's groups wrote back asking what it was, hourly.
-      if [ -n "$unreach_file" ] && awk -F'\t' -v l="$lane" -v t="$(( $(date +%s) - 7*86400 ))" '$1==l && $2>=t{f=1} END{exit !f}' "$unreach_file" 2>/dev/null; then
-        echo "mac-cleanup:   lane tmp did not message $lane about $what: the group boundary refused it this week; the notice is in its TMPDIR as CLEANUP-NOTICE.txt (verdict=lane_tmp_notice_skipped_unreachable)"
+      # A lane the group boundary refused is not messaged again for
+      # LANE_TMP_UNREACHABLE_DAYS (2026-12-09). Each refused notice reached the
+      # lane as "a message to you was refused" and filed the owner a grant
+      # ask, so workers outside this sender's groups wrote back asking what it
+      # was, hourly.
+      if [ -n "$unreach_file" ] && awk -F'\t' -v l="$lane" -v t="$(( $(date +%s) - ${LANE_TMP_UNREACHABLE_DAYS:-30}*86400 ))" '$1==l && $2>=t{f=1} END{exit !f}' "$unreach_file" 2>/dev/null; then
+        echo "mac-cleanup:   lane tmp did not message $lane about $what: the group boundary refused it in the last ${LANE_TMP_UNREACHABLE_DAYS:-30} days; the notice is in its TMPDIR as CLEANUP-NOTICE.txt (verdict=lane_tmp_notice_skipped_unreachable)"
         continue
       fi
       cmd=${LANE_TMP_NOTICE_CMD:-amux send TARGET --file FILE}; cmd=${cmd//TARGET/$lane}; cmd=${cmd//FILE/$msg}

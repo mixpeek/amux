@@ -201,8 +201,13 @@ refuse="cp FILE $SENT12/TARGET.\$\$.msg; echo 'refused (worker_group_boundary)' 
 tick12() { LANE_TMP_ROOT="$R10" LANE_TMP_IDLE_MIN=1440 STATE_DIR="$ST10" LANE_TMP_NOTICE_KB=1500 LANE_TMP_NOTICE_CMD="$refuse" bash -c ". '$F'; reap_lane_tmp 0"; }
 rm -f "$ST10/lane-tmp-notice.tsv"; o6="$(tick12)"; rm -f "$ST10/lane-tmp-notice.tsv"; o7="$(tick12)"
 [ "$(ls "$SENT12" | grep -c '^far\.')" = 1 ] && grep -q '^far	' "$ST10/lane-tmp-unreachable.tsv" && [ -s "$R10/far/CLEANUP-NOTICE.txt" ] \
-  && printf '%s' "$o7" | grep -qF 'did not message far about 1 entr(ies): the group boundary refused it this week' \
-  && echo "ok   a lane the group boundary refused is not messaged again that week; its notice is in its TMPDIR" || { echo "FAIL unreachable: $(ls "$SENT12") $o6 $o7"; fail=1; }
+  && printf '%s' "$o7" | grep -qF 'did not message far about 1 entr(ies): the group boundary refused it in the last 30 days' \
+  && echo "ok   a lane the group boundary refused is not messaged again for 30 days; its notice is in its TMPDIR" || { echo "FAIL unreachable: $(ls "$SENT12") $o6 $o7"; fail=1; }
+# A refusal older than the window is tried again: a group the owner changed
+# reaches the lane on the next tick after it.
+printf 'far\t%s\n' "$(( $(date +%s) - 31*86400 ))" > "$ST10/lane-tmp-unreachable.tsv"; rm -f "$ST10/lane-tmp-notice.tsv"; o8="$(tick12)"
+[ "$(ls "$SENT12" | grep -c '^far\.')" = 2 ] && printf '%s' "$o8" | grep -qF 'could not tell far' \
+  && echo "ok   a boundary refusal older than 30 days is tried again" || { echo "FAIL unreachable expiry: $(ls "$SENT12") $o8"; fail=1; }
 # mxp-presales, 2026-11-28: burst.HnLZ (103 MB, a customer proof's only raw
 # evidence) idled 13 h and was deleted with no word to its lane. An entry under
 # the notice size is held in .held for LANE_TMP_HOLD_H, its lane is told where,
