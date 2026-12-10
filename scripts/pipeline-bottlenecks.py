@@ -53,7 +53,7 @@ verdict=top_constraint, and acts: proof stalled 3 runs running alerts Ethan once
 a day (the former SCHED-620 tripwire); owner asks blocking proof alert Ethan;
 a stuck production deploy messages the ops deputy; orchestrator-owned
 constraints append one line to ~/.amux/state/orchestrator-asks.txt for
-amux-helper's hourly batched message (never a direct send).
+the orchestrator's hourly batched message (never a direct send).
 
 LEVER FEEDBACK LOOP (Ethan, 2026-10-07: "your recommendation should be
 automated and learned via the schedulers in a feedback loop"). Every action
@@ -591,8 +591,26 @@ def record_lever(state, c, action, now):
     state.setdefault("_levers", []).append({"name": c["name"], "action": action, "before": before, "at": now})
 
 
+def follow_rename(lane):
+    """The worker a retired lane name now belongs to (GET /api/session-renames),
+    or the name unchanged when a worker holds it or the server cannot say."""
+    if not lane or os.path.exists(os.path.join(HOME, ".amux/sessions", lane + ".env")):
+        return lane
+    try:
+        url = subprocess.run(["amux", "url"], capture_output=True, text=True, timeout=5).stdout.strip()
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        with urllib.request.urlopen(url + "/api/session-renames", timeout=5, context=ctx) as r:
+            new = (json.load(r).get("renames") or {}).get(lane)
+    except Exception:
+        return lane
+    if new:
+        print(f"verdict=renamed_lane_followed old={lane} new={new}", file=sys.stderr)
+    return new or lane
+
+
 def orchestrator_ask(a, now, st, key, text):
-    """Orchestrator-owned: one line for amux-helper's hourly batched message.
+    """Orchestrator-owned: one line for the orchestrator's hourly batched message.
     Never messages the orchestrator from here."""
     if now - st.get("ask_" + key, 0) < 3600:
         return "deduped: queued for the orchestrator within the hour"
@@ -807,13 +825,16 @@ def main():
     ap.add_argument("--db", default=os.path.join(HOME, ".amux/amux.db"))
     ap.add_argument("--review-stuck-h", type=float, default=6)
     ap.add_argument("--lever-eval-h", type=float, default=3)
-    ap.add_argument("--harness-lane", default="amux-helper")
+    # The orchestrator lane (amux-helper until its 2026-12-10 rename). A name
+    # the rename journal retired is resolved to the worker it became below.
+    ap.add_argument("--harness-lane", default="amux-orchestrator")
     ap.add_argument("--board-file", help=argparse.SUPPRESS)
     ap.add_argument("--now", type=float, help=argparse.SUPPRESS)
     ap.add_argument("--sessions-file", help=argparse.SUPPRESS)
     ap.add_argument("--land-file", help=argparse.SUPPRESS)
     ap.add_argument("--prod-file", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    a.harness_lane = follow_rename(a.harness_lane)
 
     now = a.now or time.time()
     if a.constraints or a.constraints_only:

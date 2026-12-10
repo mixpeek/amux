@@ -514,6 +514,27 @@ resolve_session() {
       ((i++))
     done
   fi
+  # A RENAMED worker's old name still means the worker it became, for verbs
+  # that talk to or read it (send, peek, info, attach). The server already
+  # follows the rename journal for /api/sessions/<old>/send; the CLI resolved
+  # names from env files alone, so `amux send <old>` died here with "not found
+  # on this machine" while the worker was running under its new name (owner,
+  # 2026-12-10: "make sure renaming a worker degrades nothing"). Verbs that
+  # change the worker (rm, stop, pause) do not follow, matching the server's
+  # rename_follow_refused.
+  if [[ "${2:-}" == "follow" && -n "$query" ]]; then
+    local _renamed
+    _renamed=$(command curl -sk --connect-timeout 2 -m 4 \
+      "${AMUX_API:-$(cmd_url 2>/dev/null || echo https://localhost:8824)}/api/session-renames" 2>/dev/null \
+      | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("renames",{}).get(sys.argv[1],""))
+except Exception: pass' "$query" 2>/dev/null)
+    if [[ -n "$_renamed" && -f "$CC_SESSIONS/$_renamed.env" ]]; then
+      echo "[amux] verdict=renamed_name_followed old=$query new=$_renamed" >&2
+      echo "$_renamed"
+      return
+    fi
+  fi
   # Workers are resolved from THIS machine's sessions dir only; a worker on
   # another amux server (a VM lane sending to a Mac lane) cannot be reached
   # from here, so say which machine was searched rather than implying the
@@ -1762,7 +1783,7 @@ EOF
 
 cmd_attach() {
   local name
-  name=$(resolve_session "${1:-}")
+  name=$(resolve_session "${1:-}" follow)
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
     need_herdr
     is_running "$name" || die "worker '$name' is not running. Start with: amux start $name"
@@ -1782,7 +1803,7 @@ cmd_attach() {
 
 cmd_peek() {
   local name
-  name=$(resolve_session "${1:-}")
+  name=$(resolve_session "${1:-}" follow)
   local lines="${2:-30}"
 
   if [[ "$(session_backend "$name")" == "herdr" ]]; then
@@ -2602,7 +2623,7 @@ cmd_send() {
     --help|-h|help) _send_usage; return 0 ;;
   esac
   local name
-  name=$(resolve_session "${1:-}")
+  name=$(resolve_session "${1:-}" follow)
   shift
   # --no-board (AC-183): skip board-card creation for one-off questions and status
   # checks. The flag existed only in the thin /usr/local/bin stub the server writes,
@@ -3241,7 +3262,7 @@ cmd_rm() {
 
 cmd_info() {
   local name
-  name=$(resolve_session "${1:-}")
+  name=$(resolve_session "${1:-}" follow)
   load_session "$name"
 
   echo "${BOLD}$name${RESET}"

@@ -4176,7 +4176,7 @@ pub fn simple_rename_tables() -> Vec<&'static str> {
         .collect()
 }
 
-pub const RENAME_MIGRATIONS: [(&str, &str); 12] = [
+pub const RENAME_MIGRATIONS: [(&str, &str); 16] = [
     (
         "issues",
         "UPDATE issues SET session=?1 WHERE session=?2 AND deleted IS NULL",
@@ -4237,6 +4237,31 @@ pub const RENAME_MIGRATIONS: [(&str, &str); 12] = [
             SET conv = CASE WHEN conv = 'w:' || ?2 THEN 'w:' || ?1 ELSE conv END,
                 default_conv = CASE WHEN default_conv = 'w:' || ?2 THEN 'w:' || ?1 ELSE default_conv END
           WHERE conv = 'w:' || ?2 OR default_conv = 'w:' || ?2",
+    ),
+    // Live authority and routing held by a worker NAME in columns that are
+    // not called `session`, so SESSION_SCOPED_FIELDS cannot see them
+    // (2026-12-10, owner: "make sure renaming a worker degrades nothing").
+    // A standing approval scoped `worker:<old>` stops answering the renamed
+    // worker's asks.
+    (
+        "standing_approvals.scope",
+        "UPDATE standing_approvals SET scope = 'worker:' || ?1 WHERE scope = 'worker:' || ?2",
+    ),
+    // A signal subscription filtered to, or delivering to, the old name
+    // fires for nobody.
+    (
+        "signal_subscriptions.session_filter",
+        "UPDATE signal_subscriptions SET session_filter = ?1 WHERE session_filter = ?2",
+    ),
+    (
+        "signal_subscriptions.action_target",
+        "UPDATE signal_subscriptions SET action_target = ?1 WHERE action_target = ?2",
+    ),
+    // An UNDECIDED approval card answers its requester; a decided one is a
+    // record and keeps the name it was filed under.
+    (
+        "_amux_approval_cards.requester",
+        "UPDATE _amux_approval_cards SET requester = ?1 WHERE requester = ?2 AND decided_at IS NULL",
     ),
 ];
 
@@ -36168,6 +36193,263 @@ fn move_if(old: &Path, new: &Path, label: &str, steps: &mut Vec<String>) -> Resu
     Ok(())
 }
 
+/// Env keys whose value names WORKERS (one, or a comma/space separated list).
+/// A rename rewrites the renamed worker's name inside these keys in EVERY
+/// worker's env file and in the group and global scope files, because they
+/// are live routing and identity: CC_PEERS decides who a worker may message,
+/// CC_PARENT and CC_SPAWNED_BY its lineage, AMUX_GOAL_LOOP_NOTIFY who hears
+/// about its goal loop. Left on the old name they address a worker that no
+/// longer exists (2026-12-10: amux-helper -> amux-orchestrator left
+/// CC_PEERS="amux-helper,..." on mxp-gs12 and tubescience-parity, and the
+/// worker's own CC_DESC_BY on the old name).
+///
+/// CC_TAGS is deliberately absent: a tag is a GROUP name, and a group can
+/// share a worker's name without being that worker.
+pub(crate) const NAME_LIST_ENV_KEYS: &[&str] = &[
+    "CC_PEERS",
+    "CC_PARENT",
+    "CC_SPAWNED_BY",
+    "CC_CREATOR",
+    "CC_SEND_ALLOW",
+    "CC_DESC_BY",
+    "CC_ORCHESTRATION_SOURCE",
+    "AMUX_GOAL_LOOP_NOTIFY",
+    "AMUX_ISOLATED_HANDOFF",
+];
+
+/// Keys in the renamed worker's OWN env that the "value is exactly my old
+/// name" rule never rewrites: free text and group tags.
+const OWN_ENV_NAME_EXEMPT: &[&str] = &["CC_TAGS", "CC_DESC", "CC_DESC_PREV"];
+
+/// `value` with every separator-delimited token equal to `old` replaced by
+/// `new`, separators kept byte for byte. `None` when nothing matched.
+pub(crate) fn replace_name_token(value: &str, old: &str, new: &str) -> Option<String> {
+    let is_sep = |c: char| matches!(c, ',' | ' ' | '\t' | ';');
+    let mut out = String::with_capacity(value.len());
+    let mut changed = false;
+    let mut tok = String::new();
+    let flush = |tok: &mut String, out: &mut String, changed: &mut bool| {
+        if tok == old {
+            out.push_str(new);
+            *changed = true;
+        } else {
+            out.push_str(tok);
+        }
+        tok.clear();
+    };
+    for c in value.chars() {
+        if is_sep(c) {
+            flush(&mut tok, &mut out, &mut changed);
+            out.push(c);
+        } else {
+            tok.push(c);
+        }
+    }
+    flush(&mut tok, &mut out, &mut changed);
+    changed.then_some(out)
+}
+
+/// Every array of strings in a boundary table that names `old`, as
+/// (dotted path, the `env` key of the table holding it).
+fn boundary_name_refs(
+    t: &toml::Table,
+    prefix: &str,
+    old: &str,
+    out: &mut Vec<(String, Option<String>)>,
+) {
+    for (k, v) in t {
+        let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+        match v {
+            toml::Value::Array(a) if a.iter().any(|x| x.as_str() == Some(old)) => {
+                out.push((path, t.get("env").and_then(|e| e.as_str()).map(str::to_string)));
+            }
+            toml::Value::Table(sub) => boundary_name_refs(sub, &path, old, out),
+            _ => {}
+        }
+    }
+}
+
+/// Record one reference the rename cascade could NOT move: one WARN line
+/// (`rename_reference_left`) so a sweep finds a rename that left a worker
+/// half-addressed, and the same entry goes back in the response.
+fn rename_left(left: &mut Vec<Value>, old: &str, new: &str, place: String, key: &str, why: &str) {
+    tracing::warn!(old_session = old, new_session = new, place = %place, key,
+        reason = why, measured = true, n_considered = 1, verdict = "rename_reference_left",
+        "a rename left a reference to the worker's old name in place");
+    left.push(json!({"place": place, "key": key, "why": why}));
+}
+
+/// Top-level home dirs whose entries are keyed by worker name, with why the
+/// cascade leaves an old-name entry where it is.
+const NAME_KEYED_DIRS_LEFT: &[(&str, &str)] = &[
+    ("rules", "generated per worker at launch; the new name's copy is regenerated and the old one is no longer read"),
+    ("sandbox", "generated per worker at launch; regenerated under the new name"),
+    ("worker-tokens", "the running process holds the token minted for its old name until it restarts"),
+    ("hook-report-queue", "the running process's hooks queue under the old AMUX_SESSION until it restarts; the server follows the rename on drain"),
+    ("trace", "written by the running process under its launch-time AMUX_SESSION until it restarts"),
+    ("status-events", "a record of status events under the old name"),
+    ("test-receipts", "a record of test runs under the old name"),
+    ("tmux-watchdog-restarts", "a record of watchdog restarts under the old name"),
+    ("tmp", "the worker's scratch directory; its own files may name the path, so it is not moved under a running process"),
+];
+
+/// Rewrite the name-keyed references amux owns outside the database, after
+/// the worker's files have moved to `new`, and report every one it leaves.
+///
+/// Root cause it fixes (2026-12-10, owner: "make sure renaming a worker
+/// degrades nothing"): the cascade moved the worker's own files and DB rows,
+/// but references written BY NAME elsewhere kept the old one. The guard's
+/// orchestrator list lost the worker (it could open AskUserQuestion again,
+/// the 2026-10-24 8 h stall), meta.json's cc_session_name made the Tasks tab
+/// read the worker as "cross-linked to" its own old name, and peers' CC_PEERS
+/// addressed nobody.
+pub(crate) fn rename_name_references(old: &str, new: &str) -> (Vec<String>, Vec<Value>) {
+    let mut steps = Vec::new();
+    let mut left = Vec::new();
+    let home = home();
+    // 1. The worker's own env: name-list keys, and any key whose whole value
+    //    is the old name (CC_DESC_BY, AMUX_SESSION), except free text and tags.
+    let own_path = env_path(new);
+    let mut own = EnvFile::load(&own_path);
+    let mut own_changed: Vec<String> = Vec::new();
+    for k in own.keys() {
+        if OWN_ENV_NAME_EXEMPT.contains(&k.as_str()) {
+            continue;
+        }
+        let v = own.get_or(&k, "").to_string();
+        let next = if NAME_LIST_ENV_KEYS.contains(&k.as_str()) {
+            replace_name_token(&v, old, new)
+        } else if v.trim() == old {
+            Some(new.to_string())
+        } else {
+            None
+        };
+        if let Some(n) = next {
+            own.set(&k, &n);
+            own_changed.push(k);
+        }
+    }
+    // 2. The guard's name-keyed registry. boundaries.toml is owner-tier, so it
+    //    is not rewritten here. A list the old name was in is carried by that
+    //    list's own scoped env switch on the worker, which the guard reads
+    //    from this env file on every call and which wins over the list.
+    let (registry, _, _) = super::boundaries::load();
+    for b in &registry {
+        let id = b.get("id").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+        let mut refs = Vec::new();
+        boundary_name_refs(b, "", old, &mut refs);
+        for (path, env_key) in refs {
+            let place = format!("boundaries.toml [{id}] {path}");
+            match env_key {
+                Some(ek) if path.ends_with("orchestrators") => {
+                    if own.get(&ek).map(str::trim).unwrap_or("").is_empty() {
+                        own.set(&ek, "1");
+                        own_changed.push(ek.clone());
+                        steps.push(format!("boundary {id}: {ek}=1 set, the old name was in {path}"));
+                    } else {
+                        steps.push(format!("boundary {id}: {ek} already set on the worker"));
+                    }
+                    rename_left(&mut left, old, new, place, &path,
+                        &format!("owner-tier registry still lists the old name; {ek}=1 on the worker carries it until the owner replaces the name"));
+                }
+                _ => rename_left(&mut left, old, new, place, &path,
+                    "owner-tier registry lists the old name and has no per-worker switch; the owner must replace the name"),
+            }
+        }
+    }
+    if !own_changed.is_empty() {
+        match own.write(&own_path) {
+            Ok(()) => steps.push(format!("env.self: {} rewritten", own_changed.join(","))),
+            Err(e) => rename_left(&mut left, old, new, own_path.display().to_string(),
+                &own_changed.join(","), &format!("write failed: {e}")),
+        }
+    }
+    // 3. meta.json's cc_session_name is the Claude conversation's name; a
+    //    value that is not the worker's own name reads as "cross-linked".
+    let mut meta = load_meta(new);
+    if meta.get("cc_session_name").and_then(Value::as_str) == Some(old) {
+        meta.insert("cc_session_name".into(), json!(new));
+        save_meta(new, &meta);
+        steps.push("meta.cc_session_name: rewritten".into());
+    }
+    // 4. Every OTHER worker's env file: the name-list keys.
+    if let Ok(rd) = std::fs::read_dir(sessions_dir()) {
+        let mut n_files = 0usize;
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("env") || p == own_path {
+                continue;
+            }
+            let mut ef = EnvFile::load(&p);
+            let mut changed = false;
+            for k in NAME_LIST_ENV_KEYS {
+                if let Some(n) = ef.get(k).and_then(|v| replace_name_token(v, old, new)) {
+                    ef.set(k, &n);
+                    changed = true;
+                }
+            }
+            if changed {
+                match ef.write(&p) {
+                    Ok(()) => n_files += 1,
+                    Err(e) => rename_left(&mut left, old, new, p.display().to_string(),
+                        "name-list keys", &format!("write failed: {e}")),
+                }
+            }
+        }
+        steps.push(format!("env.peers: {n_files} other worker file(s) rewritten"));
+    }
+    // 5. Group and global scope files, comments and order kept.
+    let mut scope_files: Vec<PathBuf> = std::fs::read_dir(home.join("env"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("env"))
+                .collect()
+        })
+        .unwrap_or_default();
+    scope_files.push(home.join("amux.env"));
+    for p in scope_files.iter().filter(|p| p.exists()) {
+        let ef = EnvFile::load(p);
+        let updates: Vec<(String, Option<String>)> = NAME_LIST_ENV_KEYS
+            .iter()
+            .filter_map(|k| {
+                ef.get(k)
+                    .and_then(|v| replace_name_token(v, old, new))
+                    .map(|n| (k.to_string(), Some(n)))
+            })
+            .collect();
+        if updates.is_empty() {
+            continue;
+        }
+        match EnvFile::merge_plain(p, &updates) {
+            Ok(()) => steps.push(format!("env.scope {}: rewritten", p.display())),
+            Err(e) => rename_left(&mut left, old, new, p.display().to_string(),
+                "name-list keys", &format!("write failed: {e}")),
+        }
+    }
+    // 6. The owner's process env file: reported, never rewritten.
+    let owner_env = EnvFile::load(&home.join("server.env"));
+    for k in owner_env.keys() {
+        if owner_env.get(&k).and_then(|v| replace_name_token(v, old, new)).is_some() {
+            rename_left(&mut left, old, new, "server.env".into(), &k,
+                "the owner's process env file; amux does not rewrite it");
+        }
+    }
+    // 7. Name-keyed files the cascade leaves, each with why.
+    for (dir, why) in NAME_KEYED_DIRS_LEFT {
+        let Ok(rd) = std::fs::read_dir(home.join(dir)) else { continue };
+        for e in rd.flatten() {
+            let fname = e.file_name().to_string_lossy().to_string();
+            let hit = fname == old
+                || [".", "@"].iter().any(|sep| fname.starts_with(&format!("{old}{sep}")));
+            if hit {
+                rename_left(&mut left, old, new, format!("{dir}/{fname}"), "file", why);
+            }
+        }
+    }
+    (steps, left)
+}
+
 async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response {
     let new_name = sanitize_session_name(raw_new);
     if new_name.is_empty() {
@@ -36401,6 +36683,45 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
         outcomes = ?overlap_outcomes,
         "session rename reconciled live overlap addresses and retained historical attribution"
     );
+    // 8b. Name-keyed references outside the DB (env values, peers' lists,
+    //     meta, the guard's orchestrator list), plus what could not move.
+    let wf = home().join("worker-files");
+    if let Err(e) = move_if(
+        &wf.join(format!("{name}.json")),
+        &wf.join(format!("{new_name}.json")),
+        "worker-files-index",
+        &mut steps,
+    ) {
+        return fail(&steps, e);
+    }
+    let (ref_steps, mut left) = rename_name_references(name, &new_name);
+    steps.extend(ref_steps);
+    // Enabled schedules whose PROMPT names the old worker ("send amux-helper
+    // one line"). Prompt text is the author's words and is not rewritten; a
+    // send to the old name follows the rename journal, so it still arrives.
+    let old_s = name.to_string();
+    let prompt_refs: Vec<String> = state
+        .store
+        .read_async(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, command FROM schedules WHERE enabled=1 AND instr(command, ?1) > 0",
+            )?;
+            let rows = stmt.query_map([&old_s], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            Ok(rows
+                .flatten()
+                .filter(|(_, c)| {
+                    c.split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')))
+                        .any(|t| t.trim_end_matches('.') == old_s)
+                })
+                .map(|(id, _)| id)
+                .collect())
+        })
+        .await
+        .unwrap_or_default();
+    for id in prompt_refs {
+        rename_left(&mut left, name, &new_name, format!("schedules {id}"), "command",
+            "the schedule's prompt text names the old worker; it is the author's words and is not rewritten, and a send to the old name follows the rename");
+    }
     // 9. Re-export AMUX_SESSION for future panes (py:76416) — best-effort;
     //    the RUNNING shell keeps its env until restart, same as Python.
     if is_running(&new_name).await {
@@ -36423,6 +36744,7 @@ async fn rename_session(state: &AppState, name: &str, raw_new: &str) -> Response
         "message": format!("renamed to {new_name}"),
         "resumed_partial": resuming,
         "steps": steps,
+        "left": left,
     }))
 }
 
@@ -50882,6 +51204,134 @@ with open(sys.argv[1],'ab',buffering=0) as log:
             Some(json!({"desc": "fresh lane"}))).await;
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(parse_env("fo-new").get("CC_DESC") != Some("fresh lane"));
+    }
+
+    /// RENAMING A WORKER DEGRADES NOTHING (owner, 2026-12-10, after
+    /// amux-helper -> amux-orchestrator lost its orchestrator modal guard and
+    /// left peers' CC_PEERS, its own CC_DESC_BY and meta cc_session_name on
+    /// the old name). Populate every name-keyed place amux owns, rename, then
+    /// SCAN those files for the old name: nothing may still hold it, and the
+    /// places amux does not rewrite must come back in `left`.
+    #[tokio::test]
+    async fn a_rename_rewrites_every_name_keyed_reference_and_lists_what_it_left() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        for d in ["sessions", "env", "worker-tokens"] {
+            std::fs::create_dir_all(h.join(d)).unwrap();
+        }
+        let _home = crate::api::settings::test_env::set_home(h);
+        let (state, _dir) = state();
+        // The guard's registry lists the worker as an orchestrator.
+        std::fs::write(
+            h.join("boundaries.toml"),
+            "[[boundary]]\nid = \"orchestrator-modal\"\n[boundary.modal]\n\
+             tools = [\"AskUserQuestion\"]\norchestrators = [\"rr-old\", \"rr-other\"]\n\
+             env = \"AMUX_ORCHESTRATOR\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            env_path("rr-old"),
+            "CC_DESC=\"lane\"\nCC_DESC_BY=\"rr-old\"\nCC_TAGS=\"rr-grp\"\nAMUX_SESSION=\"rr-old\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            meta_path("rr-old"),
+            json!({"cc_session_name": "rr-old", "instructions": "keep"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            env_path("rr-peer"),
+            "CC_DESC=\"peer\"\nCC_PEERS=\"rr-old,rr-other\"\nCC_PARENT=\"rr-old\"\nCC_TAGS=\"rr-grp\"\n",
+        )
+        .unwrap();
+        // A token that merely CONTAINS the name is a different worker.
+        std::fs::write(env_path("rr-other"), "CC_PEERS=\"rr-old-2\"\n").unwrap();
+        std::fs::write(
+            h.join("env").join("rr-grp.env"),
+            "# group note kept\nAMUX_GOAL_LOOP_NOTIFY=rr-old\n",
+        )
+        .unwrap();
+        std::fs::write(h.join("server.env"), "AMUX_GOAL_LOOP_NOTIFY=rr-old\n").unwrap();
+        std::fs::write(h.join("worker-tokens").join("rr-old.sha256"), "x").unwrap();
+        state
+            .store
+            .write_async(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO schedules (id, title, session, command, created, updated)
+                        VALUES ('S-rr', 'sched', 'rr-old', 'noop', 1, 1);
+                     INSERT INTO standing_approvals (title, allowed, category, scope, granted_at)
+                        VALUES ('t', 'a', 'decision', 'worker:rr-old', 1);
+                     INSERT INTO signal_subscriptions (name, pattern, session_filter, action, action_target, created_at)
+                        VALUES ('sub-rr', 'x', 'rr-old', 'send', 'rr-old', 1);",
+                )?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            })
+            .await
+            .unwrap();
+        let app: Router = routes().with_state(state.clone());
+        let (st, v) = call(&app, "PATCH", "/api/sessions/rr-old/config",
+            Some(json!({"rename": "rr-new"}))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let steps = v["steps"].to_string();
+        for want in [
+            "db.schedules: 1 row(s)",
+            "db.standing_approvals.scope: 1 row(s)",
+            "db.signal_subscriptions.session_filter: 1 row(s)",
+            "db.signal_subscriptions.action_target: 1 row(s)",
+            "meta.cc_session_name: rewritten",
+            "env.peers: 1 other worker file(s) rewritten",
+        ] {
+            assert!(steps.contains(want), "missing {want:?} in {steps}");
+        }
+
+        // The scan: every file the rename owns, for the old name as a token.
+        let has_old = |text: &str| {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+                .any(|t| t == "rr-old")
+        };
+        let mut owned: Vec<PathBuf> = std::fs::read_dir(h.join("sessions"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        owned.extend(std::fs::read_dir(h.join("env")).unwrap().flatten().map(|e| e.path()));
+        for p in &owned {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            assert!(!has_old(&text), "{} still names rr-old:\n{text}", p.display());
+        }
+        let own = parse_env("rr-new");
+        assert_eq!(own.get("CC_DESC_BY"), Some("rr-new"));
+        assert_eq!(own.get("AMUX_SESSION"), Some("rr-new"));
+        assert_eq!(own.get("CC_TAGS"), Some("rr-grp"), "a group tag is not a worker name");
+        assert_eq!(own.get("AMUX_ORCHESTRATOR"), Some("1"),
+            "the guard's orchestrator list named the old name; the worker must stay an orchestrator");
+        let peer = parse_env("rr-peer");
+        assert_eq!(peer.get("CC_PEERS"), Some("rr-new,rr-other"));
+        assert_eq!(peer.get("CC_PARENT"), Some("rr-new"));
+        assert_eq!(parse_env("rr-other").get("CC_PEERS"), Some("rr-old-2"));
+        let grp = std::fs::read_to_string(h.join("env").join("rr-grp.env")).unwrap();
+        assert!(grp.contains("# group note kept") && grp.contains("rr-new"), "{grp}");
+        assert_eq!(load_meta("rr-new").get("cc_session_name"), Some(&json!("rr-new")));
+        let db: (i64, i64, i64) = state
+            .store
+            .read_async(|conn| {
+                Ok((
+                    conn.query_row("SELECT count(*) FROM schedules WHERE session='rr-new'", [], |r| r.get(0))?,
+                    conn.query_row("SELECT count(*) FROM standing_approvals WHERE scope='worker:rr-new'", [], |r| r.get(0))?,
+                    conn.query_row("SELECT count(*) FROM signal_subscriptions WHERE session_filter='rr-new' AND action_target='rr-new'", [], |r| r.get(0))?,
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(db, (1, 1, 1));
+
+        // What it could not move, it says, with where and why.
+        let left = v["left"].as_array().cloned().unwrap_or_default();
+        let places: Vec<String> = left.iter().map(|l| l["place"].as_str().unwrap_or("").to_string()).collect();
+        for want in ["boundaries.toml [orchestrator-modal] modal.orchestrators", "server.env", "worker-tokens/rr-old.sha256"] {
+            assert!(places.iter().any(|p| p == want), "left must list {want:?}: {places:?}");
+        }
+        assert!(left.iter().all(|l| !l["why"].as_str().unwrap_or("").is_empty()), "{left:?}");
     }
 
     #[tokio::test]
