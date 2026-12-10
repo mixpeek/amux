@@ -142,6 +142,23 @@ for _ in $(seq 1 10); do [ -s "$TMP/fifo-c" ] && break; sleep 0.5; done
 ok "and takes it once the older waiter is gone" '[ -s "$TMP/fifo-c" ]'
 wait "$fc"
 
+echo "5f. a recheck takes the next free slot ahead of first prechecks that arrived earlier"
+recheck_bg() { # <out file>
+  bash -c 'source "$1"; set +e; _land_precheck_admit me "$2" recheck; echo "got=$_LAND_PC_SLOT" > "$3"; sleep 3; _land_precheck_release' _ "$ROOT/amux" "$log" "$1" &
+}
+export AMUX_LAND_PRECHECK_SLOTS=1
+sleep 60 & h11=$!; rm -f "$D/slot-1" "$D"/wait-*; : > "$log"; ln -s "$h11@$(_land_pstart $h11)" "$D/slot-1"
+admit_bg "$TMP/rc-first"; rf=$!; sleep 2
+recheck_bg "$TMP/rc-re"; rr=$!; sleep 2
+ok "the recheck waits with a wait-0- ticket, the first precheck with a plain one" '[ "$(ls "$D" | grep -c "^wait-0-")" = 1 ] && [ "$(ls "$D" | grep -c "^wait-")" = 2 ]'
+grep -q "recheck precheck waits at place 1 of 2 in line" "$log" && ok "the recheck reports place 1 of 2" true || ok "the recheck reports place 1 of 2" false
+kill "$h11" 2>/dev/null; wait "$h11" 2>/dev/null
+for _ in $(seq 1 15); do [ -s "$TMP/rc-re" ] && break; sleep 0.5; done
+ok "the recheck takes the freed slot first, though it arrived later" '[ -s "$TMP/rc-re" ] && [ ! -s "$TMP/rc-first" ]'
+wait "$rf" "$rr"
+ok "the first precheck follows, leaving no ticket behind" '[ -s "$TMP/rc-first" ] && [ -z "$(ls "$D" | grep "^wait-")" ]'
+grep -q "ahead of first prechecks as a recheck (verdict=land_precheck_slot_taken)" "$log" && ok "the take says it went ahead as a recheck" true || ok "the take says it went ahead as a recheck" false
+
 echo "5c. a waiter in a slot wait leaves it when new land code is installed"
 export AMUX_LAND_PRECHECK_SLOTS=1
 q="$TMP/land-y.q"; mkdir -p "$q"; echo lane > "$q/000000000001-1"; sleep 30 & hd=$!; mv "$q/000000000001-1" "$q/000000000001-$hd"

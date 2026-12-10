@@ -9671,7 +9671,16 @@ _land_precheck_admit() {
   # while its place among the live tickets is within the free slots. A gone
   # waiter's ticket is dropped by whoever finds it.
   local w free place live_w
-  _LAND_PC_WAIT="$d/wait-$(printf '%012d' "$(date +%s)")-$$"
+  # A RECHECK GOES FIRST (meta, 12-10, from cicd-p90): a ticket whose first
+  # precheck went unjudged (LAND_PRECHECK_SKIP, an rc 142 timeout) landed in
+  # 53.4 min p50 / 100.2 min p90 against 18.3 / 35.8 for judged ones, mostly
+  # waiting in this line behind first prechecks (studio-plg's recheck started
+  # 1469 s after queueing). A recheck's ticket is wait-0-<ts>-<pid>, which
+  # sorts ahead of every wait-<ts>-<pid> because '-' is below '0'; rechecks
+  # keep arrival order among themselves.
+  local _pfx="wait-"
+  case "$phase" in recheck|skip-recheck) _pfx="wait-0-" ;; esac
+  _LAND_PC_WAIT="$d/${_pfx}$(printf '%012d' "$(date +%s)")-$$"
   ln -sfn "$mine" "$_LAND_PC_WAIT" 2>/dev/null || _LAND_PC_WAIT=""
   while :; do
     free=0
@@ -9694,7 +9703,7 @@ _land_precheck_admit() {
         f="$d/slot-$i"
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
-          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line (verdict=land_precheck_slot_taken)" >> "$log"
+          [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)" >> "$log"
           return 0
         fi
       done
@@ -11152,7 +11161,7 @@ _land_cancel() {
 # install moved that time, and on 2026-10-01 a lint-only install (b6a1172f)
 # had eight waiters flagged for a cancel-and-requeue that would have cost
 # each its place for nothing.
-LAND_BEHAVIOR_VERSION="2026-12-08.80"
+LAND_BEHAVIOR_VERSION="2026-12-10.81"
 
 # SYNC-CHECKOUT (Ethan, 2026-10-17). `amux land` replays a lane's commits onto
 # origin and never moves the checkout's branch, so a shared checkout only drifts:
