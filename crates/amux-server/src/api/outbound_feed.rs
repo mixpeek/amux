@@ -178,26 +178,29 @@ fn chat_state(st: &str) -> &'static str {
 }
 
 /// The table sources' totals, grouped in SQL.
-fn table_totals(conn: &Connection, t: &mut Totals) {
+/// `w` is the worker the view is for ('' for every worker), the same
+/// predicate each source's list applies, so a worker's counts are its own.
+fn table_totals(conn: &Connection, w: &str, t: &mut Totals) {
     let mut group = |sql: &str, map: &dyn Fn(&str, i64) -> &'static str| {
         let Ok(mut st) = conn.prepare(sql) else { return };
         let now = now() as i64;
-        let Ok(rows) = st.query_map([now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) else { return };
+        let Ok(rows) = st.query_map(rusqlite::params![now, w], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) else { return };
         for (state, flag, n) in rows.flatten() {
             add(t, map(&state, flag), n as u64);
         }
     };
-    group("SELECT state, 0, COUNT(*) FROM outbound_requests WHERE ?1 IS NOT NULL GROUP BY state", &|s, _| browser_state(s));
-    group("SELECT status, scheduled_at > ?1, COUNT(*) FROM social_queue GROUP BY 1, 2", &|s, f| social_state(s, f != 0));
-    group("SELECT state, 0, COUNT(*) FROM bridge_outbound WHERE ?1 IS NOT NULL GROUP BY state", &|s, _| chat_state(s));
+    group("SELECT state, 0, COUNT(*) FROM outbound_requests WHERE ?1 IS NOT NULL AND (?2 = '' OR worker = ?2) GROUP BY state", &|s, _| browser_state(s));
+    group("SELECT status, scheduled_at > ?1, COUNT(*) FROM social_queue WHERE ?2 = '' OR session = ?2 GROUP BY 1, 2", &|s, f| social_state(s, f != 0));
+    group("SELECT o.state, 0, COUNT(*) FROM bridge_outbound o LEFT JOIN conversation_posts p ON p.id = o.post_id
+           WHERE ?1 IS NOT NULL AND (?2 = '' OR COALESCE(p.author_key, '') IN (?2, 'worker:' || ?2)) GROUP BY o.state", &|s, _| chat_state(s));
 }
 
 // ── Email ──────────────────────────────────────────────────────────────────
 
-fn email_items(home: &Path, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals) {
+fn email_items(home: &Path, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals) {
     for doc in crate::api::email_approval::list_pending(home) {
         let id = s(&doc, "id");
-        if id.is_empty() {
+        if id.is_empty() || (!w.is_empty() && s(&doc, "session") != w) {
             continue;
         }
         let state = if crate::api::email_approval::is_scheduled(&doc) { "scheduled" } else { "needs" };
@@ -206,7 +209,9 @@ fn email_items(home: &Path, links: &HashMap<String, Value>, out: &mut Vec<Value>
     }
     // Decided drafts: renamed in place to .approved / .rejected / .expired.
     let dir = crate::api::email_approval::approvals_dir(home);
-    let mut done: Vec<(f64, std::path::PathBuf, &str)> = Vec::new();
+    // One worker's decided drafts are told apart only by reading each one,
+    // so that read happens only for a worker's view.
+    let mut done: Vec<(f64, std::path::PathBuf, &str, Option<Value>)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -219,13 +224,21 @@ fn email_items(home: &Path, links: &HashMap<String, Value>, out: &mut Vec<Value>
             };
             let at = e.metadata().and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let doc = if w.is_empty() {
+                None
+            } else {
+                match std::fs::read_to_string(e.path()).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+                    Some(d) if s(&d, "session") == w => Some(d),
+                    _ => continue,
+                }
+            };
             add(totals, state, 1);
-            done.push((at, e.path(), state));
+            done.push((at, e.path(), state, doc));
         }
     }
     done.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (at, path, state) in done.into_iter().take(HISTORY) {
-        let Some(doc) = std::fs::read_to_string(&path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else { continue };
+    for (at, path, state, doc) in done.into_iter().take(HISTORY) {
+        let Some(doc) = doc.or_else(|| std::fs::read_to_string(&path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok())) else { continue };
         let id = s(&doc, "id");
         if !id.is_empty() {
             out.push(email_item(&doc, &id, state, Some(at), links, false));
@@ -304,15 +317,15 @@ fn email_item(doc: &Value, id: &str, state: &str, decided: Option<f64>, links: &
 
 // ── Browser-typed (outbound_requests) ─────────────────────────────────────
 
-fn browser_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
+fn browser_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
     let Ok(mut st) = conn.prepare(
         "SELECT id, worker, channel, action, account, recipient, target_url, host, body, state, created_at, decided_at,
                 done_at, result_url, result_note, window_until, decision_note, send_at, draft_body
-         FROM outbound_requests ORDER BY (state='held') DESC, id DESC LIMIT ?1",
+         FROM outbound_requests WHERE ?2 = '' OR worker = ?2 ORDER BY (state='held') DESC, id DESC LIMIT ?1",
     ) else {
         return;
     };
-    let rows = st.query_map([HISTORY as i64 + 200], |r| {
+    let rows = st.query_map(rusqlite::params![HISTORY as i64 + 200, w], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
             r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?,
             r.get::<_, String>(8)?, r.get::<_, String>(9)?, r.get::<_, i64>(10)?, r.get::<_, Option<i64>>(11)?,
@@ -408,9 +421,9 @@ fn crm_blocked(unsub: bool, bounced: bool, status: &str, voice: &str) -> String 
 /// Outbound tab filtered to CRM touches (the CRM tab's Outbound entry) shows
 /// these, and the CRM tab's badge (crm summary `outbound_needs`) counts the
 /// same drafted outward touches.
-fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals, crm: &mut Totals) {
-    if let Ok(mut st) = conn.prepare("SELECT status, action, COUNT(*) FROM crm_touches WHERE deleted IS NULL GROUP BY status, action") {
-        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
+fn crm_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>, totals: &mut Totals, crm: &mut Totals) {
+    if let Ok(mut st) = conn.prepare("SELECT status, action, COUNT(*) FROM crm_touches WHERE deleted IS NULL AND (?1 = '' OR assignee = ?1) GROUP BY status, action") {
+        if let Ok(rows) = st.query_map([w], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
             for (status, action, n) in rows.flatten() {
                 if let Some(state) = crm_state(&status).filter(|_| crate::api::crm_outbound::outward(&action)) {
                     add(totals, state, n as u64);
@@ -425,12 +438,12 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
                 COALESCE(c.email,''), COALESCE(c.linkedin,''), c.unsubscribed_at IS NOT NULL, c.bounced_at IS NOT NULL,
                 COALESCE(c.status,''), COALESCE(a.name,''), COALESCE(t.mailbox,''), COALESCE(t.contact_id,'')
          FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=t.account_id
-         WHERE t.deleted IS NULL AND t.status <> 'planned'
+         WHERE t.deleted IS NULL AND t.status <> 'planned' AND (?2 = '' OR t.assignee = ?2)
          ORDER BY (t.status='drafted') DESC, CASE WHEN t.status='drafted' THEN t.rowid END ASC, t.updated DESC LIMIT ?1",
     ) else {
         return;
     };
-    let rows = st.query_map([HISTORY as i64 + 2000], |r| {
+    let rows = st.query_map(rusqlite::params![HISTORY as i64 + 2000, w], |r| {
         Ok((
             (r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, i64>(6)?, r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, String>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?),
@@ -539,14 +552,14 @@ fn crm_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Va
 
 // ── Social posts ──────────────────────────────────────────────────────────
 
-fn social_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
+fn social_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
     let Ok(mut st) = conn.prepare(
         "SELECT id, platform, account, draft, scheduled_at, status, error, url, session, created_at, updated_at
-         FROM social_queue ORDER BY (status='held') DESC, id DESC LIMIT ?1",
+         FROM social_queue WHERE ?2 = '' OR session = ?2 ORDER BY (status='held') DESC, id DESC LIMIT ?1",
     ) else {
         return;
     };
-    let rows = st.query_map([HISTORY as i64 + 200], |r| {
+    let rows = st.query_map(rusqlite::params![HISTORY as i64 + 200, w], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
             r.get::<_, i64>(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, String>(7)?,
             r.get::<_, String>(8)?, r.get::<_, i64>(9)?, r.get::<_, i64>(10)?))
@@ -581,16 +594,17 @@ fn social_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec
 
 // ── Chat bridge replies ───────────────────────────────────────────────────
 
-fn chat_items(conn: &Connection, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
+fn chat_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out: &mut Vec<Value>) {
     let Ok(mut st) = conn.prepare(
         "SELECT o.id, o.platform, o.conversation, o.state, o.error, o.created_at, o.sent_at,
                 COALESCE(p.body, ''), COALESCE(p.author_key, ''), COALESCE(p.conv, '')
          FROM bridge_outbound o LEFT JOIN conversation_posts p ON p.id = o.post_id
+         WHERE ?2 = '' OR COALESCE(p.author_key, '') IN (?2, 'worker:' || ?2)
          ORDER BY (o.state='held') DESC, o.created_at DESC LIMIT ?1",
     ) else {
         return;
     };
-    let rows = st.query_map([HISTORY as i64 + 200], |r| {
+    let rows = st.query_map(rusqlite::params![HISTORY as i64 + 200, w], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
             r.get::<_, Option<String>>(4)?, r.get::<_, i64>(5)?, r.get::<_, Option<i64>>(6)?,
             r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, String>(9)?))
@@ -715,6 +729,13 @@ pub struct FeedQuery {
     /// One of [`STATES`], or `all` (the default).
     #[serde(default)]
     pub state: Option<String>,
+    /// One worker's items only (a worker's own Outbound tab). Each item's
+    /// `worker`: the requesting session for email, browser and social, the
+    /// author for a chat reply, the assignee for a CRM touch. Every count in
+    /// the reply (per state, per channel, per kind) is over that worker's
+    /// items, so the tab's chips describe what it lists.
+    #[serde(default)]
+    pub worker: Option<String>,
 }
 
 /// Every item from every source, newest first, with the count per state.
@@ -767,15 +788,16 @@ fn fold_sent_touch_emails(items: &mut Vec<Value>) -> usize {
 
 pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     let links = links_in(conn);
+    let w = q.worker.as_deref().map(str::trim).unwrap_or("");
     let mut items = Vec::new();
     let mut totals = Totals::new();
-    email_items(home, &links, &mut items, &mut totals);
-    table_totals(conn, &mut totals);
-    browser_items(conn, &links, &mut items);
+    email_items(home, w, &links, &mut items, &mut totals);
+    table_totals(conn, w, &mut totals);
+    browser_items(conn, w, &links, &mut items);
     let mut crm_totals = Totals::new();
-    crm_items(conn, &links, &mut items, &mut totals, &mut crm_totals);
-    social_items(conn, &links, &mut items);
-    chat_items(conn, &links, &mut items);
+    crm_items(conn, w, &links, &mut items, &mut totals, &mut crm_totals);
+    social_items(conn, w, &links, &mut items);
+    chat_items(conn, w, &links, &mut items);
     let folded = fold_sent_touch_emails(&mut items);
     if folded > 0 {
         let n = totals.entry("sent").or_insert(0);
@@ -818,6 +840,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
         "items": items, "counts": counts, "channels": channels, "states": STATES,
         "kinds": {"crm": {"counts": crm_counts, "n_considered": crm_totals.values().sum::<u64>()}},
         "measured": true, "n_considered": n_considered, "listed": listed, "folded": folded,
+        "worker": if w.is_empty() { Value::Null } else { json!(w) },
         "sources": ["email", "chat", "social", "outbound", "crm"],
         "history_per_source": HISTORY,
     })
@@ -1041,7 +1064,7 @@ mod tests {
         assert_eq!((first["editable"].as_bool(), first["schedulable"].as_bool()), (Some(true), Some(false)),
             "a browser-typed message takes the owner's words but not a time (AF-1661)");
         assert_eq!(first["crm"]["name"], "Rio Longacre", "an X handle matches the CRM contact");
-        let only = build(&c, tmp.path(), &FeedQuery { state: Some("sent".into()) });
+        let only = build(&c, tmp.path(), &FeedQuery { state: Some("sent".into()), ..Default::default() });
         assert_eq!(only["items"].as_array().unwrap().len(), 1);
         assert_eq!(only["items"][0]["result_url"], "https://linkedin.com/p/1");
         assert_eq!(only["counts"]["needs"], 1, "counts cover every state whatever the filter");
@@ -1057,7 +1080,7 @@ mod tests {
                 rusqlite::params![format!("m{i}"), i as i64],
             ).unwrap();
         }
-        let v = build(&c, tmp.path(), &FeedQuery { state: Some("sent".into()) });
+        let v = build(&c, tmp.path(), &FeedQuery { state: Some("sent".into()), ..Default::default() });
         assert_eq!(v["counts"]["sent"], (HISTORY + 250) as u64, "the count is every sent message");
         assert!(v["items"].as_array().unwrap().len() < HISTORY + 250, "the list is capped");
         assert_eq!(v["n_considered"], (HISTORY + 250) as u64);
@@ -1090,6 +1113,68 @@ mod tests {
         assert_eq!(v["counts"]["sent"], 1, "one send counts once");
         assert_eq!(v["folded"], 1);
         assert!(items.iter().any(|i| i["id"] == "apr_00000000000000a2" && i["state"] == "needs"), "the held one stays its own decision");
+    }
+
+    // Owner, 2026-12-09: "in the worker page, include a tab for outbound where
+    // it only shows the outbound stuff relevant to that particular worker".
+    // Every source is narrowed to the worker, and every count is over what is
+    // left, so the worker tab's chips match its list.
+    #[test]
+    fn a_worker_view_lists_and_counts_only_that_workers_items() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('p1', 'Ada', 'ada@acme.io', 1, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-1', 'p1', 'linkedin', 'dm', 'Hi Ada', 'alpha', 'drafted', 10, 10);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated)
+               VALUES ('TCH-2', 'p1', 'linkedin', 'dm', 'Hello', 'beta', 'drafted', 11, 11);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated, approved_at, done_at)
+               VALUES ('TCH-3', 'p1', 'email', 'email', 'Subject: s\nbody', 'beta', 'done', 5, 6, 5, 6);
+             INSERT INTO outbound_requests (worker, channel, action, recipient, host, body, state, created_at)
+               VALUES ('alpha', 'x', 'dm', '@rio', 'x.com', 'from alpha', 'held', 100);
+             INSERT INTO outbound_requests (worker, channel, action, recipient, host, body, state, created_at)
+               VALUES ('beta', 'x', 'dm', '@rio', 'x.com', 'from beta', 'sent', 90);
+             INSERT INTO social_queue (group_id, platform, account, draft, scheduled_at, next_attempt_at, status, session, created_at, updated_at)
+               VALUES ('g', 'devto', 'mixpeek', '{\"caption\":\"post\"}', 9999999999, 9999999999, 'queued', 'beta', 10, 10);",
+        )
+        .unwrap();
+        let dir = crate::api::email_approval::approvals_dir(tmp.path());
+        let doc = |id: &str, who: &str| json!({"id": id, "session": who, "endpoint": "send", "created": now(),
+            "preview": {"to": "a@b.co", "from": "ethan@mixpeek.com", "subject": "s"}, "payload": {"body": "hi"}});
+        std::fs::write(dir.join("apr_00000000000000c1.json"), doc("apr_00000000000000c1", "alpha").to_string()).unwrap();
+        std::fs::write(dir.join("apr_00000000000000c2.json"), doc("apr_00000000000000c2", "beta").to_string()).unwrap();
+        std::fs::write(dir.join("apr_00000000000000c3.rejected.json"), doc("apr_00000000000000c3", "alpha").to_string()).unwrap();
+
+        let everyone = build(&c, tmp.path(), &FeedQuery::default());
+        assert_eq!(everyone["counts"]["needs"], 5, "{}", everyone["counts"]);
+        assert_eq!(everyone["worker"], Value::Null);
+
+        let a = build(&c, tmp.path(), &FeedQuery { worker: Some("alpha".into()), ..Default::default() });
+        let items = a["items"].as_array().unwrap();
+        assert!(!items.is_empty() && items.iter().all(|i| i["worker"] == "alpha"), "only alpha's: {items:?}");
+        let refs: Vec<&str> = items.iter().filter_map(|i| i["ref"].as_str()).collect();
+        for want in ["crm:TCH-1", "email:apr_00000000000000c1", "email:apr_00000000000000c3"] {
+            assert!(refs.contains(&want), "{want} is alpha's: {refs:?}");
+        }
+        assert!(refs.iter().any(|r| r.starts_with("outbound:")), "alpha's browser dm: {refs:?}");
+        // Counts per state, per channel and per kind are over alpha's items.
+        assert_eq!((a["counts"]["needs"].as_u64(), a["counts"]["declined"].as_u64(), a["counts"]["sent"].as_u64(), a["counts"]["scheduled"].as_u64()),
+            (Some(3), Some(1), Some(0), Some(0)), "{}", a["counts"]);
+        assert_eq!(a["n_considered"], 4);
+        assert_eq!(a["kinds"]["crm"]["counts"]["needs"], 1);
+        assert_eq!(a["channels"]["linkedin"]["needs"], 1);
+        assert!(a["channels"].get("devto").is_none(), "beta's channel is not on alpha's chips: {}", a["channels"]);
+        assert_eq!(a["worker"], "alpha");
+
+        let b = build(&c, tmp.path(), &FeedQuery { worker: Some("beta".into()), ..Default::default() });
+        assert!(b["items"].as_array().unwrap().iter().all(|i| i["worker"] == "beta"));
+        assert_eq!((b["counts"]["needs"].as_u64(), b["counts"]["sent"].as_u64(), b["counts"]["scheduled"].as_u64()),
+            (Some(2), Some(2), Some(1)), "{}", b["counts"]);
+
+        let nobody = build(&c, tmp.path(), &FeedQuery { worker: Some("gamma".into()), ..Default::default() });
+        assert_eq!((nobody["items"].as_array().map(Vec::len), nobody["n_considered"].as_u64(), nobody["measured"].as_bool()),
+            (Some(0), Some(0), Some(true)), "an empty worker view is still a measured one");
     }
 
     #[test]

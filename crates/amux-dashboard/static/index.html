@@ -1585,25 +1585,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
   </div>
 </div>
-<div id="outbound-view" class="ob-view-root">
-  <div class="ob-bar" role="toolbar" aria-label="Outbound views and filters">
-    <div id="ob-views" class="ob-views" role="tablist" aria-label="Outbound by state"></div>
-    <input class="input ob-search" type="search" placeholder="Search outbound" aria-label="Search outbound" oninput="_obSearch(this.value)">
-    <span id="ob-kind" class="ob-kind"></span>
-    <div id="ob-channels" class="ob-channels"></div>
-    <select id="ob-worker" class="input ob-worker" aria-label="Worker" onchange="_obSetWorker(this.value)"></select>
-    <button class="btn ob-refresh" onclick="_obLoad()" aria-label="Refresh outbound">&#x21BB;</button>
-  </div>
-  <div id="ob-note" class="ob-note" hidden></div>
-  <div class="ob-panes">
-    <div class="ob-list-pane">
-      <div id="ob-list-head" class="ob-list-head"></div>
-      <div id="ob-list" class="ob-list"></div>
-    </div>
-    <div id="ob-detail" class="ob-detail"></div>
-    <div id="ob-side" class="ob-side"></div>
-  </div>
-</div>
+<!-- Filled by _obShellHtml('main') (app.js), the same markup a worker's own
+     Outbound tab (#obp-view in the peek) is built from. -->
+<div id="outbound-view" class="ob-view-root"></div>
 <div id="calls-view" class="calls-view">
   <div id="calls-bar" class="calls-bar" role="toolbar" aria-label="Filter calls">
     <div id="calls-filters" class="calls-filters"></div>
@@ -3544,6 +3528,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
     <button class="peek-tab active" id="peek-tab-terminal" onclick="setPeekTab('terminal')"><span class="tab-ico">⮞</span><span class="tab-lbl">Terminal</span></button>
     <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
+    <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
     <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico">&#128172;</span><span class="tab-lbl">Chat</span></button>
@@ -3918,6 +3903,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Past read-alouds: replay any clip; auto-flushes after 30 days (Ethan 2026-08-13). -->
   <!-- Intent: the conversations from Intent routed to this worker (owner,
        2026-11-19: "These should be in a separate intent tab"). -->
+  <!-- A worker's own Outbound tab: the Outbound tab's renderer with where='peek' (app.js _ob*). -->
+  <div id="peek-outbound-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
+    <div id="obp-view" class="ob-view-root ob-in-peek" data-where="peek"></div>
+  </div>
   <div id="peek-artifacts-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
     <div id="art-peek" class="art-root" data-where="peek"></div>
   </div>

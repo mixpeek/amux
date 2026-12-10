@@ -4344,6 +4344,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_obLeavePeek": {
+      "kind": "command._obLeavePeek",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_obScheduleConfirm": {
       "kind": "command._obScheduleConfirm",
       "feedback_required": true,

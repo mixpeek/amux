@@ -17970,6 +17970,14 @@ function setPeekTab(tab) {
     if (tab === 'tasks') { tasksP.classList.add('active'); _tasksLoad('peek', true); }
     else tasksP.classList.remove('active');
   }
+  document.getElementById('peek-tab-outbound')?.classList.toggle('active', tab === 'outbound');
+  const obP = document.getElementById('peek-outbound-panel');
+  if (obP) {
+    // Paint what is held for this worker at once; another worker's copy is
+    // cleared by _obLoad before anything shows.
+    if (tab === 'outbound') { obP.classList.add('active'); if (_ob.peek.sess === peekSession) _obRender('peek'); _obLoad(false, 'peek'); }
+    else obP.classList.remove('active');
+  }
   document.getElementById('peek-tab-artifacts')?.classList.toggle('active', tab === 'artifacts');
   const artP = document.getElementById('peek-artifacts-panel');
   if (artP) {
@@ -19353,6 +19361,9 @@ async function _peekUpdateTabCounts() {
     // panel badge above.
     setCount('peek-tab-issues-count', _cardBoardActive(sess));
   }
+  // What this worker has waiting in Outbound: loads its feed, which also
+  // makes opening the tab instant (_obBadge('peek') sets the count).
+  _obLoad(true, 'peek');
   try {
     const r = await fetch(API + '/api/schedules');
     if (peekSession !== sess) return;
@@ -21374,7 +21385,7 @@ function openPeek(name, opts) {
   // Reset tab badges; will be repopulated by _peekUpdateTabCounts
   _dictCount = 0;   // stale count from the previous session must not linger
   ['peek-tab-steering-count','peek-tab-issues-count','peek-tab-schedules-count',
-   'peek-tab-dictation-count'].forEach(id => {
+   'peek-tab-dictation-count','peek-tab-outbound-count'].forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.textContent = ''; el.classList.remove('has-count', 'has-pending', 'sched-on', 'sched-off'); }
   });
@@ -26194,10 +26205,10 @@ const _PEEK_TAB_ITEMS = {
   chat: '.chat-msg', schedules: '.sx-row, .sx-fleet-run', messages: '.pm-row', logs: '.wlog-row',
   commits: '.commits-item', shell: '.peek-shell-card', issues: '.peek-issue-item', dictation: '.dict-row', intent: '.home-row',
   scope: '.worker-config-row', cost: '.cost-row, .cost-day', tasks: '.board-card, .peek-issue-item',
-  artifacts: '.art-card',
+  artifacts: '.art-card', outbound: '.ob-row',
 };
 const _PEEK_TAB_LABELS = { chat: 'chat', schedules: 'schedules and runs', messages: 'messages', logs: 'logs',
-  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts' };
+  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', outbound: 'outbound' };
 let _peekTabIdx = -1, _peekTabObs = null, _peekTabObsRoot = null, _peekTabApplying = false, _peekTabTimer = 0;
 function _peekTabName() { return document.getElementById('peek-overlay')?.dataset.peekTab || 'terminal'; }
 function _peekTabRoot(tab = _peekTabName()) {
@@ -50049,7 +50060,7 @@ function _crmSet(kind, v) {
 // so a sweep can compare it with the count the Outbound tab then shows.
 function _crmToOutbound() {
   const badge = (_crm.summary || {}).outbound_needs;
-  _obKind = 'crm'; _obState = 'needs'; _obSelected.clear(); _obOpen = ''; _obEditing = '';
+  Object.assign(_ob.main, { kind: 'crm', state: 'needs', open: '', editing: '' }); _ob.main.selected.clear();
   console.info('[crm] crm_outbound_routed', { kind: 'crm', crm_badge: badge });
   try { amuxTrack('crm_outbound_routed', { verdict: 'crm_outbound_routed', kind: 'crm', crm_badge: badge == null ? null : badge, measured: badge != null, n_considered: badge || 0 }); } catch (e) { console.warn('[crm] outbound route beacon failed', e); }
   switchView('outbound');
@@ -63681,6 +63692,9 @@ function _liveViewKeepScroll(ids, fn) {
   return Promise.resolve(fn()).finally(() => ids.forEach((id, i) => { const e = document.getElementById(id); if (e && at[i]) e.scrollTop = at[i]; }));
 }
 _liveView('outbound', { keys: ['outbound'], load: () => _liveViewKeepScroll(['ob-list', 'ob-detail'], () => _obLoad(true)) });
+// A worker's own Outbound tab: the same key, only while it is the open peek tab.
+_liveView('peek-outbound', { keys: ['outbound'], root: 'obp-view', active: () => _obShown('peek'),
+  load: () => _liveViewKeepScroll(['obp-list', 'obp-detail'], () => _obLoad(true, 'peek')) });
 _liveView('social', { keys: ['social'], load: () => _liveViewKeepScroll(['sq-list'], () => _sqLoad()) });
 _liveView('calls', { keys: ['calls'], load: () => _liveViewKeepScroll(['calls-list'], () => _callsLoad()) });
 _liveView('scheduler', { keys: ['schedules'], minGapMs: 3000,
@@ -86520,22 +86534,71 @@ async function _sqSlotsEdit() {
 // each kind's own record; deciding goes through each kind's own path
 // (/api/approvals/decide, or the email approve route for an edit or a
 // schedule), so this tab and the Needs-you cards can never disagree.
-let _obData = null;          // the last feed
+//
+// One renderer, two places (the Artifacts pattern, `_art`): `main` is the
+// Outbound tab across every worker, `peek` is a worker's own Outbound tab in
+// its detail view (owner, 2026-12-09: "in the worker page, include a tab for
+// outbound where it only shows the outbound stuff relevant to that particular
+// worker; make sure you use the same UX"). The peek copy reads the feed with
+// ?worker=, so its counts are that worker's, and it has no worker filter.
+// Every function takes `where` LAST, defaulting to 'main'.
+function _obNewCx(where) {
+  return {
+    where,
+    data: null,          // the last feed
+    state: 'needs',      // the view: needs | scheduled | approved | sent | declined | failed | all
+    channel: '',         // channel filter, '' = all
+    worker: '',          // worker filter, '' = all (main only; the peek's worker is fixed)
+    kind: '',            // source filter, '' = all; 'crm' when the CRM tab's Outbound entry opened it
+    query: '',           // search text
+    open: '',            // ref of the open item
+    selected: new Set(), // refs ticked for a bulk decision
+    editing: '',         // ref whose text is in an edit box (the poll does not repaint under it)
+    // The owner's edited text, kept here rather than read back from the box. Any
+    // repaint rebuilds the box, and Approve repaints to show "Working…" BEFORE it
+    // sends: reading the box after that sent the worker's original draft as an
+    // "edit" (owner, 2026-12-03: "I edited an email and it didnt send the edited one").
+    editText: '',
+    sess: '',            // peek: the worker this copy is for
+    gen: 0,              // peek: drops a reply for a worker no longer shown
+  };
+}
+const _ob = { main: _obNewCx('main'), peek: _obNewCx('peek') };
 let _obConnectors = {};      // connector id -> connector, for "how it goes out"
-let _obState = 'needs';      // the view: needs | scheduled | approved | sent | declined | failed | all
-let _obChannel = '';         // channel filter, '' = all
-let _obWorker = '';          // worker filter, '' = all
-let _obKind = '';            // source filter, '' = all; 'crm' when the CRM tab's Outbound entry opened it
-let _obQuery = '';           // search text
-let _obOpen = '';            // ref of the open item
-const _obSelected = new Set();   // refs ticked for a bulk decision
 const _obBusy = new Set();       // refs with a decision in flight
-let _obEditing = '';         // ref whose text is in an edit box (the poll does not repaint under it)
-// The owner's edited text, kept here rather than read back from the box. Any
-// repaint rebuilds the box, and Approve repaints to show "Working…" BEFORE it
-// sends: reading the box after that sent the worker's original draft as an
-// "edit" (owner, 2026-12-03: "I edited an email and it didnt send the edited one").
-let _obEditText = '';
+// Element ids: the main tab keeps its `ob-*` ids; the peek copy is `obp-*`.
+function _obId(where, name) { return (where === 'peek' ? 'obp-' : 'ob-') + name; }
+function _obEl(where, name) { return document.getElementById(_obId(where, name)); }
+function _obRoot(where) { return document.getElementById(where === 'peek' ? 'obp-view' : 'outbound-view'); }
+function _obShown(where) {
+  if (where === 'peek') return !!peekSession && _peekTab === 'outbound';
+  const v = _obRoot('main');
+  return !!v && v.style.display !== 'none' && activeView === 'outbound';
+}
+// A quoted `where` for an inline handler.
+function _obQ(where) { return "'" + (where === 'peek' ? 'peek' : 'main') + "'"; }
+// The bar, the list and the two detail panes: the same markup in both places.
+function _obShellHtml(where) {
+  const id = n => ' id="' + _obId(where, n) + '"';
+  const q = _obQ(where);
+  return '<div class="ob-bar" role="toolbar" aria-label="Outbound views and filters">'
+    + '<div' + id('views') + ' class="ob-views" role="tablist" aria-label="Outbound by state"></div>'
+    + '<input class="input ob-search" type="search" placeholder="Search outbound" aria-label="Search outbound" oninput="_obSearch(this.value,' + q + ')">'
+    + '<span' + id('kind') + ' class="ob-kind"></span>'
+    + '<div' + id('channels') + ' class="ob-channels"></div>'
+    + (where === 'peek' ? '' : '<select' + id('worker') + ' class="input ob-worker" aria-label="Worker" onchange="_obSetWorker(this.value,' + q + ')"></select>')
+    + '<button class="btn ob-refresh" onclick="_obLoad(false,' + q + ')" aria-label="Refresh outbound">&#x21BB;</button>'
+    + '</div>'
+    + '<div' + id('note') + ' class="ob-note" hidden></div>'
+    + '<div class="ob-panes"><div class="ob-list-pane">'
+    + '<div' + id('list-head') + ' class="ob-list-head"></div><div' + id('list') + ' class="ob-list"></div></div>'
+    + '<div' + id('detail') + ' class="ob-detail"></div><div' + id('side') + ' class="ob-side"></div></div>';
+}
+function _obEnsureShell(where) {
+  const root = _obRoot(where);
+  if (root && !root.querySelector('.ob-bar')) root.innerHTML = _obShellHtml(where);
+  return root;
+}
 
 const _OB_VIEWS = [
   ['needs', 'Needs approval'], ['scheduled', 'Scheduled'], ['approved', 'Approved'],
@@ -86554,7 +86617,7 @@ const _OB_STATE_PILL = {
 const _OB_EMAIL_ROUTE = '/api/email/' + 'approve/';
 
 function _obFit() {
-  const view = document.getElementById('outbound-view');
+  const view = _obRoot('main');
   if (!view || view.style.display === 'none') return;
   requestAnimationFrame(() => view.style.setProperty('--ob-top', Math.max(0, view.getBoundingClientRect().top) + 'px'));
 }
@@ -86564,6 +86627,7 @@ window.addEventListener('resize', _obFit);
 // feed (api/live.rs), and _liveView('outbound') reloads it in place. The
 // 30 s timer this replaced was the only refresh (owner, 2026-12-08).
 function _obEnter() {
+  _obEnsureShell('main');
   _obFit();
   _obLoad();
 }
@@ -86572,32 +86636,59 @@ function _obLeave() {}
 // Whether amux is linked to the owner's WhatsApp (GET /api/whatsapp/status).
 let _obWa = null;
 
-async function _obLoad(quiet) {
+async function _obLoad(quiet, where = 'main') {
+  const cx = _ob[where];
+  let sess = '';
+  if (where === 'peek') {
+    sess = peekSession || '';
+    if (!sess) return;
+    // Another worker: start from its own needs view, not the last one's state.
+    if (cx.sess !== sess) {
+      Object.assign(cx, _obNewCx('peek'), { sess, gen: cx.gen });
+      const root = _obRoot('peek'); if (root) { root.innerHTML = ''; root.classList.remove('ob-detail-open'); }
+      _obRender('peek');
+    }
+  }
+  const gen = ++cx.gen;
   if (!quiet || !_obWa) fetch(API + '/api/whatsapp/status', { headers: _authHeaders() })
-    .then(r => r.ok ? r.json() : null).then(w => { _obWa = w; if (w && !_obEditing && activeView === 'outbound') _obRender(); }).catch(() => {});
+    .then(r => r.ok ? r.json() : null).then(w => { _obWa = w; if (w && !cx.editing && _obShown(where)) _obRender(where); }).catch(() => {});
+  let feed;
   try {
     const [r, rc] = await Promise.all([
-      fetch(API + '/api/outbound/feed', { headers: _authHeaders() }),
+      fetch(API + '/api/outbound/feed' + (sess ? '?worker=' + encodeURIComponent(sess) : ''), { headers: _authHeaders() }),
       quiet && Object.keys(_obConnectors).length ? null : fetch(API + '/api/connectors', { headers: _authHeaders() }),
     ]);
     const d = await r.json().catch(() => ({}));
-    _obData = r.ok ? d : { items: [], counts: {}, channels: {}, error: d.why_unmeasured || d.error || ('HTTP ' + r.status) };
+    feed = r.ok ? d : { items: [], counts: {}, channels: {}, error: d.why_unmeasured || d.error || ('HTTP ' + r.status) };
     if (rc && rc.ok) {
       const c = await rc.json().catch(() => ({}));
       _obConnectors = {};
       (c.connectors || []).forEach(x => { _obConnectors[x.id] = x; });
     }
   } catch (e) {
-    _obData = { items: [], counts: {}, channels: {}, error: e.message };
+    feed = { items: [], counts: {}, channels: {}, error: e.message };
   }
-  _obBadge();
+  // A reply for a worker no longer open, or overtaken by a newer load, is dropped.
+  if (gen !== cx.gen || (where === 'peek' && _peekStale(sess, 'outbound'))) return;
+  cx.data = feed;
+  _obBadge(where);
   // Never repaint under an edit: the box holds what the owner is changing.
-  if (_obEditing) return;
-  _obRender();
+  if (cx.editing) return;
+  _obRender(where);
 }
 
-// The count of waiting items on the tab's own label.
-function _obBadge() {
+// The count of waiting items on the tab's own label. The worker's tab uses
+// the peek tabs' own count chip, like Messages and Schedules.
+function _obBadge(where = 'main') {
+  if (where === 'peek') {
+    const el = document.getElementById('peek-tab-outbound-count');
+    if (!el) return;
+    const n = (_ob.peek.data && _ob.peek.data.counts && _ob.peek.data.counts.needs) || 0;
+    el.textContent = n ? (n > 99 ? '99+' : String(n)) : '';
+    el.classList.toggle('has-count', n > 0);
+    return;
+  }
+  const _obData = _ob.main.data;
   const lbl = document.querySelector('#tab-outbound .tab-lbl');
   if (!lbl) return;
   const n = (_obData && _obData.counts && _obData.counts.needs) || 0;
@@ -86607,16 +86698,18 @@ function _obBadge() {
   b.textContent = n > 99 ? '99+' : String(n);
 }
 
-function _obSetView(v) { _obState = v; _obSelected.clear(); _obOpen = ''; _obRender(); }
-function _obSetChannel(c) { _obChannel = _obChannel === c ? '' : c; _obRender(); }
-function _obSetWorker(w) { _obWorker = w; _obRender(); }
-function _obSetKind(k) { _obKind = k || ''; _obSelected.clear(); _obOpen = ''; _obRender(); }
+function _obSetView(v, where = 'main') { const cx = _ob[where]; cx.state = v; cx.selected.clear(); cx.open = ''; _obRender(where); }
+function _obSetChannel(c, where = 'main') { const cx = _ob[where]; cx.channel = cx.channel === c ? '' : c; _obRender(where); }
+function _obSetWorker(w, where = 'main') { _ob[where].worker = w; _obRender(where); }
+function _obSetKind(k, where = 'main') { const cx = _ob[where]; cx.kind = k || ''; cx.selected.clear(); cx.open = ''; _obRender(where); }
 const _OB_KIND_LABEL = { crm: 'From CRM', email: 'Email', outbound: 'Browser', social: 'Social', chat: 'Chat' };
 
 // The counts the views show, over the whole record of the kind in view: the
 // feed's per-kind counts when it publishes them (CRM), else the listed items.
-function _obCounts() {
-  const d = _obData || {};
+function _obCounts(where = 'main') {
+  const cx = _ob[where];
+  const d = cx.data || {};
+  const _obKind = cx.kind;
   if (!_obKind) return { counts: d.counts || {}, total: d.n_considered || (d.items || []).length, whole: true };
   const k = (d.kinds || {})[_obKind];
   if (k && k.counts) return { counts: k.counts, total: k.n_considered || 0, whole: true };
@@ -86625,16 +86718,17 @@ function _obCounts() {
   mine.forEach(it => { counts[it.state] = (counts[it.state] || 0) + 1; });
   return { counts, total: mine.length, whole: false };
 }
-function _obSearch(q) { _obQuery = (q || '').trim().toLowerCase(); _obRender(); }
+function _obSearch(q, where = 'main') { _ob[where].query = (q || '').trim().toLowerCase(); _obRender(where); }
 
-function _obVisible() {
-  const all = (_obData && _obData.items) || [];
-  return all.filter(it => (_obState === 'all' || it.state === _obState)
-    && (!_obKind || it.kind === _obKind)
-    && (!_obChannel || it.channel === _obChannel)
-    && (!_obWorker || it.worker === _obWorker)
-    && (!_obQuery || [it.worker, it.to, it.to_name, it.crm && it.crm.name, it.subject, it.text, it.account, it.channel, it.reason, it.target]
-      .some(f => (f || '').toLowerCase().includes(_obQuery))));
+function _obVisible(where = 'main') {
+  const cx = _ob[where];
+  const all = (cx.data && cx.data.items) || [];
+  return all.filter(it => (cx.state === 'all' || it.state === cx.state)
+    && (!cx.kind || it.kind === cx.kind)
+    && (!cx.channel || it.channel === cx.channel)
+    && (!cx.worker || it.worker === cx.worker)
+    && (!cx.query || [it.worker, it.to, it.to_name, it.crm && it.crm.name, it.subject, it.text, it.account, it.channel, it.reason, it.target]
+      .some(f => (f || '').toLowerCase().includes(cx.query))));
 }
 
 function _obWho(it) {
@@ -86671,19 +86765,22 @@ function _obRoute(it) {
     + (ok ? '' : ' (' + String(c.status || 'not connected').replace(/_/g, ' ') + ')'), kind: 'api', connector: it.connector };
 }
 
-function _obRender() {
-  const view = document.getElementById('outbound-view');
-  if (!view || view.style.display === 'none') return;
-  const d = _obData || { items: [], counts: {}, channels: {} };
+function _obRender(where = 'main') {
+  const cx = _ob[where];
+  const q = _obQ(where);
+  const view = _obEnsureShell(where);
+  if (!view || (where === 'main' && view.style.display === 'none')) return;
+  const _obState = cx.state, _obKind = cx.kind, _obChannel = cx.channel, _obWorker = cx.worker;
+  const d = cx.data || { items: [], counts: {}, channels: {} };
   // Every message on record (of the kind in view); the list itself is capped per source.
-  const { counts, total } = _obCounts();
+  const { counts, total } = _obCounts(where);
   // Row 1: the views. One row; it scrolls sideways on a phone. An empty
   // view other than the one open is left out, so the row stays short.
-  document.getElementById('ob-views').innerHTML = _OB_VIEWS.map(([k, label]) => {
+  _obEl(where, 'views').innerHTML = _OB_VIEWS.map(([k, label]) => {
     const n = k === 'all' ? total : (counts[k] || 0);
     if (k !== 'needs' && k !== 'all' && k !== _obState && !n) return '';
     return '<button class="ob-view' + (_obState === k ? ' on' : '') + '" role="tab" aria-selected="' + (_obState === k) + '" data-v="' + k
-      + '" onclick="_obSetView(this.dataset.v)">' + esc(label) + '<span class="ob-count' + (k === 'needs' && n ? ' hot' : '') + '">' + n + '</span></button>';
+      + '" onclick="_obSetView(this.dataset.v,' + q + ')">' + esc(label) + '<span class="ob-count' + (k === 'needs' && n ? ' hot' : '') + '">' + n + '</span></button>';
   }).join('');
   // Row 2: the kind filter, channels (with how each goes out) and workers,
   // each over the kind in view.
@@ -86698,8 +86795,8 @@ function _obRender() {
   }
   const chans = Object.entries(chanMap).sort((a, b) => (b[1].needs - a[1].needs) || (b[1].total - a[1].total));
   const workers = [...new Set(kindItems.map(i => i.worker).filter(Boolean))].sort();
-  const kindEl = document.getElementById('ob-kind');
-  if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\')"'
+  const kindEl = _obEl(where, 'kind');
+  if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\',' + q + ')"'
     + ' title="Showing only ' + esc((_OB_KIND_LABEL[_obKind] || _obKind).toLowerCase()) + ' messages. Tap to show every message." aria-label="Remove the ' + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' filter">'
     + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' <span aria-hidden="true">&#x2715;</span></button>' : '';
   const chip = (c, info) => {
@@ -86707,41 +86804,48 @@ function _obRender() {
     const r = _obRoute({ via: info.via, connector: info.connector, connector_label: info.connector_label });
     const dot = r.ok === false ? ' ob-dot-bad' : (info.via === 'browser' ? ' ob-dot-browser' : ' ob-dot-ok');
     return '<button class="cx-filter ob-chip' + (_obChannel === c ? ' on' : '') + '" data-c="' + esc(c) + '" title="' + esc(r.text) + '"'
-      + ' onclick="_obSetChannel(this.dataset.c)"><span class="ob-chip-ico">' + esc(ico) + '</span>' + esc(name)
+      + ' onclick="_obSetChannel(this.dataset.c,' + q + ')"><span class="ob-chip-ico">' + esc(ico) + '</span>' + esc(name)
       + (info.needs ? ' <span class="ob-chip-n">' + info.needs + '</span>' : '') + '<span class="ob-dot' + dot + '" aria-hidden="true"></span></button>';
   };
-  document.getElementById('ob-channels').innerHTML =
-    '<button class="cx-filter ob-chip' + (!_obChannel ? ' on' : '') + '" onclick="_obSetChannel(\'\')">All channels</button>'
+  _obEl(where, 'channels').innerHTML =
+    '<button class="cx-filter ob-chip' + (!_obChannel ? ' on' : '') + '" onclick="_obSetChannel(\'\',' + q + ')">All channels</button>'
     + chans.map(([c, info]) => chip(c, info)).join('');
-  const ws = document.getElementById('ob-worker');
-  ws.innerHTML = '<option value="">All workers</option>' + workers.map(w => '<option value="' + esc(w) + '"' + (w === _obWorker ? ' selected' : '') + '>' + esc(w) + '</option>').join('');
-  const note = document.getElementById('ob-note');
-  note.textContent = d.error ? 'Could not load outbound: ' + d.error : '';
-  note.hidden = !d.error;
-  _obRenderList();
-  _obRenderDetail();
+  const ws = _obEl(where, 'worker');
+  if (ws) ws.innerHTML = '<option value="">All workers</option>' + workers.map(w => '<option value="' + esc(w) + '"' + (w === _obWorker ? ' selected' : '') + '>' + esc(w) + '</option>').join('');
+  const note = _obEl(where, 'note');
+  // The peek copy before its first answer says so rather than "nothing waiting".
+  note.textContent = d.error ? 'Could not load outbound: ' + d.error : (!cx.data && where === 'peek' ? 'Loading ' + (cx.sess || 'this worker') + '\'s outbound…' : '');
+  note.hidden = !note.textContent;
+  _obRenderList(where);
+  _obRenderDetail(where);
 }
 
-function _obRenderList() {
-  const list = document.getElementById('ob-list');
-  const rows = _obVisible();
-  if (_obOpen && !rows.some(r => r.ref === _obOpen)) _obOpen = '';
+function _obRenderList(where = 'main') {
+  const cx = _ob[where];
+  const q = _obQ(where);
+  const _obState = cx.state, _obKind = cx.kind, _obSelected = cx.selected;
+  const list = _obEl(where, 'list');
+  if (!list) return;
+  const rows = _obVisible(where);
+  if (cx.open && !rows.some(r => r.ref === cx.open)) cx.open = '';
   // Desktop opens the first item; a phone shows the list until one is tapped.
-  if (!_obOpen && rows.length && !window.matchMedia('(max-width: 600px)').matches) _obOpen = rows[0].ref;
+  if (!cx.open && rows.length && !window.matchMedia('(max-width: 600px)').matches) cx.open = rows[0].ref;
+  const _obOpen = cx.open;
   for (const ref of [..._obSelected]) if (!rows.some(r => r.ref === ref && r.decidable)) _obSelected.delete(ref);
   const decidable = rows.filter(r => r.decidable);
-  const head = document.getElementById('ob-list-head');
+  const head = _obEl(where, 'list-head');
   const allOn = decidable.length && decidable.every(r => _obSelected.has(r.ref));
   head.innerHTML = (decidable.length ? '<input type="checkbox" class="ob-check" aria-label="Select all" ' + (allOn ? 'checked' : '')
-      + ' onchange="_obSelectAll(this.checked)">' : '')
+      + ' onchange="_obSelectAll(this.checked,' + q + ')">' : '')
     + '<span class="ob-list-n">' + rows.length + ' ' + (_obState === 'needs' ? 'to review' : (rows.length === 1 ? 'message' : 'messages'))
-      + (_obCapped(rows.length) ? ' <span class="ob-dim">(the latest of ' + _obCapped(rows.length) + ')</span>' : '') + '</span>'
-    + (_obSelected.size ? '<span class="ob-bulk"><button class="btn primary" onclick="_obBulk(\'approve\')">Approve ' + _obSelected.size + '</button>'
-      + '<button class="btn" onclick="_obBulk(\'reject\')">Discard ' + _obSelected.size + '</button></span>' : '');
+      + (_obCapped(rows.length, where) ? ' <span class="ob-dim">(the latest of ' + _obCapped(rows.length, where) + ')</span>' : '') + '</span>'
+    + (_obSelected.size ? '<span class="ob-bulk"><button class="btn primary" onclick="_obBulk(\'approve\',' + q + ')">Approve ' + _obSelected.size + '</button>'
+      + '<button class="btn" onclick="_obBulk(\'reject\',' + q + ')">Discard ' + _obSelected.size + '</button></span>' : '');
   if (!rows.length) {
-    const empty = { needs: 'Nothing is waiting for you. When a worker wants to message someone outside, it shows up here first.',
+    const who = where === 'peek' ? (cx.sess || 'this worker') : 'a worker';
+    const empty = { needs: 'Nothing is waiting for you. When ' + who + ' wants to message someone outside, it shows up here first.',
       scheduled: 'Nothing is scheduled.', approved: 'Nothing approved is still on its way.', sent: 'Nothing sent yet.' }[_obState] || 'Nothing here.';
-    list.innerHTML = '<div class="ob-empty">' + esc(_obQuery || _obChannel || _obWorker ? 'No messages match these filters.'
+    list.innerHTML = '<div class="ob-empty">' + esc(cx.query || cx.channel || cx.worker ? 'No messages match these filters.'
       : (_obKind === 'crm' && _obState === 'needs' ? 'No CRM drafts are waiting for you. Workers put them here when a sequence step comes due.' : empty)) + '</div>';
     return;
   }
@@ -86750,9 +86854,9 @@ function _obRenderList() {
     const route = _obRoute(it);
     const pill = _OB_STATE_PILL[it.state] || ['cx-idle', it.state];
     return '<div class="ob-row' + (it.ref === _obOpen ? ' open' : '') + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
-      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref)" onkeydown="if(event.key===\'Enter\')_obOpenItem(this.dataset.ref)">'
+      + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.key===\'Enter\')_obOpenItem(this.dataset.ref,' + q + ')">'
       + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select" ' + (_obSelected.has(it.ref) ? 'checked' : '')
-        + ' data-ref="' + esc(it.ref) + '" onclick="event.stopPropagation()" onchange="_obSelect(this.dataset.ref,this.checked)">' : '<span class="ob-check-gap"></span>')
+        + ' data-ref="' + esc(it.ref) + '" onclick="event.stopPropagation()" onchange="_obSelect(this.dataset.ref,this.checked,' + q + ')">' : '<span class="ob-check-gap"></span>')
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '" aria-label="' + esc(_obChan(it.channel)[1]) + '">' + esc(ico) + '</span>'
       + '<div class="ob-row-main">'
       + '<div class="ob-row-top"><span class="ob-row-worker">' + esc(it.worker || 'unknown worker') + '</span>'
@@ -86768,37 +86872,42 @@ function _obRenderList() {
 
 // The view's total when the list holds fewer (history is capped per source);
 // 0 when the list is the whole view or a filter narrows it.
-function _obCapped(shown) {
-  if (_obChannel || _obWorker || _obQuery) return 0;
-  const c = _obCounts();
-  const total = _obState === 'all' ? (c.total || 0) : ((c.counts || {})[_obState] || 0);
+function _obCapped(shown, where = 'main') {
+  const cx = _ob[where];
+  if (cx.channel || cx.worker || cx.query) return 0;
+  const c = _obCounts(where);
+  const total = cx.state === 'all' ? (c.total || 0) : ((c.counts || {})[cx.state] || 0);
   return total > shown ? total : 0;
 }
 
-function _obSelect(ref, on) { if (on) _obSelected.add(ref); else _obSelected.delete(ref); _obRenderList(); }
-function _obSelectAll(on) { _obVisible().filter(r => r.decidable).forEach(r => on ? _obSelected.add(r.ref) : _obSelected.delete(r.ref)); _obRenderList(); }
-function _obOpenItem(ref) {
-  if (_obEditing && _obEditing !== ref) _obEditing = '';
-  _obOpen = ref;
-  document.getElementById('outbound-view').classList.add('ob-detail-open');
-  _obRenderList(); _obRenderDetail();
-  const d = document.getElementById('ob-detail'); if (d) d.scrollTop = 0;
+function _obSelect(ref, on, where = 'main') { const s = _ob[where].selected; if (on) s.add(ref); else s.delete(ref); _obRenderList(where); }
+function _obSelectAll(on, where = 'main') { const s = _ob[where].selected; _obVisible(where).filter(r => r.decidable).forEach(r => on ? s.add(r.ref) : s.delete(r.ref)); _obRenderList(where); }
+function _obOpenItem(ref, where = 'main') {
+  const cx = _ob[where];
+  if (cx.editing && cx.editing !== ref) cx.editing = '';
+  cx.open = ref;
+  _obRoot(where).classList.add('ob-detail-open');
+  _obRenderList(where); _obRenderDetail(where);
+  const d = _obEl(where, 'detail'); if (d) d.scrollTop = 0;
 }
-function _obBack() { _obOpen = ''; _obEditing = ''; document.getElementById('outbound-view').classList.remove('ob-detail-open'); _obRender(); }
-function _obItem(ref) { return ((_obData && _obData.items) || []).find(i => i.ref === ref); }
+function _obBack(where = 'main') { const cx = _ob[where]; cx.open = ''; cx.editing = ''; _obRoot(where).classList.remove('ob-detail-open'); _obRender(where); }
+function _obItem(ref, where = 'main') { const d = _ob[where].data; return ((d && d.items) || []).find(i => i.ref === ref); }
 
 function _obField(label, value) {
   return label && value ? '<div class="ob-field"><span class="ob-field-k">' + esc(label) + '</span><span class="ob-field-v">' + esc(value) + '</span></div>' : '';
 }
 
-function _obRenderDetail() {
-  const pane = document.getElementById('ob-detail');
-  const side = document.getElementById('ob-side');
-  const it = _obItem(_obOpen);
+function _obRenderDetail(where = 'main') {
+  const cx = _ob[where];
+  const q2 = _obQ(where);
+  const pane = _obEl(where, 'detail');
+  const side = _obEl(where, 'side');
+  if (!pane || !side) return;
+  const it = _obItem(cx.open, where);
   if (!it) {
     pane.innerHTML = '<div class="ob-empty">Pick a message to see everything about it before it goes out.</div>';
     side.innerHTML = '';
-    document.getElementById('outbound-view').classList.remove('ob-detail-open');
+    _obRoot(where).classList.remove('ob-detail-open');
     return;
   }
   const [ico, chName] = _obChan(it.channel);
@@ -86806,41 +86915,41 @@ function _obRenderDetail() {
   // Disabled while a decision is in flight, and for a moment after the last
   // one opened this message (see _obSettleUntil).
   const busy = _obBusy.has(it.ref) || Date.now() < _obSettleUntil;
-  const editing = _obEditing === it.ref;
+  const editing = cx.editing === it.ref;
   const waited = it.state === 'needs' ? 'waiting ' + timeAgo(Math.floor(it.created)).replace(' ago', '') : '';
   const q = esc(it.ref);
   let actions = '';
   if (it.decidable) {
-    actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\')">'
+    actions = '<button class="btn primary ob-approve" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'approve\',' + q2 + ')">'
         + (_obBusy.has(it.ref) ? 'Working…' : (editing ? 'Approve edited' : 'Approve')) + '</button>'
       // Schedule is for a message amux sends itself; Edit is for any held
       // message with words (AF-1661: CRM touches and browser posts too).
-      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref)">Schedule</button>' : '')
-      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref)">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
+      + (it.kind === 'email' || it.schedulable ? '<button class="btn ob-schedule" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obSchedule(this.dataset.ref,' + q2 + ')">Schedule</button>' : '')
+      + (it.kind === 'email' || it.editable ? '<button class="btn ob-edit-btn" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obEdit(this.dataset.ref,' + q2 + ')">' + (editing ? 'Cancel edit' : 'Edit') + '</button>' : '')
+      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
   } else if (it.kind === 'crm' && it.state === 'needs') {
     // A CRM draft that cannot go out as it stands: Approve says why not, and
     // Discard tells its worker to move on.
     actions = '<button class="btn primary ob-approve" disabled title="' + esc(it.blocked || 'Cannot be approved yet') + '">Approve</button>'
-      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\')">Discard</button>';
+      + '<button class="btn ob-discard" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obDecide(this.dataset.ref,\'reject\',' + q2 + ')">Discard</button>';
   } else if (it.cancellable) {
     // A WhatsApp, iMessage or SMS message amux sends itself, approved or
     // scheduled and not yet out: the owner can still call it off.
-    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref)">Cancel send</button>';
+    actions = '<button class="btn ob-discard ob-cancel" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCancel(this.dataset.ref,' + q2 + ')">Cancel send</button>';
   }
   // A CRM touch: the person, a redraft by its worker, and the full record
   // (brief, checks, later steps, edit), the same as the CRM tab offers.
   if (it.kind === 'crm') {
-    actions += (it.contact_id ? '<button class="btn ob-crm-person" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id)">Open person</button>' : '')
-      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref)" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
-      + '<button class="btn ob-crm-review" data-ref="' + q + '" onclick="_obCrmReview(this.dataset.ref)" title="The brief, the checks, later steps, and Edit">Full review</button>';
+    actions += (it.contact_id ? '<button class="btn ob-crm-person" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id,' + q2 + ')">Open person</button>' : '')
+      + (it.worker && it.state === 'needs' ? '<button class="btn ob-crm-redraft" ' + (busy ? 'disabled' : '') + ' data-ref="' + q + '" onclick="_obCrmRedraft(this.dataset.ref,' + q2 + ')" title="Ask ' + esc(it.worker) + ' to redraft it, with your note">Redraft</button>' : '')
+      + '<button class="btn ob-crm-review" data-ref="' + q + '" onclick="_obCrmReview(this.dataset.ref,' + q2 + ')" title="The brief, the checks, later steps, and Edit">Full review</button>';
   }
   const parent = it.parent && (it.parent.text || it.parent.author) ? it.parent : null;
   const thread = Array.isArray(it.thread) ? it.thread : [];
   const atts = Array.isArray(it.attachments) ? it.attachments : [];
   const pendingEmail = it.kind === 'email' && (it.state === 'needs' || it.state === 'scheduled');
   const body = editing
-    ? '<textarea id="ob-edit-box" class="input ob-edit" aria-label="Message text" oninput="_obEditText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(_obEditText) + '</textarea>'
+    ? '<textarea id="' + _obId(where, 'edit-box') + '" class="input ob-edit" aria-label="Message text" oninput="_ob[' + q2 + '].editText=this.value"' + (busy ? ' readonly' : '') + '>' + esc(cx.editText) + '</textarea>'
       + '<div class="ob-hint">' + (it.via === 'browser' || (it.kind === 'crm' && it.channel !== 'email')
         ? 'Approve tells ' + esc(it.worker || 'the worker') + ' to post exactly what is in this box.'
         : 'Approve sends what is in this box.') + ' The edit is recorded in the send ledger.</div>'
@@ -86848,7 +86957,7 @@ function _obRenderDetail() {
   const replying = it.kind === 'email' && it.action === 'reply all' ? 'to everyone on the thread'
     : (it.kind === 'email' && it.action === 'reply' ? 'to the sender' : '');
   pane.innerHTML = '<div class="ob-detail-head">'
-      + '<button class="btn ob-back" onclick="_obBack()" aria-label="Back to the list">‹</button>'
+      + '<button class="btn ob-back" onclick="_obBack(' + q2 + ')" aria-label="Back to the list">‹</button>'
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '">' + esc(ico) + '</span>'
       + '<span class="ob-detail-title">' + esc(it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
       + (waited ? '<span class="ob-dim ob-waited">' + esc(waited) + '</span>' : '<span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>')
@@ -86856,7 +86965,7 @@ function _obRenderDetail() {
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')
     + (it.blocked && it.state === 'needs' ? '<div class="ob-section ob-error ob-blocked"><div class="ob-section-h">Blocked: ' + esc(it.blocked) + '</div>'
         + 'Edit it in the full review, ask ' + esc(it.worker || 'its worker') + ' to redraft it, or discard it so the worker moves on.</div>' : '')
-    + '<div id="ob-sched-row" class="ob-sched" hidden></div>'
+    + '<div id="' + _obId(where, 'sched-row') + '" class="ob-sched" hidden></div>'
     + '<div class="ob-fields">'
       + _obField('From', it.account) + _obField('To', it.to || it.target) + _obField('Cc', it.cc)
       + _obField('Subject', it.subject) + _obField('Where', it.target && it.to ? it.target : '')
@@ -86867,7 +86976,8 @@ function _obRenderDetail() {
     // The later steps an approval approves with it, the CRM's own card (AF-1672).
     + (it.kind === 'crm' ? _crmLaterCopyHtml(it) : '')
     + '<div class="ob-tags"><span class="ob-tag">' + esc(ico + ' ' + chName) + '</span>'
-      + (it.worker ? '<button class="ob-tag ob-tag-link" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Worker: ' + esc(it.worker) + '</button>' : '')
+      + (it.worker ? (where === 'peek' ? '<span class="ob-tag">Worker: ' + esc(it.worker) + '</span>'
+        : '<button class="ob-tag ob-tag-link" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Worker: ' + esc(it.worker) + '</button>') : '')
       + (it.card ? '<span class="ob-tag">Card ' + esc(it.card) + '</span>' : '') + '</div>'
     + (it.draft_text ? '<details class="ob-section"><summary class="ob-section-h">' + esc(it.worker || 'The worker') + '\'s draft, before your edit</summary><div class="ob-quote">' + esc(it.draft_text) + '</div></details>' : '')
     + (it.reason ? '<div class="ob-section"><div class="ob-section-h">Why ' + esc(it.worker || 'the worker') + ' is sending it</div><div class="ob-section-b">' + esc(it.reason) + '</div></div>' : '')
@@ -86884,12 +86994,13 @@ function _obRenderDetail() {
     + (it.result_url ? '<div class="ob-section"><div class="ob-section-h">Posted</div><a href="' + esc(it.result_url) + '" target="_blank" rel="noopener">' + esc(it.result_url) + '</a></div>' : '')
     + (it.error ? '<div class="ob-section ob-error"><div class="ob-section-h">Error</div>' + esc(it.error) + '</div>' : '')
     + (it.decision_reason && !it.blocked ? '<div class="ob-section"><div class="ob-section-h">Decision note</div>' + esc(it.decision_reason) + '</div>' : '');
-  _obRenderSide(it);
-  if (editing) { const ta = document.getElementById('ob-edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
+  _obRenderSide(it, where);
+  if (editing) { const ta = _obEl(where, 'edit-box'); if (ta && document.activeElement !== ta) ta.focus(); }
 }
 
-function _obRenderSide(it) {
-  const side = document.getElementById('ob-side');
+function _obRenderSide(it, where = 'main') {
+  const side = _obEl(where, 'side');
+  const q = _obQ(where);
   const c = it.crm;
   const route = _obRoute(it);
   let html = '<div class="ob-card"><div class="ob-card-h">Recipient</div>';
@@ -86913,50 +87024,56 @@ function _obRenderSide(it) {
       + (a.status || c.status ? '<div class="ob-kv"><span>Status</span><span>' + esc(a.status || c.status) + '</span></div>' : '')
       + (a.industry ? '<div class="ob-kv"><span>Industry</span><span>' + esc(a.industry) + '</span></div>' : '')
       + (c.last_touch ? '<div class="ob-kv"><span>Last touch</span><span>' + esc(String(c.last_touch).slice(0, 10)) + '</span></div>' : '')
-      + (it.kind === 'crm' && it.contact_id ? '<button class="btn ob-card-btn" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id)">Open person</button>'
-        : '<button class="btn ob-card-btn" onclick="switchView(\'crm\')">Open CRM</button>') + '</div>';
+      + (it.kind === 'crm' && it.contact_id ? '<button class="btn ob-card-btn" data-id="' + esc(it.contact_id) + '" onclick="_obCrmPerson(this.dataset.id,' + q + ')">Open person</button>'
+        : '<button class="btn ob-card-btn" onclick="_obLeavePeek(' + q + ');switchView(\'crm\')">Open CRM</button>') + '</div>';
   }
   html += '<div class="ob-card"><div class="ob-card-h">How it goes out</div>'
     + '<div class="ob-route' + (route.ok === false ? ' bad' : '') + '">' + esc(route.text) + '</div>'
     + (route.ok === false && route.kind === 'whatsapp' ? '<button class="btn ob-card-btn" onclick="_obWaLink()">Link WhatsApp</button>'
-      : (route.ok === false ? '<button class="btn ob-card-btn" onclick="switchView(\'connectors\')">Connect it</button>' : ''))
+      : (route.ok === false ? '<button class="btn ob-card-btn" onclick="_obLeavePeek(' + q + ');switchView(\'connectors\')">Connect it</button>' : ''))
     + (it.via === 'browser' && it.state === 'approved' && it.window_until ? '<div class="ob-dim">The worker may post until ' + esc(new Date(it.window_until * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</div>' : '')
     + '</div>';
   html += '<div class="ob-card"><div class="ob-card-h">Worker</div>'
     + '<div class="ob-kv"><span>Worker</span><span>' + esc(it.worker || '-') + '</span></div>'
     + '<div class="ob-kv"><span>Asked</span><span>' + esc(new Date(it.created * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span></div>'
     + (it.card ? '<div class="ob-kv"><span>Card</span><span>' + esc(it.card) + '</span></div>' : '')
-    + (it.worker ? '<button class="btn ob-card-btn" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Open worker</button>' : '') + '</div>';
+    + (it.worker && where !== 'peek' ? '<button class="btn ob-card-btn" data-w="' + esc(it.worker) + '" onclick="openPeek(this.dataset.w)">Open worker</button>' : '') + '</div>';
   html += '<div class="ob-card"><div class="ob-card-h">Scheduling</div><div class="ob-dim">'
     + esc(it.scheduled_at ? (it.state === 'sent' ? 'Was due ' : 'Sends ') + _apprWhenText(it.scheduled_at)
       : (it.sent_at ? 'Sent ' + new Date(it.sent_at * 1000).toLocaleString() : 'Not scheduled')) + '</div></div>';
   side.innerHTML = html;
 }
 
+// Going to another tab from the worker's own Outbound closes the worker first,
+// so the tab it opens is on screen.
+function _obLeavePeek(where) { if (where === 'peek' && peekSession && typeof closePeek === 'function') closePeek(); }
 // A CRM touch's person, its record and a redraft, through the CRM's own calls.
-function _obCrmPerson(contactId) {
+function _obCrmPerson(contactId, where = 'main') {
   if (!contactId) return;
+  _obLeavePeek(where);
   switchView('crm');
   _crmOpen('person', contactId);
 }
-function _obCrmReview(ref) {
-  const it = _obItem(ref);
+function _obCrmReview(ref, where = 'main') {
+  const it = _obItem(ref, where);
   if (!it || it.kind !== 'crm') return;
+  _obLeavePeek(where);
   _crm.touchHint = { id: it.id, contact_id: it.contact_id || '' };
   switchView('crm');
   _crmOpen('touch', it.id);
 }
-function _obCrmRedraft(ref) {
-  const it = _obItem(ref);
+function _obCrmRedraft(ref, where = 'main') {
+  const it = _obItem(ref, where);
   if (!it || it.kind !== 'crm') return;
   return _crmRedraft({ id: it.id, assignee: it.worker, channel: it.channel, action: it.action, contact_id: it.contact_id, name: it.to_name || _obWho(it) });
 }
 
-function _obEdit(ref) {
-  _obEditing = _obEditing === ref ? '' : ref;
-  const it = _obItem(ref);
-  _obEditText = _obEditing && it ? (it.text || '') : '';
-  _obRenderDetail();
+function _obEdit(ref, where = 'main') {
+  const cx = _ob[where];
+  cx.editing = cx.editing === ref ? '' : ref;
+  const it = _obItem(ref, where);
+  cx.editText = cx.editing && it ? (it.text || '') : '';
+  _obRenderDetail(where);
 }
 
 async function _obAttachment(id, index) {
@@ -86969,37 +87086,38 @@ async function _obAttachment(id, index) {
   } catch (e) { showToast('Could not open the attachment: ' + e.message); }
 }
 
-function _obSchedule(ref) {
-  const row = document.getElementById('ob-sched-row');
+function _obSchedule(ref, where = 'main') {
+  const row = _obEl(where, 'sched-row');
   if (!row) return;
   if (!row.hidden) { row.hidden = true; row.innerHTML = ''; return; }
   const when = new Date(); when.setDate(when.getDate() + 1); when.setHours(9, 0, 0, 0);
   row.innerHTML = '<label class="ob-sched-form"><span>Send at</span>'
-    + '<input type="datetime-local" class="input" id="ob-sched-at" value="' + _apprLocalInput(when) + '" min="' + _apprLocalInput(new Date()) + '">'
-    + '<button class="btn primary" data-ref="' + esc(ref) + '" onclick="_obScheduleConfirm(this.dataset.ref,this)">Schedule send</button></label>';
+    + '<input type="datetime-local" class="input" id="' + _obId(where, 'sched-at') + '" value="' + _apprLocalInput(when) + '" min="' + _apprLocalInput(new Date()) + '">'
+    + '<button class="btn primary" data-ref="' + esc(ref) + '" onclick="_obScheduleConfirm(this.dataset.ref,this,' + _obQ(where) + ')">Schedule send</button></label>';
   row.hidden = false;
 }
 
-async function _obScheduleConfirm(ref, btn) {
-  const it = _obItem(ref);
-  const inp = document.getElementById('ob-sched-at');
+async function _obScheduleConfirm(ref, btn, where = 'main') {
+  const cx = _ob[where];
+  const it = _obItem(ref, where);
+  const inp = _obEl(where, 'sched-at');
   const when = inp && inp.value ? new Date(inp.value) : null;
   if (!it || !when || isNaN(when) || when.getTime() <= Date.now()) { showToast('Pick a time in the future'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
   const body = { send_at: when.getTime() / 1000 };
-  if (_obEditing === ref) body.body = _obEditText;
+  if (cx.editing === ref) body.body = cx.editText;
   if (it.kind !== 'email') {
     // A message amux sends itself: the approval carries the time and any edit.
-    const err = await _obDecideOne(it, 'approve', '', body);
-    if (!err) { _obEditing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
+    const err = await _obDecideOne(it, 'approve', '', body, where);
+    if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
     else showToast('Not scheduled: ' + err);
-    await _obLoad();
+    await _obLoad(false, where);
     return;
   }
   const r = await _obEmailRelease(it.id, body);
-  if (r.ok && r.d.scheduled) { _obEditing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
+  if (r.ok && r.d.scheduled) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
   else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
-  await _obLoad();
+  await _obLoad(false, where);
 }
 
 // The owner's release of a held email, the same request the approvals strip
@@ -87012,7 +87130,9 @@ async function _obEmailRelease(id, body) {
 }
 
 // One decision through the item's own path. Returns '' on success, else why not.
-async function _obDecideOne(it, verb, reason, extra) {
+async function _obDecideOne(it, verb, reason, extra, where = 'main') {
+  const cx = _ob[where];
+  const _obEditing = cx.editing, _obEditText = cx.editText;
   // A CRM touch is decided with the CRM's own approve and skip, the same calls
   // and the same note the CRM record's Approve and Decline make (owner,
   // 2026-11-30: drafted touches were missing from this flow).
@@ -87067,8 +87187,9 @@ async function _obDecideOne(it, verb, reason, extra) {
 let _obSettleUntil = 0;
 const _OB_SETTLE_MS = 700;
 
-async function _obDecide(ref, verb) {
-  const it = _obItem(ref);
+async function _obDecide(ref, verb, where = 'main') {
+  const cx = _ob[where];
+  const it = _obItem(ref, where);
   if (!it || _obBusy.has(ref)) return;
   if (Date.now() < _obSettleUntil) { _interactionDiagnostic({ verdict: 'outbound_decide_ignored_after_advance', action: verb, measured: true, n_considered: 1 }); return; }
   let reason = '';
@@ -87077,21 +87198,27 @@ async function _obDecide(ref, verb) {
     if (r === null) return;
     reason = String(r).trim();
   }
-  _obBusy.add(ref); _obRenderDetail();
-  const err = await _obDecideOne(it, verb, reason);
+  _obBusy.add(ref); _obRenderDetail(where);
+  const err = await _obDecideOne(it, verb, reason, undefined, where);
   _obBusy.delete(ref);
   if (err) showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
   else {
     showToast(verb === 'approve' ? (it.via === 'browser' ? 'Approved. ' + (it.worker || 'The worker') + ' may post it now.' : 'Approved') : 'Discarded. Nothing was sent.');
-    if (_obEditing === ref) _obEditing = '';
+    if (cx.editing === ref) cx.editing = '';
     // Move to the next item, so a run of approvals is one click each.
-    const rows = _obVisible(); const i = rows.findIndex(r => r.ref === ref);
+    const rows = _obVisible(where); const i = rows.findIndex(r => r.ref === ref);
     const next = rows[i + 1] || rows[i - 1];
-    _obOpen = next ? next.ref : '';
+    cx.open = next ? next.ref : '';
     _obSettleUntil = Date.now() + _OB_SETTLE_MS;
-    setTimeout(() => { if (activeView === 'outbound' && !_obEditing) _obRenderDetail(); }, _OB_SETTLE_MS + 30);
+    setTimeout(() => { if (_obShown(where) && !cx.editing) _obRenderDetail(where); }, _OB_SETTLE_MS + 30);
   }
-  await _obLoad();
+  await _obLoad(false, where);
+  // The other copy (the tab across workers, or this worker's) shows the decision too.
+  _obReloadOther(where);
+}
+function _obReloadOther(where) {
+  const other = where === 'peek' ? 'main' : 'peek';
+  if (_obShown(other) && !_ob[other].editing) _obLoad(true, other);
 }
 
 // Link amux to the owner's WhatsApp as a device: WhatsApp issues a code the
@@ -87104,27 +87231,29 @@ async function _obWaLink() {
   const code = d.status && d.status.pair_code;
   if (code) await showConfirm('On your phone: WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead, then type ' + code + '.', 'Done', false);
   else showToast('No code yet: ' + ((d.status && d.status.pair_error) || d.error || ('HTTP ' + r.status)));
-  _obWa = null; await _obLoad();
+  _obWa = null; await _obLoad(false, _obShown('peek') ? 'peek' : 'main');
 }
 
 // Call off a scheduled (or approved, not yet sent) WhatsApp, iMessage or SMS
 // message. Nothing goes out and the worker is told.
-async function _obCancel(ref) {
-  const it = _obItem(ref);
+async function _obCancel(ref, where = 'main') {
+  const it = _obItem(ref, where);
   if (!it || _obBusy.has(ref)) return;
   const ok = await showConfirm('Cancel this ' + _obChan(it.channel)[1] + ' message? Nothing is sent.', 'Cancel send', true);
   if (!ok) return;
-  _obBusy.add(ref); _obRenderDetail();
+  _obBusy.add(ref); _obRenderDetail(where);
   const r = await fetch(API + '/api/outbound/' + encodeURIComponent(it.id) + '/cancel', {
     method: 'POST', headers: { ..._authHeaders(), 'Content-Type': 'application/json' }, body: '{}',
   });
   const d = await r.json().catch(() => ({}));
   _obBusy.delete(ref);
   showToast(r.ok ? 'Cancelled. Nothing was sent.' : 'Not cancelled: ' + (d.error || d.code || ('HTTP ' + r.status)));
-  await _obLoad();
+  await _obLoad(false, where);
+  _obReloadOther(where);
 }
 
-async function _obBulk(verb) {
+async function _obBulk(verb, where = 'main') {
+  const _obSelected = _ob[where].selected;
   const refs = [..._obSelected];
   if (!refs.length) return;
   // A discard takes one note for every worker, as the CRM's bulk decline did.
@@ -87138,16 +87267,17 @@ async function _obBulk(verb) {
   }
   let failed = 0;
   for (const ref of refs) {
-    const it = _obItem(ref);
+    const it = _obItem(ref, where);
     if (!it) continue;
     _obBusy.add(ref);
-    const err = await _obDecideOne(it, verb, reason);
+    const err = await _obDecideOne(it, verb, reason, undefined, where);
     _obBusy.delete(ref);
     if (err) failed++;
     else _obSelected.delete(ref);
   }
   showToast((refs.length - failed) + ' ' + (verb === 'approve' ? 'approved' : 'discarded') + (failed ? ', ' + failed + ' failed (still selected)' : ''));
-  await _obLoad();
+  await _obLoad(false, where);
+  _obReloadOther(where);
 }
 
 // ═══════ POLICIES ═══════

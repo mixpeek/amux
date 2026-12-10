@@ -78,10 +78,10 @@ test('Outbound updates live: a held message appears, its approval removes it, an
     await page.waitForTimeout(1_500);
     await expect(page.locator('#ob-edit-box')).toHaveValue(mine);
     await page.locator('#ob-edit-box').evaluate((e: HTMLElement) => e.blur());
-    await expect.poll(() => page.evaluate(`((_obData && _obData.items) || []).some(i => i.ref === ${JSON.stringify('outbound:' + third)})`),
+    await expect.poll(() => page.evaluate(`((_ob.main.data && _ob.main.data.items) || []).some(i => i.ref === ${JSON.stringify('outbound:' + third)})`),
       { timeout: LIVE + 2_000 }).toBe(true);
     await expect(page.locator('#ob-edit-box')).toHaveValue(mine);
-    expect(await page.evaluate('_obOpen')).toBe('outbound:' + second);
+    expect(await page.evaluate('_ob.main.open')).toBe('outbound:' + second);
     await stillTheSamePage(page);
   } finally {
     for (const id of ids) {
