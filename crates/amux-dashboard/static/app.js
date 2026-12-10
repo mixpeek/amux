@@ -9028,7 +9028,8 @@ function _statusWhy(s, evidence) {
     action = 'Restart the worker to restore its status reports. Automation will not act on it meanwhile.'; }
   else if (pr.activity === 'background_shell') {
     const jobs = (pr.background_jobs || []).filter(j => !j.waiting);
-    head = 'Turn finished; ' + (jobs.length ? (jobs.length === 1 ? 'its job ' : jobs.length + ' jobs it started are still running: ')
+    const nRun = pr.background_jobs_running ?? jobs.length;
+    head = 'Turn finished; ' + (jobs.length ? (nRun === 1 ? 'its job ' : nRun + ' jobs it started are still running: ')
       + jobs.map(j => j.label + ' ' + _bgJobAge(j.elapsed_s)).join(', ') + (jobs.length === 1 ? ' is still running' : '') : 'a background job it started is still running') + '.';
     action = 'Nothing. It picks up again when the job ends.';
   }
@@ -9150,7 +9151,8 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
     // names are wrong"). The tooltip and the status detail name every job.
     const jobs = (s.background_jobs || []).filter(j => !j.waiting);
     const lead = jobs[0];
-    const text = 'background job' + (lead ? ' ' + _bgJobAge(lead.elapsed_s) + (jobs.length > 1 ? ' +' + (jobs.length - 1) : '') : '');
+    const nRun = s.background_jobs_running ?? jobs.length;
+    const text = 'background job' + (lead ? ' ' + _bgJobAge(lead.elapsed_s) + (nRun > 1 ? ' +' + (nRun - 1) : '') : '');
     const tip = 'The turn is finished; a background job it started is still running. The agent resumes on its own when that ends.'
       + (jobs.length ? ' ' + jobs.map(j => j.label + ' (' + _bgJobAge(j.elapsed_s) + ')').join(', ') : '');
     badge = '<span class="status-badge background" title="' + esc(tip) + '">' + text + '</span>';

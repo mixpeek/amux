@@ -2383,15 +2383,61 @@ fn is_watch_command(cmd: &str) -> bool {
     ["until ", "while ", "sleep ", "tail -f", "tail -F"].iter().any(|p| c.starts_with(p))
 }
 
+/// `cmd` with every `NAME=value` / `NAME="..."` / `NAME='...'` setting taken
+/// out, so a word inside a setting's value is never read as the job.
+fn strip_env_settings(cmd: &str) -> String {
+    let b = cmd.as_bytes();
+    let (mut out, mut i) = (String::with_capacity(cmd.len()), 0);
+    while i < b.len() {
+        let start_ok = i == 0 || b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b'\'' | b'"' | b';' | b'&' | b'(');
+        let mut j = i;
+        while j < b.len() && (b[j].is_ascii_uppercase() || b[j].is_ascii_digit() || b[j] == b'_') {
+            j += 1;
+        }
+        if start_ok && j > i && j < b.len() && b[j] == b'=' {
+            let mut k = j + 1;
+            if k < b.len() && (b[k] == b'"' || b[k] == b'\'') {
+                let q = b[k];
+                k += 1;
+                while k < b.len() && b[k] != q {
+                    k += 1;
+                }
+                k = (k + 1).min(b.len());
+            } else {
+                while k < b.len() && !b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+            }
+            i = k;
+            continue;
+        }
+        let ch = cmd[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// What to call a job: the script it runs, else the start of its command.
 fn job_label(cmd: &str) -> String {
-    for tok in cmd.split(|c: char| c.is_whitespace() || c == ';' || c == '&' || c == '|' || c == '(' || c == ')') {
+    let stripped = strip_env_settings(cmd);
+    let toks: Vec<&str> = stripped
+        .split(|c: char| c.is_whitespace() || c == ';' || c == '&' || c == '|' || c == '(' || c == ')')
+        .filter(|t| !t.is_empty())
+        .collect();
+    for (i, tok) in toks.iter().enumerate() {
         let t = tok.trim_matches(|c| c == '"' || c == '\'');
         if [".sh", ".py", ".mjs", ".js", ".ts", ".rb"].iter().any(|e| t.ends_with(e)) {
-            return Path::new(t).file_name().and_then(|n| n.to_str()).unwrap_or(t).to_string();
+            let name = Path::new(t).file_name().and_then(|n| n.to_str()).unwrap_or(t);
+            // A build wrapper is labelled by what it runs, not by itself.
+            if name == "safe-cargo.sh" {
+                let sub: Vec<&str> = toks[i + 1..].iter().copied().take_while(|w| !w.starts_with('-')).take(1).collect();
+                return format!("cargo {}", sub.first().copied().unwrap_or("")).trim().to_string();
+            }
+            return name.to_string();
         }
     }
-    let one = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(60).collect()
 }
 
@@ -7023,6 +7069,8 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             last["turn_state"] = projection["turn_state"].clone();
             last["activity"] = projection["activity"].clone();
             last["background_jobs"] = projection["background_jobs"].clone();
+            last["background_jobs_total"] = projection["background_jobs_total"].clone();
+            last["background_jobs_running"] = projection["background_jobs_running"].clone();
             last["idle_reason"] = projection["idle_reason"].clone();
             last["status_authority"] = projection["authority"].clone();
             last["telemetry"] = projection["telemetry"].clone();
@@ -11642,6 +11690,8 @@ Checked, nothing of mine was at risk, no action needed from you.
         assert_eq!(super::shell_command(&wrap("cd /w && bash etl_rest2.sh --views")), "cd /w && bash etl_rest2.sh --views");
         assert_eq!(super::job_label("cd /w && bash scripts/etl_rest2.sh --views"), "etl_rest2.sh");
         assert_eq!(super::job_label("make build -j 4"), "make build -j 4");
+        assert_eq!(super::job_label("AMUX_RESOURCES_ACK=\"run test.sh later\" bash -c 'cd /w && scripts/safe-cargo.sh test -j 2 -p amux-server'"), "cargo test",
+            "a wrapper is labelled by what it runs, and a NAME=value reason is not the job");
         assert!(super::is_watch_command("until grep -q done log; do sleep 15; done"));
         assert!(!super::is_watch_command("cd /w && bash etl_rest2.sh"));
 
@@ -11662,6 +11712,21 @@ Checked, nothing of mine was at risk, no action needed from you.
         let p = s.status_projection("tsp", "idle", "report", &serde_json::Map::new());
         assert_eq!(p["background_jobs"][0]["label"], "etl_rest2.sh", "{p}");
         assert_eq!(p["background_jobs"][0]["elapsed_s"], 3725);
+        assert_eq!((p["background_jobs_total"].as_u64(), p["background_jobs_running"].as_u64()), (Some(1), Some(1)), "{p}");
+
+        // AF-1730: 89 jobs became a 44-65 KB session read. Running ones first, then the oldest, five at most.
+        let mut many = Vec::new();
+        for i in 0..40 {
+            many.push(super::BackgroundJob { pid: format!("{}", 1000 + i), label: format!("w{i}"), elapsed_s: i, waiting: true });
+        }
+        many.push(super::BackgroundJob { pid: "9".into(), label: "build".into(), elapsed_s: 1, waiting: false });
+        let mut s = signals();
+        s.background_jobs.insert("tsp".into(), many);
+        let p = s.status_projection("tsp", "idle", "report", &serde_json::Map::new());
+        let shown = p["background_jobs"].as_array().unwrap();
+        assert_eq!(shown.len(), 5, "{p}");
+        assert_eq!((shown[0]["label"].as_str(), shown[1]["label"].as_str()), (Some("build"), Some("w39")), "the running job, then the oldest");
+        assert_eq!((p["background_jobs_total"].as_u64(), p["background_jobs_running"].as_u64()), (Some(41), Some(1)));
     }
 
     #[test]

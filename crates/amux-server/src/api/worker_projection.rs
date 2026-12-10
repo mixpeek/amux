@@ -22,6 +22,9 @@ use super::sessions_legacy::{
     FleetSignals, CHURN_MIN_DISTINCT, CHURN_MIN_SINCE_CLAIM,
 };
 
+/// How many background jobs a session row lists (the running ones first, then the oldest).
+const BG_JOBS_SHOWN: usize = 5;
+
 /// How a shared field is spelled on `/api/workers` relative to `/api/sessions`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Encoding {
@@ -410,15 +413,29 @@ impl FleetSignals {
         }
         // Between turns, say WHY the lane is quiet: its own job is running, it
         // only has watch loops, or nothing at all (MSG-99658).
-        let jobs = self.background_jobs.get(name).cloned().unwrap_or_default();
+        let mut jobs = self.background_jobs.get(name).cloned().unwrap_or_default();
         let idle_reason = (turn_state == "completed").then(|| {
             if jobs.iter().any(|j| !j.waiting) { "own_job_running" } else if !jobs.is_empty() { "watch_only" } else { "idle" }
         });
+        // A FEW JOBS, AND THE COUNT (amux-frustrations, AF-1730, 12-10): one
+        // lane listed 89 jobs, most of them its own sleeping watch scripts, so
+        // a session read was 44-65 KB over MCP. Keep the running ones first,
+        // then the oldest, up to BG_JOBS_SHOWN; the totals travel beside them
+        // and idle_reason above was read from the whole list.
+        let (bg_total, bg_running) = (jobs.len(), jobs.iter().filter(|j| !j.waiting).count());
+        jobs.sort_by(|a, b| a.waiting.cmp(&b.waiting).then(b.elapsed_s.cmp(&a.elapsed_s)));
+        if jobs.len() > BG_JOBS_SHOWN {
+            tracing::debug!(target: "amux::sessions", session = %name, total = bg_total, shown = BG_JOBS_SHOWN, measured = true,
+                n_considered = bg_total, verdict = "background_jobs_capped", "a session's background job list is capped; the totals say how many");
+            jobs.truncate(BG_JOBS_SHOWN);
+        }
         json!({
             "process_state": "running",
             "turn_state": turn_state,
             "activity": activity,
             "background_jobs": jobs,
+            "background_jobs_total": bg_total,
+            "background_jobs_running": bg_running,
             "idle_reason": idle_reason,
             "authority": authority,
             "agent_state": agent_state,
