@@ -527,6 +527,18 @@ async fn patch_touch(State(state): State<AppState>, headers: HeaderMap, Path(id)
 async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body: Value, sync: bool) -> Response {
     let mut sets: Vec<(&'static str, SqlValue)> = Vec::new();
     let owner = super::standing_approvals::is_owner_request(&headers);
+    // OWNER FEEDBACK NEEDS PROOF (gtm-engine, 12-10, TCH-1074): a worker's curl
+    // with no X-Amux-Session passes is_owner_request on a loopback server in
+    // report mode, so its own rewrite was sent back to it as "the owner edited
+    // your touch" and kept as an owner_edit voice example. An edit teaches as
+    // the owner's only when it carries the owner's credential or proof.
+    let owner_proven = owner
+        && (super::auth::has_owner_token(&state, &headers, &axum::http::Uri::from_static("/"))
+            || matches!(super::human_proof::proven(&headers), Some(super::human_proof::Proven::Owner)));
+    if owner && !owner_proven && body.get("body").is_some() {
+        tracing::warn!(target: "amux::crm", touch = %id, measured = true, n_considered = 1, verdict = "crm_owner_edit_unproven_not_learned",
+            "a touch edit with no worker header and no owner proof is saved but not taken as the owner's feedback or voice example");
+    }
     // A new text is checked against the voice before it is stored; the
     // owner's edit of a draft is kept as an example of the voice.
     let new_text = body.get("body").and_then(Value::as_str).filter(|b| !b.trim().is_empty()).map(str::to_string);
@@ -570,13 +582,25 @@ async fn patch_touch_impl(state: AppState, headers: HeaderMap, id: String, body:
         sets.push(("status", SqlValue::Text("drafted".into())));
     }
     if sets.is_empty() {
-        return err(StatusCode::BAD_REQUEST, json!({ "error": "nothing to change" }));
+        // Name what a touch takes (gtm-engine, 12-09, TCH-1074): it sent
+        // "text" and "subject", got "nothing to change" twice, and had to guess
+        // that the words go in "body" with an email's Subject on its first line.
+        let sent: Vec<&str> = body.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+        tracing::info!(target: "amux::crm", touch = %id, sent = ?sent, measured = true, n_considered = 1,
+            verdict = "crm_touch_patch_no_known_field", "a touch PATCH named no field it accepts");
+        return err(StatusCode::BAD_REQUEST, json!({
+            "error": "nothing to change",
+            "code": "crm_touch_patch_no_known_field",
+            "accepted": ["body", "due_date", "assignee", "target_url", "sequence", "result", "status"],
+            "hint": "the words go in \"body\"; an email's first line is \"Subject: ...\"",
+            "sent": sent,
+        }));
     }
     let skipping = body.get("status").and_then(Value::as_str) == Some("skipped");
     let res = state
         .store
         .write_async(move |conn| {
-            if let (true, Some(after)) = (owner, &new_text) {
+            if let (true, Some(after)) = (owner_proven, &new_text) {
                 let prev: Option<(String, String, String, i64, String)> = conn
                     .query_row("SELECT body, status, channel, action, step, assignee FROM crm_touches WHERE id=?1 AND deleted IS NULL", [&id],
                         |r| Ok((r.get(0)?, r.get(1)?, format!("{}/{}", r.get::<_, String>(2)?, r.get::<_, String>(3)?), r.get(4)?, r.get(5)?))).ok();
@@ -1500,6 +1524,14 @@ mod tests {
         // The same text saved again is not told twice.
         call(&app, "PATCH", &format!("/touches/{id}"), &owner, Some(json!({"body": "Hi Ada, saw your post on search. Worth a look?"}))).await;
         assert_eq!(queued(&state).len(), 1);
+        // TCH-1074: a caller with no worker header and no owner credential (a
+        // worker's bare curl) is not the owner giving feedback.
+        let bare: [(&str, &str); 0] = [];
+        let (st, _) = call(&app, "PATCH", &format!("/touches/{id}"), &bare, Some(json!({"body": "Hi Ada, my own rewrite"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(queued(&state).len(), 1, "an unproven edit is not sent back as owner feedback: {:?}", queued(&state));
+        let examples: i64 = state.store.read().unwrap().query_row("SELECT COUNT(*) FROM crm_voice_examples WHERE after LIKE '%my own rewrite%'", [], |r| r.get(0)).unwrap_or(0);
+        assert_eq!(examples, 0, "nor kept as an owner voice example");
     }
 
     // Owner, 2026-12-02: "outbound slack, whatsapp text message imessage
@@ -1552,6 +1584,10 @@ mod tests {
         assert_eq!((p["interactions"][0]["direction"].as_str(), p["interactions"][0]["subject"].as_str()), (Some("out"), Some("linkedin dm")));
         let (st, _) = call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"status": "approved"}))).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "approval only through its own route");
+        // gtm-engine, TCH-1074: "text" and "subject" are not fields; the error names the ones that are.
+        let (st, r) = call(&app, "PATCH", &format!("/touches/{id}"), &w, Some(json!({"text": "Hi", "subject": "x"}))).await;
+        assert_eq!((st, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("crm_touch_patch_no_known_field")), "{r}");
+        assert!(r["accepted"].as_array().unwrap().iter().any(|f| f == "body") && r["hint"].as_str().unwrap().contains("Subject"), "{r}");
     }
 
     #[test]
