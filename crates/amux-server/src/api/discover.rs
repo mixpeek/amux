@@ -314,19 +314,25 @@ fn resources() -> Value {
     json!({ "resources": list })
 }
 
-/// The caller's identity, carried on the loopback hop so the call is theirs.
+/// The caller's identity, carried on the loopback hop so the call is theirs,
+/// plus which MCP client made it (mcp_lineage), so it is not read as the owner.
 fn identity(headers: &HeaderMap) -> Vec<(String, String)> {
-    ["authorization", "x-amux-session", "x-amux-worker", "cookie"]
+    let mut id: Vec<(String, String)> = ["authorization", "x-amux-session", "x-amux-worker", "cookie"]
         .iter()
         .filter_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).map(|v| (h.to_string(), v.to_string())))
-        .collect()
+        .collect();
+    id.extend(super::mcp_lineage::hop_headers(headers));
+    id
 }
 
 async fn local(ident: &[(String, String)], method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     let client = reqwest::Client::builder().danger_accept_invalid_certs(true).timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default();
     let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let url = format!("https://127.0.0.1:{}{path}", crate::legacy_port::canonical_port());
-    let mut rb = client.request(m, &url).header("x-amux-client", "amux-mcp-server");
+    let mut rb = client.request(m, &url);
+    if !ident.iter().any(|(k, _)| k == "x-amux-client") {
+        rb = rb.header("x-amux-client", "amux-mcp-server");
+    }
     for (k, v) in ident {
         rb = rb.header(k.as_str(), v.as_str());
     }
@@ -434,8 +440,11 @@ async fn mcp_route(State(_state): State<AppState>, headers: HeaderMap, body: Byt
         return StatusCode::ACCEPTED.into_response();
     };
     let params = req.get("params").cloned().unwrap_or(Value::Null);
+    let mut minted: Option<String> = None;
     let out = match method.as_str() {
         "initialize" => {
+            // Name the client for every later call (mcp_lineage): attribution only.
+            minted = Some(super::mcp_lineage::register(&params, &headers));
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
             let v = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSIONS[0] };
             rpc_ok(id, json!({
@@ -465,7 +474,11 @@ async fn mcp_route(State(_state): State<AppState>, headers: HeaderMap, body: Byt
         }
         other => rpc_error(id, -32601, &format!("method not found: {other}")),
     };
-    Json(out).into_response()
+    let mut res = Json(out).into_response();
+    if let Some(sid) = minted.and_then(|s| axum::http::HeaderValue::from_str(&s).ok()) {
+        res.headers_mut().insert(super::mcp_lineage::SESSION_HEADER, sid);
+    }
+    res
 }
 
 #[cfg(test)]

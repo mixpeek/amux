@@ -288,7 +288,7 @@ fn people(conn: &rusqlite::Connection, include_owner: bool) -> Vec<Person> {
 pub(crate) struct HistoryAuthor {
     pub key: String,
     pub name: String,
-    /// person, worker, schedule, harness, or unresolved.
+    /// person, worker, schedule, mcp, harness, or unresolved.
     pub verdict: &'static str,
 }
 
@@ -318,6 +318,12 @@ pub(crate) fn history_author(mtype: &str, origin: &str, names: &HashMap<String, 
     }
     if t == "schedule" {
         return HistoryAuthor { key: "schedule:scheduler".into(), name: "scheduler".into(), verdict: "schedule" };
+    }
+    // An MCP client driving amux with the owner's credential (mcp_lineage).
+    if t == super::mcp_lineage::MSG_TYPE {
+        let n = o.strip_prefix("mcp:").unwrap_or(o);
+        let n = if n.is_empty() { super::mcp_lineage::UNKNOWN } else { n };
+        return HistoryAuthor { key: format!("mcp:{n}"), name: format!("{n} via MCP"), verdict: "mcp" };
     }
     // A verified local member (org.rs stamps `member:<email>`).
     if let Some(email) = o.strip_prefix("member:").filter(|e| looks_like_email(e)) {
@@ -1686,6 +1692,8 @@ async fn create_post(
             return err(StatusCode::BAD_REQUEST, "a direct message with a worker needs a known person");
         }
     }
+    // Written by an MCP client through this server's hop: named as it.
+    let author_name = super::mcp_lineage::post_author_name(author_name);
     let hdrs = send_headers(&me, &headers);
     let json_body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let parent = json_body.get("parent_id").and_then(Value::as_i64)

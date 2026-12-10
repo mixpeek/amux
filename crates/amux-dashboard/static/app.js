@@ -31033,6 +31033,7 @@ function _msgKind(e) {
   if (t === 'session') return 'session';
   if (t === 'schedule') return 'schedule';
   if (t === 'chat') return 'chat';
+  if (t === 'mcp') return 'mcp';       // an MCP client (Muse, an IDE) with the owner's credential
   if (t === 'system') return 'amux';   // amux's own nudges, not a person
   // A send that went in via raw tmux while the server was unreachable, and was
   // reconciled into the trail afterwards by the CLI (AMUX-2670). It MUST NOT
@@ -31185,6 +31186,10 @@ const _MSG_KIND = {
   // Typed into a worker's Chat tab (stored type "chat"), kept apart from the
   // terminal so the Messages tab can show and filter it (Ethan, 2026-10-14).
   chat:     { label: 'Chat',      color: 'var(--pink)', bg: 'color-mix(in srgb, var(--pink) 14%, transparent)' },
+  // A send an MCP client made with the owner's credential (mcp_lineage.rs):
+  // its sender reads "<client> via MCP", and it is never the owner's Human
+  // (Ethan, 2026-12-09: "rather than assuming they're all human").
+  mcp:      { label: 'MCP',       color: 'var(--cyan)', bg: 'color-mix(in srgb, var(--cyan) 14%, transparent)' },
   session:  { label: 'Session',   color: 'color-mix(in srgb, var(--purple) 88%, var(--shade))', bg: 'color-mix(in srgb, color-mix(in srgb, var(--purple) 88%, var(--shade)) 16%, transparent)' },
   schedule: { label: 'Scheduled', color: 'var(--green)', bg: 'color-mix(in srgb, var(--green) 15%, transparent)' },
   amux:     { label: 'amux',      color: 'var(--dim)', bg: 'color-mix(in srgb, var(--dim) 14%, transparent)' },
@@ -31202,7 +31207,7 @@ const _MSG_KIND = {
   // nothing on screen.
   unknown:  { label: 'Unclassified', color: 'var(--yellow)', bg: 'color-mix(in srgb, var(--yellow) 14%, transparent)' },
 };
-const _MSG_KIND_ORDER = ['human', 'chat', 'session', 'schedule', 'amux', 'unstamped', 'unknown'];
+const _MSG_KIND_ORDER = ['human', 'mcp', 'chat', 'session', 'schedule', 'amux', 'unstamped', 'unknown'];
 // Back-compat shim: _msgOrigin was the old 4-way classifier. Anything still
 // calling it gets the canonical kind.
 function _msgOrigin(e) { return _msgKind(e); }

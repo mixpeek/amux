@@ -606,8 +606,9 @@ fn ev(id: &str, mutation: MutationKind) -> PendingEvent {
 
 // ---- kind derivation (_MSG_KINDS / _msg_kind / _msg_is_queued) -------------
 
-const MSG_KINDS: [&str; 7] = [
+const MSG_KINDS: [&str; 8] = [
     "human",
+    "mcp",
     "chat",
     "session",
     "schedule",
@@ -690,6 +691,10 @@ pub(crate) fn msg_kind(mtype: &str) -> &'static str {
         // until 2026-10-14 (Ethan: "make sure chat messages are captured and
         // searchable in messages and they're classified as chat").
         "chat" => "chat",
+        // An MCP client (Muse, ChatGPT, an IDE) driving amux with the owner's
+        // credential (mcp_lineage.rs). Its own kind, never `human`: the owner
+        // did not type it (Ethan, 2026-12-09).
+        "mcp" => "mcp",
         // Machine-authored. `pickup` is board-drive's auto-pickup prompt.
         _ if AMUX_TYPES.contains(&t.as_str()) => "amux",
         _ if UNSTAMPED_TYPES.contains(&t.as_str()) => "unstamped",
@@ -727,6 +732,7 @@ pub(crate) fn sender_sql() -> String {
              WHEN COALESCE(type,'') IN ({amux}) THEN 'harness' \
              ELSE 'unknown' END \
            WHEN origin LIKE 'member:%' THEN substr(origin, 8) \
+           WHEN COALESCE(type,'')='mcp' AND origin LIKE 'mcp:%' THEN substr(origin, 5) || ' via MCP' \
            WHEN COALESCE(type,'')='chat' AND origin='chat-companion' THEN 'owner' \
            WHEN COALESCE(type,'')='schedule' AND origin LIKE '[SCHED-%]%' AND instr(origin, ']')>2 \
              THEN substr(origin, 2, instr(origin, ']')-2) \
@@ -790,7 +796,7 @@ fn kind_predicate(raw: Option<&str>, params: &mut Vec<rusqlite::types::Value>) -
                     .iter()
                     .chain(AMUX_TYPES.iter())
                     .chain(UNSTAMPED_TYPES.iter())
-                    .chain(["session", "schedule", "chat"].iter())
+                    .chain(["session", "schedule", "chat", "mcp"].iter())
                     .copied()
                     .collect();
                 ors.push(format!("NOT {}", inlist(&known, params)));
@@ -1588,6 +1594,8 @@ async fn append_history(State(state): State<AppState>, Json(body): Json<Value>) 
         .chars()
         .take(80)
         .collect();
+    // Pushed by an MCP client through this server's hop: its row, not the owner's.
+    let (htype, origin) = super::mcp_lineage::history_stamp(&htype, origin);
     let (text, hits) = redact_secrets(&text);
     if hits > 0 {
         tracing::info!(
@@ -2996,6 +3004,62 @@ mod tests {
             total_for(app.clone(), "/api/history?sessions=1").await,
             None
         );
+    }
+
+    /// MCP lineage (Ethan, 2026-12-09: "make sure these services have lineage
+    /// so that they appear correctly in messages ... rather than assuming
+    /// they're all human"). A row the MCP server's hop pushed, and a send its
+    /// call delivered, are the client's own kind with its name; a plain request
+    /// that forges the via header is still the owner's. The hop headers come
+    /// from `hop_headers`, the function discover.rs's loopback call uses, so
+    /// dropping the via there turns the first assertion back to `human`.
+    #[tokio::test]
+    async fn an_mcp_clients_message_is_its_own_kind_and_a_forged_via_is_not() {
+        use crate::api::mcp_lineage;
+        let (router, state, _dir) = app_with_state();
+        let app = router.layer(axum::middleware::from_fn(mcp_lineage::layer));
+        let sid = mcp_lineage::register(&json!({"clientInfo": {"name": "lineage-test", "version": "1"}}), &axum::http::HeaderMap::new());
+        let mut caller = axum::http::HeaderMap::new();
+        caller.insert(mcp_lineage::SESSION_HEADER, sid.parse().unwrap());
+        let push = |hdrs: Vec<(String, String)>, text: &'static str| {
+            let app = app.clone();
+            async move {
+                let mut b = Request::builder().method("POST").uri("/api/history").header("content-type", "application/json");
+                for (k, v) in hdrs {
+                    b = b.header(k, v);
+                }
+                let res = app.oneshot(b.body(Body::from(json!({"text": text, "session": "w"}).to_string())).unwrap()).await.unwrap();
+                assert_eq!(res.status(), StatusCode::OK);
+            }
+        };
+        push(mcp_lineage::hop_headers(&caller), "through the mcp hop").await;
+        push(vec![(mcp_lineage::VIA_HEADER.into(), "mcp:Muse".into())], "forged via").await;
+        push(vec![], "plain owner").await;
+        // The send recorder itself, run as the hop's request runs it.
+        let row = mcp_lineage::scoped("lineage-test".into(), crate::api::session_verbs::cmd_hist_record_with_id(
+            &state, "w", "sent by the client", "user", "", true, crate::api::session_verbs::DeliveryMeta::direct(),
+        )).await;
+        assert!(row > 0);
+
+        let (_, rows) = send(&app, "GET", "/api/history?session=w", None).await;
+        let by = |t: &str| rows.as_array().unwrap().iter().find(|r| r["text"] == json!(t)).cloned().unwrap_or(Value::Null);
+        for t in ["through the mcp hop", "sent by the client"] {
+            let r = by(t);
+            assert_eq!((r["kind"].as_str(), r["origin"].as_str()), (Some("mcp"), Some("mcp:lineage-test")), "{t}: {r}");
+            assert_eq!(r["sender"], json!("lineage-test via MCP"), "{t}: {r}");
+            assert_eq!(r["author_name"], json!("lineage-test via MCP"), "{t}: {r}");
+        }
+        for t in ["forged via", "plain owner"] {
+            assert_eq!(by(t)["kind"], json!("human"), "{t}: a forged via is the owner's, as before");
+        }
+        let (_, counts) = send(&app, "GET", "/api/history?counts=1&session=w", None).await;
+        assert_eq!((counts["human"].as_i64(), counts["mcp"].as_i64(), counts["all"].as_i64()), (Some(2), Some(2), Some(4)), "{counts}");
+        let (_, only) = send(&app, "GET", "/api/history?kind=mcp&session=w", None).await;
+        assert_eq!(only.as_array().unwrap().len(), 2, "{only}");
+        let (_, humans) = send(&app, "GET", "/api/history?kind=human&session=w", None).await;
+        assert_eq!(humans.as_array().unwrap().len(), 2, "{humans}");
+        let (_, unknown) = send(&app, "GET", "/api/history?kind=unknown&session=w", None).await;
+        assert_eq!(unknown.as_array().unwrap().len(), 0, "mcp is a known kind: {unknown}");
     }
 
     #[tokio::test]

@@ -207,7 +207,12 @@ pub async fn stamp(req: Request, next: Next) -> Response {
     if !super::interactions::tracks(req.method().as_str(), req.uri().path()) || !records(req.uri().path()) {
         return next.run(req).await;
     }
-    let p = principal(&crate::config::amux_home(), req.headers());
+    let mut p = principal(&crate::config::amux_home(), req.headers());
+    // An MCP client that drove the call (mcp_lineage) is a name the request
+    // asserted, never the actor: the actor stays whoever the credential proved.
+    if let Some(c) = super::mcp_lineage::current() {
+        p.claimed = Some(format!("mcp:{c}"));
+    }
     // A message this request delivers records who the server proved sent it
     // (instruction_provenance), not a name the body or a header claimed.
     let mut res = super::instruction_provenance::with_actor(p.actor.clone(), next.run(req)).await;

@@ -126,6 +126,7 @@ pub mod ledger;
 pub mod ledger_checkpoint;
 pub mod trace;
 pub mod instruction_provenance;
+pub mod mcp_lineage;
 pub mod agent_commit;
 pub mod cli_telemetry;
 pub mod invariants_api;
@@ -795,6 +796,10 @@ pub fn router_with_connector_transport(
         // owner proof it stamps is visible, and carried out to the interaction
         // receipt on the response.
         .layer(axum::middleware::from_fn(ledger::stamp))
+        // Which MCP client drove this call (mcp_lineage.rs): accepts the MCP
+        // server's own `x-amux-via` hop header and strips any forged one, just
+        // inside auth and outside the ledger stamp, which records it.
+        .layer(axum::middleware::from_fn(mcp_lineage::layer))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::require_bearer,

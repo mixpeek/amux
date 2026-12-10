@@ -9050,6 +9050,9 @@ pub(crate) async fn cmd_hist_record_with_id(
     }
     let ctype = ctype.to_string();
     let origin: String = origin.chars().take(80).collect();
+    // A send an MCP client made (mcp_lineage) is stored as that client's, never
+    // as the owner's own words. `ctype` keeps driving delivery and capture.
+    let (stored_type, origin) = crate::api::mcp_lineage::history_stamp(&ctype, origin);
     let delivery = meta.delivery.map(|d| d.as_str().to_string());
     let board_delivery = delivery.as_deref() == Some("board");
     let submit_verdict = meta.submit_verdict.map(|v| v.to_string());
@@ -9191,7 +9194,7 @@ pub(crate) async fn cmd_hist_record_with_id(
     // Where the instruction came from, from the proven sender and any relay
     // (instruction_provenance). Metadata, never text, so isolated workers too.
     let provenance = crate::api::instruction_provenance::enabled().then(|| {
-        crate::api::instruction_provenance::classify(&ctype, &origin, &crate::api::instruction_provenance::current())
+        crate::api::instruction_provenance::classify(&stored_type, &origin, &crate::api::instruction_provenance::current())
     });
     // Whom the worker acts for until its next delivery: the proven sender when
     // that is a person, else its sponsor (agent_commit.rs). The git hook stamps
@@ -9233,7 +9236,7 @@ pub(crate) async fn cmd_hist_record_with_id(
                 "INSERT INTO cmd_history (text, type, session, ts, origin, delivery, queued_at, delivered_at, submit_verdict, capture_pending, client_meta, repeat_of) \
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 rusqlite::params![
-                    text, ctype, session, now_ms, origin,
+                    text, stored_type, session, now_ms, origin,
                     delivery, queued_at_ms, delivered_at_ms, submit_verdict, capture_pending,
                     client_meta, repeat_of
                 ],
