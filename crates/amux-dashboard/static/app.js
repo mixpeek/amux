@@ -31367,20 +31367,24 @@ function _msgCardChips(message) {
 // so nothing downstream has to know which surface it came from.
 // Pinned messages in a worker's Messages tab. The list opens from the 📌 count
 // in the one control row, the same way a channel's pins do.
-let _pmPins = [], _pmPinsFor = null;
+let _pmPins = [], _pmPinsFor = null, _pmFilePins = [];
 function _pmPinned(id) { return _pmPinsFor === peekSession && _pmPins.some(p => String(p.id) === String(id)); }
 function _pmRenderPinsBtn() {
   const btn = document.getElementById('pm-pins-btn'); if (!btn) return;
-  const n = _pmPinsFor === peekSession ? _pmPins.length : 0;
+  const n = _pmPinsFor === peekSession ? _pmPins.length + _pmFilePins.length : 0;
   btn.hidden = !n;
   document.getElementById('pm-pins-n').textContent = n ? String(n) : '';
 }
 async function _pmLoadPins() {
   const sess = peekSession;
   try {
-    const r = await fetch(API + '/api/history/pins?session=' + encodeURIComponent(sess));
+    const [r, fr] = await Promise.all([
+      fetch(API + '/api/history/pins?session=' + encodeURIComponent(sess)),
+      fetch(API + '/api/pinned?session=' + encodeURIComponent(sess), { headers: _authHeaders() }).catch(() => null),
+    ]);
     if (!r.ok || sess !== peekSession) return;
     _pmPins = (await r.json()).pins || []; _pmPinsFor = sess;
+    _pmFilePins = (fr && fr.ok) ? (await fr.json()) || [] : [];
     _pmRenderPinsBtn(); _peekMessagesRender();
   } catch (e) { console.warn('pinned messages did not load', e); }
 }
@@ -31394,15 +31398,42 @@ async function _pmPin(id, on) {
     showToast(on ? 'Pinned' : 'Unpinned');
   } catch (e) { showToast('Not saved: ' + e.message, 'error'); }
 }
+async function _pmPinPassage(text) {
+  const sess = peekSession;
+  if (!sess) return;
+  try {
+    const r = await fetch(API + '/api/pinned', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ session: sess, text }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { showToast(d.error || 'Not pinned', 'error'); return; }
+    showToast('Pinned to ' + sess);
+    _pmLoadPins();
+  } catch (e) { showToast('Not pinned: ' + e.message, 'error'); }
+}
+async function _pmUnpinFile(id) {
+  const r = await fetch(API + '/api/pinned/' + id, { method: 'DELETE', headers: _authHeaders() }).catch(() => null);
+  if (!r || !r.ok) { showToast('Not unpinned', 'error'); return false; }
+  _pmFilePins = _pmFilePins.filter(p => String(p.id) !== String(id));
+  _pmRenderPinsBtn();
+  return true;
+}
 async function _pmShowPins() {
-  if (!_pmPins.length) return;
-  const html = '<div class="cv-pins-list">' + _pmPins.map((x, i) => '<div class="pm-pin-row"><button type="button" class="btn cv-pin-item" data-i="' + i + '">'
+  if (!_pmPins.length && !_pmFilePins.length) return;
+  const fileRows = _pmFilePins.map(p => '<div class="pm-pin-row"><button type="button" class="btn cv-pin-item pm-pin-file" data-path="' + esc(p.file_path || '') + '">'
+    + '<span class="cv-pin-who">&#x1F4C4; ' + esc(p.title || String(p.file_path || '').split('/').pop()) + '</span>'
+    + '<span class="cv-pin-body">' + esc(p.file_path || '') + '</span></button>'
+    + '<button type="button" class="btn pm-pin-unfile" data-id="' + esc(String(p.id)) + '">Unpin</button></div>').join('');
+  const html = '<div class="cv-pins-list">' + fileRows + _pmPins.map((x, i) => '<div class="pm-pin-row"><button type="button" class="btn cv-pin-item" data-i="' + i + '">'
     + '<span class="cv-pin-who">MSG-' + esc(String(x.id)) + ' <span class="cv-pin-when">' + esc(new Date(x.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span></span>'
     + '<span class="cv-pin-body">' + esc(String(x.text || '').replace(/\s+/g, ' ').slice(0, 200)) + '</span></button>'
     + '<button type="button" class="btn pm-pin-unpin" data-id="' + esc(String(x.id)) + '">Unpin</button></div>').join('') + '</div>';
   const chosen = new Promise(resolve => {
     setTimeout(() => {
-      document.querySelectorAll('.cv-pin-item').forEach(el => el.onclick = () => { resolve(_pmPins[Number(el.dataset.i)]); _modalClose(false); });
+      document.querySelectorAll('.cv-pin-item:not(.pm-pin-file)').forEach(el => el.onclick = () => { resolve(_pmPins[Number(el.dataset.i)]); _modalClose(false); });
+      document.querySelectorAll('.pm-pin-file').forEach(el => el.onclick = () => { resolve(null); _modalClose(false); openFilePreview(el.dataset.path); });
+      document.querySelectorAll('.pm-pin-unfile').forEach(el => el.onclick = async () => {
+        if (await _pmUnpinFile(el.dataset.id)) el.closest('.pm-pin-row')?.remove();
+        if (!_pmPins.length && !_pmFilePins.length) { resolve(null); _modalClose(false); }
+      });
       // Here as well as on the row: an older pin may not be on this page.
       document.querySelectorAll('.pm-pin-unpin').forEach(el => el.onclick = async () => {
         await _pmPin(Number(el.dataset.id), false);
@@ -31410,7 +31441,7 @@ async function _pmShowPins() {
         if (!_pmPins.length) { resolve(null); _modalClose(false); }
       });
     }, 0);
-    showFormModal('Pinned messages', html, 'Close').then(() => resolve(null));
+    showFormModal('Pinned', html, 'Close').then(() => resolve(null));
   });
   const x = await chosen; if (!x) return;
   _pickCmdHistory(x.text);
@@ -47178,7 +47209,7 @@ function _peekShowSelPopover() {
     pop = document.createElement('div');
     pop.id = 'peek-sel-popover';
     pop.style.cssText = 'position:fixed;z-index:10000;background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-lg);box-shadow:var(--shadow-md);padding:var(--space-1);display:flex;gap:var(--space-0-5);font-size:var(--fs-base);';
-    pop.innerHTML = '<button id="peek-sel-lookup" style="background:none;border:none;color:color-mix(in srgb, var(--accent) 25%, var(--text));padding:var(--space-1-5) var(--space-2-5);cursor:pointer;border-radius:var(--radius-md);">&#x1F50D; Look up</button><button id="peek-sel-copy" style="background:none;border:none;color:color-mix(in srgb, var(--accent) 25%, var(--text));padding:var(--space-1-5) var(--space-2-5);cursor:pointer;border-radius:var(--radius-md);">Copy</button><button id="peek-sel-read" style="background:none;border:none;color:color-mix(in srgb, var(--accent) 25%, var(--text));padding:var(--space-1-5) var(--space-2-5);cursor:pointer;border-radius:var(--radius-md);">&#x1F50A; Read aloud</button>';
+    pop.innerHTML = '<button id="peek-sel-lookup" class="peek-sel-btn">&#x1F50D; Look up</button><button id="peek-sel-copy" class="peek-sel-btn">Copy</button><button id="peek-sel-read" class="peek-sel-btn">&#x1F50A; Read aloud</button><button id="peek-sel-pin" title="Pin this to the worker" class="peek-sel-btn">&#x1F4CC; Pin</button>';
     document.body.appendChild(pop);
     pop.querySelector('#peek-sel-lookup').onclick = (e) => { e.stopPropagation(); _peekLookupSelection(); };
     pop.querySelector('#peek-sel-copy').onclick = (e) => {
@@ -47198,6 +47229,15 @@ function _peekShowSelPopover() {
       _peekHideSelPopover();
       if (t) _ttsSpeak(t, btn);
     };
+    // Pin the highlighted passage to this worker (owner, 2026-12-10). The server
+    // saves it as a file under ~/.amux/pins/<worker>/ and pins that, so it opens
+    // like any pinned file and lists in the worker's 📌.
+    pop.querySelector('#peek-sel-pin').onclick = (e) => {
+      e.stopPropagation();
+      const t = window.getSelection()?.toString() || '';
+      _peekHideSelPopover();
+      if (t.trim()) _pmPinPassage(t);
+    };
     pop.addEventListener('mousedown', (e) => e.preventDefault()); // don't kill selection
   }
   // Position above the selection
@@ -47206,7 +47246,7 @@ function _peekShowSelPopover() {
   pop.style.display = 'flex';
   // Default above selection; if no room, put below
   const popH = 36;
-  const popW = 250;   // three buttons: Look up · Copy · Read aloud
+  const popW = 320;   // four buttons: Look up · Copy · Read aloud · Pin
   let top = rect.top - popH - 8;
   if (top < 8) top = rect.bottom + 8;
   let left = rect.left + (rect.width / 2) - (popW / 2);

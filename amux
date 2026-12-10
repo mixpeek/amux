@@ -8739,9 +8739,27 @@ cmd_pin() {
   local file="${1:-}"
   if [[ -z "$file" || "$file" == "-h" || "$file" == "--help" ]]; then
     echo "Usage: amux pin <file> [--opacity 0.85] [--x 800] [--y 200] [--width 400] [--height 500]"
+    echo "       amux pin --worker <name> <file> [<file>...]"
     echo "Float a file as an always-on-top macOS overlay window."
     echo "Supports full markdown rendering with interactive checkboxes and editing."
+    echo "--worker pins the files to that worker (its Pinned list) instead of opening them;"
+    echo "several files pin as one group. API: POST /api/pinned {\"file_paths\":[...],\"session\":\"<worker>\"}."
     return 0
+  fi
+  if [[ "$file" == "--worker" ]]; then
+    local worker="${2:-}"
+    [[ -n "$worker" ]] || die "amux pin --worker <name> <file>..."
+    shift 2
+    [[ $# -gt 0 ]] || die "amux pin --worker $worker: name at least one file"
+    local json
+    json=$(python3 -c 'import json,os,sys; print(json.dumps({"session": sys.argv[1], "file_paths": [os.path.abspath(p) for p in sys.argv[2:]]}))' "$worker" "$@") || exit 1
+    _curl -sk -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/pinned" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"):
+    sys.exit("amux pin: %s %s" % (d["error"], " ".join(d.get("missing") or [])))
+print("pinned to %s: %d file(s)" % (d.get("session"), len(d.get("file_paths") or [])))'
+    return
   fi
 
   # Resolve relative paths

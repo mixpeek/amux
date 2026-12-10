@@ -1054,6 +1054,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "0198_crm_sequence_approval",
         sql: include_str!("../../migrations/0198_crm_sequence_approval.sql"),
     },
+    Migration {
+        version: 199,
+        name: "0199_pinned_notes_session",
+        sql: include_str!("../../migrations/0199_pinned_notes_session.sql"),
+    },
 ];
 
 /// The migration that drops `interaction_log`. Before it runs,

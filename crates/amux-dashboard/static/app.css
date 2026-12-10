@@ -12422,3 +12422,13 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .box-btns .btn, .box-connect .btn, .box-owner { min-height:44px; min-width:44px; }
   .box-owner { display:inline-flex; align-items:center; }
 }
+
+/* Peek's highlight menu: Look up, Copy, Read aloud, Pin. */
+.peek-sel-btn {
+  background: none;
+  border: none;
+  color: color-mix(in srgb, var(--accent) 25%, var(--text));
+  padding: var(--space-1-5) var(--space-2-5);
+  cursor: pointer;
+  border-radius: var(--radius-md);
+}

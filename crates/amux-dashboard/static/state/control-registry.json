@@ -5370,6 +5370,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pmPinPassage": {
+      "kind": "command._pmPinPassage",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pmResend": {
       "kind": "command._pmResend",
       "feedback_required": true,
@@ -5396,6 +5402,12 @@
     },
     "_pmShowPins": {
       "kind": "command._pmShowPins",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pmUnpinFile": {
+      "kind": "command._pmUnpinFile",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
