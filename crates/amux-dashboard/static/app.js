@@ -79470,10 +79470,12 @@ function _recTitle(row) {
   if (s.notes && s.notes.title) return s.notes.title;
   if (s.meeting && s.meeting.title) return s.meeting.title;
   if (row.id && row.id === _recorderCurrentId()) return 'Recording now';
-  return _recKind(row) === 'meeting' ? 'Meeting' : 'Voice note';
+  const kind = _recKind(row);
+  return kind === 'screen' ? 'Screen recording' : kind === 'meeting' ? 'Meeting' : 'Voice note';
 }
 function _recKind(row) {
   const s = row.server || {};
+  if (s.media === 'video') return 'screen';
   const tracks = (s.session && s.session.tracks) || [];
   return (tracks.includes('system') || (s.meeting && s.meeting.title)) ? 'meeting' : 'voice';
 }
@@ -79560,6 +79562,8 @@ function _recRenderDetail() {
     return;
   }
   if (live) live.hidden = true;
+  const mediaTab = document.querySelector('#rec-detail .rec-tab[data-t="audio"]');
+  if (mediaTab) mediaTab.textContent = d.media === 'video' ? 'Video' : 'Audio';
   const row = {id: d.id, server: d};
   if (title && document.activeElement !== title) { title.value = d.missing ? 'Not synced yet' : _recTitle(row); title.disabled = !!d.missing; }
   if (meta) meta.innerHTML = d.missing ? 'This recording is on this device and syncs when amux is reachable.' : _recMeta(d);
@@ -79590,12 +79594,15 @@ function _recRenderDetail() {
     body.innerHTML = h;
   } else if (_recTab === 'audio') {
     const src = d.path ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(d.path)) : '';
-    body.innerHTML = src ? '<audio id="rec-audio" controls preload="metadata" src="' + esc(src) + '" class="rec-audio"></audio>'
-      + '<div class="ui-help">' + esc(d.file || '') + '</div>' : '<div class="recorder-empty">No audio file on the server yet.</div>';
+    // A screen recording plays as video; #rec-audio is the element _recSeek drives either way.
+    const el = d.media === 'video'
+      ? '<video id="rec-audio" controls playsinline preload="metadata" src="' + esc(src) + '" class="rec-video"></video>'
+      : '<audio id="rec-audio" controls preload="metadata" src="' + esc(src) + '" class="rec-audio"></audio>';
+    body.innerHTML = src ? el + '<div class="ui-help">' + esc(d.file || '') + '</div>' : '<div class="recorder-empty">No ' + (d.media === 'video' ? 'video' : 'audio') + ' file on the server yet.</div>';
   } else {
     const ses = d.session || {};
     const rows = [['File', d.path || d.file], ['Recorded', d.recorded_at_local], ['Length', _recClock(d.dur_ms)], ['Size', _recorderSize(d.bytes)],
-      ['Tracks', (ses.tracks || ['mic']).join(', ')], ['Gaps', ses.gaps ? ses.gaps.length + (ses.gap_ms ? ' (' + _recClock(ses.gap_ms) + ')' : '') : '0'],
+      ['Tracks', d.media === 'video' ? 'video' : (ses.tracks || ['mic']).join(', ')], ['Source', d.source || ''], ['Gaps', ses.gaps ? ses.gaps.length + (ses.gap_ms ? ' (' + _recClock(ses.gap_ms) + ')' : '') : '0'],
       ['Partial', d.partial ? 'yes' : 'no'], ['Transcript', (t.engine || '') + (t.live ? ', built live' : '') + (t.md ? ' · ' + t.md : '')],
       ['Notes', (d.notes && d.notes.md) || ''], ['Id', d.id]];
     body.innerHTML = '<table class="rec-details">' + rows.filter(r => r[1]).map(r => '<tr><th>' + esc(r[0]) + '</th><td>' + esc(String(r[1])) + '</td></tr>').join('') + '</table>';
@@ -79793,6 +79800,9 @@ function _recorderRenderSettings() {
   const tr = document.getElementById('recorder-transcriber');
   const loc = document.getElementById('recorder-location');
   try { if (loc) loc.checked = localStorage.getItem('amux_recorder_location') === '1'; } catch (e) {}
+  const smic = document.getElementById('rec-screen-mic'), samux = document.getElementById('rec-screen-amux');
+  if (smic) smic.checked = _scrPref('mic', true);
+  if (samux) samux.checked = _scrPref('include_amux', false);
   if (c.error) { if (help) help.textContent = 'Settings unavailable: ' + c.error; return; }
   if (inp && document.activeElement !== inp) inp.value = c.dir || '';
   if (help) {
@@ -79907,7 +79917,7 @@ async function _recorderRender() {
     const people = s && s.meeting && (s.meeting.attendees || []).length;
     const live = row.id === _recorderCurrentId();
     h += '<div class="recorder-item' + (row.id === _recSel ? ' selected' : '') + (live ? ' live' : '') + '" data-rec-id="' + id + '" data-sync-state="' + esc((l && l.state) || 'synced') + '" onclick="if(!event.target.closest(\'button\'))_recSelect(this.dataset.recId)">'
-      + '<div class="rec-item-title"><span class="rec-item-ico" aria-hidden="true">' + (live ? '&#x1F534;' : _recKind(row) === 'meeting' ? '&#x1F465;' : '&#x1F399;&#xFE0F;') + '</span>' + esc(_recTitle(row))
+      + '<div class="rec-item-title"><span class="rec-item-ico" aria-hidden="true">' + (live ? '&#x1F534;' : _recKind(row) === 'screen' ? '&#x1F5A5;&#xFE0F;' : _recKind(row) === 'meeting' ? '&#x1F465;' : '&#x1F399;&#xFE0F;') + '</span>' + esc(_recTitle(row))
       + (people ? '<span class="rec-item-people" title="Participants">' + people + '</span>' : '') + '</div>'
       + '<div class="recorder-item-head"><span class="recorder-when">' + esc(d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})) + '</span>'
       + '<span class="recorder-meta">' + esc(_recorderClock(dur)) + ' · ' + esc(_recorderSize(bytes)) + (l && l.recovered ? ' · recovered after a reload' : '') + '</span></div>'
@@ -79940,6 +79950,8 @@ function _recAfterList(rows) {
 }
 
 async function _recorderPlay(id) {
+  const sv = _recorderServer.find(x => x.id === id);
+  if (sv && sv.media === 'video') { await _recSelect(id); _recSetTab('audio'); return; }
   try {
     if (_recorderAudioEl) {
       _recorderAudioEl.pause();
@@ -80015,12 +80027,293 @@ async function _recorderInit() {
     _recorderInited = true;
     try { await _recorderRecover(); } catch (e) {}
   }
+  _scrInit();
   _recorderRender();
   _recorderLoadConfig();
   _recorderLoadOptions();
   await _recorderLoadServer();
   await _recorderRender();
   _recorderSync();
+}
+
+// ── Screen recording (owner, 2026-12-10) ────────────────────────────────────
+// "like QuickTime where I can screen record a window, or section or entire
+// desktop ... it also captures all audio". Three engines behind one row of
+// controls, chosen by what this page runs in:
+//   mac:     the amux Mac app (amux-screenrec-core.swift), over the amuxRecorder
+//            bridge: a display, a window or a dragged region, the Mac's sound
+//            and the microphone, saved by the app and uploaded with source=mac-*.
+//   ios:     the amux iOS app's broadcast extension (amuxScreenRecorder bridge):
+//            iOS's own screen-recording sheet starts it; the extension uploads.
+//   browser: getDisplayMedia plus the microphone, mixed with Web Audio and
+//            recorded with MediaRecorder, uploaded with source=browser.
+// Every engine files the video in the recordings folder through
+// /api/recordings/upload and reports started/stopped/failed to
+// /api/recordings/screen/events, so the server log carries one
+// screen_recording_* verdict per event whichever engine ran.
+// Nothing here draws over what is captured. The browser's own sharing bar,
+// macOS's recording indicator and iOS's red pill are theirs and stay.
+const _scr = {state: 'idle', mode: 'display', native: null, ios: null, sources: null, rec: null, streams: [], ctx: null,
+  chunks: [], started: 0, mime: '', id: '', timer: null, failedBlob: null, failedMeta: null, msg: '', lastSavedId: '', iosPending: -1};
+function _scrPref(k, d) { try { const v = localStorage.getItem('amux_screen_' + k); return v == null ? d : v === '1'; } catch (e) { return d; } }
+function _scrSetPref(k, on) {
+  try { localStorage.setItem('amux_screen_' + k, on ? '1' : '0'); } catch (e) { console.warn('[amux] screen recording setting not saved', k, e); }
+  _scrRender();
+}
+function _scrKind() {
+  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxScreenRecorder) return 'ios'; } catch (e) { console.warn('[amux] could not read the iOS bridge', e); }
+  // Only an app that answered: an older Mac app ignores the screen ops.
+  if (_scr.native && _scr.native.available) return 'mac';
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function' && typeof MediaRecorder !== 'undefined') return 'browser';
+  return 'none';
+}
+function _scrPost(handler, msg) {
+  try { window.webkit.messageHandlers[handler].postMessage(msg); return true; } catch (e) { return false; }
+}
+function _scrEvent(event, extra) {
+  fetch(API + '/api/recordings/screen/events', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(Object.assign({event, source: 'browser'}, extra || {}))}).catch(() => {});
+}
+function _scrActive() {
+  const k = _scrKind();
+  if (k === 'mac') return !!_scr.native && ['starting', 'recording', 'finishing'].includes(_scr.native.state);
+  if (k === 'ios') return !!_scr.ios && _scr.ios.state === 'recording';
+  return _scr.state !== 'idle';
+}
+function _scrInit() {
+  if (_nativeRecorderAvailable()) _scrPost('amuxRecorder', {op: 'screen_status'});
+  if (_scrKind() === 'ios') _scrPost('amuxScreenRecorder', {op: 'status'});
+  _scrRender();
+}
+window._nativeScreenRecStatus = function(st) {
+  const prev = _scr.native;
+  _scr.native = st || null;
+  const saved = st && st.last_saved && st.last_saved.id;
+  if (saved && saved !== _scr.lastSavedId) {
+    _scr.lastSavedId = saved;
+    if (prev) { showToast('Screen recording saved: ' + (st.last_saved.file || st.last_saved.path || '')); _scrReloadList(saved); }
+  }
+  if (_scr.mode === 'window' && !_scr.sources && st && st.available) _scrPost('amuxRecorder', {op: 'screen_sources'});
+  _scrRender();
+};
+window._nativeScreenSources = function(list) { _scr.sources = list || null; _scrRender(); };
+window._iosScreenRecorderStatus = function(st) {
+  const prev = _scr.ios;
+  _scr.ios = st || null;
+  const pending = st ? Number(st.pending_uploads || 0) : 0;
+  // Something the extension queued has reached the folder: show it.
+  if (prev && (prev.state === 'recording' || Number(prev.pending_uploads || 0) > pending)) _scrReloadList('');
+  _scrRender();
+};
+async function _scrReloadList(selectId) {
+  await _recorderLoadServer();
+  await _recorderRender();
+  if (selectId && _recorderServer.some(r => r.id === selectId)) _recSelect(selectId);
+}
+function _scrSetMode(m) {
+  _scr.mode = m;
+  if (m === 'window' && _scrKind() === 'mac') _scrPost('amuxRecorder', {op: 'screen_sources'});
+  _scrRender();
+}
+function _scrToggle() {
+  const k = _scrKind();
+  if (k === 'ios') { _scrPost('amuxScreenRecorder', {op: 'pick'}); return; }
+  if (k === 'mac') {
+    if (_scrActive()) { _scrPost('amuxRecorder', {op: 'screen_stop'}); return; }
+    const msg = {op: 'screen_start', mode: _scr.mode, mic: _scrPref('mic', true), system: true, include_amux: _scrPref('include_amux', false)};
+    if (_scr.mode === 'window') {
+      const sel = document.getElementById('rec-screen-window');
+      const id = sel && Number(sel.value);
+      if (!id) { _scr.msg = 'Choose a window first.'; _scrRender(); return; }
+      msg.window = id;
+    }
+    _scr.msg = _scr.mode === 'region' ? 'Drag over the part of the screen to record. Esc cancels.' : '';
+    _scrPost('amuxRecorder', msg);
+    return;
+  }
+  if (k === 'browser') { if (_scr.state === 'idle') _scrBrowserStart(); else _scrBrowserStop(); return; }
+  _scr.msg = 'This browser cannot record the screen.';
+  _scrRender();
+}
+
+async function _scrBrowserStart() {
+  _scr.state = 'starting'; _scr.msg = ''; _scrRender();
+  let display;
+  try {
+    display = await navigator.mediaDevices.getDisplayMedia({
+      video: {frameRate: 30}, audio: true,
+      // Chrome: offer the tab's sound, and the system's where the OS allows it.
+      systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include', monitorTypeSurfaces: 'include',
+    });
+  } catch (e) {
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    _scr.state = 'idle';
+    _scr.msg = denied ? 'Screen sharing was not allowed, so nothing was recorded.' : 'Could not start: ' + ((e && (e.message || e.name)) || 'unknown');
+    _scrEvent('failed', {reason: (denied ? 'permission_missing: ' : 'start_failed: ') + ((e && (e.name + ' ' + e.message)) || '')});
+    _scrRender();
+    return;
+  }
+  let mic = null, micNote = '';
+  if (_scrPref('mic', true)) {
+    try { mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); }
+    catch (e) { micNote = 'without your microphone (' + ((e && e.name) || 'not allowed') + ')'; }
+  }
+  const audioIn = display.getAudioTracks();
+  const tracks = display.getVideoTracks().slice();
+  let ctx = null;
+  if (audioIn.length || mic) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const dest = ctx.createMediaStreamDestination();
+    if (audioIn.length) ctx.createMediaStreamSource(new MediaStream(audioIn)).connect(dest);
+    if (mic) ctx.createMediaStreamSource(mic).connect(dest);
+    tracks.push(...dest.stream.getAudioTracks());
+  }
+  const mime = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+    .find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+  let rec;
+  try { rec = new MediaRecorder(new MediaStream(tracks), mime ? {mimeType: mime, videoBitsPerSecond: 4_000_000} : undefined); }
+  catch (e) {
+    [display, mic].forEach(s => s && s.getTracks().forEach(t => t.stop()));
+    if (ctx) ctx.close().catch(() => {});
+    _scr.state = 'idle'; _scr.msg = 'This browser cannot record video: ' + ((e && e.message) || 'unknown');
+    _scrEvent('failed', {reason: 'recorder_unsupported: ' + ((e && e.message) || '')});
+    _scrRender();
+    return;
+  }
+  Object.assign(_scr, {rec, streams: [display, mic].filter(Boolean), ctx, chunks: [], started: Date.now(), mime: rec.mimeType || mime || 'video/webm',
+    id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), state: 'recording', failedBlob: null, failedMeta: null});
+  const what = (audioIn.length ? 'with its sound' : 'with no sound from it') + (mic ? ' and your microphone' : micNote ? ', ' + micNote : '');
+  _scr.msg = 'Recording ' + what + '.';
+  rec.ondataavailable = e => { if (e.data && e.data.size) _scr.chunks.push(e.data); };
+  rec.onstop = () => _scrBrowserFinish();
+  // The browser's own "Stop sharing" ends the recording the same way.
+  display.getVideoTracks().forEach(t => t.addEventListener('ended', () => { if (_scr.state === 'recording') _scrBrowserStop(); }));
+  rec.start(1000);
+  _scrEvent('started', {id: _scr.id, reason: (display.getVideoTracks()[0] && display.getVideoTracks()[0].label || '') + ' audio=' + audioIn.length + ' mic=' + (mic ? 1 : 0)});
+  _scr.timer = setInterval(_scrRender, 1000);
+  _scrRender();
+}
+function _scrBrowserStop() {
+  if (!_scr.rec || _scr.state !== 'recording') return;
+  _scr.state = 'saving';
+  try { _scr.rec.stop(); } catch (e) { _scrBrowserFinish(); }
+  _scrRender();
+}
+async function _scrBrowserFinish() {
+  clearInterval(_scr.timer); _scr.timer = null;
+  _scr.streams.forEach(s => s.getTracks().forEach(t => t.stop()));
+  if (_scr.ctx) _scr.ctx.close().catch(() => {});
+  const ended = Date.now();
+  const blob = new Blob(_scr.chunks, {type: _scr.mime.split(';')[0] || 'video/webm'});
+  const meta = {id: _scr.id, started_at: _scr.started, ended_at: ended, dur_ms: ended - _scr.started, mime: _scr.mime};
+  Object.assign(_scr, {rec: null, streams: [], ctx: null, chunks: []});
+  _scrEvent('stopped', {id: meta.id, dur_ms: meta.dur_ms, bytes: blob.size});
+  if (!blob.size) { _scr.state = 'idle'; _scr.msg = 'Nothing was captured.'; _scrEvent('failed', {id: meta.id, reason: 'empty'}); _scrRender(); return; }
+  await _scrBrowserUpload(blob, meta);
+}
+async function _scrBrowserUpload(blob, meta) {
+  _scr.state = 'saving'; _scr.msg = 'Saving ' + _recorderSize(blob.size) + ' to the recordings folder…'; _scrRender();
+  const q = new URLSearchParams({id: meta.id, started_at: String(meta.started_at), ended_at: String(meta.ended_at), dur_ms: String(meta.dur_ms),
+    tz_offset_min: String(-new Date(meta.started_at).getTimezoneOffset()), mime: meta.mime, source: 'browser',
+    device: 'Browser ' + (navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || '')});
+  let r = null, d = null, err = '';
+  try {
+    r = await fetch(API + '/api/recordings/upload?' + q.toString(), {method: 'POST', headers: {'Content-Type': meta.mime.split(';')[0]}, body: blob});
+    d = await r.json().catch(() => null);
+    if (!r.ok) err = (d && d.error) || 'HTTP ' + r.status;
+  } catch (e) { err = (e && e.message) || 'offline'; }
+  _scr.state = 'idle';
+  if (err) {
+    _scr.failedBlob = blob; _scr.failedMeta = meta;
+    _scr.msg = 'Not saved to the folder: ' + err + '. The video is still in this page: retry, or download it.';
+    _scrEvent('failed', {id: meta.id, reason: 'upload_failed: ' + err, bytes: blob.size});
+  } else {
+    _scr.failedBlob = null; _scr.failedMeta = null;
+    _scr.msg = 'Saved ' + (d && d.file ? d.file : '') + ' (' + _recorderSize(blob.size) + ', ' + _recorderClock(meta.dur_ms) + ').';
+    showToast('Screen recording saved');
+    await _scrReloadList(meta.id);
+  }
+  _scrRender();
+}
+function _scrRetry() { if (_scr.failedBlob) _scrBrowserUpload(_scr.failedBlob, _scr.failedMeta); }
+function _scrDownload() {
+  if (!_scr.failedBlob) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(_scr.failedBlob);
+  a.download = 'screen-recording-' + new Date(_scr.failedMeta.started_at).toISOString().replace(/[:.]/g, '-') + (_scr.failedBlob.type.includes('mp4') ? '.mp4' : '.webm');
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+function _scrHelp(k) {
+  if (k === 'mac') return 'Records the picture with this Mac\'s sound (the other side of a call and anything they share) and your microphone. '
+    + 'amux leaves its own windows out and shows nothing to anyone on the call; macOS shows its own recording indicator.';
+  if (k === 'ios') return 'Opens iOS screen recording with amux chosen: the screen, app sound and, if you turn it on in the sheet, your microphone. '
+    + 'iOS shows its red indicator. The video is saved to the recordings folder when it stops.';
+  if (k === 'browser') return 'In a browser you pick a tab, window or screen. Chrome and Edge can include a tab\'s sound, and the whole system\'s sound on Windows; '
+    + 'a browser on a Mac cannot hear other apps, so use the amux Mac app to capture a call in Zoom or Teams. Your microphone is mixed in. The browser shows its own sharing bar.';
+  return 'This browser cannot record the screen. On an iPhone or iPad, use the amux app; on a computer, Chrome, Edge, Firefox or Safari, or the amux Mac app.';
+}
+function _scrRender() {
+  const wrap = document.getElementById('rec-screen');
+  if (!wrap) return;
+  const k = _scrKind();
+  wrap.dataset.engine = k;
+  const active = _scrActive();
+  const modeSel = document.getElementById('rec-screen-mode');
+  const winSel = document.getElementById('rec-screen-window');
+  const btn = document.getElementById('rec-screen-btn');
+  const state = document.getElementById('rec-screen-state');
+  const help = document.getElementById('rec-screen-help');
+  const acts = document.getElementById('rec-screen-acts');
+  if (modeSel) {
+    modeSel.hidden = k !== 'mac';
+    modeSel.disabled = active;
+    if (modeSel.value !== _scr.mode) modeSel.value = _scr.mode;
+  }
+  if (winSel) {
+    const show = k === 'mac' && _scr.mode === 'window';
+    winSel.hidden = !show;
+    winSel.disabled = active;
+    if (show) {
+      const wins = (_scr.sources && _scr.sources.windows) || [];
+      const sig = wins.map(w => w.id).join(',');
+      if (winSel.dataset.sig !== sig || !winSel.options.length) {
+        const keep = winSel.value;
+        winSel.innerHTML = (wins.length ? '' : '<option value="">' + esc(_scr.sources ? (_scr.sources.error || 'No windows') : 'Loading windows…') + '</option>')
+          + wins.map(w => '<option value="' + esc(String(w.id)) + '">' + esc((w.app || '?') + (w.title ? ': ' + w.title : '')) + '</option>').join('');
+        winSel.dataset.sig = sig;
+        if (keep && wins.some(w => String(w.id) === keep)) winSel.value = keep;
+      }
+    }
+  }
+  if (btn) {
+    const saving = (k === 'browser' && (_scr.state === 'saving' || _scr.state === 'starting')) || (k === 'mac' && _scr.native && _scr.native.state === 'finishing');
+    btn.disabled = k === 'none' || saving;
+    btn.textContent = k === 'ios' ? (active ? 'Stop screen recording' : 'Record screen') : saving ? 'Saving…' : active ? 'Stop' : 'Record screen';
+    btn.classList.toggle('danger', active);
+    btn.classList.toggle('primary', !active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  if (state) {
+    let t = '';
+    const started = k === 'mac' ? (_scr.native && _scr.native.started_at) : _scr.started;
+    if (active && started) t = '● ' + _recorderClock(Date.now() - started);
+    else if (k === 'ios' && _scr.ios && Number(_scr.ios.pending_uploads)) t = _scr.ios.pending_uploads + ' waiting to upload';
+    else if (k === 'mac' && _scr.native && Number(_scr.native.pending_upload)) t = _scr.native.pending_upload + ' waiting to upload';
+    state.textContent = t;
+  }
+  if (help) {
+    let err = '';
+    if (k === 'mac' && _scr.native && _scr.native.error) err = _scr.native.error;
+    if (k === 'ios' && _scr.ios && _scr.ios.last_error) err = _scr.ios.last_error;
+    help.textContent = (_scr.msg ? _scr.msg + ' ' : '') + (err ? err + ' ' : '') + (active ? '' : _scrHelp(k));
+  }
+  if (acts) acts.hidden = !_scr.failedBlob;
+  const tab = document.getElementById('tab-record');
+  if (tab && active) tab.classList.add('recording');
+  if (k === 'mac' && active && !_scr.timer) _scr.timer = setInterval(_scrRender, 1000);
+  if (k === 'mac' && !active && _scr.timer && _scr.state === 'idle') { clearInterval(_scr.timer); _scr.timer = null; }
 }
 
 document.addEventListener('visibilitychange', () => {

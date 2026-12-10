@@ -4477,6 +4477,11 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/recordings/upload",
         methods: &["POST"],
     },
+    // Screen recording: a device's started/stopped/failed events.
+    RouteEntry {
+        path: "/api/recordings/screen/events",
+        methods: &["POST"],
+    },
     RouteEntry {
         path: "/api/recordings/{id}",
         methods: &["GET"],

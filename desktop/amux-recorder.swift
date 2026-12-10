@@ -24,6 +24,7 @@ extension AppDelegate {
         r.startShipping(host: self)
         recordHotKeyHandler = { [weak self] in self?.toggleRecording(nil) }
         meetingTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.checkMeeting() }
+        setUpScreenRecorder()
     }
 
     // ── Meeting detection (opt-in) ──
@@ -177,6 +178,7 @@ extension AppDelegate {
     /// Record tab: start (with `sources`), stop, pause, resume, status.
     func recorderMessage(_ d: [String: Any], from c: DashboardWindowController) {
         let r = NativeRecorder.shared
+        if (d["op"] as? String ?? "").hasPrefix("screen_") { screenRecMessage(d, from: c); return }
         switch d["op"] as? String ?? "" {
         case "start":
             var wanted = (d["sources"] as? [String]) ?? ["mic"]

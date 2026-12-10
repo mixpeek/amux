@@ -52,6 +52,9 @@ const DEFAULT_MODEL: &str = "base.en";
 const SIDECAR_KIND: &str = "amux-recording";
 /// A day of 32 kbps speech is about 350 MB. This bounds a mistake, not a use.
 const MAX_UPLOAD_BYTES: usize = 1 << 30;
+/// A screen recording streams to disk instead of memory. An hour of a 1080p
+/// call is 1 to 3 GB; this bounds a mistake, not a use.
+const MAX_VIDEO_UPLOAD_BYTES: u64 = 32 << 30;
 const MAX_TRANSCRIBE_ATTEMPTS: i64 = 3;
 /// Gemini gets a long recording in pieces of this many seconds.
 const GEMINI_PIECE_S: u64 = 600;
@@ -87,6 +90,7 @@ pub fn routes() -> Router<AppState> {
             "/upload",
             post(upload).layer(axum::extract::DefaultBodyLimit::disable()),
         )
+        .route("/screen/events", post(screen_event))
         .route("/{id}", get(get_one))
         .route("/{id}/transcribe", post(retranscribe))
         .merge(super::recording_sessions::routes())
@@ -200,7 +204,21 @@ pub(crate) struct RecordingMeta {
     pub location: Option<Location>,
     pub device: String,
     pub recovered: bool,
+    /// A screen recording's origin (`SCREEN_SOURCES`), None for audio.
+    pub source: Option<&'static str>,
 }
+
+impl RecordingMeta {
+    /// A screen recording: a video container, or any upload naming a screen source.
+    pub(crate) fn is_video(&self) -> bool {
+        self.source.is_some() || matches!(self.ext, "mp4" | "mov")
+    }
+}
+
+/// Where a screen recording came from: the Mac app capturing a window, a
+/// dragged region or a whole display, the browser's screen share, or the iOS
+/// broadcast extension. The same names label the `screen_recording_*` verdicts.
+pub(crate) const SCREEN_SOURCES: &[&str] = &["mac-window", "mac-region", "mac-display", "browser", "ios"];
 
 #[derive(serde::Deserialize, Default)]
 pub struct UploadQuery {
@@ -226,6 +244,8 @@ pub struct UploadQuery {
     device: Option<String>,
     #[serde(default)]
     recovered: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 impl UploadQuery {
@@ -237,7 +257,7 @@ impl UploadQuery {
         tz_offset_min: Option<String>, mime: Option<String>, lat: Option<String>, lon: Option<String>,
         accuracy_m: Option<String>, device: Option<String>, recovered: Option<String>,
     ) -> Self {
-        UploadQuery { id, started_at, ended_at, dur_ms, tz_offset_min, mime, lat, lon, accuracy_m, device, recovered }
+        UploadQuery { id, started_at, ended_at, dur_ms, tz_offset_min, mime, lat, lon, accuracy_m, device, recovered, source: None }
     }
 }
 
@@ -249,6 +269,9 @@ fn ext_for_mime(mime: &str) -> Option<&'static str> {
         "audio/mpeg" | "audio/mp3" => Some("mp3"),
         "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
         "audio/aac" => Some("aac"),
+        // Screen recordings: the Mac app and iOS write MPEG-4, a browser WebM.
+        "video/mp4" => Some("mp4"),
+        "video/quicktime" => Some("mov"),
         _ => None,
     }
 }
@@ -256,7 +279,7 @@ fn ext_for_mime(mime: &str) -> Option<&'static str> {
 /// Containers ffmpeg can write these tags into. Raw AAC and WAV cannot carry
 /// them, so for those the datetime lives on the file and in the sidecar.
 fn embeddable(ext: &str) -> bool {
-    matches!(ext, "m4a" | "webm" | "ogg" | "mp3")
+    matches!(ext, "m4a" | "webm" | "ogg" | "mp3" | "mp4" | "mov")
 }
 
 fn valid_id(id: &str) -> bool {
@@ -315,9 +338,18 @@ pub(crate) fn parse_meta(
     let ext = ext_for_mime(&mime).ok_or_else(|| {
         (
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            format!("unsupported audio type {mime:?}"),
+            format!("unsupported audio or video type {mime:?}"),
         )
     })?;
+    let source = match q.source.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(s) => Some(
+            *SCREEN_SOURCES
+                .iter()
+                .find(|k| **k == s)
+                .ok_or_else(|| bad(format!("source {s:?} is not one of {}", SCREEN_SOURCES.join(", "))))?,
+        ),
+    };
     let location = match (num::<f64>(&q.lat), num::<f64>(&q.lon)) {
         (Some(lat), Some(lon))
             if lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0 =>
@@ -353,6 +385,7 @@ pub(crate) fn parse_meta(
         location,
         device,
         recovered,
+        source,
     })
 }
 
@@ -406,8 +439,10 @@ pub(crate) fn metadata_args(meta: &RecordingMeta, input: &Path, output: &Path) -
         .map(|s| s.to_string())
         .collect();
     a.push(input.display().to_string());
+    // A screen recording keeps every stream (video and its audio tracks).
+    let map = if meta.is_video() { "0" } else { "0:a" };
     a.extend(
-        ["-map", "0:a", "-c", "copy", "-map_metadata", "-1"]
+        ["-map", map, "-c", "copy", "-map_metadata", "-1"]
             .iter()
             .map(|s| s.to_string()),
     );
@@ -421,7 +456,11 @@ pub(crate) fn metadata_args(meta: &RecordingMeta, input: &Path, output: &Path) -
         ("date", local.format("%Y-%m-%d").to_string()),
         (
             "title",
-            format!("Recording {}", local.format("%Y-%m-%d %H:%M")),
+            format!(
+                "{} {}",
+                if meta.is_video() { "Screen recording" } else { "Recording" },
+                local.format("%Y-%m-%d %H:%M")
+            ),
         ),
         (
             "comment",
@@ -435,7 +474,7 @@ pub(crate) fn metadata_args(meta: &RecordingMeta, input: &Path, output: &Path) -
         a.push("-metadata".into());
         a.push(format!("{k}={v}"));
     }
-    if meta.ext == "m4a" {
+    if matches!(meta.ext, "m4a" | "mp4" | "mov") {
         a.push("-movflags".into());
         a.push("+faststart+use_metadata_tags".into());
     }
@@ -710,6 +749,8 @@ pub(crate) fn file_upload(
         })),
         "device": meta.device,
         "recovered": meta.recovered,
+        "media": if meta.is_video() { "video" } else { "audio" },
+        "source": meta.source,
         "metadata_embedded": embedded,
         "metadata_error": metadata_error,
         "synced_at": now_ms(),
@@ -1533,8 +1574,17 @@ async fn upload(
         .to_string();
     let meta = match parse_meta(&q, &ctype, now_ms()) {
         Ok(m) => m,
-        Err((s, m)) => return err(s, m),
+        Err((s, m)) => {
+            if q.source.is_some() {
+                tracing::warn!(source = q.source.as_deref().unwrap_or(""), reason = %m, measured = true, n_considered = 1,
+                    verdict = "screen_recording_upload_failed", "screen recording refused before upload");
+            }
+            return err(s, m);
+        }
     };
+    if meta.is_video() {
+        return upload_video(state, meta, req).await;
+    }
     let body = match axum::body::to_bytes(req.into_body(), MAX_UPLOAD_BYTES).await {
         Ok(b) => b,
         Err(e) => {
@@ -1610,6 +1660,158 @@ async fn upload(
     }
 }
 
+/// Stream a screen recording to a scratch file in the folder, hashing as it
+/// goes, then file it the way an audio upload is filed. Never held in memory:
+/// an hour of screen is gigabytes.
+async fn upload_video(state: AppState, meta: RecordingMeta, req: Request) -> Response {
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let src = meta.source.unwrap_or("unknown");
+    let fail = |status: StatusCode, why: String| {
+        tracing::warn!(id = %meta.id, source = src, reason = %why, measured = true, n_considered = 1,
+            verdict = "screen_recording_upload_failed", "screen recording not saved");
+        err(status, why)
+    };
+    let (dir, dir_source) = match current_dir(&state).await {
+        Ok(v) => v,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    if let Err((s, m)) = validate_dir(&dir.display().to_string()) {
+        return fail(s, format!("the recordings folder ({dir_source}) is refused: {m}"));
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, format!("could not create {}: {e}", dir.display()));
+    }
+    let tmp = dir.join(format!(
+        ".{}.stream.{}.{}",
+        base_name(&meta),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        meta.ext
+    ));
+    let mut file = match tokio::fs::File::create(&tmp).await {
+        Ok(f) => f,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, format!("could not write {}: {e}", tmp.display())),
+    };
+    let mut hasher = sha2::Sha256::new();
+    let mut len: u64 = 0;
+    let mut body = req.into_body().into_data_stream();
+    let mut broken: Option<(StatusCode, String)> = None;
+    while let Some(chunk) = body.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                broken = Some((StatusCode::BAD_REQUEST, format!("the upload broke off after {len} bytes: {e}")));
+                break;
+            }
+        };
+        len += chunk.len() as u64;
+        if len > MAX_VIDEO_UPLOAD_BYTES {
+            broken = Some((StatusCode::PAYLOAD_TOO_LARGE, format!("the video is over {} GB", MAX_VIDEO_UPLOAD_BYTES >> 30)));
+            break;
+        }
+        hasher.update(&chunk);
+        if let Err(e) = file.write_all(&chunk).await {
+            broken = Some((StatusCode::INTERNAL_SERVER_ERROR, format!("could not write the video: {e}")));
+            break;
+        }
+    }
+    if broken.is_none() {
+        if let Err(e) = file.flush().await {
+            broken = Some((StatusCode::INTERNAL_SERVER_ERROR, format!("could not write the video: {e}")));
+        }
+    }
+    drop(file);
+    if broken.is_none() && len == 0 {
+        broken = Some((StatusCode::BAD_REQUEST, "the recording is empty".into()));
+    }
+    if let Some((s, why)) = broken {
+        let _ = std::fs::remove_file(&tmp);
+        return fail(s, why);
+    }
+    let sha = hex::encode(hasher.finalize());
+    let id = meta.id.clone();
+    let m2 = meta.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        let ffmpeg = super::file_viewer::find_bin("ffmpeg");
+        let _g = folder_lock();
+        if let Some(found) = existing_upload(&dir, &m2, &sha) {
+            let _ = std::fs::remove_file(&tmp);
+            return found;
+        }
+        file_upload(&dir, &m2, &tmp, &sha, len, ffmpeg.as_deref(), None)
+    })
+    .await;
+    match stored {
+        Ok(Ok((sidecar, deduped))) => {
+            let triggered = !deduped && registry::trigger(registry::ids::RECORDINGS_TRANSCRIBE);
+            if !deduped {
+                tracing::info!(id = %id, source = src, dur_ms = meta.dur_ms, bytes = sidecar["bytes"].as_u64().unwrap_or(0),
+                    path = sidecar["path"].as_str().unwrap_or(""), metadata_embedded = sidecar["metadata_embedded"].as_bool().unwrap_or(false),
+                    measured = true, n_considered = 1, verdict = "screen_recording_saved", "screen recording saved");
+            }
+            let mut out = sidecar;
+            out["ok"] = json!(true);
+            out["deduped"] = json!(deduped);
+            out["transcribe_triggered"] = json!(triggered);
+            Json(out).into_response()
+        }
+        Ok(Err(StoreError::Conflict { existing_sha256, file })) => {
+            tracing::warn!(id = %id, source = src, reason = "id_conflict", measured = true, n_considered = 1,
+                verdict = "screen_recording_upload_failed", "screen recording refused: the id holds a different file");
+            (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": format!("recording {id} is already stored as {file} with a different file; nothing was overwritten"),
+                    "kind": "id_conflict",
+                    "existing_sha256": existing_sha256,
+                    "file": file,
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(StoreError::Io(e))) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("could not store the recording: {e}")),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// What a recorder reports about a screen recording the server cannot see:
+/// it started, it stopped, or it failed (a permission macOS or the browser
+/// withheld, an upload that broke). One verdict per event, in the server log
+/// a sweep already reads: `screen_recording_{started,stopped,saved,failed}`.
+async fn screen_event(body: axum::body::Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let clip = |k: &str| -> String {
+        v[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect()
+    };
+    let event = clip("event");
+    let Some(verdict) = (match event.as_str() {
+        "started" => Some("screen_recording_started"),
+        "stopped" => Some("screen_recording_stopped"),
+        "saved" => Some("screen_recording_saved"),
+        "failed" => Some("screen_recording_failed"),
+        _ => None,
+    }) else {
+        return err(StatusCode::BAD_REQUEST, "event must be started, stopped, saved or failed");
+    };
+    let source = clip("source");
+    if !SCREEN_SOURCES.contains(&source.as_str()) {
+        return err(StatusCode::BAD_REQUEST, format!("source must be one of {}", SCREEN_SOURCES.join(", ")));
+    }
+    let reason = clip("reason");
+    let path = clip("path");
+    let id = clip("id");
+    let dur_ms = v["dur_ms"].as_i64().unwrap_or(-1);
+    let bytes = v["bytes"].as_i64().unwrap_or(-1);
+    if event == "failed" {
+        tracing::warn!(id = %id, source = %source, reason = %reason, dur_ms, bytes, measured = true, n_considered = 1,
+            verdict, "screen recording failed on the device");
+    } else {
+        tracing::info!(id = %id, source = %source, reason = %reason, dur_ms, bytes, path = %path, measured = true,
+            n_considered = 1, verdict, "screen recording event from the device");
+    }
+    Json(json!({"ok": true, "verdict": verdict})).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1631,6 +1833,7 @@ mod tests {
             location: None,
             device: "test".into(),
             recovered: false,
+            source: None,
         }
     }
 
@@ -1997,6 +2200,68 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// A screen recording streams into the chosen folder as a video, keeps its
+    /// source, is deduped on retry, and its events are checked.
+    #[tokio::test]
+    async fn a_screen_recording_lands_in_the_folder_as_video_with_its_source() {
+        if env_dir().is_some() {
+            eprintln!("SKIPPED: {ENV_DIR} is set in this environment and would win over the test folder");
+            return;
+        }
+        let (app, tmp) = app();
+        let folder = tmp.path().join("Recordings");
+        let body = json!({"dir": folder.display().to_string()}).to_string().into_bytes();
+        let (st, _) = call(&app, "POST", "/api/recordings/config", "application/json", body).await;
+        assert_eq!(st, StatusCode::OK);
+        let video = b"not really an mp4, ffmpeg refuses it and the bytes are kept".repeat(500);
+        let uri = format!("/api/recordings/upload?id=screen-test-1&started_at={T0}&dur_ms=10000&tz_offset_min=-240&source=mac-window");
+        let (st, v) = call(&app, "POST", &uri, "video/mp4", video.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["media"], "video");
+        assert_eq!(v["source"], "mac-window");
+        assert_eq!(v["deduped"], false);
+        let file = v["file"].as_str().unwrap();
+        assert!(file.ends_with("_screen-test-1.mp4"), "{file}");
+        assert_eq!(std::fs::read(folder.join(file)).unwrap(), video, "the bytes as uploaded");
+        assert!(
+            !std::fs::read_dir(&folder).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".stream.")),
+            "no scratch file is left behind"
+        );
+        let (st, again) = call(&app, "POST", &uri, "video/mp4", video.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{again}");
+        assert_eq!(again["deduped"], true);
+        let (st, other) = call(&app, "POST", &uri, "video/mp4", b"different".to_vec()).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{other}");
+        let (st, _) = call(&app, "POST", &uri.replace("mac-window", "webcam"), "video/mp4", video.clone()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "an unknown source is refused");
+        let (st, list) = call(&app, "GET", "/api/recordings", "", vec![]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(list["recordings"][0]["media"], "video");
+        let (st, e) = call(&app, "POST", "/api/recordings/screen/events", "application/json",
+            br#"{"event":"failed","source":"browser","reason":"permission denied"}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::OK, "{e}");
+        assert_eq!(e["verdict"], "screen_recording_failed");
+        let (st, _) = call(&app, "POST", "/api/recordings/screen/events", "application/json",
+            br#"{"event":"exploded","source":"browser"}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_screen_recording_remux_keeps_the_video_stream() {
+        let mut m = meta("screen-1");
+        m.ext = "mp4";
+        m.mime = "video/mp4".into();
+        m.source = Some("mac-display");
+        let args = metadata_args(&m, Path::new("/in.mp4"), Path::new("/out.mp4"));
+        let i = args.iter().position(|a| a == "-map").unwrap();
+        assert_eq!(args[i + 1], "0", "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with("title=Screen recording")), "{args:?}");
+        assert!(args.iter().any(|a| a.contains("+faststart")), "{args:?}");
+        let audio = metadata_args(&meta("audio-1"), Path::new("/in.m4a"), Path::new("/out.m4a"));
+        let i = audio.iter().position(|a| a == "-map").unwrap();
+        assert_eq!(audio[i + 1], "0:a");
     }
 
     /// The shipped routes end to end: choose a folder, upload twice, list, read one.

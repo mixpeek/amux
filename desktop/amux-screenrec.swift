@@ -1,0 +1,222 @@
+// The Mac app's side of screen recording (amux-screenrec-core.swift): the
+// page bridge (the Record tab posts `screen_*` ops on `amuxRecorder`), the
+// menu bar items, the region picker and the test hook.
+//
+// Nothing here draws on screen while a recording runs. The region picker is
+// shown only BEFORE a recording starts, is excluded from capture
+// (sharingType = .none, and amux's windows are filtered out of the picture),
+// and closes before the first frame. While recording, the only controls are
+// the Record tab and the amux menu bar item that is always there.
+
+import Cocoa
+import ScreenCaptureKit
+
+extension AppDelegate {
+    func setUpScreenRecorder() {
+        guard #available(macOS 13.0, *) else { return }
+        let r = ScreenRecorder.shared
+        r.host = self
+        r.onChange = { [weak self] in self?.pushScreenRecStatus() }
+        r.startShipping()
+    }
+
+    /// `screen_sources`, `screen_start`, `screen_stop`, `screen_status` from the Record tab.
+    func screenRecMessage(_ d: [String: Any], from c: DashboardWindowController) {
+        guard #available(macOS 13.0, *) else {
+            pushScreenRecStatus(["available": false, "error": "screen recording needs macOS 13 or later"], to: [c]); return
+        }
+        let r = ScreenRecorder.shared
+        switch d["op"] as? String ?? "" {
+        case "screen_sources":
+            ScreenRecorder.sources { list in
+                DispatchQueue.main.async { self.evalJSON("window._nativeScreenSources", list, in: [c]) }
+            }
+            return
+        case "screen_start":
+            var o = ScreenRecOptions()
+            o.mode = (d["mode"] as? String).flatMap { ["display", "window", "region"].contains($0) ? $0 : nil } ?? "display"
+            o.displayID = (d["display"] as? NSNumber)?.uint32Value
+            o.windowID = (d["window"] as? NSNumber)?.uint32Value
+            o.system = d["system"] as? Bool ?? true
+            o.mic = d["mic"] as? Bool ?? true
+            o.includeAmux = d["include_amux"] as? Bool ?? false
+            if let rr = d["rect"] as? [String: Any], let x = rr["x"] as? Double, let y = rr["y"] as? Double,
+               let w = rr["w"] as? Double, let h = rr["h"] as? Double {
+                o.rect = CGRect(x: x, y: y, width: w, height: h)
+            }
+            if o.mode == "region", o.rect == nil {
+                pickRegion { picked in
+                    guard let (display, rect) = picked else { NSLog("amux-screenrec: verdict=screen_region_cancelled"); return }
+                    o.displayID = display; o.rect = rect
+                    r.start(o) { _ in }
+                }
+            } else {
+                r.start(o) { _ in }
+            }
+        case "screen_stop": r.stop()
+        default: break
+        }
+        pushScreenRecStatus(to: [c])
+    }
+
+    func pushScreenRecStatus(_ st: [String: Any]? = nil, to cs: [DashboardWindowController]? = nil) {
+        var s = st ?? [:]
+        if st == nil, #available(macOS 13.0, *) { s = ScreenRecorder.shared.status() }
+        evalJSON("window._nativeScreenRecStatus", s, in: cs ?? controllers)
+    }
+
+    func evalJSON(_ fn: String, _ obj: [String: Any], in cs: [DashboardWindowController]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: obj), let json = String(data: data, encoding: .utf8) else { return }
+        for c in cs where c.webView.url.map(isServerURL) ?? false {
+            c.webView.evaluateJavaScript("\(fn) && \(fn)(\(json)); 0", completionHandler: nil)
+        }
+    }
+
+    // ── menu bar ──
+
+    @objc func recordWholeScreen(_ sender: Any?) {
+        guard #available(macOS 13.0, *) else { return }
+        ScreenRecorder.shared.start(ScreenRecOptions(mode: "display")) { _ in }
+    }
+    @objc func recordScreenRegion(_ sender: Any?) {
+        guard #available(macOS 13.0, *) else { return }
+        pickRegion { picked in
+            guard let (display, rect) = picked else { return }
+            ScreenRecorder.shared.start(ScreenRecOptions(mode: "region", displayID: display, rect: rect)) { _ in }
+        }
+    }
+    @objc func stopScreenRecording(_ sender: Any?) {
+        guard #available(macOS 13.0, *) else { return }
+        ScreenRecorder.shared.stop()
+    }
+
+    /// The status menu's screen items: what to start, or the running one's stop.
+    func addScreenRecItems(_ add: (String, Selector) -> NSMenuItem) {
+        guard #available(macOS 13.0, *) else { return }
+        let r = ScreenRecorder.shared
+        if r.isActive || r.state == "finishing" {
+            let ms = (r.status()["elapsed_ms"] as? Int64) ?? 0
+            let t = ms / 1000
+            add(String(format: "Stop Screen Recording (%d:%02d)", t / 60, t % 60), #selector(stopScreenRecording(_:))).target = self
+        } else {
+            add("Record Entire Screen", #selector(recordWholeScreen(_:))).target = self
+            add("Record Selected Portion…", #selector(recordScreenRegion(_:))).target = self
+            add("Record a Window…", #selector(openRecordTab(_:))).target = self
+        }
+    }
+
+    // ── region picker ──
+
+    /// A dimmed layer over the screen under the pointer: drag a rectangle,
+    /// Return or a mouse-up starts, Escape cancels. It is excluded from every
+    /// capture and is gone before recording starts.
+    func pickRegion(_ done: @escaping ((UInt32, CGRect)?) -> Void) {
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        guard let s = screen, let num = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { done(nil); return }
+        let w = RegionPickerWindow(contentRect: s.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.level = .screenSaver
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.sharingType = .none
+        w.ignoresMouseEvents = false
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let v = RegionPickerView(frame: NSRect(origin: .zero, size: s.frame.size))
+        v.onDone = { [weak w] rect in
+            w?.orderOut(nil)
+            regionPicker = nil
+            guard let r = rect else { done(nil); return }
+            // View points (bottom-left origin) to display points (top-left origin).
+            let top = CGRect(x: r.minX, y: s.frame.height - r.maxY, width: r.width, height: r.height)
+            // One runloop turn so the layer is gone before the first frame.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { done((num.uint32Value, top)) }
+        }
+        w.contentView = v
+        regionPicker = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(v)
+        NSCursor.crosshair.push()
+    }
+
+    /// amux://test/screenrec?op=start&mode=display|window|region&window=ID&rect=x,y,w,h&mic=0&system=1|stop|sources
+    /// writes the status to <state file>.screenrec.json.
+    func screenRecTestHook(_ q: [URLQueryItem]) {
+        guard #available(macOS 13.0, *) else { return }
+        let r = ScreenRecorder.shared
+        let v = { (k: String) in q.first { $0.name == k }?.value ?? "" }
+        let write: ([String: Any]) -> Void = { extra in
+            guard let path = ProcessInfo.processInfo.environment["AMUX_DESKTOP_TEST_STATE"] else { return }
+            var st = r.status()
+            st["spool"] = screenRecSpoolRoot().path
+            for (k, x) in extra { st[k] = x }
+            if let data = try? JSONSerialization.data(withJSONObject: st, options: [.sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path + ".screenrec.json"), options: .atomic)
+            }
+        }
+        switch v("op") {
+        case "start":
+            var o = ScreenRecOptions(mode: v("mode").isEmpty ? "display" : v("mode"))
+            o.windowID = UInt32(v("window"))
+            o.mic = v("mic") != "0"
+            o.system = v("system") != "0"
+            let p = v("rect").split(separator: ",").compactMap { Double($0) }
+            if p.count == 4 { o.rect = CGRect(x: p[0], y: p[1], width: p[2], height: p[3]) }
+            r.start(o) { e in write(["start_error": e ?? ""]) }
+        case "stop": r.stop { f in write(["stopped_file": f?.path ?? ""]) }
+        case "ship": r.ship { write([:]) }
+        case "sources": ScreenRecorder.sources { list in DispatchQueue.main.async { write(["sources": list]) } }
+        default: write([:])
+        }
+    }
+}
+
+var regionPicker: NSWindow?
+
+final class RegionPickerWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
+final class RegionPickerView: NSView {
+    var start: NSPoint?
+    var rect: NSRect?
+    var onDone: ((NSRect?) -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.3).setFill()
+        bounds.fill()
+        guard let r = rect else {
+            let s = "Drag to choose what to record. Esc cancels." as NSString
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.white]
+            let sz = s.size(withAttributes: a)
+            s.draw(at: NSPoint(x: bounds.midX - sz.width / 2, y: bounds.midY - sz.height / 2), withAttributes: a)
+            return
+        }
+        NSColor.clear.setFill()
+        r.fill(using: .copy)
+        NSColor.white.setStroke()
+        let p = NSBezierPath(rect: r.insetBy(dx: -0.5, dy: -0.5))
+        p.lineWidth = 1
+        p.setLineDash([5, 3], count: 2, phase: 0)
+        p.stroke()
+        let label = "\(Int(r.width)) × \(Int(r.height))" as NSString
+        label.draw(at: NSPoint(x: r.minX + 4, y: r.minY - 18), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.white])
+    }
+
+    override func mouseDown(with e: NSEvent) { start = convert(e.locationInWindow, from: nil); rect = nil; needsDisplay = true }
+    override func mouseDragged(with e: NSEvent) {
+        guard let s = start else { return }
+        let p = convert(e.locationInWindow, from: nil)
+        rect = NSRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
+        needsDisplay = true
+    }
+    override func mouseUp(with e: NSEvent) {
+        guard let r = rect, r.width >= 16, r.height >= 16 else { rect = nil; needsDisplay = true; return }
+        finish(r)
+    }
+    override func keyDown(with e: NSEvent) {
+        if e.keyCode == 53 { finish(nil) }                       // Escape
+        else if e.keyCode == 36, let r = rect { finish(r) }      // Return
+    }
+    func finish(_ r: NSRect?) { NSCursor.pop(); onDone?(r) }
+}

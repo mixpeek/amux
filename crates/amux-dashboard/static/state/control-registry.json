@@ -6216,6 +6216,54 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scrBrowserFinish": {
+      "kind": "command._scrBrowserFinish",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrBrowserStart": {
+      "kind": "command._scrBrowserStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrBrowserStop": {
+      "kind": "command._scrBrowserStop",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrBrowserUpload": {
+      "kind": "command._scrBrowserUpload",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrEvent": {
+      "kind": "command._scrEvent",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrReloadList": {
+      "kind": "command._scrReloadList",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrRetry": {
+      "kind": "command._scrRetry",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrToggle": {
+      "kind": "command._scrToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scratchpadLoad": {
       "kind": "command._scratchpadLoad",
       "feedback_required": true,

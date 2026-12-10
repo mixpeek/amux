@@ -1075,6 +1075,7 @@ extension AppDelegate {
         case "/pointer": Pointer.testOverride = (NSPoint(x: num("x"), y: num("y")), q.contains { $0.name == "down" && $0.value == "1" })
         case "/pointer-clear": Pointer.testOverride = nil
         case "/recorder": recorderTestHook(q)
+        case "/screenrec": screenRecTestHook(q)
         // 🌐 pressed (?down=1) or let go (?down=0), as the keyboard does it;
         // ?tap=N taps it N times at once (two hook calls are too far apart).
         // Pretend microphones come and go: ?add=Name, ?remove=Name, ?default=Name.

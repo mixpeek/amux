@@ -227,6 +227,7 @@ final class AppStatusMenu: NSObject, NSMenuDelegate {
         if r.isActive {
             add(r.state == "paused" ? "Resume Recording" : "Pause Recording", #selector(AppDelegate.pauseOrResumeRecording(_:))).target = app
         }
+        app.addScreenRecItems { title, sel in self.add(title, sel) }
         add("Recordings", #selector(AppDelegate.openRecordTab(_:)), enabled: app.serverURL != nil).target = app
         // Computer use: each running sandbox, a click watches its desktop live.
         let cu = add("Computer Use", nil)

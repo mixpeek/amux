@@ -8304,6 +8304,18 @@ select.input { height:var(--control-height); }
 .rec-meters { display:flex; gap:var(--space-4); min-width:0; }
 .rec-meter { display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-sm); color:var(--dim); width:160px; }
 .rec-strip-acts { display:flex; gap:var(--space-2); }
+/* Screen recording: one row of controls on every width (scrolls sideways on a phone). */
+.rec-screen { display:flex; flex-direction:column; gap:var(--space-1); min-width:0; }
+.rec-screen-row { display:flex; align-items:center; gap:var(--space-2); flex-wrap:nowrap; overflow-x:auto; min-width:0; }
+.rec-screen-row > * { flex:0 0 auto; }
+.rec-screen-row [hidden] { display:none; }
+.rec-screen-mode { width:auto; min-height:36px; }
+.rec-screen-window { width:auto; max-width:320px; min-height:36px; }
+.rec-screen-btn { min-height:36px; white-space:nowrap; }
+.rec-screen-state { font-variant-numeric:tabular-nums; color:var(--red); white-space:nowrap; }
+.rec-screen-acts { display:inline-flex; gap:var(--space-2); }
+.rec-screen-help, .rec-screen-consent { line-height:1.4; }
+.rec-video { width:100%; max-height:60vh; background:#000; border-radius:var(--radius-sm); }
 .rec-body { display:grid; grid-template-columns:minmax(240px, 300px) minmax(0, 1fr) minmax(260px, 340px); gap:var(--space-3); min-height:0; flex:1; }
 .rec-list-pane, .rec-detail-pane, .rec-side-pane { display:flex; flex-direction:column; gap:var(--space-2); min-width:0; min-height:0; }
 .rec-detail-pane, .rec-side-pane { background:var(--card); border:1px solid var(--border); border-radius:var(--radius-dialog); padding:var(--space-3); }
@@ -8384,6 +8396,8 @@ select.input { height:var(--control-height); }
   .rec-strip { flex-wrap:wrap; }
   .rec-tab { min-height:44px; }
   .rec-seg { min-height:44px; }
+  .rec-screen-mode, .rec-screen-window, .rec-screen-btn, .rec-screen-acts .btn { min-height:44px; }
+  .rec-screen-window { max-width:180px; }
 }
 /* Live panel: your notes and the words so far, while a recording runs. */
 .recorder-live { display:flex; flex-direction:column; gap:var(--space-1-5); padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-md); }

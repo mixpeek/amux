@@ -1116,12 +1116,33 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button id="rec-stop" class="btn danger" type="button" onclick="_recorderToggle()" hidden>Stop</button>
       </div>
     </div>
+    <!-- Screen recording (owner, 2026-12-10): the Mac app, the iOS app or the
+         browser records the screen; the video lands in the recordings folder. -->
+    <div class="rec-screen" id="rec-screen">
+      <div class="rec-screen-row" role="group" aria-label="Screen recording">
+        <select id="rec-screen-mode" class="input rec-screen-mode" aria-label="What to record" onchange="_scrSetMode(this.value)" hidden>
+          <option value="display">Entire screen</option>
+          <option value="window">A window</option>
+          <option value="region">Selected portion</option>
+        </select>
+        <select id="rec-screen-window" class="input rec-screen-window" aria-label="Window to record" hidden></select>
+        <button id="rec-screen-btn" class="btn primary rec-screen-btn" type="button" onclick="_scrToggle()" aria-pressed="false">Record screen</button>
+        <span id="rec-screen-state" class="rec-screen-state" role="status" aria-live="polite"></span>
+        <span id="rec-screen-acts" class="rec-screen-acts" hidden>
+          <button class="btn" type="button" onclick="_scrRetry()">Retry</button>
+          <button class="btn" type="button" onclick="_scrDownload()">Download</button>
+        </span>
+      </div>
+      <div id="rec-screen-help" class="ui-help rec-screen-help"></div>
+      <div class="ui-help rec-screen-consent">Recording a call may require everyone's consent where they are.</div>
+    </div>
     <div class="rec-body" id="rec-body">
       <div class="rec-list-pane">
         <div class="rec-filter" role="tablist" aria-label="Show">
           <button type="button" class="rec-seg active" data-f="all" onclick="_recSetFilter('all')">All</button>
           <button type="button" class="rec-seg" data-f="meeting" onclick="_recSetFilter('meeting')">Meetings</button>
           <button type="button" class="rec-seg" data-f="voice" onclick="_recSetFilter('voice')">Voice notes</button>
+          <button type="button" class="rec-seg" data-f="screen" onclick="_recSetFilter('screen')">Screen</button>
         </div>
         <div class="recorder-sync-row">
           <span id="recorder-sync-summary" class="recorder-sync-summary"></span>
@@ -1189,6 +1210,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <select id="recorder-input" class="input" onchange="_recorderSetInput(this.value)"></select>
       </div>
       <label class="recorder-check" id="recorder-system-row" hidden><input id="recorder-system" type="checkbox" onchange="_recorderSetSystem(this.checked)"> Also record the Mac's sound (calls and meetings). macOS asks for Screen Recording permission the first time.</label>
+      <label class="recorder-check"><input id="rec-screen-mic" type="checkbox" onchange="_scrSetPref('mic', this.checked)"> Include my microphone in screen recordings</label>
+      <label class="recorder-check" id="rec-screen-amux-row"><input id="rec-screen-amux" type="checkbox" onchange="_scrSetPref('include_amux', this.checked)"> Show amux's own windows in screen recordings (Mac app; left out by default)</label>
       <div id="recorder-transcriber" class="ui-help"></div>
       <label class="recorder-check"><input id="recorder-opt-live" type="checkbox" onchange="_recorderSetOption('live', this.checked)"> Transcribe live while recording, so the words so far are saved if anything goes wrong</label>
       <label class="recorder-check"><input id="recorder-opt-notes" type="checkbox" onchange="_recorderSetOption('notes', this.checked)"> Write meeting notes from the transcript and your notes</label>
