@@ -1,5 +1,82 @@
 [
   {
+    "hash": "186005a8148ffc4160d3ddfd4c14d34069d22261",
+    "short": "186005a8",
+    "title": "Approve a CRM sequence once, and it all goes out",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "crm",
+      "outreach",
+      "approvals"
+    ],
+    "description": "You can now approve a whole sequence in one step instead of every email and LinkedIn touch. The approval records exactly what you saw: the steps, the people, the inboxes and the send window. If any of that changes afterwards, the sequence waits for you again."
+  },
+  {
+    "hash": "30f6d1813b91bdea181e1a7ca0eaa78c9e327a1c",
+    "short": "30f6d181",
+    "title": "Answer a worker's question over the API",
+    "date": "2026-12-09",
+    "type": "feat",
+    "tags": [
+      "api",
+      "workers",
+      "automation"
+    ],
+    "description": "When a worker stops on a multiple-choice question, the API now returns the whole question and every option. Another worker, Muse or a script can answer it by option, with free text or by cancelling, and then confirm the worker carried on. No one has to be at the terminal."
+  },
+  {
+    "hash": "e436d30de00aa5d79d7580b60d7c782ad049a0a6",
+    "short": "e436d30d",
+    "title": "Each worker has its own Outbound tab",
+    "date": "2026-12-09",
+    "type": "feat",
+    "tags": [
+      "outbound",
+      "workers",
+      "dashboard"
+    ],
+    "description": "A worker's detail view now has an Outbound tab with only that worker's emails, messages, social posts and CRM touches. It looks and works the same as the main Outbound view, and its counts cover that worker alone."
+  },
+  {
+    "hash": "60d127235384c53925b4ab8c64fcf76923a5ec3f",
+    "short": "60d12723",
+    "title": "MCP clients are named in the record",
+    "date": "2026-12-09",
+    "type": "feat",
+    "tags": [
+      "mcp",
+      "audit",
+      "security"
+    ],
+    "description": "A message or action sent through amux's MCP server by an outside client, such as Muse or the ChatGPT app, is now recorded under that client's name instead of reading as if you typed it. The audit trail shows which tool did what."
+  },
+  {
+    "hash": "5b225ec1c62eeec6ac9280f02e9632f2e4f2d2d9",
+    "short": "5b225ec1",
+    "title": "A worker's Chat tab is its own conversation",
+    "date": "2026-12-09",
+    "type": "fix",
+    "tags": [
+      "chat",
+      "workers"
+    ],
+    "description": "Messages in a worker's Chat tab no longer land in its terminal. Chat now runs as a separate conversation with the same model and the same tools as the terminal: peek, messages, files and the rest."
+  },
+  {
+    "hash": "42e729938704860e4e256d4ae4badcf9269b5485",
+    "short": "42e72993",
+    "title": "Scheduled LinkedIn posts publish again",
+    "date": "2026-12-09",
+    "type": "fix",
+    "tags": [
+      "social",
+      "linkedin",
+      "scheduler"
+    ],
+    "description": "LinkedIn began sending amux's headless publishing browser to its sign-in wall, so scheduled posts failed. The publisher now starts a normal browser window, and posts go out on schedule again."
+  },
+  {
     "hash": "b4a1714269e23ae80bce542e042b95337e8e21e9",
     "short": "b4a17142",
     "title": "amux box: a private cloud machine for one goal",

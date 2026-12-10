@@ -41,7 +41,7 @@
     "author":{"@type":"Organization","name":"amux","url":"https://amux.io"},
     "publisher":{"@type":"Organization","name":"amux","url":"https://amux.io","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}},
     "datePublished":"2026-05-11",
-    "dateModified":"2026-11-05",
+    "dateModified":"2026-12-10",
     "mainEntityOfPage":"https://amux.io/blog/best-terminal-ai-coding-agents-2026/"
   }</script>
   <script type="application/ld+json">{
@@ -56,24 +56,11 @@
       {"@type":"ListItem","position":4,"name":"OpenCode","url":"https://github.com/anomalyco/opencode"},
       {"@type":"ListItem","position":5,"name":"Aider","url":"https://aider.chat/"},
       {"@type":"ListItem","position":6,"name":"Warp","url":"https://www.warp.dev/"},
-      {"@type":"ListItem","position":7,"name":"Goose","url":"https://github.com/block/goose"},
+      {"@type":"ListItem","position":7,"name":"Goose","url":"https://github.com/aaif-goose/goose"},
       {"@type":"ListItem","position":8,"name":"Amazon Q Developer CLI","url":"https://aws.amazon.com/q/developer/"}
     ]
   }</script>
-  <script type="application/ld+json">{
-    "@context":"https://schema.org",
-    "@type":"FAQPage",
-    "mainEntity":[
-      {"@type":"Question","name":"What is the best free terminal AI coding agent in 2026?","acceptedAnswer":{"@type":"Answer","text":"Gemini CLI is the most generous free option: 1,000 requests per day and 60 per minute with just a Google account, no credit card required, using the Gemini 3 Pro model with a 1M token context window. OpenCode, Aider, and Goose are all free and open source (MIT/Apache 2.0) but require you to bring your own API keys. Codex CLI is free (Apache 2.0) but needs an OpenAI API key or ChatGPT subscription. Claude Code requires a $20/month Claude Pro subscription or Anthropic API key."}},
-      {"@type":"Question","name":"Which terminal AI coding agent has the best code quality?","acceptedAnswer":{"@type":"Answer","text":"Claude Code with Opus 4.7 leads SWE-bench Verified at approximately 82%, the highest of any AI coding agent. Codex CLI with OpenAI's latest models scores around 72-75%. Warp achieves 71% on SWE-bench Verified. Aider is the most-tested across models and publishes its own edit-format leaderboard. However, code quality depends primarily on the underlying model, not the CLI tool — and most open-source agents (OpenCode, Aider, Goose) let you choose any model, so you can use Opus 4.7 with any of them."}},
-      {"@type":"Question","name":"Can I use local LLMs with terminal AI coding agents?","acceptedAnswer":{"@type":"Answer","text":"Yes. OpenCode supports 75+ providers including Ollama for local models. Aider works with any OpenAI-compatible API, including Ollama and LM Studio. Goose supports Ollama and local models natively. Codex CLI supports OpenAI-compatible endpoints. Claude Code is locked to Anthropic's Claude models. Gemini CLI is locked to Google's Gemini models. For privacy-first or offline development, OpenCode and Aider are the best choices."}},
-      {"@type":"Question","name":"What is the difference between a terminal AI coding agent and an AI IDE like Cursor?","acceptedAnswer":{"@type":"Answer","text":"Terminal AI coding agents (Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider) run in your existing terminal — they read files, edit code, and run commands without a GUI. AI IDEs (Cursor, Windsurf) are full graphical editors with AI built in, including inline completions and visual diffs. Terminal agents are better for automation, scripting, headless operation, and parallel agent workflows. IDEs are better for interactive editing with inline completions. Many developers use both: an IDE for day-to-day coding and terminal agents for batch/autonomous work."}},
-      {"@type":"Question","name":"Which terminal coding agent is best for running multiple agents in parallel?","acceptedAnswer":{"@type":"Answer","text":"Claude Code is purpose-built for parallel execution — it runs as a standalone CLI process that can be spawned in multiple tmux sessions. Tools like amux orchestrate fleets of 10-50+ Claude Code agents with usage-limit resume, stall alerts, task coordination, and a web dashboard. Codex CLI supports parallel cloud sandbox tasks via the Automations API. Warp runs up to 4 concurrent cloud agents on its free tier. OpenCode and Aider are single-session tools but can be manually parallelized in separate terminals."}},
-      {"@type":"Question","name":"Is Gemini CLI really free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Gemini CLI offers 1,000 requests per day and 60 per minute completely free with a personal Google account. No credit card, no API key setup, no trial period. It uses the Gemini 3 Pro model with a 1M token context window. For higher limits, you can use a Gemini API key with pay-as-you-go pricing. This makes Gemini CLI the most accessible entry point for terminal-based AI coding."}},
-      {"@type":"Question","name":"What happened to Goose? Is it still maintained by Block?","acceptedAnswer":{"@type":"Answer","text":"Goose was originally created by Block (Square's parent company). In December 2025, it was transferred to the Agentic AI Foundation (AAIF) under the Linux Foundation, alongside Anthropic's MCP protocol and OpenAI's AGENTS.md standard. Goose is now an AAIF project with institutional backing, active development, and 70+ MCP extensions. It's not just a coding agent — it's a general-purpose AI agent for code, workflows, research, and automation."}},
-      {"@type":"Question","name":"Claude Code vs Gemini CLI vs Codex CLI: which should I pick?","acceptedAnswer":{"@type":"Answer","text":"Choose Claude Code if you want the highest code quality (Opus 4.7 leads benchmarks), the deepest extensibility (hooks, subagents, MCP, Agent SDK), and the ability to run agent fleets. Choose Gemini CLI if you want the most generous free tier (1,000 req/day) and the largest context window (1M tokens). Choose Codex CLI if you want the strongest sandboxing (OS-level isolation), the fastest execution (Rust-native, 240+ tokens/sec), and deep OpenAI ecosystem integration. All three are strong choices — the best pick depends on your preferred model provider and whether you need free access (Gemini), maximum quality (Claude), or maximum safety (Codex)."}}
-    ]
-  }</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is the best free terminal AI coding agent in 2026?", "acceptedAnswer": {"@type": "Answer", "text": "Codex CLI runs on a free ChatGPT account, and OpenCode offers free models with no account. Gemini CLI no longer has a free tier for individuals: since June 18, 2026 free Google access goes through Antigravity CLI, which has a free tier with a weekly quota. OpenCode, Aider, and Goose are all free and open source (MIT/Apache 2.0) but require you to bring your own API keys. Codex CLI is free (Apache 2.0) but needs an OpenAI API key or ChatGPT subscription. Claude Code requires a $20/month Claude Pro subscription or Anthropic API key."}}, {"@type": "Question", "name": "Which terminal AI coding agent has the best code quality?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code with Opus 4.7 leads SWE-bench Verified at approximately 82%, the highest of any AI coding agent. Codex CLI with OpenAI's latest models scores around 72-75%. Warp achieves 71% on SWE-bench Verified. Aider is the most-tested across models and publishes its own edit-format leaderboard. However, code quality depends primarily on the underlying model, not the CLI tool — and most open-source agents (OpenCode, Aider, Goose) let you choose any model, so you can use Opus 4.7 with any of them."}}, {"@type": "Question", "name": "Can I use local LLMs with terminal AI coding agents?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OpenCode supports 75+ providers including Ollama for local models. Aider works with any OpenAI-compatible API, including Ollama and LM Studio. Goose supports Ollama and local models natively. Codex CLI supports OpenAI-compatible endpoints. Claude Code is locked to Anthropic's Claude models. Gemini CLI is locked to Google's Gemini models. For privacy-first or offline development, OpenCode and Aider are the best choices."}}, {"@type": "Question", "name": "What is the difference between a terminal AI coding agent and an AI IDE like Cursor?", "acceptedAnswer": {"@type": "Answer", "text": "Terminal AI coding agents (Claude Code, Gemini CLI, Codex CLI, OpenCode, Aider) run in your existing terminal — they read files, edit code, and run commands without a GUI. AI IDEs (Cursor, Windsurf) are full graphical editors with AI built in, including inline completions and visual diffs. Terminal agents are better for automation, scripting, headless operation, and parallel agent workflows. IDEs are better for interactive editing with inline completions. Many developers use both: an IDE for day-to-day coding and terminal agents for batch/autonomous work."}}, {"@type": "Question", "name": "Which terminal coding agent is best for running multiple agents in parallel?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code is purpose-built for parallel execution — it runs as a standalone CLI process that can be spawned in multiple tmux sessions. Tools like amux orchestrate fleets of 10-50+ Claude Code agents with usage-limit resume, stall alerts, task coordination, and a web dashboard. Codex CLI supports parallel cloud sandbox tasks via the Automations API. Warp runs up to 4 concurrent cloud agents on its free tier. OpenCode and Aider are single-session tools but can be manually parallelized in separate terminals."}}, {"@type": "Question", "name": "Is Gemini CLI really free?", "acceptedAnswer": {"@type": "Answer", "text": "Not for individuals any more. Gemini CLI had 1,000 free requests a day until June 18, 2026, when free Google access and Google AI Pro/Ultra moved to Antigravity CLI, which has a free tier with a weekly quota. Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers and paid API keys."}}, {"@type": "Question", "name": "What happened to Goose? Is it still maintained by Block?", "acceptedAnswer": {"@type": "Answer", "text": "Goose was originally created by Block (Square's parent company). In December 2025, it was transferred to the Agentic AI Foundation (AAIF) under the Linux Foundation, alongside Anthropic's MCP protocol and OpenAI's AGENTS.md standard. Goose is now an AAIF project with institutional backing, active development, and 70+ MCP extensions. It's not just a coding agent — it's a general-purpose AI agent for code, workflows, research, and automation."}}, {"@type": "Question", "name": "Claude Code vs Gemini CLI vs Codex CLI: which should I pick?", "acceptedAnswer": {"@type": "Answer", "text": "Choose Claude Code if you want the highest code quality (Opus 4.7 leads benchmarks), the deepest extensibility (hooks, subagents, MCP, Agent SDK), and the ability to run agent fleets. Choose Antigravity CLI (Gemini CLI's successor for individuals) if you want Google's models with a free tier and a 1M-token context. Choose Codex CLI if you want the strongest sandboxing (OS-level isolation), the fastest execution (Rust-native, 240+ tokens/sec), and deep OpenAI ecosystem integration. All three are strong choices — the best pick depends on your preferred model provider and whether you need free access (Gemini), maximum quality (Claude), or maximum safety (Codex)."}}]}</script>
 
   <style>
     .compare-grid{display:grid;gap:1.5rem;margin:2rem 0}
@@ -166,20 +153,33 @@
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/blog/">Blog</a> <span class="sep">&rsaquo;</span> <span>Best Terminal AI Coding Agents 2026</span></div>
 
     <h1>Best Terminal AI Coding Agents in 2026</h1>
-    <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.5rem">Updated August 2026</p>
-    <p class="subtitle">The IDE is optional. In 2026, the most productive developers run AI coding agents directly in the terminal: headless, scriptable, parallelizable. Eight CLI tools now dominate this space: <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a>, <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a>, and <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a>. This guide compares all of them.</p>
+    <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.5rem">Updated December 2026</p>
+    <p class="subtitle">The IDE is optional. In 2026, the most productive developers run AI coding agents directly in the terminal: headless, scriptable, parallelizable. Eight CLI tools now dominate this space: <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>, <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a>, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>, <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a>, <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a>, and <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a>. This guide compares all of them.</p>
 
-    <!-- EXP-020: top-of-page CTA — 174 PVs / 2 GH clicks (1.2% CVR); same pattern as EXP-015 WIN +200% -->
+    <!-- EXP-020: top-of-page CTA, 174 PVs / 2 GH clicks (1.2% CVR); same pattern as EXP-015 -->
 
     <!-- ───────── TL;DR ───────── -->
     <div class="tldr">
       <h3>Quick picks</h3>
       <p><strong>Best overall:</strong> <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a>: strongest model, deepest extensibility, built for agent fleets</p>
-      <p><strong>Best free:</strong> <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a>: 1,000 requests/day free, 1M token context, no credit card</p>
-      <p><strong>Best open source:</strong> <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>: 150k+ GitHub stars, 75+ model providers, MIT license</p>
-      <p><strong>Best for safety:</strong> <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>: OS-level sandboxing, Rust-native, 240+ tokens/sec</p>
-      <p><strong>Best git integration:</strong> <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>: auto-commits every edit, repo map, battle-tested since 2023</p>
-      <p><strong>Best for running several at once:</strong> <a href="/">amux</a>: runs Claude Code, Codex, Gemini CLI and OpenCode side by side as workers on one board, from your browser or phone, self-hosted free or on an always-on Cloud server</p>
+      <p><strong>Best free:</strong> <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a>: included with every ChatGPT plan, Free included; OS-level sandboxing; Apache 2.0</p>
+      <p><strong>Best open source:</strong> <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>: about 230k GitHub stars, free models with no account, MIT license</p>
+      <p><strong>Best for Google models:</strong> <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>: replaced Gemini CLI for individual accounts in June 2026, with a free tier</p>
+      <p><strong>Best git integration:</strong> <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>: auto-commits every edit and keeps a repo map, though it has had no commits since May 2026</p>
+      <p data-cta-loc="exp174-pick"><strong>Best for running several at once:</strong> <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux</a>: runs Claude Code, Codex, Gemini CLI and OpenCode side by side as workers on one board, from your browser or phone, self-hosted free or on an always-on <a href="/start/?source=best-terminal-ai-coding-agents-2026-pick">amux Cloud</a> server from $39/mo ($69 for a team)</p>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
+      <strong>What changed since August 2026</strong> (checked December 10, 2026; the tool sections below were written in August):
+      <ul style="margin:0.6rem 0 0;">
+        <li><strong>Gemini CLI</strong> no longer has a free tier for individuals. On June 18, 2026 free and Google AI Pro/Ultra access moved to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> (<code>agy</code>, closed source); Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers (<a href="https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/" target="_blank" rel="noopener">Google&rsquo;s note</a>).</li>
+        <li><strong>Amazon Q Developer CLI</strong> is now <a href="https://kiro.dev/docs/upgrade-guides/migrating-from-q/" target="_blank" rel="noopener">Kiro CLI</a>; <code>q</code> still runs, but new features ship only in Kiro. Kiro plans: Free (50 credits), Pro $20, Pro+ $40, Pro Max $100, Power $200.</li>
+        <li><strong>Codex CLI</strong> is included on every ChatGPT plan, the free one too; Go is $8/mo. December releases added <code>codex --cloud</code> for cloud tasks.</li>
+        <li><strong>Warp</strong> open-sourced its client (AGPL-3.0, about 66k stars). Plans: Free with no included agent credits, Build $20, Max $200, Business $50 per user.</li>
+        <li><strong>Goose</strong> moved to <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">aaif-goose/goose</a> under the Linux Foundation&rsquo;s Agentic AI Foundation (about 57k stars).</li>
+        <li><strong>Aider</strong> has had no commits since May 2026; its last release is 0.86.2 (February 2026).</li>
+        <li><strong>New:</strong> <a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">Pi</a>, a minimal, extensible MIT-licensed coding agent (about 127k stars), and Factory&rsquo;s Droid CLI (Free with your own inference, Pro $20). Cursor&rsquo;s CLI now ships inside <strong>Grok Build</strong> after Cursor&rsquo;s rename on November 30.</li>
+      </ul>
     </div>
 
     <div class="cta-box" data-cta-loc="cloud-inline-top">
@@ -238,7 +238,7 @@
             <th><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener" class="tl">OpenCode</a></th>
             <th><a href="https://aider.chat/" target="_blank" rel="noopener" class="tl">Aider</a></th>
             <th><a href="https://www.warp.dev/" target="_blank" rel="noopener" class="tl">Warp</a></th>
-            <th><a href="https://github.com/block/goose" target="_blank" rel="noopener" class="tl">Goose</a></th>
+            <th><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" class="tl">Goose</a></th>
             <th><a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener" class="tl">Q Dev CLI</a></th>
           </tr>
         </thead>
@@ -266,14 +266,14 @@
             <td class="y">MIT + Apache 2.0</td>
           </tr>
           <tr>
-            <td>GitHub stars</td>
-            <td>~122k</td>
-            <td>~104k</td>
-            <td>~75k</td>
-            <td>~150k</td>
-            <td>~41k</td>
+            <td>GitHub stars (Dec 2026)</td>
+            <td>~159k</td>
+            <td>~110k</td>
+            <td>~138k</td>
+            <td>~232k</td>
+            <td>~50k</td>
+            <td>~66k</td>
             <td>~57k</td>
-            <td>~45k</td>
             <td>&mdash;</td>
           </tr>
           <tr>
@@ -290,19 +290,19 @@
           <tr>
             <td>Free tier</td>
             <td class="p">Limited</td>
-            <td class="y">1,000 req/day</td>
-            <td class="p">Limited</td>
+            <td class="p">None for individuals (since June 2026)</td>
+            <td class="y">ChatGPT Free</td>
             <td class="y">BYOK (free)</td>
             <td class="y">BYOK (free)</td>
-            <td class="y">75 credits/mo</td>
+            <td class="y">Free, bring your own AI</td>
             <td class="y">BYOK (free)</td>
             <td class="y">Free tier</td>
           </tr>
           <tr>
             <td>Paid from</td>
             <td>$20/mo</td>
-            <td>Pay-as-you-go</td>
-            <td>$20/mo</td>
+            <td>Code Assist or paid API</td>
+            <td>$8/mo (ChatGPT Go)</td>
             <td>$0 (BYOK)</td>
             <td>$0 (BYOK)</td>
             <td>$18/mo</td>
@@ -438,7 +438,7 @@
       <div class="tool-meta">
         <span>By <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a></span>
         <span>TypeScript</span>
-        <span><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">~122k stars on GitHub</a></span>
+        <span><a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">~159k stars on GitHub</a></span>
       </div>
       <p><a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s terminal agent is the most feature-complete CLI coding tool available. It runs as the <code>claude</code> command with support for <a href="https://code.visualstudio.com/" target="_blank" rel="noopener">VS Code</a>, <a href="https://www.jetbrains.com/" target="_blank" rel="noopener">JetBrains</a>, a native <a href="https://code.claude.com/docs/en/desktop" target="_blank" rel="noopener">desktop app</a>, and a <a href="https://claude.ai/code" target="_blank" rel="noopener">web interface</a>. The <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">source is on GitHub</a>.</p>
       <ul>
@@ -460,15 +460,15 @@
          ═══════════════════════════════════════════════════════════════ -->
     <h2 id="gemini-cli"><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Gemini CLI</a></h2>
     <div class="tool-card">
-      <h3><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a><span class="winner-badge">best free</span></h3>
+      <h3><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a></h3>
       <div class="tool-meta">
         <span>By <a href="https://google.com/" target="_blank" rel="noopener">Google</a></span>
         <span>TypeScript &middot; Apache 2.0</span>
-        <span><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">~104k stars on GitHub</a></span>
+        <span><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">~110k stars on GitHub</a></span>
       </div>
-      <p><a href="https://google.com/" target="_blank" rel="noopener">Google</a>&rsquo;s entry into the terminal agent space launched with a headline feature: <strong>1,000 free requests per day</strong> with just a Google account. No credit card, no API key setup, no trial period. Uses the <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini 3 Pro</a> model with a 1M token context window &mdash; the largest default context of any CLI agent.</p>
+      <p><a href="https://google.com/" target="_blank" rel="noopener">Google</a>&rsquo;s entry into the terminal agent space launched with 1,000 free requests a day for any Google account. Since June 18, 2026 that free access, and Google AI Pro and Ultra, belong to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, and Gemini CLI serves Gemini Code Assist Standard and Enterprise customers and paid API keys. It uses the <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini 3 Pro</a> model with a 1M token context window &mdash; the largest default context of any CLI agent.</p>
       <ul>
-        <li><strong>1,000 req/day free</strong> &mdash; 60 requests/minute with a personal Google account. The most generous free tier in the space.</li>
+        <li><strong>No free tier for individuals since June 2026:</strong> free and Google AI Pro/Ultra access moved to Antigravity CLI.</li>
         <li><strong>1M token context</strong> &mdash; feed entire codebases, documentation, and specs into a single session without chunking</li>
         <li><strong>Multimodal</strong> &mdash; process audio, video, PDFs, and images alongside code. Useful for debugging from screenshots or processing design specs.</li>
         <li><strong><a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> integration</strong> &mdash; extensible via <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">Model Context Protocol</a> servers</li>
@@ -476,11 +476,11 @@
         <li><strong><a href="https://code.visualstudio.com/" target="_blank" rel="noopener">VS Code</a> integration</strong> &mdash; available via <a href="https://cloud.google.com/gemini/docs/codeassist/overview" target="_blank" rel="noopener">Gemini Code Assist</a></li>
       </ul>
       <div class="tool-verdict">
-        <strong>Best for:</strong> Developers who want to try terminal-based AI coding at zero cost. Students, open-source contributors, and anyone evaluating CLI agents before committing to a subscription. The 1M context window is unmatched for working with large codebases.<br>
+        <strong>Best for:</strong> Teams on Gemini Code Assist Standard or Enterprise, and anyone on a paid Gemini API key who wants the 1M context window for large codebases. For free Google access, use <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> instead.<br>
         <strong>Trade-off:</strong> Locked to Gemini models. Gemini&rsquo;s code quality trails Opus 4.7 on benchmarks. No subagent system, hooks, or SDK for advanced automation.
       </div>
       <div style="background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.25);border-radius:6px;padding:10px 14px;margin-top:1rem;font-size:0.83rem;color:var(--dim);">
-        <strong>July 2026 update:</strong> Google rebranded and relaunched Gemini CLI as <strong>Antigravity CLI (agy)</strong> on June 18, 2026. The free tier (1,000 req/day) and Gemini model access remain unchanged. If you installed <code>gemini-cli</code> before June 2026, it still works — but new installs use <code>npm i -g @antigravity/cli</code>. amux supports orchestrating multiple Antigravity CLI sessions the same way it does Gemini CLI.
+        <strong>July 2026 update:</strong> Google rebranded and relaunched Gemini CLI as <strong>Antigravity CLI (agy)</strong> on June 18, 2026. Free and Google AI Pro/Ultra access moved to Antigravity CLI; Gemini CLI itself now serves Gemini Code Assist Standard and Enterprise customers. If you installed <code>gemini-cli</code> before June 2026, it still works — but new installs use <code>npm i -g @antigravity/cli</code>. amux supports orchestrating multiple Antigravity CLI sessions the same way it does Gemini CLI.
       </div>
     </div>
 
@@ -493,7 +493,7 @@
       <div class="tool-meta">
         <span>By <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a></span>
         <span>Rust &middot; Apache 2.0</span>
-        <span><a href="https://github.com/openai/codex" target="_blank" rel="noopener">~75k stars on GitHub</a></span>
+        <span><a href="https://github.com/openai/codex" target="_blank" rel="noopener">~138k stars on GitHub</a></span>
       </div>
       <p><a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>&rsquo;s Rust-native terminal agent combines speed with the strongest sandboxing of any CLI tool. It uses <a href="https://developer.apple.com/documentation/security/app-sandbox" target="_blank" rel="noopener">Apple Seatbelt</a> on macOS and <a href="https://docs.kernel.org/userspace-api/landlock.html" target="_blank" rel="noopener">Landlock</a>/<a href="https://man7.org/linux/man-pages/man2/seccomp.2.html" target="_blank" rel="noopener">seccomp</a> on Linux for true OS-level isolation &mdash; the agent physically cannot access files or network resources outside its sandbox.</p>
       <ul>
@@ -519,7 +519,7 @@
       <div class="tool-meta">
         <span>By <a href="https://opencode.ai/" target="_blank" rel="noopener">Anomaly Innovations</a> (SST team)</span>
         <span>Go &middot; MIT</span>
-        <span><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">~150k+ stars on GitHub</a></span>
+        <span><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">~232k stars on GitHub</a></span>
       </div>
       <p>The fastest-growing open-source AI coding agent, built by the team behind <a href="https://sst.dev/" target="_blank" rel="noopener">SST</a> (Serverless Stack, YC 2021). <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> supports <strong>75+ LLM providers</strong> out of the box &mdash; no vendor lock-in. The Go-based <a href="https://github.com/charmbracelet/bubbletea" target="_blank" rel="noopener">Bubble Tea</a> TUI is fast and polished, with session management, an integrated editor, and persistent <a href="https://sqlite.org/" target="_blank" rel="noopener">SQLite</a> storage.</p>
       <ul>
@@ -545,7 +545,7 @@
       <div class="tool-meta">
         <span>By <a href="https://aider.chat/" target="_blank" rel="noopener">Paul Gauthier</a></span>
         <span>Python &middot; Apache 2.0</span>
-        <span><a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener">~41k stars on GitHub</a></span>
+        <span><a href="https://github.com/Aider-AI/aider" target="_blank" rel="noopener">~50k stars on GitHub</a></span>
       </div>
       <p>The original terminal AI coding agent, first released in 2023. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> pioneered the &ldquo;AI pair programmer in your terminal&rdquo; pattern. Its defining feature is <strong>git-native workflow</strong>: every AI edit automatically becomes a git commit with a meaningful message, making changes reviewable, revertible, and auditable. 72% of Aider&rsquo;s own codebase was written by Aider.</p>
       <ul>
@@ -589,15 +589,15 @@
     <!-- ═══════════════════════════════════════════════════════════════
          GOOSE
          ═══════════════════════════════════════════════════════════════ -->
-    <h2 id="goose"><a href="https://github.com/block/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Goose</a></h2>
+    <h2 id="goose"><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">Goose</a></h2>
     <div class="tool-card">
-      <h3><a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a></h3>
+      <h3><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a></h3>
       <div class="tool-meta">
         <span>Originally <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a>, now <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">AAIF / Linux Foundation</a></span>
         <span>Rust &middot; Apache 2.0</span>
-        <span><a href="https://github.com/block/goose" target="_blank" rel="noopener">~45k stars on GitHub</a></span>
+        <span><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">~57k stars on GitHub</a></span>
       </div>
-      <p>Not just a coding agent &mdash; <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> is a <strong>general-purpose AI agent</strong> for code, workflows, research, and automation. Originally created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> (Square&rsquo;s parent company), it was donated to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025 alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>.</p>
+      <p>Not just a coding agent &mdash; <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> is a <strong>general-purpose AI agent</strong> for code, workflows, research, and automation. Originally created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> (Square&rsquo;s parent company), it was donated to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025 alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>.</p>
       <ul>
         <li><strong>70+ <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a> extensions</strong> &mdash; the largest MCP extension ecosystem of any agent. Connect to databases, APIs, browsers, and cloud services.</li>
         <li><strong>15+ providers</strong> &mdash; <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>, <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>, <a href="https://google.com/" target="_blank" rel="noopener">Google</a>, <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a>, <a href="https://openrouter.ai/" target="_blank" rel="noopener">OpenRouter</a>, <a href="https://aws.amazon.com/bedrock/" target="_blank" rel="noopener">Bedrock</a>, <a href="https://azure.microsoft.com/" target="_blank" rel="noopener">Azure</a>, and more</li>
@@ -654,9 +654,9 @@
         <tbody>
           <tr>
             <td><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener" class="tl">Gemini CLI</a></td>
-            <td class="y">1,000 req/day</td>
-            <td>Pay-as-you-go API</td>
-            <td>Google account = free</td>
+            <td class="p">None for individuals (moved to Antigravity CLI)</td>
+            <td>Gemini Code Assist Standard or Enterprise</td>
+            <td>Included, or paid API key</td>
           </tr>
           <tr>
             <td><a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener" class="tl">OpenCode</a></td>
@@ -671,21 +671,21 @@
             <td>Your API costs</td>
           </tr>
           <tr>
-            <td><a href="https://github.com/block/goose" target="_blank" rel="noopener" class="tl">Goose</a></td>
+            <td><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener" class="tl">Goose</a></td>
             <td class="y">Free (BYOK)</td>
             <td>$0</td>
             <td>Your API costs</td>
           </tr>
           <tr>
             <td><a href="https://www.warp.dev/" target="_blank" rel="noopener" class="tl">Warp</a></td>
-            <td class="y">75 credits/mo</td>
+            <td class="y">Free, bring your own AI</td>
             <td>$20/mo (Build)</td>
             <td>Included in credits</td>
           </tr>
           <tr>
-            <td><a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener" class="tl">Q Developer CLI</a></td>
-            <td class="y">Monthly limits</td>
-            <td>~$19/user/mo (Pro)</td>
+            <td><a href="https://kiro.dev/pricing/" target="_blank" rel="noopener" class="tl">Kiro CLI (was Q Developer CLI)</a></td>
+            <td class="y">50 credits</td>
+            <td>$20/mo (Pro)</td>
             <td>Included</td>
           </tr>
           <tr>
@@ -696,14 +696,14 @@
           </tr>
           <tr>
             <td><a href="https://github.com/openai/codex" target="_blank" rel="noopener" class="tl">Codex CLI</a></td>
-            <td class="p">Limited</td>
-            <td>$20/mo (ChatGPT)</td>
+            <td class="y">ChatGPT Free</td>
+            <td>$8/mo (ChatGPT Go)</td>
             <td>Included (or API)</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p><strong>Bottom line:</strong> For zero-cost entry, <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> gives you 1,000 daily requests without any API key. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> are free but require bring-your-own API keys. For heavy agentic workloads, <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> on the API (pay-per-token) gives the most predictable cost scaling.</p>
+    <p><strong>Bottom line:</strong> For zero-cost entry, <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> runs on a free ChatGPT account and <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> offers free models with no account. Antigravity CLI has a free tier for Google accounts. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> and Goose are free with your own API keys. For heavy agentic work, Claude Code on a Max or Ultra plan or on the API gives the most predictable scaling.</p>
 
     <!-- ═══════════════════════════════════════════════════════════════
          HOW TO CHOOSE
@@ -714,13 +714,13 @@
       <h3>By priority</h3>
       <ul>
         <li><strong>Best code quality</strong> &rarr; <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> with <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a> (~82% SWE-bench)</li>
-        <li><strong>Best free option</strong> &rarr; <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> (1,000 req/day, no credit card)</li>
+        <li><strong>Best free option</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (runs on a free ChatGPT account)</li>
         <li><strong>Best for parallel agents</strong> &rarr; <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> + <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a></li>
         <li><strong>Best model flexibility</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> (75+ providers) or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (100+ models)</li>
         <li><strong>Best security / sandboxing</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (OS-level isolation)</li>
         <li><strong>Best git workflow</strong> &rarr; <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (auto-commit every edit)</li>
         <li><strong>Best for AWS teams</strong> &rarr; <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Amazon Q Developer CLI</a></li>
-        <li><strong>Best MCP ecosystem</strong> &rarr; <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> (70+ extensions)</li>
+        <li><strong>Best MCP ecosystem</strong> &rarr; <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> (70+ extensions)</li>
         <li><strong>Best all-in-one environment</strong> &rarr; <a href="https://www.warp.dev/" target="_blank" rel="noopener">Warp</a></li>
         <li><strong>Best for local/offline models</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> with <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></li>
       </ul>
@@ -733,7 +733,7 @@
         <li><strong>Team with mixed model preferences</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> or <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> (each dev picks their model)</li>
         <li><strong>Enterprise with compliance requirements</strong> &rarr; <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> (sandboxing) + <a href="https://aws.amazon.com/q/developer/" target="_blank" rel="noopener">Q Developer</a> (AWS-native)</li>
         <li><strong>Learning / exploring AI coding</strong> &rarr; <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> (free) then graduate to <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a></li>
-        <li><strong>Open-source-only stack</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> (MIT) + <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> (Apache 2.0) + <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></li>
+        <li><strong>Open-source-only stack</strong> &rarr; <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> (MIT) + <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> (Apache 2.0) + <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a></li>
       </ul>
     </div>
 
@@ -799,21 +799,21 @@ amux serve  <span class="dim"># → https://localhost:8824</span></code></pre>
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What is the best free terminal AI coding agent in 2026?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> is the most generous: 1,000 requests/day with just a Google account. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> are all free and open source but require bring-your-own API keys. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> is Apache 2.0 but needs an <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a> key.</p>
+          <p><a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> is the simplest free start: it runs on a free ChatGPT account. <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, Gemini CLI&rsquo;s successor for individuals, has a free tier with a weekly quota. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> are all free and open source but require bring-your-own API keys. Codex CLI itself is open source under Apache 2.0.</p>
         </div>
       </details>
 
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Which terminal AI coding agent has the best code quality?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> with <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a> leads <a href="https://www.swebench.com/" target="_blank" rel="noopener">SWE-bench Verified</a> at ~82%. However, code quality depends primarily on the model, not the tool. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> all let you use any model, so you can get top-tier quality from any of them by choosing the right provider.</p>
+          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> with <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a> leads <a href="https://www.swebench.com/" target="_blank" rel="noopener">SWE-bench Verified</a> at ~82%. However, code quality depends primarily on the model, not the tool. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a>, <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a>, and <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> all let you use any model, so you can get top-tier quality from any of them by choosing the right provider.</p>
         </div>
       </details>
 
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Can I use local LLMs with terminal AI coding agents?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p>Yes. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and 75+ other providers. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> works with any <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>-compatible API including <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a>. <a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> natively. <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> and <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> are locked to their respective cloud models.</p>
+          <p>Yes. <a href="https://github.com/anomalyco/opencode" target="_blank" rel="noopener">OpenCode</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and 75+ other providers. <a href="https://aider.chat/" target="_blank" rel="noopener">Aider</a> works with any <a href="https://openai.com/" target="_blank" rel="noopener">OpenAI</a>-compatible API including <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> and <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a>. <a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> supports <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> natively. <a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> and <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> are locked to their respective cloud models.</p>
         </div>
       </details>
 
@@ -834,21 +834,21 @@ amux serve  <span class="dim"># → https://localhost:8824</span></code></pre>
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Is Gemini CLI really free?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p>Yes. <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> offers 1,000 requests/day and 60/minute completely free with a personal <a href="https://google.com/" target="_blank" rel="noopener">Google</a> account. No credit card, no API key setup, no trial period. Uses the <a href="https://deepmind.google/technologies/gemini/" target="_blank" rel="noopener">Gemini 3 Pro</a> model with a 1M token context window.</p>
+          <p>Not for individuals any more. <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> had 1,000 free requests a day until June 18, 2026, when free <a href="https://google.com/" target="_blank" rel="noopener">Google</a> access and Google AI Pro/Ultra moved to <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a>, which has a free tier with a weekly quota. Gemini CLI now serves Gemini Code Assist Standard and Enterprise customers and paid API keys.</p>
         </div>
       </details>
 
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">What happened to Goose? Is it still maintained by Block?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p><a href="https://github.com/block/goose" target="_blank" rel="noopener">Goose</a> was created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> and transferred to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025, alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>. It&rsquo;s actively maintained with 70+ MCP extensions and institutional backing.</p>
+          <p><a href="https://github.com/aaif-goose/goose" target="_blank" rel="noopener">Goose</a> was created by <a href="https://block.xyz/" target="_blank" rel="noopener">Block</a> and transferred to the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Agentic AI Foundation (AAIF)</a> under the <a href="https://www.linuxfoundation.org/" target="_blank" rel="noopener">Linux Foundation</a> in December 2025, alongside <a href="https://anthropic.com/" target="_blank" rel="noopener">Anthropic</a>&rsquo;s <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP protocol</a>. It&rsquo;s actively maintained with 70+ MCP extensions and institutional backing.</p>
         </div>
       </details>
 
       <details style="background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:0.8rem;">
         <summary style="padding:1rem 1.2rem;cursor:pointer;font-weight:600;font-size:0.92rem;">Claude Code vs Gemini CLI vs Codex CLI: which should I pick?</summary>
         <div style="padding:0 1.2rem 1rem;font-size:0.88rem;color:var(--dim);line-height:1.7;">
-          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> for highest quality (<a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a>, ~82% SWE-bench) and deepest features (hooks, subagents, SDK). <a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> for the most generous free tier (1,000 req/day) and largest context (1M tokens). <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> for strongest security (OS-level sandboxing) and fastest execution (Rust-native, 240+ tok/s). All three are strong &mdash; pick based on your preferred model provider.</p>
+          <p><a href="https://code.claude.com/" target="_blank" rel="noopener">Claude Code</a> for highest quality (<a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank" rel="noopener">Opus 4.7</a>, ~82% SWE-bench) and deepest features (hooks, subagents, SDK). <a href="https://antigravity.google/product/antigravity-cli" target="_blank" rel="noopener">Antigravity CLI</a> (Gemini CLI&rsquo;s successor for individuals) for Google&rsquo;s models with a free tier and a 1M-token context. <a href="https://github.com/openai/codex" target="_blank" rel="noopener">Codex CLI</a> for strongest security (OS-level sandboxing) and fastest execution (Rust-native, 240+ tok/s). All three are strong &mdash; pick based on your preferred model provider.</p>
         </div>
       </details>
     </div>
