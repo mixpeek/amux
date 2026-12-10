@@ -1590,7 +1590,35 @@ pub(crate) async fn send_key(name: &str, key: &str) {
     let pt = pt(name);
     let _ = tmux(&["send-keys", "-t", &pt, key]).await;
 }
+/// Message text as text, never keystrokes. tmux hands every byte to the pane
+/// as typed input, in both delivery modes: an Escape, a carriage return or an
+/// end-of-paste sequence inside a message would act as a key in the receiving
+/// worker. Control characters other than newline and tab are dropped and a
+/// carriage return becomes a newline. Logs `send_control_chars_removed`.
+pub(crate) fn pane_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let unified = text.replace("\r\n", "\n");
+    let mut removed = 0usize;
+    let out: String = unified
+        .chars()
+        .filter_map(|c| match c {
+            '\n' | '\t' => Some(c),
+            '\r' => Some('\n'),
+            c if c.is_control() => {
+                removed += 1;
+                None
+            }
+            c => Some(c),
+        })
+        .collect();
+    tracing::warn!(removed, measured = true, n_considered = 1, verdict = "send_control_chars_removed",
+        "a message carried control characters; they were removed so the pane receives text, not keys");
+    std::borrow::Cow::Owned(out)
+}
 async fn send_literal(name: &str, text: &str) -> Result<(), String> {
+    let text = &*pane_text(text);
     let pt = pt(name);
     match tmux(&["send-keys", "-t", &pt, "-l", text]).await {
         Some(o) if o.status.success() => Ok(()),
@@ -1609,6 +1637,7 @@ async fn send_literal(name: &str, text: &str) -> Result<(), String> {
 /// `paste-buffer -p` (py:25630): a newline in it does not submit, and a
 /// trailing @-mention does not pick a file.
 async fn paste_into_composer(name: &str, text: &str) -> Result<(), &'static str> {
+    let text = &*pane_text(text);
     let buf_name = format!("amux-{}-{}", name, (now_f64() * 1000.0) as i64);
     let tmp = std::env::temp_dir().join(format!("{buf_name}.txt"));
     if std::fs::write(&tmp, text.as_bytes()).is_err() {
@@ -14553,6 +14582,8 @@ async fn send_text_inner_bound_body(
     delivery: Option<&str>,
     queue_id: &mut Option<String>,
 ) -> (bool, String) {
+    let cleaned = pane_text(text);
+    let text: &str = &cleaned;
     // Serialise per lane. Taken before any pane state is read, because the
     // decisions below (is it generating? is a picker up?) are read-then-act on
     // the same composer this is about to clear.
@@ -60755,5 +60786,38 @@ mod send_author_tests {
         assert_eq!(w("[11:31 AM ethan@mixpeek.com] hi", "ethan@mixpeek.com"), None, "already named");
         assert_eq!(w("/compact", "doron@mixpeek.com"), None, "slash commands stay verbatim");
         assert_eq!(w("hi", ""), None, "the local owner has no header and nothing changes");
+    }
+}
+
+#[cfg(test)]
+mod pane_text_tests {
+    use super::pane_text;
+
+    /// A message reaches a pane as text: no Escape, no carriage return and no
+    /// other control character survives to act as a key in the receiving worker.
+    #[test]
+    fn a_message_reaches_the_pane_as_text_not_keys() {
+        let sent = "ok\u{1b}[201~\r/exit\r\u{3}\u{7f}\u{9b}2J done\r\nnext\tcol";
+        let got = pane_text(sent);
+        assert!(!got.chars().any(|c| c.is_control() && c != '\n' && c != '\t'), "{got:?}");
+        assert_eq!(got, "ok[201~\n/exit\n2J done\nnext\tcol");
+        let plain = "plain text\nwith a tab\tand é";
+        assert!(matches!(pane_text(plain), std::borrow::Cow::Borrowed(_)), "plain text is untouched");
+    }
+
+    /// Every way text reaches a pane goes through the filter: the typed path,
+    /// the paste path and the shared delivery body (which also feeds herdr).
+    #[test]
+    fn every_pane_sink_filters_the_text() {
+        let src = include_str!("session_verbs.rs");
+        for head in [
+            "async fn send_literal(name: &str, text: &str) -> Result<(), String> {\n    let text = &*pane_text(text);",
+            "async fn paste_into_composer(name: &str, text: &str) -> Result<(), &'static str> {\n    let text = &*pane_text(text);",
+        ] {
+            assert!(src.contains(head), "sink does not filter: {}", head.lines().next().unwrap());
+        }
+        let body = &src[src.find("async fn send_text_inner_bound_body(").unwrap()..];
+        let first = &body[..body.find("// Serialise per lane.").unwrap()];
+        assert!(first.contains("let cleaned = pane_text(text);"), "the delivery body filters before anything reads the text");
     }
 }
