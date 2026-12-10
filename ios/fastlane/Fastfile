@@ -36,6 +36,21 @@ platform :ios do
       UI.message("Enabled Associated Domains on com.EthanSteininger.nextup")
     end
 
+    # Screen recording's broadcast extension (AmuxBroadcast) needs its own App ID
+    # with App Groups before match can mint its profile. Idempotent. The App
+    # Store Connect API cannot ASSIGN a group to an App ID, so assigning
+    # group.com.EthanSteininger.nextup to it stays a one-time step in the
+    # developer portal; without it the extension has no shared storage and
+    # says so when a broadcast starts.
+    broadcast_id = "com.EthanSteininger.nextup.Broadcast"
+    broadcast = Spaceship::ConnectAPI::BundleId.find(broadcast_id) ||
+      Spaceship::ConnectAPI::BundleId.create(name: "amux Broadcast", platform: "IOS", identifier: broadcast_id)
+    groups = Spaceship::ConnectAPI::BundleIdCapability::Type::APP_GROUPS
+    if broadcast.get_capabilities.none? { |c| c.capability_type == groups }
+      broadcast.create_capability(groups)
+      UI.message("Enabled App Groups on #{broadcast_id}")
+    end
+
     match(
       type: "appstore",
       api_key: api_key,

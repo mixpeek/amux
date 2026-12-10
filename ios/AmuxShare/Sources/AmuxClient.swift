@@ -227,6 +227,32 @@ enum AmuxClient {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
+    /// POST a file as the raw request body to `url` (a full URL on `server`,
+    /// query included), streamed from disk. The screen recorder's upload
+    /// (AmuxBroadcast) uses it: that extension is killed around 50 MB, so the
+    /// file is never read into memory. Throws on anything but a 2xx; returns
+    /// the server's JSON object, or an empty one when the body is not JSON.
+    static func uploadFile(_ fileURL: URL, to url: URL, contentType: String,
+                           server: URL) async throws -> [String: Any] {
+        func build() -> URLRequest {
+            var req = URLRequest(url: url, timeoutInterval: 120)
+            req.httpMethod = "POST"
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            return req
+        }
+        var req = build()
+        try await authorized(&req, server: server)
+        var (data, response) = try await session.upload(for: req, fromFile: fileURL)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            cachedToken = nil
+            var retry = build()
+            try await authorized(&retry, server: server)
+            (data, response) = try await session.upload(for: retry, fromFile: fileURL)
+        }
+        try check(data, response)
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
     /// Retired worker names and the worker each became (GET /api/session-renames).
     /// An older server has no such route; that reads as no renames.
     static func renames(server: URL) async -> [String: String] {

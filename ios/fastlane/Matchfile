@@ -6,5 +6,6 @@ type "appstore"
 # nightly at signing rather than provisioning itself. The Share Extension also
 # needs the App Groups capability on both App IDs in the developer portal, and
 # `create_certs` (readonly: false, force: true) dispatched ONCE to mint them.
-app_identifier ["com.EthanSteininger.nextup", "com.EthanSteininger.nextup.Share"]
+# The screen recorder's broadcast extension (AmuxBroadcast) is the third.
+app_identifier ["com.EthanSteininger.nextup", "com.EthanSteininger.nextup.Share", "com.EthanSteininger.nextup.Broadcast"]
 username "esteininger21@gmail.com"

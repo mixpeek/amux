@@ -36,6 +36,8 @@ struct AmuxApp: App {
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }
             Task { await ShareOutbox.drainShared() }
+            // Screen recordings the broadcast extension could not upload.
+            Task { await ScreenRecorderBridge.shared.drain() }
             // A server picked from the Home Screen icon before the app was running.
             serverManager.takeQuickAction()
         }

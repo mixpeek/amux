@@ -102,6 +102,9 @@ struct WebView: UIViewRepresentable {
         // The Record tab drives the native recorder, which keeps recording
         // while the app is hidden (RecorderBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxRecorder")
+        // The Record tab's screen recording starts the AmuxBroadcast extension
+        // through the system picker (ScreenRecorderBridge.swift).
+        config.userContentController.add(context.coordinator, name: "amuxScreenRecorder")
         // Messages notifications (NotifyBridge.swift).
         config.userContentController.add(context.coordinator, name: "amuxNotify")
         // Teleprompter selfie takes go to Photos through this bridge (AA-39).
@@ -390,6 +393,7 @@ struct WebView: UIViewRepresentable {
         /// The page on screen gets the recorder and notification bridges.
         func takeBridges(_ webView: WKWebView) {
             RecorderBridge.shared.setUp(webView: webView)
+            ScreenRecorderBridge.shared.setUp(webView: webView)
             NotifyBridge.shared.setUp(webView: webView)
         }
 
@@ -404,6 +408,10 @@ struct WebView: UIViewRepresentable {
             }
             if message.name == "amuxNotify" {
                 NotifyBridge.shared.handle(message.body as? [String: Any] ?? [:])
+                return
+            }
+            if message.name == "amuxScreenRecorder" {
+                ScreenRecorderBridge.shared.handle(message.body as? [String: Any] ?? [:])
                 return
             }
             if message.name == "amuxRecorder" {
