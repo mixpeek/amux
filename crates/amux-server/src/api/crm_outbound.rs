@@ -258,6 +258,18 @@ pub(crate) fn repeat_first_touch(conn: &rusqlite::Connection, touch: &str) -> Op
         return None;
     }
     let ids = same_person(conn, &contact);
+    // A sequence that already reached this person owns the conversation: a
+    // later sequence's queued touch (which this rail refuses when it leaves)
+    // never blocks its own next steps.
+    if !sequence.is_empty() {
+        let owned = ids.iter().any(|id| {
+            conn.query_row("SELECT 1 FROM crm_touches WHERE contact_id=?1 AND sequence=?2 AND status='done' AND deleted IS NULL LIMIT 1",
+                [id.as_str(), sequence.as_str()], |_| Ok(())).is_ok()
+        });
+        if owned {
+            return None;
+        }
+    }
     let since = now_secs() - crate::config::env_i64("AMUX_CRM_REPEAT_DAYS", 90).max(0) * 86_400;
     for id in &ids {
         let prior: Option<(String, String, String)> = conn
@@ -1739,7 +1751,7 @@ mod tests {
                 r("TCH-920"), // C's connect to the same LinkedIn slug under another id and URL form: refused
                 r("TCH-911"), // the owner's own connected address is a seed: allowed
                 r("TCH-904"), // A's own step 2: a follow-up is not a first touch
-                r("TCH-930"), // A's connect to a person A already emailed: one sequence's steps never refuse each other
+                r("TCH-930"), // A's connect to a person A already emailed, though B queued the alias first: A owns the conversation
             ];
             Ok(WriteOutcome { applied: true, events: vec![] })
         }).await.unwrap();
