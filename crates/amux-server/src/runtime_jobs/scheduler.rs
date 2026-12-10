@@ -3096,6 +3096,9 @@ pub async fn scheduler_tick(
     scheduler_tick_inner(store, firing, policy, shadow_seen, deliverer, None).await
 }
 
+/// Runs of each kind (shell, prompt) the scheduler starts at once.
+const DISPATCH_SLOTS: usize = 4;
+
 /// Production dispatch is bounded independently for shell and provider jobs.
 /// One slow shell must not consume the provider slots or stop future ticks.
 #[derive(Default)]
@@ -3121,9 +3124,25 @@ impl FireDispatch {
         }
     }
 
+    #[cfg(test)]
     fn admit(&self, id: &str, shell: bool) -> bool {
-        !self.active.values().any(|(active, _)| active == id)
-            && self.active.values().filter(|(_, kind)| *kind == shell).count() < 4
+        self.admit_why(id, shell, false).is_none()
+    }
+
+    /// None when `id` may start now; else why it waits. A `critical` shell
+    /// schedule passes the slot cap (it still never runs twice at once).
+    /// mixpeek-meta-worker, 12-10: SCHED-3727, `every 1m` shell, fired every
+    /// 3-5 minutes while four other shell runs held the slots, and the tick
+    /// only bumped a count, so nothing on the row or in the log named it.
+    fn admit_why(&self, id: &str, shell: bool, critical: bool) -> Option<String> {
+        if self.active.values().any(|(active, _)| active == id) {
+            return Some("its previous run is still going".into());
+        }
+        let busy: Vec<&str> = self.active.values().filter(|(_, kind)| *kind == shell).map(|(i, _)| i.as_str()).collect();
+        if busy.len() < DISPATCH_SLOTS || (shell && critical) {
+            return None;
+        }
+        Some(format!("all {DISPATCH_SLOTS} {} slots are running: {}", if shell { "shell" } else { "prompt" }, busy.join(", ")))
     }
 }
 
@@ -3289,8 +3308,30 @@ async fn scheduler_tick_inner(
 
         if let Some((queue, live)) = dispatch.as_mut() {
             let shell = sched.str_field("kind") == "shell";
-            if !queue.admit(&id, shell) {
+            if let Some(why) = queue.admit_why(&id, shell, critical_gate(&sched) == Some("shell")) {
                 report.deferred += 1;
+                // Once per due time: the row and the log say why it waits.
+                let key = format!("slot:{id}");
+                if shadow_seen.get(&key) != Some(&due_at) {
+                    shadow_seen.insert(key, due_at.clone());
+                    let reason = format!("waiting for a dispatch slot: {why}; set critical=1 on a shell schedule that must run on time");
+                    let (wid, wwhy) = (id.clone(), reason.clone());
+                    if let Err(e) = store
+                        .write_async(move |c| {
+                            c.execute(
+                                "UPDATE schedules SET last_delivery='deferred', last_refusal_reason=?1 WHERE id=?2",
+                                rusqlite::params![wwhy, wid],
+                            )?;
+                            Ok(WriteOutcome { applied: true, events: vec![] })
+                        })
+                        .await
+                    {
+                        tracing::warn!(schedule = %id, error = %e, verdict = "schedule_slot_wait_unrecorded",
+                            "a slot wait could not be written to the schedule row");
+                    }
+                    tracing::warn!(schedule = %id, due = %due_at, why = %why, measured = true, n_considered = 1,
+                        verdict = "schedule_waiting_for_slot", "a due schedule waits for a dispatch slot; its row says why");
+                }
                 continue;
             }
             let owned_store = store.clone();
@@ -4982,6 +5023,24 @@ mod tests {
         assert!(runs[0].1.contains("delivery outcome unknown"));
         assert_eq!(runs[0].2,"unknown");
         assert!(!get_schedule(&conn,"PANIC-CLAIM").unwrap().unwrap().enabled(), "uncertain one-off work is not replayed");
+    }
+
+    // mixpeek-meta-worker, 12-10 (SCHED-3727): a full shell slot set used to
+    // skip a due schedule silently. Now the wait names the runs holding the
+    // slots, and a critical shell schedule passes the cap.
+    #[tokio::test]
+    async fn a_full_slot_set_says_who_holds_it_and_a_critical_shell_passes() {
+        let mut queue = FireDispatch::default();
+        for i in 0..DISPATCH_SLOTS {
+            let h = queue.tasks.spawn(async { tokio::time::sleep(std::time::Duration::from_secs(30)).await; Ok(true) });
+            queue.active.insert(h.id(), (format!("LONG-{i}"), true));
+        }
+        let why = queue.admit_why("EVERY-1M", true, false).expect("four running shells fill the slots");
+        assert!(why.contains("all 4 shell slots") && why.contains("LONG-0") && why.contains("LONG-3"), "{why}");
+        assert_eq!(queue.admit_why("EVERY-1M", true, true), None, "a critical shell schedule passes the cap");
+        assert_eq!(queue.admit_why("PROMPT-1", false, false), None, "prompt slots are counted apart");
+        assert!(queue.admit_why("LONG-1", true, true).is_some(), "never twice at once, critical or not");
+        queue.tasks.abort_all();
     }
 
     #[tokio::test]
