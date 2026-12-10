@@ -14,7 +14,7 @@ older than the server you are talking to.
 | Every API family with a one-line summary | `GET /api/discover` |
 | One family: its routes, methods and the docs of the code that serves them | `GET /api/discover/{family}` (for example `crm`, `board`, `workers`) |
 | Where something is, by words | `GET /api/discover/search?q=send+email` |
-| The same through MCP | `POST /api/mcp-server` (tools `discover`, `search`, `call`, `troubleshoot`, `events`) |
+| The same through MCP | `POST /api/mcp-server` (tools `discover`, `search`, `call`, `troubleshoot`, `session`, `ask`, `events`) |
 | Every route with its methods | `GET /api/debug/routes` |
 | The events you can subscribe to, with their fields | `GET /api/subscriptions/catalog` |
 | The CLI | `amux help` (and `amux help <verb>`) |
@@ -89,7 +89,12 @@ When something does not work, in this order:
 6. `GET /api/debug/routes`: whether the route you called exists, and its methods.
 7. Your own worker: `GET /api/workers/{you}` for status, limits and why it is waiting.
 
-The MCP tool `troubleshoot` runs steps 1 to 4 and returns them together.
+The MCP tool `troubleshoot` runs steps 1 to 4 and reads the machine's pressure
+(`GET /api/resources`), then answers with one `verdict`: `ok`, `wait` (busy:
+heavy work is refused or a deploy is in progress, so retry later) or `degraded`
+(something is broken), with its `reason` and the counts behind it. Pass
+`detail: true` for every source's full payload. The MCP tool `session` answers
+for one worker whether it is working, idle or waiting on the owner.
 
 Raw logs live in `~/.amux/logs/server-rs.log` on the host (grep with `-a`).
 
