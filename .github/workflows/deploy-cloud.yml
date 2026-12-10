@@ -100,9 +100,19 @@ jobs:
     # this one `if` is the auto-deploy gate: run on a manual dispatch, or on a
     # `rust` CI run that SUCCEEDED. A failed or PR CI run leaves this skipped,
     # which skips build+deploy too (a skipped need does not satisfy `needs`).
+    # ONLY A PUSH TO THIS REPO'S main (security report, agentsink, 12-10):
+    # `branches: [main]` above filters on the head branch NAME, so a fork pull
+    # request whose head branch is called main, once its `rust` run succeeded,
+    # passed this gate, and build/deploy then checked out its head_sha: outsider
+    # code pushed to ghcr.io/mixpeek/amux and deployed to the gateway. The run
+    # must be a push, from this repository, on main.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
       # Pin to the exact commit CI passed, not branch-latest: on a workflow_run
