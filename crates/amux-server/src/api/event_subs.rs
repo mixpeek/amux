@@ -288,22 +288,71 @@ pub(crate) fn meaning(event_type: &str) -> Option<&'static str> {
 
 const SAMPLES_PER_TYPE: i64 = 20;
 
-/// How long a computed catalog is served again. It scans every event of the
-/// last `days` (about 366k rows for a week on 2026-12-09), which took over 6s
-/// under load and made the MCP `events` tool look hung (Muse, 2026-12-09).
-/// Event types change slowly, so two minutes old is fresh enough.
-pub(crate) const CATALOG_TTL_S: f64 = 120.0;
+/// How long a computed catalog counts as fresh. Computing it groups a week of
+/// session_events, and SQLite plans that as a walk of the whole table (1.0M
+/// rows on 2026-12-10) that took 38-52s once the pages were cold, which made
+/// the MCP `events` tool look hung (Muse, 2026-12-09). Event types change
+/// slowly, so a stale catalog is served at once while a fresh one is
+/// computed in the background ([`catalog_served`]), and the server warms it
+/// at boot ([`warm_catalog`]).
+pub(crate) const CATALOG_TTL_S: f64 = 900.0;
 
 fn catalog_cache() -> &'static std::sync::Mutex<std::collections::HashMap<i64, (f64, Value)>> {
     static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<i64, (f64, Value)>>> = std::sync::OnceLock::new();
     C.get_or_init(Default::default)
 }
 
-/// The catalog for `days` computed within [`CATALOG_TTL_S`], if any, with its age.
+/// The last catalog computed for `days`, fresh or not, with its age.
 pub(crate) fn cached_catalog(days: i64, now: f64) -> Option<(Value, f64)> {
     let c = catalog_cache().lock().ok()?;
     let (at, v) = c.get(&days)?;
-    (now - at < CATALOG_TTL_S).then(|| (v.clone(), now - at))
+    Some((v.clone(), now - at))
+}
+
+fn refreshing() -> &'static std::sync::Mutex<std::collections::HashSet<i64>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Recompute the catalog for `days` in the background, one at a time per `days`.
+pub(crate) fn refresh_catalog(state: &AppState, days: i64) {
+    if !refreshing().lock().map(|mut r| r.insert(days)).unwrap_or(false) {
+        return;
+    }
+    let store = state.store.clone();
+    tokio::spawn(async move {
+        let t = std::time::Instant::now();
+        let r = store.read_async(move |conn| Ok(catalog_remembered(conn, days)?)).await;
+        if let Ok(mut set) = refreshing().lock() {
+            set.remove(&days);
+        }
+        match r {
+            Ok(_) => tracing::info!(days, took_ms = t.elapsed().as_millis() as u64, measured = true, n_considered = 1,
+                verdict = "event_catalog_refreshed", "event catalog recomputed in the background"),
+            Err(e) => tracing::warn!(days, error = %e, measured = false, n_considered = 0,
+                verdict = "event_catalog_refresh_failed", "event catalog could not be recomputed; the last one is still served"),
+        }
+    });
+}
+
+/// The catalog a caller gets: the cached one at once (refreshed in the
+/// background when older than [`CATALOG_TTL_S`]), or a computed one when
+/// none exists yet.
+pub(crate) async fn catalog_served(state: &AppState, days: i64) -> Result<Value, String> {
+    if let Some((mut v, age)) = cached_catalog(days, crate::config::now_f64()) {
+        if age >= CATALOG_TTL_S {
+            refresh_catalog(state, days);
+        }
+        v["cached_age_s"] = json!(age.round());
+        v["stale"] = json!(age >= CATALOG_TTL_S);
+        return Ok(v);
+    }
+    state.store.read_async(move |conn| Ok(catalog_remembered(conn, days)?)).await.map_err(|e| e.to_string())
+}
+
+/// Compute the week's catalog once at boot, so no caller waits on a cold scan.
+pub(crate) fn warm_catalog(state: &AppState) {
+    refresh_catalog(state, 7);
 }
 
 /// [`catalog`], remembered. Call it inside the read so a caller that stops
@@ -834,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn a_computed_catalog_is_served_again_until_it_is_two_minutes_old() {
+    fn a_computed_catalog_is_served_again_and_says_its_age_once_stale() {
         let conn = crate::db::migrate::test_memdb();
         let days = 61; // a key no other test uses
         assert!(cached_catalog(days, crate::config::now_f64()).is_none());
@@ -843,7 +892,8 @@ mod tests {
         let (hit, age) = cached_catalog(days, now).expect("remembered");
         assert_eq!(hit, v);
         assert!(age < 5.0);
-        assert!(cached_catalog(days, now + CATALOG_TTL_S + 1.0).is_none(), "stale after the TTL");
+        let (_, old) = cached_catalog(days, now + CATALOG_TTL_S + 1.0).expect("a stale catalog is still served");
+        assert!(old > CATALOG_TTL_S, "and says how old it is");
     }
 
     #[test]
