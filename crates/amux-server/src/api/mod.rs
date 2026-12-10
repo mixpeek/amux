@@ -73,6 +73,7 @@ pub mod move_bundle;
 pub mod connection;
 pub mod gcal;
 pub mod connectors;
+pub mod pending_question;
 pub mod criteria;
 pub mod crm;
 pub mod crm_accounts;

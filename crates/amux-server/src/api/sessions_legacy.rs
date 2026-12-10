@@ -4383,7 +4383,7 @@ pub(crate) fn is_chrome_line(cl: &str) -> bool {
 /// the SPA calls `.map()` on it (app.js:2602), so the previous line COUNT
 /// failed its `&& s.preview_lines.length` check and previews silently never
 /// rendered on the Rust side (AMUX-2588).
-fn preview_of(raw: &str) -> (String, Vec<String>) {
+fn preview_of(raw: &str) -> (String, Vec<String>, usize) {
     let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
     let preview = lines
         .iter()
@@ -4417,6 +4417,7 @@ fn preview_of(raw: &str) -> (String, Vec<String>) {
         }
         intelligible.push(strip_elapsed_suffix(&chars_truncate(&cl, 200)));
     }
+    let total = intelligible.len();
     let preview_lines: Vec<String> = if intelligible.is_empty() {
         // Fallback: last few non-empty stripped lines (spinner/tool output).
         let start = lines.len().saturating_sub(8);
@@ -4431,7 +4432,7 @@ fn preview_of(raw: &str) -> (String, Vec<String>) {
         let s = intelligible.len().saturating_sub(5);
         intelligible[s..].to_vec()
     };
-    (preview, preview_lines)
+    (preview, preview_lines, total)
 }
 
 /// Drop a trailing elapsed-time counter — `3m 17s`, `47s`, `1h 2m 3s` —
@@ -8069,13 +8070,23 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         for v in out.iter_mut() {
-            if let Some(name) = v["name"].as_str() {
+            if let Some(owned) = v["name"].as_str().map(str::to_string) {
+                let name = owned.as_str();
                 if let Some(raw) = raws.get(name) {
-                    let (preview, lines) = preview_of(raw);
+                    let (preview, lines, total) = preview_of(raw);
+                    // A tail must say it is one: a reader of the last five
+                    // lines took a four-option menu for a two-option one
+                    // (owner via Muse, 2026-12-09). The whole menu is in
+                    // `pending_question`.
+                    if let Some(q) = super::pending_question::pending_question(name, &strip_ansi(raw), signals.now) {
+                        v["pending_question"] = q;
+                    }
                     if !lines.is_empty() {
                         sticky.insert(name.to_string(), (preview.clone(), lines.clone()));
                         v["preview"] = json!(preview);
                         v["preview_lines"] = json!(lines);
+                        v["preview_lines_total"] = json!(total.max(lines.len()));
+                        v["preview_truncated"] = json!(total > lines.len());
                     } else if let Some((sp, sl)) = sticky.get(name) {
                         v["preview"] = json!(sp);
                         v["preview_lines"] = json!(sl);
@@ -9769,7 +9780,7 @@ pub(crate) mod tests {
                    ok\n\
                    Implemented the fix in board.rs\n\
                    x\n";
-        let (preview, lines) = preview_of(raw);
+        let (preview, lines, _) = preview_of(raw);
         // Scalar preview: last intelligible line (skips ⏵⏵, short, low-alnum).
         assert_eq!(preview, "Implemented the fix in board.rs");
         // Array: bars (low alnum ratio), the ⏵⏵ line, and <=2-char lines
@@ -9786,7 +9797,7 @@ pub(crate) mod tests {
                    \u{276f}\u{a0}\n\
                    ──────\n\
                    \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)\n";
-        let (preview, _) = preview_of(raw);
+        let (preview, _, _) = preview_of(raw);
         assert_eq!(preview, "Some output text");
     }
 
@@ -9794,7 +9805,7 @@ pub(crate) mod tests {
     fn preview_lines_falls_back_to_raw_tail_when_nothing_intelligible() {
         // Every line >3 chars with alnum ratio < 0.3 -> nothing intelligible.
         let raw = "════\n────\n╭──╮\n";
-        let (_, lines) = preview_of(raw);
+        let (_, lines, _) = preview_of(raw);
         // Fallback keeps the stripped non-empty tail lines (py:20314-20316).
         assert_eq!(lines, vec!["════", "────", "╭──╮"]);
     }
@@ -9802,7 +9813,7 @@ pub(crate) mod tests {
     #[test]
     fn preview_truncates_at_python_lengths() {
         let long = "a".repeat(300);
-        let (preview, lines) = preview_of(&long);
+        let (preview, lines, _) = preview_of(&long);
         assert_eq!(preview.chars().count(), 120);
         assert_eq!(lines[0].chars().count(), 200);
     }

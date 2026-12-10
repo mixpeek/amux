@@ -29961,6 +29961,7 @@ async fn post_dispatch(
             instructions_post_verb(state, name, body).await
         }
         "keys" => keys_verb(name, body).await,
+        "answer" => answer_verb(name, body).await,
         "resize" => resize_verb(name, body).await,
         // "agent-nav" DELETED (ARE-7): it drove Claude Code's subagents panel
         // by pane-verified keystrokes, keyed on a "⏺ main" row the TUI no
@@ -32401,6 +32402,104 @@ pub(crate) async fn resize_verb(name: &str, body: &Value) -> Response {
     }
     let (ok, msg) = resize_pane(name, cols, rows).await;
     j200(json!({"ok": true, "resized": ok, "message": msg}))
+}
+
+/// `POST /api/sessions/<n>/answer`: answer the menu the worker is waiting on
+/// (its `pending_question`), with no one at the terminal (owner via Muse,
+/// 2026-12-09: "full API parity for the interaction").
+///
+/// - `{"option": N}` chooses option N.
+/// - `{"text": "..."}` answers in words: it chooses the menu's free-text option
+///   ("Type something else"), or `option` when given, then types the text.
+/// - `{"cancel": true}` presses Escape.
+///
+/// Before this an outside agent could not answer one: `keys` took digits 1-3
+/// only, nothing said which key chose which option, and a steer queued behind
+/// the menu. Claude Code has no API for answering its menu, so this drives the
+/// keys and then reads the pane again: `effect` (menu_closed, next_question,
+/// menu_still_open, cancelled), the worker's `status` and `resumed` say what
+/// actually happened, since tmux accepting keys proves nothing about the TUI.
+pub(crate) async fn answer_verb(name: &str, body: &Value) -> Response {
+    let read = |raw: &str| crate::api::pending_question::parse_screen(&crate::api::sessions_legacy::strip_ansi(raw));
+    let before = tmux_capture_live_frame(name).await;
+    let Some(q) = read(&before) else {
+        return jresp(StatusCode::CONFLICT, json!({"ok": false, "error": "no menu is waiting on this worker", "code": "no_pending_question"}));
+    };
+    let options: Vec<Value> = q["options"].as_array().cloned().unwrap_or_default();
+    let text = body.get("text").and_then(Value::as_str).map(|t| t.replace(['\r', '\n'], " ").trim().to_string()).filter(|t| !t.is_empty());
+    let cancel = body.get("cancel").and_then(Value::as_bool).unwrap_or(false);
+    let asked = body.get("option").and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok())).map(|w| w as usize);
+    let free = options.iter().rev().find(|o| {
+        let l = o["label"].as_str().unwrap_or("").to_lowercase();
+        l.contains("type something") || l.contains("something else") || l == "other" || l.starts_with("other ")
+    }).and_then(|o| o["index"].as_u64()).map(|n| n as usize);
+    let fail = |code: StatusCode, msg: String| jresp(code, json!({"ok": false, "error": msg, "options": options}));
+    if cancel {
+        let (ok, msg) = send_keys_op(name, "Escape").await;
+        if !ok {
+            return fail(StatusCode::CONFLICT, msg);
+        }
+    } else {
+        let want = match (asked, &text) {
+            (Some(n), _) => n,
+            (None, Some(_)) => match free {
+                Some(n) => n,
+                None => return fail(StatusCode::BAD_REQUEST, "this menu has no free-text option; pass option as well as text".into()),
+            },
+            (None, None) => return fail(StatusCode::BAD_REQUEST, "pass option (a pending_question.options[].index), text, or cancel".into()),
+        };
+        if !options.iter().any(|o| o["index"] == want) {
+            return fail(StatusCode::BAD_REQUEST, format!("the menu has no option {want}"));
+        }
+        let first = options.first().and_then(|o| o["index"].as_u64()).unwrap_or(1) as usize;
+        let from = q["selected"].as_u64().map_or(first, |n| n as usize);
+        let (key, n) = if want >= from { ("Down", want - from) } else { ("Up", from - want) };
+        for _ in 0..n {
+            let (ok, msg) = send_keys_op(name, key).await;
+            if !ok {
+                return fail(StatusCode::CONFLICT, msg);
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let (ok, msg) = send_keys_op(name, "Enter").await;
+        if !ok {
+            return fail(StatusCode::CONFLICT, msg);
+        }
+        if let Some(t) = &text {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Err(e) = send_literal(name, t).await {
+                return fail(StatusCode::CONFLICT, format!("chose option {want} but could not type the text: {e}"));
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let (ok, msg) = send_keys_op(name, "Enter").await;
+            if !ok {
+                return fail(StatusCode::CONFLICT, format!("typed the text but could not submit it: {msg}"));
+            }
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let after_raw = tmux_capture_live_frame(name).await;
+    let after = read(&after_raw);
+    let effect = match (&after, cancel) {
+        (None, true) => "cancelled",
+        (None, false) => "menu_closed",
+        (Some(a), _) if a["options"] == q["options"] && a["question"] == q["question"] => "menu_still_open",
+        (Some(_), _) => "next_question",
+    };
+    let status = detect_claude_status(&after_raw);
+    let resumed = after.is_none() && status != "waiting";
+    tracing::info!(session = %name, effect, status = %status, resumed, cancel, typed = text.is_some(), measured = true, n_considered = 1,
+        verdict = "pending_question_answered", "answer verb drove a worker's menu");
+    if effect != "menu_still_open" {
+        update_meta(name, &[("last_send", json!(now_i64()))]);
+    }
+    let chosen = if cancel { None } else { asked.or(free) };
+    j200(json!({
+        "ok": effect != "menu_still_open", "effect": effect, "status": status, "resumed": resumed,
+        "option": chosen, "label": chosen.and_then(|c| options.iter().find(|o| o["index"] == c)).map(|o| o["label"].clone()),
+        "typed": text.is_some(), "pending_question": after,
+        "verify": format!("GET /api/sessions/{name}: status leaves waiting and pending_question is gone"),
+    }))
 }
 
 /// `keys` as a callable verb, so the promoted `/api/workers/{id}/keys`

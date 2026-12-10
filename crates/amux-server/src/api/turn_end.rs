@@ -1347,6 +1347,9 @@ pub(crate) async fn ask_user_question_post(
         return (StatusCode::FORBIDDEN, Json(json!({"error": "an ask may only be reported by the lane asking it"})))
             .into_response();
     }
+    // Kept whatever the intercept decides: it is the menu the lane will show,
+    // read as data by `pending_question` on the session record.
+    super::pending_question::record_ask(name, &body["tool_input"]);
     let allow = |why: &str| {
         tracing::debug!(session = %name, verdict = why, "ask intercept: question allowed through");
         Json(json!({"decision": "allow", "why": why})).into_response()
