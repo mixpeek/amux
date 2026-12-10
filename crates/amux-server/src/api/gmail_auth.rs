@@ -40,7 +40,7 @@ use crate::integrations::email::{
     connected_accounts_in, default_amux_home, html_escape, urlencode, HttpTransport,
     ReqwestTransport, DEFAULT_TOKEN_URI, GMAIL_BASE,
 };
-use crate::integrations::oauth_store;
+use crate::integrations::{google_grant, oauth_store};
 use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -798,6 +798,8 @@ pub async fn callback(
             ),
         );
     }
+    // Consent time, scopes and the mint count (AF-1742). Unparks the account.
+    google_grant::minted(&ctx.home, &account, &body, crate::config::now_f64());
     // A new grant makes the cached verdict stale. Without this, /accounts kept
     // answering needs_reauth for up to HEALTH_TTL_S after a successful
     // reconnect, and claude-rotate skipped the mailbox as dead (2026-10-17).
@@ -979,13 +981,24 @@ async fn probe_health(ctx: &GmailAuthCtx, account: &str) -> String {
             t
         }
     };
+    // Same hourly back-off as every other reader of this grant (AF-1742).
+    let now = crate::config::now_f64();
+    if let google_grant::Gate::Skip { .. } = google_grant::before_refresh(&ctx.home, account, refresh, now) {
+        return "needs_reauth".into();
+    }
     let form = vec![
         ("grant_type".to_string(), "refresh_token".to_string()),
         ("refresh_token".to_string(), refresh.to_string()),
         ("client_id".to_string(), cid.clone()),
         ("client_secret".to_string(), csec.clone()),
     ];
-    match ctx.http.post_form(&token_uri, &form).await {
+    let reply = ctx.http.post_form(&token_uri, &form).await;
+    if let Ok((st, body)) = &reply {
+        if *st >= 400 {
+            google_grant::refresh_failed(&ctx.home, account, refresh, *st, body, now);
+        }
+    }
+    match reply {
         Ok((st, body)) if st < 400 => {
             let new_access = body
                 .get("access_token")
@@ -1011,6 +1024,7 @@ async fn probe_health(ctx: &GmailAuthCtx, account: &str) -> String {
             {
                 return "storage_error".into();
             }
+            google_grant::refresh_ok(&ctx.home, account, refresh, &body, now);
             match ctx.http.get(&profile_url, Some(new_access)).await {
                 Ok((st2, _)) if st2 < 400 => "ok".into(),
                 _ => "not_connected".into(),

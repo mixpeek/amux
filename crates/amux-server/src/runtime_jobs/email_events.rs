@@ -138,6 +138,13 @@ async fn tick(state: &AppState, client: &GmailClient, seen: &Seen) {
         let q = format!("in:inbox after:{}", chrono::Utc::now().timestamp() - 86_400);
         let listed = match tokio::time::timeout(std::time::Duration::from_secs(20), client.list_ids(&account, &q, WINDOW, None)).await {
             Ok(Ok(v)) => v["messages"].as_array().cloned().unwrap_or_default(),
+            // A parked grant (AF-1742) was skipped without calling Google; its
+            // loss and hourly probe are already logged as google_grant_*.
+            Ok(Err(e)) if e.starts_with(crate::integrations::google_grant::PARKED_PREFIX) => {
+                tracing::debug!(target: "amux::email_events", account = %account, verdict = "email_events_grant_parked",
+                    "inbox skipped: its Google grant is parked until the hourly probe or a reconnect");
+                continue;
+            }
             Ok(Err(e)) => {
                 tracing::warn!(target: "amux::email_events", account = %account, error = %e, measured = false,
                     verdict = "email_events_read_failed", "the inbox could not be read; no email events this tick");

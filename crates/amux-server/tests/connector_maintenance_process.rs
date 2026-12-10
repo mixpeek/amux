@@ -110,6 +110,10 @@ impl Rig {
             // is covered by e2e/chaos/encryption-at-rest.mjs (governance PR 18).
             .env("AMUX_ENCRYPT_AT_REST", "off")
             .env("AMUX_AUTOFIX_SECS", "0")
+            // The revocation stage below heals the provider and expects the
+            // very next pass to refresh; a rejected Google grant is otherwise
+            // retried once an hour (AF-1742).
+            .env("AMUX_GOOGLE_GRANT_PROBE_S", "0")
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()

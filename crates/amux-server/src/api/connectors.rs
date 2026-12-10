@@ -50,7 +50,7 @@ use crate::integrations::email::{
     DEFAULT_TOKEN_URI, HttpTransport, ReqwestTransport, base64url_nopad, connected_accounts_in,
     html_escape,
 };
-use crate::integrations::oauth_store;
+use crate::integrations::{google_grant, oauth_store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -2454,6 +2454,11 @@ async fn complete_exchange(
             })
             .is_ok();
     }
+    if family == "google" {
+        // Consent time, scopes and the mint count: what a later invalid_grant
+        // is reasoned from (AF-1742). Unparks the account.
+        google_grant::minted(&ctx.home, &account, &body, now_ts());
+    }
     supersede_tests_after_grant(&ctx.home, &family, &account);
     // The accounts rollup caches for ROLLUP_TTL_S. Without this the Google
     // card read "Connections (0)" for five minutes after hello@amux.io's grant
@@ -3488,13 +3493,45 @@ async fn mint_with_lifetime(
             t
         }
     };
+    // A Google grant already rejected is tried once an hour, not on every
+    // mint (AF-1742: gcal and the canary re-presented a dead token for weeks).
+    let now = now_ts();
+    if family == "google" {
+        if let google_grant::Gate::Skip { since, next_probe_in } =
+            google_grant::before_refresh(&ctx.home, account, &refresh, now)
+        {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "status": "needs_reauth",
+                    "detail": google_grant::parked_error(account, since, next_probe_in, now),
+                    "next_probe_in_s": next_probe_in.ceil() as u64,
+                    "reconnect": format!("POST /api/connectors/{family}/auth?account={account} → open authorize_url, approve"),
+                })),
+            )
+                .into_response();
+        }
+    }
     let form = vec![
         ("grant_type".to_string(), "refresh_token".to_string()),
         ("refresh_token".to_string(), refresh.clone()),
         ("client_id".to_string(), s("client_id")),
         ("client_secret".to_string(), s("client_secret")),
     ];
-    match ctx.http.post_form(&token_uri, &form).await {
+    let reply = ctx.http.post_form(&token_uri, &form).await;
+    if family == "google" {
+        match &reply {
+            Ok((st, body)) if *st >= 400 || body.get("error").is_some() => {
+                google_grant::refresh_failed(&ctx.home, account, &refresh, *st, body, now)
+            }
+            Ok((_, body)) if body.get("access_token").and_then(Value::as_str).is_some_and(|a| !a.is_empty()) => {
+                google_grant::refresh_ok(&ctx.home, account, &refresh, body, now)
+            }
+            _ => {}
+        }
+    }
+    match reply {
         Ok((_, body)) if matches!(body.get("error").and_then(Value::as_str), Some("invalid_grant" | "invalid_refresh_token" | "token_revoked" | "token_expired" | "invalid_auth")) => {
             tracing::warn!(
                 connector=id, family, account,
@@ -3811,9 +3848,14 @@ pub(crate) async fn accounts_rollup(
                 "account has a Gmail grant but no Google grant: calendar, drive and docs are not authorized"
             );
         }
+        // What amux recorded about the Google grant (AF-1742): consent time,
+        // scopes, mint count, the provider's last refusal, the hourly probe.
+        let grant = (families.contains_key("google") || families.contains_key("gmail"))
+            .then(|| google_grant::public_record(home, &account, now_ts()));
         accounts.push(json!({
             "account": account,
             "families": families,
+            "grant": grant,
             "canary": canaries.get(&account).cloned().map(Value::Object),
             "needs_reauth": !broken.is_empty(),
             "reconnect": reconnect,
@@ -3918,13 +3960,24 @@ async fn probe_google_refresh(
             t
         }
     };
+    // The canary obeys the same hourly back-off as every reader (AF-1742).
+    let now = now_ts();
+    if let google_grant::Gate::Skip { .. } = google_grant::before_refresh(home, account, &refresh, now) {
+        return "needs_reauth".into();
+    }
     let form = vec![
         ("grant_type".to_string(), "refresh_token".to_string()),
-        ("refresh_token".to_string(), refresh),
+        ("refresh_token".to_string(), refresh.clone()),
         ("client_id".to_string(), s("client_id")),
         ("client_secret".to_string(), s("client_secret")),
     ];
-    match http.post_form(&token_uri, &form).await {
+    let reply = http.post_form(&token_uri, &form).await;
+    if let Ok((st, body)) = &reply {
+        if *st >= 400 {
+            google_grant::refresh_failed(home, account, &refresh, *st, body, now);
+        }
+    }
+    match reply {
         Ok((st, body)) if st < 400 => {
             let access = body
                 .get("access_token")
@@ -3940,6 +3993,7 @@ async fn probe_google_refresh(
             if oauth_store::persist_refresh(home, "google", account, path, &tf, updated).is_err() {
                 return "storage_error".into();
             }
+            google_grant::refresh_ok(home, account, &refresh, &body, now);
             "ok".into()
         }
         Ok((_, body)) if body.to_string().contains("invalid_grant") => {
@@ -5439,6 +5493,18 @@ mod tests {
                 .contains("/api/connectors/google/auth?account=hello@amux.io"),
             "{v}"
         );
+        // AF-1742: the next mint inside the hour (gcal, a worker) does not
+        // present the rejected token again. The mock has no second answer, so
+        // a call would read as a 502 transport failure, not this 409.
+        let (st, v) = send_json(&app, "POST", "/api/connectors/google-calendar/token?account=hello%40amux.io").await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v["detail"].as_str().unwrap().starts_with(google_grant::PARKED_PREFIX), "{v}");
+        assert!(v["next_probe_in_s"].as_u64().unwrap() > 3000, "{v}");
+        let (_, accounts) = send_json(&app, "GET", "/api/connectors/accounts").await;
+        let row = &accounts["accounts"][0];
+        assert_eq!(row["grant"]["last_refresh_error"]["error"], json!("invalid_grant"), "{accounts}");
+        assert!(row["grant"]["parked_since"].is_number(), "{accounts}");
+        assert!(!accounts.to_string().contains("PLACEHOLDER_RT"), "the rollup leaked a refresh token");
     }
 
     #[tokio::test]
@@ -5559,16 +5625,23 @@ mod tests {
         run(dead(), t0 + 90_000.0).await;
         assert_eq!(sent(&mail), 2);
         assert!(mail.lock().unwrap()[1].2.contains("broken for 25 hours"), "{:?}", mail.lock().unwrap()[1]);
+        // AF-1742: no daily reminder. Day 2 is quiet, day 3 reminds.
+        run(dead(), t0 + 2.0 * 86_400.0 + 60.0).await;
+        assert_eq!(sent(&mail), 2, "a day-2 reminder was sent");
+        run(dead(), t0 + 3.0 * 86_400.0 + 60.0).await;
+        assert_eq!(sent(&mail), 3);
+        assert!(mail.lock().unwrap()[2].2.contains("once more at 7 days"), "{:?}", mail.lock().unwrap()[2]);
 
         // The report still names it, but the account works now (a cached
         // verdict from before a reconnect): no alert, and the record clears.
-        let out = run(vec![("GET", "/profile", 200, json!({ "emailAddress": "broken@x.io" }))], t0 + 90_100.0).await;
-        assert_eq!(sent(&mail), 2, "{out}");
+        let later = t0 + 3.0 * 86_400.0 + 120.0;
+        let out = run(vec![("GET", "/profile", 200, json!({ "emailAddress": "broken@x.io" }))], later).await;
+        assert_eq!(sent(&mail), 3, "{out}");
         assert_eq!(out["healed"], json!(["broken@x.io"]), "{out}");
         // Broken again: told at once, not a day later.
-        run(dead(), t0 + 90_200.0).await;
-        assert_eq!(sent(&mail), 3);
-        assert!(!mail.lock().unwrap()[2].2.contains("broken for"), "a new break is not a reminder");
+        run(dead(), later + 100.0).await;
+        assert_eq!(sent(&mail), 4);
+        assert!(!mail.lock().unwrap()[3].2.contains("broken for"), "a new break is not a reminder");
     }
 
     #[tokio::test]

@@ -26,6 +26,7 @@ pub mod computer_mac;
 pub mod email;
 pub mod local_mailbox;
 pub(crate) mod at_rest;
+pub(crate) mod google_grant;
 pub(crate) mod oauth_store;
 pub(crate) mod secure_store;
 pub mod gcal_sync;

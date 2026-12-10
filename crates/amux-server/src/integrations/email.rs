@@ -29,7 +29,7 @@
 //! All HTTP goes through the [`HttpTransport`] trait so tests mock the wire
 //! and never touch the network.
 
-use super::oauth_store;
+use super::{google_grant, oauth_store};
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -1131,14 +1131,23 @@ impl GmailClient {
         let refresh = tf
             .refresh_token
             .ok_or_else(|| "not_connected (no refresh_token stored)".to_string())?;
+        // A grant Google already rejected is tried once an hour, not on every
+        // read (AF-1742: the events reader asked every minute for 22 days).
+        let now = crate::config::now_f64();
+        if let google_grant::Gate::Skip { since, next_probe_in } =
+            google_grant::before_refresh(&self.home, account, &refresh, now)
+        {
+            return Err(google_grant::parked_error(account, since, next_probe_in, now));
+        }
         let form = vec![
             ("grant_type".into(), "refresh_token".into()),
-            ("refresh_token".into(), refresh),
+            ("refresh_token".into(), refresh.clone()),
             ("client_id".into(), tf.client_id.clone()),
             ("client_secret".into(), tf.client_secret.clone()),
         ];
         let (status, body) = self.http.post_form(&tf.token_uri, &form).await?;
         if status >= 400 {
+            google_grant::refresh_failed(&self.home, account, &refresh, status, &body, now);
             return Err(format!("token refresh failed ({status}): {body}"));
         }
         // Legacy client config may supply these fields; preserve all other
@@ -1152,6 +1161,7 @@ impl GmailClient {
         let access = updated["token"].as_str().unwrap().to_string();
         oauth_store::persist_refresh(&self.home, "google", account, &path, &document, updated)
             .map_err(|e| e.to_string())?;
+        google_grant::refresh_ok(&self.home, account, &refresh, &body, now);
         Ok(access)
     }
 
@@ -3893,6 +3903,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("invalid_grant"), "{err}");
+    }
+
+    /// AF-1742: the events reader asked Google every minute for a grant it had
+    /// already rejected. The second read inside the hour must not call Google.
+    #[tokio::test]
+    async fn a_rejected_grant_is_not_refreshed_again_within_the_hour() {
+        let home = temp_home_with_token("acct@example.com", false);
+        let http = MockHttp::new(vec![
+            ("FORM", "oauth2.googleapis.com/token", 400,
+                json!({ "error": "invalid_grant", "error_description": "Bad Request" })),
+            ("FORM", "oauth2.googleapis.com/token", 400,
+                json!({ "error": "invalid_grant", "error_description": "Bad Request" })),
+        ]);
+        let client = GmailClient::new(http.clone(), home.path().to_path_buf());
+        let first = client.access_token("acct@example.com", None).await.unwrap_err();
+        assert!(first.starts_with("token refresh failed (400)"), "{first}");
+        let second = client.access_token("acct@example.com", None).await.unwrap_err();
+        assert!(second.starts_with(google_grant::PARKED_PREFIX) && second.contains("invalid_grant"), "{second}");
+        let forms = http.calls.lock().unwrap().iter().filter(|(m, _, _)| m == "FORM").count();
+        assert_eq!(forms, 1, "the parked grant was presented to Google again");
+        let rec = google_grant::public_record(home.path(), "acct@example.com", crate::config::now_f64());
+        assert_eq!(rec["last_refresh_error"]["error_description"], json!("Bad Request"));
+        assert!(rec["parked_since"].is_number(), "{rec}");
     }
 
     #[test]
