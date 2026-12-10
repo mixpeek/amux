@@ -1306,9 +1306,25 @@ async fn patch_sequence(State(state): State<AppState>, Path(id): Path<String>, J
             let n = conn.execute(
                 "UPDATE crm_sequences SET name=COALESCE(?2,name), goal=COALESCE(?3,goal), steps=COALESCE(?4,steps), assignee=COALESCE(?5,assignee), \
                  stop_on_reply=COALESCE(?6,stop_on_reply), campaign_id=COALESCE(?8,campaign_id), mailboxes=COALESCE(?9,mailboxes), updated=?7 WHERE id=?1 AND deleted IS NULL",
-                rusqlite::params![&id, name, goal, steps, assignee, stop.map(|b| b as i64), now_secs(), campaign, mailboxes],
+                rusqlite::params![&id, name, goal, steps, &assignee, stop.map(|b| b as i64), now_secs(), campaign, mailboxes],
             )?;
             let mut events = if n > 0 { vec![ev("crm_sequence", &id, MutationKind::Updated)] } else { vec![] };
+            // A NEW ASSIGNEE TAKES THE OPEN TOUCHES TOO (gtm-campaigns, 12-10):
+            // SEQ-34 was reassigned to amux, and its 10 sequence-approved LinkedIn
+            // connects still named gtm-campaigns, which had stopped, so nobody
+            // typed them. Done, failed and skipped touches keep who did them.
+            if let (true, Some(a)) = (n > 0, assignee.as_deref().filter(|a| !a.trim().is_empty())) {
+                let moved = conn.execute(
+                    "UPDATE crm_touches SET assignee=?2, updated=?3 WHERE sequence=?1 AND deleted IS NULL \
+                     AND status IN ('planned','drafted','approved') AND assignee<>?2",
+                    rusqlite::params![&id, a, now_secs()],
+                )?;
+                if moved > 0 {
+                    tracing::info!(target: "amux::crm", sequence = %id, assignee = %a, moved, measured = true, n_considered = moved,
+                        verdict = "crm_sequence_assignee_carried", "a sequence's new assignee takes its open touches");
+                    events.push(ev("crm_touch", "", MutationKind::Updated));
+                }
+            }
             if n > 0 && campaign.is_some() {
                 events.push(ev("crm_campaign", "", MutationKind::Updated));
             }
@@ -1971,6 +1987,12 @@ mod tests {
         let ada_touch = e["enrolled"].as_array().unwrap().iter().find(|x| x["contact_id"] == ids[0].as_str()).unwrap()["touch_id"].as_str().unwrap().to_string();
         let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
         assert_eq!((t[0]["status"].as_str(), t[0]["body"].as_str(), t[0]["assignee"].as_str()), (Some("drafted"), Some("Hi Ada, as CTO at Acme..."), Some("amux-gtm")), "filled from the template");
+        // gtm-campaigns, 12-10 (SEQ-34): a new sequence assignee takes the open touches.
+        let (st, _) = call(&app, "PATCH", &format!("/sequences/{seq}"), &w, Some(json!({"assignee": "amux"}))).await;
+        assert_eq!(st, StatusCode::OK);
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={}", ids[0]), &w, None).await;
+        assert_eq!(t[0]["assignee"].as_str(), Some("amux"), "the open touch follows the sequence's assignee: {t}");
+        call(&app, "PATCH", &format!("/sequences/{seq}"), &w, Some(json!({"assignee": "amux-gtm"}))).await;
 
         // Due today: announced once.
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();

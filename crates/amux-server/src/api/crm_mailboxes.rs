@@ -551,6 +551,15 @@ fn pool(conn: &rusqlite::Connection) -> rusqlite::Result<Value> {
         let bounced: i64 = conn.query_row(
             "SELECT COUNT(DISTINCT t.contact_id) FROM crm_touches t JOIN crm_contacts c ON c.id=t.contact_id WHERE t.mailbox=?1 AND t.status='done' \
              AND c.bounced_at IS NOT NULL AND c.bounced_at>=t.done_at", [&addr], |r| r.get(0)).unwrap_or(0);
+        // THE RATE THE PAUSE RULE USES (mxp-brand-a-day, 12-10): the card showed
+        // the all-time rate (runmixpeek 0.055, 3 of 55, all before 12-09) beside
+        // record_bounce's 7-day rule, which read 0 of 9, and a lane asked for a
+        // hold the rail correctly was not applying.
+        let sent_7d: i64 = conn.query_row("SELECT COUNT(*) FROM crm_touches WHERE mailbox=?1 AND status='done' AND done_at>=?2 AND deleted IS NULL",
+            rusqlite::params![&addr, week], |r| r.get(0)).unwrap_or(0);
+        let bounced_7d: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT t.contact_id) FROM crm_touches t JOIN crm_contacts c ON c.id=t.contact_id WHERE t.mailbox=?1 AND t.status='done' \
+             AND t.done_at>=?2 AND c.bounced_at IS NOT NULL AND c.bounced_at>=t.done_at", rusqlite::params![&addr, week], |r| r.get(0)).unwrap_or(0);
         let replied: i64 = conn.query_row(
             "SELECT COUNT(DISTINCT t.contact_id) FROM crm_touches t WHERE t.mailbox=?1 AND t.status='done' \
              AND EXISTS (SELECT 1 FROM crm_interactions i WHERE i.contact_id=t.contact_id AND i.direction='in' AND i.created>=t.done_at)", [&addr], |r| r.get(0)).unwrap_or(0);
@@ -570,7 +579,10 @@ fn pool(conn: &rusqlite::Connection) -> rusqlite::Result<Value> {
         m["sent_today"] = json!(sends_since(conn, &addr, day));
         m["sent_7d"] = json!(sends_since(conn, &addr, week));
         m["sent_total"] = json!(sent_total);
-        m["bounce_rate"] = rate(bounced);
+        m["bounce_rate"] = if sent_7d == 0 { Value::Null } else { json!((bounced_7d as f64 / sent_7d as f64 * 1000.0).round() / 1000.0) };
+        m["bounce_window"] = json!("7d");
+        m["bounced_7d"] = json!(bounced_7d);
+        m["bounce_rate_all_time"] = rate(bounced);
         m["reply_rate"] = rate(replied);
         m["warmup_ends"] = json!(warmup_ends(&started, days));
         m["connected"] = json!(connected(&addr));
