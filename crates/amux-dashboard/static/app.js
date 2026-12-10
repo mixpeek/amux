@@ -26563,7 +26563,7 @@ function _expandPeekInput() {
   const ta = document.getElementById('peek-input-fs-ta');
   if (!inp || !fs || !ta) return;
   ta.value = inp.value;
-  _atAttach(ta);
+  _atAttach(ta, { filesWorker: () => _peekComposerTarget() || '' });
   fs.classList.add('open');
   setTimeout(() => { ta.focus(); try { ta.selectionStart = ta.selectionEnd = ta.value.length; } catch (e) {} }, 50);
 }
@@ -28086,6 +28086,82 @@ function _atQuery(inp) {
   return { q: fragment.toLowerCase(), idx: atIdx };
 }
 
+// ── # file references (AF-1779, MSG-138841) ──
+// Typing # in a worker composer lists the files the owner opened recently
+// (amux_files_recent, the Files view's Recent list), the ones opened in THIS
+// worker first. Picking one inserts `@/abs/path`, the form the composer
+// already uses for attachments and Claude Code reads as a file reference.
+//
+// The trigger: the last # before the caret, at the start of the text or
+// after whitespace, with no whitespace between it and the caret. So `#`,
+// `#app` and `see #src/a` open it; `issue#12` and `##` (the # follows a
+// character) and a markdown heading `# Title` (a space follows the #) do not.
+function _hashQuery(inp) {
+  const before = inp.value.slice(0, inp.selectionStart);
+  const idx = before.lastIndexOf('#');
+  if (idx === -1) return null;
+  if (idx > 0 && !/\s/.test(before[idx - 1])) return null;
+  const fragment = before.slice(idx + 1);
+  if (/\s/.test(fragment)) return null;
+  return { q: fragment.toLowerCase(), idx };
+}
+// Recent files for the # list: files only, this worker's first, then the
+// rest; newest first within each. A query fuzzy-matches the file name, or
+// failing that the whole path, and orders by score inside each group.
+function _hashFiles(q, worker) {
+  const out = [];
+  for (const r of _filesRecentGet()) {
+    if (r.type !== 'file') continue;
+    const base = r.path.slice(r.path.lastIndexOf('/') + 1);
+    let f = _fuzzyScore(q, base), onName = true;
+    if (!f) { f = _fuzzyScore(q, r.path); onName = false; if (f) f = { score: f.score - 50, hits: null }; }
+    if (!f) continue;
+    out.push({ path: r.path, base, at: r.at || 0, mine: !!worker && r.worker === worker,
+      score: f.score, hits: onName ? f.hits : null });
+  }
+  out.sort((a, b) => (b.mine - a.mine) || (b.score - a.score) || (b.at - a.at));
+  return out.slice(0, 20);
+}
+function _hashRender(inp, el, pickCall, hq, worker) {
+  const ranked = _hashFiles(hq.q, worker);
+  el._atKind = 'file';
+  el._atSel = -1;
+  if (!ranked.length) {
+    el._atItems = [];
+    if (hq.q) { el.classList.remove('open'); return true; }
+    el.innerHTML = '<div class="ac-item hash-item hash-empty">No recent files yet. Files you open in amux appear here.</div>';
+    el.classList.add('open');
+    return true;
+  }
+  // Section headers (.ac-section, not .ac-item, so keyboard indexes are
+  // unchanged) say which group a row is in, only when this worker has any.
+  const anyMine = ranked.some(r => r.mine);
+  el.innerHTML = ranked.map((r, i) => {
+    const name = r.hits ? [...r.base].map((ch, ci) => r.hits.has(ci) ? `<b>${esc(ch)}</b>` : esc(ch)).join('') : esc(r.base);
+    const dir = r.path.slice(0, r.path.length - r.base.length).replace(/\/$/, '') || '/';
+    let head = '';
+    if (anyMine && i === 0) head = `<div class="ac-section">Opened in ${esc(worker)}</div>`;
+    else if (anyMine && !r.mine && ranked[i - 1].mine) head = '<div class="ac-section">Opened elsewhere</div>';
+    return head + `<div class="ac-item at-item hash-item${r.mine ? ' hash-mine' : ''}" data-path="${esc(r.path)}" onmousedown="event.preventDefault();${pickCall}(${i})" title="${esc(r.path)}">` +
+      `<span class="at-at">#</span><span class="hash-name">${name}</span><span class="ac-desc hash-dir">${esc(dir)}</span></div>`;
+  }).join('') + '<button class="ac-close" onmousedown="event.preventDefault();slashAcDismiss()" title="Close">&times;</button>';
+  el._atItems = ranked.map(r => ({ name: r.path, file: true }));
+  el.classList.add('open');
+  return true;
+}
+// Replace `#query` at the caret with `@/abs/path `.
+function _hashInsert(inp, el, i) {
+  const hq = _hashQuery(inp);
+  const item = el._atItems && el._atItems[i];
+  el.classList.remove('open'); el._atItems = null; el._atSel = -1; el._atKind = '';
+  if (!hq || !item) return;
+  const ref = '@' + item.name + ' ';
+  inp.value = inp.value.slice(0, hq.idx) + ref + inp.value.slice(inp.selectionStart); _draftInputChanged(inp);
+  const pos = hq.idx + ref.length;
+  inp.setSelectionRange(pos, pos);
+  inp.focus({ preventScroll: true });
+}
+
 // Fuzzy subsequence match + score: chars of the query must appear in order in
 // the name. Rewards contiguous runs, start-of-name / word-boundary hits, and a
 // shorter name — so "mg"→mixpeek-general, "gen"→…-general beats …-orchestrator.
@@ -28123,6 +28199,7 @@ function _atGenPick(i) {
   const cur = _atGenCur;
   if (!cur || !cur.dd._atItems || !cur.dd._atItems[i]) return;
   const inp = cur.inp;
+  if (cur.dd._atKind === 'file') { _hashInsert(inp, cur.dd, i); return; }
   const at = _atQuery(inp);
   if (!at) return;
   const name = cur.dd._atItems[i].name;
@@ -28171,9 +28248,12 @@ function _atPlaceAtCaret(inp, dd) {
   if (room >= need || below < need) { dd.style.top = below + 'px'; dd.style.bottom = 'auto'; }
   else { dd.style.top = 'auto'; dd.style.bottom = (wr.height - (below - c.h)) + 'px'; }
 }
-function _atAttach(inp) {
+// opts.filesWorker: a function returning the worker this input writes to;
+// given, # offers recent files too (a composer). Omitted, # is left alone.
+function _atAttach(inp, opts) {
   if (!inp || inp._atWired) return;
   inp._atWired = true;
+  const filesWorker = opts && typeof opts.filesWorker === 'function' ? opts.filesWorker : null;
   const wrap = inp.parentElement;
   if (getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
   const dd = document.createElement('div');
@@ -28185,7 +28265,7 @@ function _atAttach(inp) {
   inp.addEventListener('input', () => {
     _atGenCur = { inp, dd };
     sel = -1;
-    if (!_atRender(inp, dd, '_atGenPick')) dd.classList.remove('open');
+    if (!_atRender(inp, dd, '_atGenPick', filesWorker ? (filesWorker() || '') : undefined)) dd.classList.remove('open');
     else _atPlaceAtCaret(inp, dd);
   });
   inp.addEventListener('keydown', (e) => {
@@ -28240,8 +28320,14 @@ function _atAgentsChip(s) {
 // Populate dropdown with @session matches; returns true if @ mode active.
 // Lists ACTIVE workers only (Ethan, 2026-10-09: "when I @ it should only list
 // active workers"): running and not archived. A query fuzzy-matches + ranks.
-function _atRender(inp, el, pickCall) {
+// `filesWorker`: pass the composer's worker ('' for none) to also offer
+// recent files on # (_hashRender). Left undefined, # does nothing: the
+// markdown and file editors use # for headings.
+function _atRender(inp, el, pickCall, filesWorker) {
   const at = _atQuery(inp);
+  const hq = filesWorker === undefined ? null : _hashQuery(inp);
+  if (hq && (!at || hq.idx > at.idx)) return _hashRender(inp, el, pickCall, hq, filesWorker || '');
+  el._atKind = '';
   if (at === null) return false;
   let ranked = (sessions || []).filter(s => s.running && !s.archived).map(s => {
     const f = _fuzzyScore(at.q, s.name);
@@ -28260,6 +28346,7 @@ function _atRender(inp, el, pickCall) {
       `<span class="ac-desc">${_atStatusBadge(r.s)}open channel &rarr;</span></div>`;
   }).join('') + '<button class="ac-close" onmousedown="event.preventDefault();slashAcDismiss()" title="Close">&times;</button>';
   el._atItems = ranked.map(r => r.s);
+  el._atKind = 'worker';
   el.classList.add('open');
   return true;
 }
@@ -30507,7 +30594,7 @@ function slashAcUpdate() {
   if (_slashAcSuppressNext) { _slashAcSuppressNext = false; el.classList.remove('open'); slashAcItems = []; return; }
   const val = inp.value;
   // @ mention takes priority (cursor-aware)
-  if (_atRender(inp, el, 'slashAcPick')) { slashAcItems = []; slashAcSelected = -1; return; }
+  if (_atRender(inp, el, 'slashAcPick', _peekComposerTarget() || '')) { slashAcItems = []; slashAcSelected = -1; return; }
   el._atItems = null; el._atSel = -1;
   if (!val.startsWith('/')) { el.classList.remove('open'); slashAcItems = []; return; }
   if (val === '/' && Date.now() - _slashCmdsLoadedAt > 5000) _loadSlashCommands();
@@ -30533,6 +30620,7 @@ function slashAcDismiss() {
 function slashAcPick(i) {
   const inp = document.getElementById('peek-cmd-input');
   const el = document.getElementById('slash-ac-list');
+  if (el._atKind === 'file' && el._atItems) { _hashInsert(inp, el, i); return; }
   if (el._atItems && el._atItems[i]) {
     const target = el._atItems[i].name;
     // If @ is at the start of the input, open the channel drawer instead of
@@ -33953,7 +34041,7 @@ function cardSlashAcUpdate(name) {
   _cardAcName = name;
   const val = inp.value;
   // @ mention takes priority (cursor-aware)
-  if (_atRender(inp, el, 'cardAtPick')) { _cardAcItems = []; _cardAcSelected = -1; return; }
+  if (_atRender(inp, el, 'cardAtPick', name)) { _cardAcItems = []; _cardAcSelected = -1; return; }
   el._atItems = null; el._atSel = -1;
   if (!val.startsWith('/')) { el.classList.remove('open'); _cardAcItems = []; return; }
   if (val === '/' && Date.now() - _slashCmdsLoadedAt > 5000) _loadSlashCommands();
@@ -33972,6 +34060,7 @@ function cardAtPick(i) {
   const inp = document.getElementById('input-' + name);
   const el = document.getElementById('card-ac-' + name);
   if (!inp || !el || !el._atItems || !el._atItems[i]) return;
+  if (el._atKind === 'file' && el._atItems) { _hashInsert(inp, el, i); return; }
   const target = el._atItems[i].name;
   // If @ is at the start of the input, this is a routing intent — open the
   // channel drawer immediately instead of just inserting "@name " as text.
@@ -39073,9 +39162,26 @@ async function _cacheStreamedImage(path, data) {
 // The last record still in flight: a list reloaded right after closing a file
 // waits for it, or it sorts by the time before this open (closeMdaiNode).
 let _feOpenRecording = null;
+// Which worker a file is being opened from, for the composer's # list: the
+// open peek's worker, else a worker card the owner pressed in the last 15s
+// (a link in its output, or its context menu), else the worker whose Files
+// view is on screen. '' when the open has no worker behind it.
+let _fileOpenCardCtx = null;   // {worker, at}
+['pointerdown', 'contextmenu'].forEach(ev => document.addEventListener(ev, e => {
+  const t = e.target && e.target.closest ? e.target : null;
+  if (t && t.closest('#file-ctx-menu')) return;   // the menu opened from a card keeps that card
+  const card = t && t.closest('.card[data-session]');
+  _fileOpenCardCtx = card ? { worker: card.dataset.session, at: Date.now() } : null;
+}, true));
+function _fileOpenWorker() {
+  if (typeof peekSession === 'string' && peekSession) return peekSession;
+  if (_fileOpenCardCtx && Date.now() - _fileOpenCardCtx.at < 15000) return _fileOpenCardCtx.worker;
+  if (typeof activeView === 'string' && activeView === 'files' && _exploreSession) return _exploreSession;
+  return '';
+}
 function _feRecordOpen(path) {
   if (!path) return;
-  _filesRecentAdd(path, 'file');
+  _filesRecentAdd(path, 'file', _fileOpenWorker());
   return _feOpenRecording = fetch(API + '/api/fs/opened', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path }), keepalive: true })
     .then(r => r.ok ? r.json() : null)
@@ -40662,17 +40768,30 @@ function _filesRowFilterSet(v) {
 function _filesRowShows(kind) { const f = _filesRowFilter(); return f === 'all' || f === kind; }
 
 const _FILES_RECENT_KEY = 'amux_files_recent';
-const _FILES_RECENT_MAX = 15;
+// 40 kept, 15 shown in the Files row. The composer's # list (_hashRender)
+// ranks the files opened in the current worker first, and a worker's entries
+// need room to survive a morning of browsing folders in other workers (each
+// folder visit is an entry too).
+const _FILES_RECENT_MAX = 40;
+const _FILES_RECENT_ROW = 15;
 function _filesRecentGet() {
   try {
     const a = JSON.parse(localStorage.getItem(_FILES_RECENT_KEY) || '[]');
     return Array.isArray(a) ? a.filter(r => r && typeof r.path === 'string' && r.path) : [];
   } catch(e) { return []; }
 }
-function _filesRecentAdd(path, type) {
+// `worker`: the worker the file was opened from (its peek, its card, its
+// Files view), when there was one. Reopening without a worker keeps the last
+// one, so a file opened from a worker stays that worker's.
+function _filesRecentAdd(path, type, worker) {
   if (!path || typeof path !== 'string') return;
-  const list = _filesRecentGet().filter(r => r.path !== path);
-  list.unshift({ path, type: type === 'file' ? 'file' : 'dir', at: Date.now() });
+  const all = _filesRecentGet();
+  const prev = all.find(r => r.path === path);
+  const list = all.filter(r => r.path !== path);
+  const entry = { path, type: type === 'file' ? 'file' : 'dir', at: Date.now() };
+  const w = worker || (prev && prev.worker) || '';
+  if (w) entry.worker = w;
+  list.unshift(entry);
   try { localStorage.setItem(_FILES_RECENT_KEY, JSON.stringify(list.slice(0, _FILES_RECENT_MAX))); } catch(e) {}
   if (_filesRowShows('recent') && document.getElementById('files-bookmarks-list')) _filesRenderBookmarks();
 }
@@ -40763,7 +40882,7 @@ function _filesRenderBookmarks() {
       html += _filesRowChip(b, src, all);
     }
   };
-  if (all || filter === 'recent') add(_filesRecentGet(), 'recent');
+  if (all || filter === 'recent') add(_filesRecentGet().slice(0, _FILES_RECENT_ROW), 'recent');
   if (all || filter === 'modified') add(_filesModifiedItems(), 'modified');
   if (all || filter === 'shared') {
     _filesSharedLoad();
@@ -59882,7 +60001,7 @@ function openSchedModal(editId, opts) {
   const overlay = document.getElementById('sched-overlay');
   // AMUX-3509: the command editor gets the same @-worker dropdown as the
   // main composer (idempotent — _atAttach wires once per element).
-  _atAttach(document.getElementById('sched-command'));
+  _atAttach(document.getElementById('sched-command'), { filesWorker: () => (document.getElementById('sched-session') || {}).value || '' });
   // Defaults: a worker prompt every 30 minutes, the old Loop default.
   const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
   setVal('sched-every-n', 30); setVal('sched-every-unit', 'm'); setVal('sched-time', '09:00');

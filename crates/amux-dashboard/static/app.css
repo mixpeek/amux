@@ -2252,6 +2252,15 @@
     border-bottom: 1px solid var(--border); background: var(--bg); pointer-events: none; }
   .at-item .at-at { color: var(--accent); }
   .at-item b { color: var(--accent); font-weight: 700; }
+  /* # recent files (app.js _hashRender): name first, folder after it, one
+     line, the folder truncating so a long path never widens the list. */
+  .ac-item.hash-item { display: flex; align-items: center; gap: var(--space-1); min-height: 36px; box-sizing: border-box; white-space: nowrap; }
+  .hash-item .hash-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .hash-item .hash-dir { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ac-item.hash-empty { font-family: var(--font-ui); color: var(--dim); font-size: var(--fs-md); white-space: normal; cursor: default; }
+  @media (max-width: 600px) {
+    .ac-item.hash-item { min-height: 44px; }
+  }
 
   /* Search input with clear button */
   .search-wrap {
