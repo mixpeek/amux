@@ -86859,7 +86859,7 @@ function _obRenderList(where = 'main') {
   list.innerHTML = rows.map(it => {
     const [ico] = _obChan(it.channel);
     const route = _obRoute(it);
-    const pill = _OB_STATE_PILL[it.state] || ['cx-idle', it.state];
+    const pill = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
     return '<div class="ob-row' + (it.ref === _obOpen ? ' open' : '') + (it.state === 'needs' ? ' waiting' : '') + '" role="button" tabindex="0"'
       + ' data-ref="' + esc(it.ref) + '" onclick="_obOpenItem(this.dataset.ref,' + q + ')" onkeydown="if(event.key===\'Enter\')_obOpenItem(this.dataset.ref,' + q + ')">'
       + (it.decidable ? '<input type="checkbox" class="ob-check" aria-label="Select" ' + (_obSelected.has(it.ref) ? 'checked' : '')
@@ -86918,7 +86918,7 @@ function _obRenderDetail(where = 'main') {
     return;
   }
   const [ico, chName] = _obChan(it.channel);
-  const st = _OB_STATE_PILL[it.state] || ['cx-idle', it.state];
+  const st = it.withdrawn ? ['cx-idle', 'withdrawn'] : (_OB_STATE_PILL[it.state] || ['cx-idle', it.state]);
   // Disabled while a decision is in flight, and for a moment after the last
   // one opened this message (see _obSettleUntil).
   const busy = _obBusy.has(it.ref) || Date.now() < _obSettleUntil;

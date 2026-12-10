@@ -309,6 +309,13 @@ fn email_item(doc: &Value, id: &str, state: &str, decided: Option<f64>, links: &
     if !touch.trim().is_empty() {
         m.insert("crm_touch".into(), json!(touch.trim()));
     }
+    // Withdrawn by the lane that parked it (POST /api/email/approvals/{id}/withdraw):
+    // still the `declined` bucket (nothing went out), labelled for what it was.
+    if doc["withdrawn"].as_bool() == Some(true) {
+        m.insert("withdrawn".into(), json!(true));
+        m.insert("withdrawn_by".into(), json!(s(doc, "withdrawn_by")));
+        m.insert("outcome".into(), json!("withdrawn"));
+    }
     // An email is decidable from its own endpoint whether or not a card links it.
     m.insert("decidable".into(), json!(state == "needs"));
     m.insert("editable".into(), json!(pending));
@@ -1084,6 +1091,22 @@ mod tests {
         assert_eq!(v["counts"]["sent"], (HISTORY + 250) as u64, "the count is every sent message");
         assert!(v["items"].as_array().unwrap().len() < HISTORY + 250, "the list is capped");
         assert_eq!(v["n_considered"], (HISTORY + 250) as u64);
+    }
+
+    /// A held email its lane withdrew shows as withdrawn (in the declined
+    /// bucket, since nothing went out), naming the lane.
+    #[test]
+    fn a_withdrawn_email_shows_as_withdrawn() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        let id = crate::api::email_approval::create_approval(tmp.path(), "gtm-campaigns", "send",
+            json!({"to": "a@ext.com", "body": "b"}), json!({"to": "a@ext.com", "subject": "s"})).unwrap();
+        assert!(matches!(crate::api::email_approval::withdraw(tmp.path(), &id, "gtm-campaigns"),
+            crate::api::email_approval::Withdraw::Done(_)));
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let it = v["items"].as_array().unwrap().iter().find(|i| i["id"] == json!(id)).cloned().unwrap();
+        assert_eq!((it["state"].as_str(), it["withdrawn"].as_bool(), it["withdrawn_by"].as_str(), it["outcome"].as_str()),
+            (Some("declined"), Some(true), Some("gtm-campaigns"), Some("withdrawn")), "{it}");
     }
 
     #[test]

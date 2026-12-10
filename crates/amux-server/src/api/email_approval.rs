@@ -99,10 +99,10 @@ pub fn draft_key(session: &str, preview: &Value, payload: &Value) -> Option<Stri
             .or_else(|| payload.get(k).and_then(Value::as_str))
             .unwrap_or("")
     };
+    // Bare addresses, so "Ali <ali@x.com>" and "ali@x.com" are one recipient.
     let mut rcpts: Vec<String> = format!("{},{}", field("to"), field("cc"))
         .split(',')
-        .map(|a| a.trim().to_lowercase())
-        .filter(|a| a.contains('@'))
+        .filter_map(bare_address)
         .collect();
     rcpts.sort();
     rcpts.dedup();
@@ -150,6 +150,146 @@ pub struct Requested {
     pub draft_changed: bool,
 }
 
+/// A held email already waiting for one of this draft's recipients (owner
+/// rule, 2026-12-09: "one person should never have more than one outbound
+/// message waiting").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Busy {
+    /// The approval that is already waiting.
+    pub id: String,
+    /// The lane that parked it.
+    pub session: String,
+    pub subject: String,
+    /// The recipients the two drafts share.
+    pub overlap: Vec<String>,
+    /// The owner already approved it for a later send. It still counts as
+    /// waiting: until it goes out, a second email to the same person is a
+    /// second message in flight.
+    pub scheduled: bool,
+}
+
+/// Result of [`request_approval`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hold {
+    /// Parked as a new approval, or the same draft already waiting (`reused`).
+    Parked(Requested),
+    /// Refused: a recipient already has a held email waiting, from any lane.
+    /// Nothing was written.
+    RecipientHasPending(Busy),
+}
+
+/// One address, bare and lowercased: `"Ali <Ali@X.com>"` is `ali@x.com`.
+pub fn bare_address(a: &str) -> Option<String> {
+    let a = a.trim();
+    let inner = match (a.rfind('<'), a.rfind('>')) {
+        (Some(l), Some(r)) if l < r => &a[l + 1..r],
+        _ => a,
+    };
+    let inner = inner.trim().trim_matches('"').trim().to_lowercase();
+    (inner.contains('@') && !inner.contains(char::is_whitespace)).then_some(inner)
+}
+
+/// The people a held draft is waiting to reach: its EXTERNAL recipients, the
+/// ones the gate held it for. Internal addresses are left out on purpose: the
+/// owner cc'd on two drafts to two different customers is not one person with
+/// two messages waiting. The handler records `external_recipients` on the
+/// preview (it knows the connected accounts); an older doc without it falls
+/// back to to + cc minus the internal domains.
+pub fn waiting_recipients(home: &Path, preview: &Value, payload: &Value) -> Vec<String> {
+    let listed: Vec<String> = preview
+        .get("external_recipients")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).filter_map(bare_address).collect())
+        .unwrap_or_default();
+    let mut out = if listed.is_empty() {
+        let field = |k: &str| {
+            preview
+                .get(k)
+                .and_then(Value::as_str)
+                .or_else(|| payload.get(k).and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string()
+        };
+        let addrs: Vec<String> = format!("{},{}", field("to"), field("cc"))
+            .split(',')
+            .filter_map(bare_address)
+            .collect();
+        external_recipients(&addrs.join(","), &internal_domains(home), &[])
+    } else {
+        listed
+    };
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Every held draft still waiting, from any lane, oldest first: the live
+/// pending files plus any a schedule or edit has claimed this instant (a
+/// claim is the same draft mid-write, and must not read as "nothing waiting").
+fn waiting_docs(home: &Path) -> Vec<Value> {
+    let dir = approvals_dir(home);
+    let now = now_f64();
+    let mut seen = std::collections::HashSet::new();
+    let mut docs: Vec<Value> = Vec::new();
+    let Ok(rd) = std::fs::read_dir(&dir) else { return docs };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = name
+            .strip_suffix(".editing.json")
+            .or_else(|| name.strip_suffix(".scheduling.json"))
+            .or_else(|| name.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if !valid_id(id) || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let Some(doc) = std::fs::read_to_string(e.path()).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+            continue;
+        };
+        if !expired(&doc, now) {
+            docs.push(doc);
+        }
+    }
+    docs.sort_by(|a, b| {
+        let ka = a.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+        let kb = b.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+        ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    docs
+}
+
+/// The oldest held draft, from any lane, already waiting for one of `rcpts`.
+pub fn pending_for_recipients(home: &Path, rcpts: &[String]) -> Option<Busy> {
+    if rcpts.is_empty() {
+        return None;
+    }
+    waiting_docs(home).into_iter().find_map(|doc| {
+        let preview = doc.get("preview").cloned().unwrap_or(Value::Null);
+        let payload = doc.get("payload").cloned().unwrap_or(Value::Null);
+        let overlap: Vec<String> = waiting_recipients(home, &preview, &payload)
+            .into_iter()
+            .filter(|r| rcpts.contains(r))
+            .collect();
+        if overlap.is_empty() {
+            return None;
+        }
+        let subject = preview
+            .get("subject")
+            .and_then(Value::as_str)
+            .or_else(|| payload.get("subject").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
+        Some(Busy {
+            id: doc.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+            session: doc.get("session").and_then(Value::as_str).unwrap_or("").to_string(),
+            subject,
+            overlap,
+            scheduled: is_scheduled(&doc),
+        })
+    })
+}
+
 fn requests_sidecar(home: &Path, id: &str) -> PathBuf {
     approvals_dir(home).join(format!("{id}.requests.json"))
 }
@@ -182,7 +322,7 @@ pub fn request_approval(
     endpoint: &str,
     payload: Value,
     preview: Value,
-) -> std::io::Result<Requested> {
+) -> std::io::Result<Hold> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(key) = draft_key(session, &preview, &payload) {
@@ -207,21 +347,35 @@ pub fn request_approval(
                 .to_string(),
             );
             crate::api::live::touch("outbound");
-            return Ok(Requested {
+            return Ok(Hold::Parked(Requested {
                 id,
                 reused: true,
                 requests,
                 draft_changed,
-            });
+            }));
         }
     }
+    // ONE WAITING EMAIL PER RECIPIENT (owner rule, 2026-12-09). Checked after
+    // the same-draft reuse, so a lane re-asking for its own draft still gets
+    // its id back; anything else to a person who already has a held email
+    // waiting, from any lane and under any subject, is refused. Three copies
+    // to one prospect were parked in a day because the only fix to a subject
+    // was a new draft, and the owner would have had to pick one by hand.
+    let rcpts = waiting_recipients(home, &preview, &payload);
+    if let Some(busy) = pending_for_recipients(home, &rcpts) {
+        tracing::warn!(session = %session, existing = %busy.id, existing_session = %busy.session,
+            overlap = ?busy.overlap, scheduled = busy.scheduled, measured = true,
+            n_considered = rcpts.len(), verdict = "email_recipient_has_pending",
+            "[email] a held email was refused: a recipient already has one waiting");
+        return Ok(Hold::RecipientHasPending(busy));
+    }
     let id = create_approval(home, session, endpoint, payload, preview)?;
-    Ok(Requested {
+    Ok(Hold::Parked(Requested {
         id,
         reused: false,
         requests: 1,
         draft_changed: false,
-    })
+    }))
 }
 
 /// The pending, unexpired approval whose draft key is `key`, oldest first.
@@ -543,14 +697,21 @@ pub fn fate(home: &Path, id: &str) -> String {
     // me applying its inverse in the next sentence I typed.
     let rejected = dir.join(format!("{id}.rejected.json"));
     if rejected.exists() {
-        let by = std::fs::read_to_string(&rejected)
+        let doc = std::fs::read_to_string(&rejected)
             .ok()
             .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-            .and_then(|d| {
-                d.get("rejected_by")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
+            .unwrap_or(Value::Null);
+        if doc.get("withdrawn").and_then(Value::as_bool) == Some(true) {
+            return format!(
+                "this approval was WITHDRAWN by '{}', the lane that parked it, and never sent. \
+                 GET /api/email/log has the row.",
+                doc.get("withdrawn_by").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+        let by = doc
+            .get("rejected_by")
+            .and_then(Value::as_str)
+            .map(str::to_string)
             .unwrap_or_default();
         return match by.as_str() {
             "" | "unidentified" => "this approval was DISCARDED and never sent. The caller did \
@@ -612,7 +773,7 @@ pub fn revision(doc: &Value) -> u64 {
     doc.get("rev").and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Result of [`edit_body`].
+/// Result of [`edit_body`] / [`edit_draft`].
 #[derive(Debug, PartialEq)]
 pub enum Edit {
     /// Applied, or nothing to apply when `unchanged`. `rev` is the revision now.
@@ -622,26 +783,48 @@ pub enum Edit {
     Scheduled,
     /// No pending draft with that id (released, discarded, or never existed).
     Gone(String),
+    /// The change cannot apply to this draft; `code` and the message say why
+    /// and what to send instead. The draft is unchanged.
+    Invalid { code: &'static str, error: String },
+}
+
+/// What a lane may change on its own held draft. `None` keeps the field.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Change<'a> {
+    pub body: Option<&'a str>,
+    pub subject: Option<&'a str>,
+    /// Turn a held reply into a new email: drop the reply anchor (the message
+    /// it answers, reply-all, the thread context) so it goes out as a new
+    /// thread to the same resolved recipients under `subject`.
+    pub as_new: bool,
 }
 
 /// The lane that queued a held email rewrites its body before anyone approves
 /// it (Ethan, 2026-12-02: "the worker responsible for an outbound message can
-/// edit something before it's approved").
+/// edit something before it's approved"). Body only; see [`edit_draft`].
+pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
+    edit_draft(home, id, by, Change { body: Some(new_body), ..Change::default() })
+}
+
+/// The lane that queued a held email changes it before anyone approves it:
+/// the body, the subject, or a reply turned into a new email.
 ///
-/// Before this the frozen draft could only be discarded, and asking again for
-/// the same recipient and subject returned the old draft with
-/// `draft_changed: true`. So a worker that spotted a wrong link in its own
-/// parked reply had to withdraw it and park a new one.
+/// Before 2026-12-09 only the body could change, so a lane that needed a new
+/// subject parked a second copy; with the subject in the draft key each copy
+/// was a "different draft", and one prospect had three held emails waiting.
+/// The subject is now editable in place, and a reply can become a new email
+/// (`as_new`), which is the one way a reply's subject can change: a reply
+/// keeps its thread's subject.
 ///
-/// Only the body changes, as with the owner's own edit on Approve: recipients,
-/// subject and attachments are what the gate protects, so a change there is a
-/// different message. The edit bumps `rev`, keeps the previous body in `edits`
-/// for the audit, and updates `preview.body` so the banner shows the new words.
+/// Recipients and attachments stay fixed: they are what the gate held, so a
+/// change there is a different message. Every edit bumps `rev`, keeps what it
+/// replaced in `edits` for the audit, and updates the preview so the owner
+/// sees the new words; an Approve made on an earlier revision is refused.
 ///
 /// The doc is claimed by a rename first, the same as `schedule`: a racing
 /// Approve finds no live file and loses cleanly instead of sending the old body
 /// while this one writes the new one back as pending (a double send).
-pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
+pub fn edit_draft(home: &Path, id: &str, by: &str, change: Change) -> Edit {
     if !valid_id(id) {
         return Edit::Gone(fate(home, id));
     }
@@ -660,22 +843,101 @@ pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
         restore();
         return Edit::Scheduled;
     }
+    let is_reply = doc.get("endpoint").and_then(Value::as_str) == Some("reply");
+    let subject = change.subject.map(str::trim).filter(|s| !s.is_empty());
+    let invalid = |code: &'static str, error: &str| {
+        restore();
+        Edit::Invalid { code, error: error.to_string() }
+    };
+    let convert = change.as_new && is_reply;
+    if convert && subject.is_none() {
+        return invalid("subject_required",
+            "a new email needs a subject: send {\"as_new\": true, \"subject\": \"...\"}");
+    }
+    if is_reply && subject.is_some() && !change.as_new {
+        return invalid("reply_keeps_thread_subject",
+            "a held reply keeps its thread's subject. To send it as a new email under this subject, \
+             add \"as_new\": true");
+    }
+    let s_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let preview_to = doc.get("preview").map(|p| s_of(p, "to")).unwrap_or_default();
+    if convert && preview_to.trim().is_empty() {
+        return invalid("no_recipients",
+            "this held reply does not record its resolved recipients, so it cannot become a new email; \
+             withdraw it and send a new one");
+    }
     let before = doc.pointer("/payload/body").and_then(Value::as_str).unwrap_or("").to_string();
+    let before_subject = doc
+        .pointer("/payload/subject")
+        .and_then(Value::as_str)
+        .or_else(|| doc.pointer("/preview/subject").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let new_body = change.body.unwrap_or(&before).to_string();
+    let subject_changed = subject.is_some_and(|s| s != before_subject);
     let rev = revision(&doc);
-    if before == new_body {
+    if new_body == before && !subject_changed && !convert {
         restore();
         return Edit::Done { rev, unchanged: true, before_bytes: before.len(), after_bytes: before.len() };
     }
     let now = now_f64();
     if let Some(o) = doc.as_object_mut() {
-        if let Some(p) = o.get_mut("payload").and_then(Value::as_object_mut) {
+        if convert {
+            // Rebuild the frozen payload as a /send: the release path reads
+            // to, cc and subject from it, and a reply's payload has none (its
+            // recipients were resolved from the thread into the preview, which
+            // is what the owner reviewed).
+            let old = o.get("payload").cloned().unwrap_or(Value::Null);
+            let pv = o.get("preview").cloned().unwrap_or(Value::Null);
+            let anchor = s_of(&old, "message_id");
+            o.insert("payload".into(), json!({
+                "from": s_of(&old, "from"),
+                "to": s_of(&pv, "to"),
+                "cc": s_of(&pv, "cc"),
+                "subject": subject.unwrap_or(""),
+                "body": new_body,
+                "signature": old.get("signature").cloned().unwrap_or(Value::Null),
+                "attachments": old.get("attachments").cloned().unwrap_or(json!([])),
+                "crm_touch_id": old.get("crm_touch_id").cloned().unwrap_or(Value::Null),
+            }));
+            o.insert("endpoint".into(), json!("send"));
+            o.insert("converted_from_reply".into(), json!({
+                "at": now, "by": by, "message_id": anchor,
+                "reply_all": old.get("reply_all").cloned().unwrap_or(Value::Null),
+            }));
+            if let Some(p) = o.get_mut("preview").and_then(Value::as_object_mut) {
+                p.insert("endpoint".into(), json!("send"));
+                p.remove("in_reply_to");
+                p.remove("reply_all");
+                if let Some(ctx) = p.get_mut("outbound").and_then(Value::as_object_mut) {
+                    ctx.insert("action".into(), json!("send"));
+                    ctx.remove("parent");
+                    ctx.remove("thread");
+                }
+            }
+        } else if let Some(p) = o.get_mut("payload").and_then(Value::as_object_mut) {
             p.insert("body".into(), json!(new_body));
+            if let Some(sj) = subject {
+                p.insert("subject".into(), json!(sj));
+            }
         }
         if let Some(p) = o.get_mut("preview").and_then(Value::as_object_mut) {
             p.insert("body".into(), json!(new_body.chars().take(2000).collect::<String>()));
+            if let Some(sj) = subject {
+                p.insert("subject".into(), json!(sj));
+                if let Some(ctx) = p.get_mut("outbound").and_then(Value::as_object_mut) {
+                    ctx.insert("subject".into(), json!(sj));
+                }
+            }
         }
         o.insert("rev".into(), json!(rev + 1));
-        let entry = json!({ "at": now, "by": by, "rev": rev + 1, "before": before });
+        let mut entry = json!({ "at": now, "by": by, "rev": rev + 1, "before": before });
+        if subject_changed {
+            entry["before_subject"] = json!(before_subject);
+        }
+        if convert {
+            entry["as_new"] = json!(true);
+        }
         match o.get_mut("edits").and_then(Value::as_array_mut) {
             Some(a) => a.push(entry),
             None => {
@@ -691,11 +953,76 @@ pub fn edit_body(home: &Path, id: &str, by: &str, new_body: &str) -> Edit {
     }
     fs_logged("remove_edit_claim", id, std::fs::remove_file(&claim));
     tracing::info!(approval = %id, by = %by, rev = rev + 1, before_bytes = before.len(),
-        after_bytes = new_body.len(), measured = true, n_considered = 1,
+        after_bytes = new_body.len(), subject_changed, as_new = convert, measured = true, n_considered = 1,
         verdict = "email_approval_edited_by_worker",
         "[email] the lane that queued a held email edited it before approval");
     crate::api::live::touch("outbound");
     Edit::Done { rev: rev + 1, unchanged: false, before_bytes: before.len(), after_bytes: new_body.len() }
+}
+
+/// Result of [`withdraw`].
+#[derive(Debug, PartialEq)]
+pub enum Withdraw {
+    /// Withdrawn: the record, now `<id>.rejected.json` with `withdrawn: true`.
+    Done(Value),
+    /// The draft was parked by another lane (named here).
+    NotYours(String),
+    /// The owner already approved it for a scheduled send: their decision.
+    Scheduled,
+    /// No pending draft with that id; the message says what became of it.
+    Gone(String),
+}
+
+/// The lane that parked a held email takes it back before anyone decides it
+/// (owner rule, 2026-12-09). Only that lane, only while pending and not yet
+/// scheduled by the owner. The record is kept as `<id>.rejected.json` with
+/// `withdrawn: true` and the lane named, never deleted, so `fate` and the
+/// Outbound feed say it was withdrawn rather than discarded by someone.
+///
+/// Claimed by a rename first, as `edit_draft` and `schedule` are: a racing
+/// Approve finds no live file and loses cleanly.
+pub fn withdraw(home: &Path, id: &str, lane: &str) -> Withdraw {
+    if !valid_id(id) {
+        return Withdraw::Gone(fate(home, id));
+    }
+    let dir = approvals_dir(home);
+    let live = dir.join(format!("{id}.json"));
+    let claim = dir.join(format!("{id}.editing.json"));
+    if std::fs::rename(&live, &claim).is_err() {
+        return Withdraw::Gone(fate(home, id));
+    }
+    let restore = || fs_logged("restore_withdraw_claim", id, std::fs::rename(&claim, &live));
+    let Some(mut doc) = std::fs::read_to_string(&claim).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        restore();
+        return Withdraw::Gone(fate(home, id));
+    };
+    let creator = doc.get("session").and_then(Value::as_str).unwrap_or("").to_string();
+    if creator.trim().is_empty() || !creator.trim().eq_ignore_ascii_case(lane.trim()) {
+        restore();
+        return Withdraw::NotYours(creator);
+    }
+    if is_scheduled(&doc) {
+        restore();
+        return Withdraw::Scheduled;
+    }
+    let now = now_f64();
+    if let Some(o) = doc.as_object_mut() {
+        o.insert("rejected_by".into(), json!(lane));
+        o.insert("rejected_at".into(), json!(now));
+        o.insert("withdrawn".into(), json!(true));
+        o.insert("withdrawn_by".into(), json!(lane));
+    }
+    let dest = dir.join(format!("{id}.rejected.json"));
+    if let Err(e) = std::fs::write(&dest, doc.to_string()) {
+        restore();
+        return Withdraw::Gone(format!("the withdrawal could not be written ({e}); the draft is still pending"));
+    }
+    fs_logged("remove_withdraw_claim", id, std::fs::remove_file(&claim));
+    tracing::info!(approval = %id, lane = %lane, measured = true, n_considered = 1,
+        verdict = "email_approval_withdrawn_by_lane",
+        "[email] the lane that parked a held email withdrew it; nothing was sent");
+    crate::api::live::touch("outbound");
+    Withdraw::Done(doc)
 }
 
 /// The latest send time a schedule may name: a year out. Further than that is
@@ -1185,39 +1512,171 @@ mod tests {
         }
     }
 
+    fn parked(h: Hold) -> Requested {
+        match h {
+            Hold::Parked(r) => r,
+            Hold::RecipientHasPending(b) => panic!("refused: {b:?}"),
+        }
+    }
+
+    fn busy(h: Hold) -> Busy {
+        match h {
+            Hold::RecipientHasPending(b) => b,
+            Hold::Parked(r) => panic!("parked, expected a refusal: {r:?}"),
+        }
+    }
+
     /// AMUX-5240: SCHED-498 re-requests the same reply on every fire. The
     /// second request must return the FIRST id, count it, and keep the frozen
-    /// draft; a different recipient, subject or lane is a different draft.
+    /// draft; a different recipient is a different draft.
     #[test]
     fn a_re_request_of_the_same_draft_reuses_the_pending_approval() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let preview = |to: &str, subject: &str| json!({"endpoint": "reply", "to": to, "cc": "", "subject": subject, "in_reply_to": "<a@b>"});
         let payload = |body: &str| json!({"message_id": "<a@b>", "body": body});
-        let first = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("Rami@Ext.com", "Pilot")).unwrap();
+        let first = parked(request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("Rami@Ext.com", "Pilot")).unwrap());
         assert!(!first.reused);
-        let again = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Re: RE: pilot")).unwrap();
+        let again = parked(request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Re: RE: pilot")).unwrap());
         assert_eq!(again.id, first.id, "same lane + recipient + subject is one draft");
         assert!(again.reused && !again.draft_changed);
         assert_eq!(again.requests, 2);
-        let edited = request_approval(home, "gtm-ticker", "reply", payload("hi Rami, v2"), preview("rami@ext.com", "Pilot")).unwrap();
+        let edited = parked(request_approval(home, "gtm-ticker", "reply", payload("hi Rami, v2"), preview("rami@ext.com", "Pilot")).unwrap());
         assert_eq!(edited.id, first.id);
         assert!(edited.draft_changed, "the caller is told its new body is not what is frozen");
         let pending = list_pending(home);
         assert_eq!(pending.len(), 1, "no duplicate in the owner's queue");
         assert_eq!(pending[0]["requests"], json!(3));
         assert_eq!(pending[0].pointer("/review/body"), Some(&json!("hi Rami")), "frozen draft unchanged");
-        // Different recipient, different subject, different lane: new drafts.
-        for (lane, to, subj) in [("gtm-ticker", "abraham@ext.com", "Pilot"), ("gtm-ticker", "rami@ext.com", "Invoice"), ("refresh-house", "rami@ext.com", "Pilot")] {
-            let r = request_approval(home, lane, "reply", payload("x"), preview(to, subj)).unwrap();
-            assert!(!r.reused, "{lane} {to} {subj}");
-        }
-        assert_eq!(list_pending(home).len(), 4);
+        // A different recipient is a new draft.
+        let other = parked(request_approval(home, "gtm-ticker", "reply", payload("x"), preview("abraham@ext.com", "Pilot")).unwrap());
+        assert!(!other.reused && other.id != first.id);
+        assert_eq!(list_pending(home).len(), 2);
         // Once released, a new request is a new approval (the old one is gone).
         assert!(matches!(consume(home, &first.id), Consume::Ready(_)));
-        let after = request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Pilot")).unwrap();
+        let after = parked(request_approval(home, "gtm-ticker", "reply", payload("hi Rami"), preview("rami@ext.com", "Pilot")).unwrap());
         assert!(!after.reused && after.id != first.id);
         // No recipients: never deduped.
         assert_eq!(draft_key("s", &json!({}), &json!({})), None);
+    }
+
+    /// Owner rule, 2026-12-09: one person never has more than one outbound
+    /// message waiting. A second held email to anyone already waiting (to or
+    /// cc, any case, any display name) is refused across lanes and subjects
+    /// and names the waiting one; internal addresses never collide; a
+    /// scheduled draft still counts; a decided one frees the recipient.
+    #[test]
+    fn a_second_held_email_to_a_waiting_recipient_is_refused_across_lanes_and_subjects() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let send = |to: &str, cc: &str, subject: &str| {
+            (json!({"from": "ethan@mixpeek.com", "to": to, "cc": cc, "subject": subject, "body": "b"}),
+             json!({"endpoint": "send", "to": to, "cc": cc, "subject": subject, "body": "b"}))
+        };
+        let (p, v) = send("Ali <Ali@TryProfound.com>", "ethan@mixpeek.com", "Profound x Mixpeek");
+        let first = parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
+        // Same lane, same draft: still reused, never refused.
+        let (p, v) = send("ali@tryprofound.com", "ethan@mixpeek.com", "Re: Profound x Mixpeek");
+        let again = parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
+        assert!(again.reused && again.id == first.id);
+        // Same lane, new subject; another lane; recipient only on cc; a reply.
+        for (lane, to, cc, subj) in [
+            ("gtm-campaigns", "ali@tryprofound.com", "", "A better subject"),
+            ("gtm-ticker", "ali@tryprofound.com", "", "Profound x Mixpeek"),
+            ("refresh-house", "bob@else.com", "ALI@tryprofound.com", "Hi"),
+        ] {
+            let (p, v) = send(to, cc, subj);
+            let b = busy(request_approval(home, lane, "send", p, v).unwrap());
+            assert_eq!((b.id.as_str(), b.session.as_str(), b.subject.as_str()),
+                (first.id.as_str(), "gtm-campaigns", "Profound x Mixpeek"), "{lane} {to} {cc} {subj}");
+            assert_eq!(b.overlap, vec!["ali@tryprofound.com".to_string()]);
+        }
+        let b = busy(request_approval(home, "gtm-ticker", "reply", json!({"message_id": "<m@x>", "body": "r"}),
+            json!({"endpoint": "reply", "to": "ali@tryprofound.com", "subject": "Re: other", "in_reply_to": "<m@x>",
+                   "external_recipients": ["ali@tryprofound.com"]})).unwrap());
+        assert_eq!(b.id, first.id);
+        assert_eq!(list_pending(home).len(), 1, "nothing new was parked");
+        // An internal address shared by two drafts is not a waiting person.
+        let (p, v) = send("carol@other.com", "ethan@mixpeek.com", "Hello");
+        parked(request_approval(home, "gtm-campaigns", "send", p, v).unwrap());
+        // A scheduled draft still counts as waiting.
+        schedule(home, &first.id, now_f64() + 3600.0, "owner", None, None).unwrap();
+        let (p, v) = send("ali@tryprofound.com", "", "Later");
+        assert!(busy(request_approval(home, "gtm-ticker", "send", p, v).unwrap()).scheduled);
+        // Withdrawn: the recipient is free again.
+        let dir2 = tempfile::tempdir().unwrap();
+        let (p, v) = send("dan@ext.com", "", "One");
+        let d = parked(request_approval(dir2.path(), "lane-a", "send", p, v).unwrap());
+        assert!(matches!(withdraw(dir2.path(), &d.id, "lane-a"), Withdraw::Done(_)));
+        let (p, v) = send("dan@ext.com", "", "Two");
+        parked(request_approval(dir2.path(), "lane-b", "send", p, v).unwrap());
+    }
+
+    /// Edit can change the subject, and turns a held reply into a new email
+    /// with `as_new`; a reply's subject alone is refused, as is as_new with no
+    /// subject. Every applied edit bumps the revision.
+    #[test]
+    fn edit_changes_the_subject_and_turns_a_reply_into_a_new_email() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let id = create_approval(home, "gtm", "send",
+            json!({"from": "e@mixpeek.com", "to": "x@ext.com", "subject": "Old", "body": "b"}),
+            json!({"endpoint": "send", "to": "x@ext.com", "subject": "Old", "body": "b"})).unwrap();
+        let ch = |subject: Option<&'static str>, as_new: bool| Change { body: None, subject, as_new };
+        assert!(matches!(edit_draft(home, &id, "gtm", ch(Some("New"), false)), Edit::Done { rev: 1, unchanged: false, .. }));
+        let doc = peek(home, &id).unwrap();
+        assert_eq!((doc["payload"]["subject"].as_str(), doc["preview"]["subject"].as_str(), doc["payload"]["body"].as_str()),
+            (Some("New"), Some("New"), Some("b")), "subject changed, body kept");
+        assert_eq!(doc["edits"][0]["before_subject"], json!("Old"));
+        assert!(matches!(edit_draft(home, &id, "gtm", ch(Some("New"), false)), Edit::Done { unchanged: true, .. }));
+
+        let rid = create_approval(home, "gtm", "reply",
+            json!({"from": "e@mixpeek.com", "message_id": "<t@x>", "body": "r", "reply_all": true, "cc": "", "attachments": []}),
+            json!({"endpoint": "reply", "to": "y@ext.com", "cc": "z@ext.com", "subject": "Re: Thread", "in_reply_to": "<t@x>",
+                   "reply_all": true, "outbound": {"action": "reply all", "parent": {"text": "q"}}})).unwrap();
+        assert!(matches!(edit_draft(home, &rid, "gtm", ch(Some("Fresh"), false)),
+            Edit::Invalid { code: "reply_keeps_thread_subject", .. }));
+        assert!(matches!(edit_draft(home, &rid, "gtm", ch(None, true)), Edit::Invalid { code: "subject_required", .. }));
+        assert_eq!(revision(&peek(home, &rid).unwrap()), 0, "a refused edit changes nothing");
+        assert!(matches!(edit_draft(home, &rid, "gtm", ch(Some("Fresh"), true)), Edit::Done { rev: 1, unchanged: false, .. }));
+        let doc = peek(home, &rid).unwrap();
+        assert_eq!(doc["endpoint"], json!("send"));
+        assert_eq!(doc["payload"], json!({"from": "e@mixpeek.com", "to": "y@ext.com", "cc": "z@ext.com", "subject": "Fresh",
+            "body": "r", "signature": null, "attachments": [], "crm_touch_id": null}));
+        assert!(doc["preview"].get("in_reply_to").is_none() && doc["preview"]["outbound"].get("parent").is_none());
+        assert_eq!(doc["preview"]["outbound"]["action"], json!("send"));
+        assert_eq!(doc["converted_from_reply"]["message_id"], json!("<t@x>"));
+        assert_eq!(doc["edits"][0]["as_new"], json!(true));
+    }
+
+    /// Withdraw: the lane that parked it, only while pending; the record is
+    /// kept and `fate` names the lane.
+    #[test]
+    fn withdraw_is_for_the_parking_lane_and_only_while_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let mk = || create_approval(home, "gtm-campaigns", "send", json!({"to": "a@ext.com", "body": "b"}),
+            json!({"to": "a@ext.com", "subject": "s"})).unwrap();
+        let id = mk();
+        assert_eq!(withdraw(home, &id, "gtm-ticker"), Withdraw::NotYours("gtm-campaigns".into()));
+        assert_eq!(withdraw(home, &id, ""), Withdraw::NotYours("gtm-campaigns".into()));
+        assert!(peek(home, &id).is_some(), "a refused withdraw leaves it pending");
+        let Withdraw::Done(doc) = withdraw(home, &id, "GTM-Campaigns") else { panic!("own lane withdraws") };
+        assert_eq!((doc["withdrawn"].as_bool(), doc["withdrawn_by"].as_str()), (Some(true), Some("GTM-Campaigns")));
+        assert!(peek(home, &id).is_none());
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(
+            approvals_dir(home).join(format!("{id}.rejected.json"))).unwrap()).unwrap();
+        assert_eq!(kept["withdrawn"], json!(true), "the record is kept");
+        assert!(fate(home, &id).contains("WITHDRAWN"));
+        assert!(matches!(withdraw(home, &id, "gtm-campaigns"), Withdraw::Gone(_)), "after the decision");
+        // Released: gone, not withdrawable.
+        let id2 = mk();
+        assert!(matches!(consume(home, &id2), Consume::Ready(_)));
+        assert!(matches!(withdraw(home, &id2, "gtm-campaigns"), Withdraw::Gone(f) if f.contains("RELEASED")));
+        // Scheduled by the owner: theirs.
+        let id3 = mk();
+        schedule(home, &id3, now_f64() + 600.0, "owner", None, None).unwrap();
+        assert_eq!(withdraw(home, &id3, "gtm-campaigns"), Withdraw::Scheduled);
+        assert!(peek(home, &id3).is_some());
     }
 }
