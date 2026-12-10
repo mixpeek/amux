@@ -545,6 +545,35 @@ pub(crate) fn new_issue(session: &str, title: &str, desc: &str, kind: &str) -> b
         callback_prompt: None,
     }
 }
+/// Who sent a captured message, read from its stored `type` and the
+/// server-side `origin` stamp through the same classifier Messages uses
+/// (`conversations::history_author`). `human` is true only for a person's
+/// own send (the owner, a verified member, a gateway user, the owner via a
+/// Chat tab). A schedule (`type='schedule'`, `origin='[SCHED-n] ...'`), a
+/// peer worker (`type='session'`), the harness, an MCP client and a missing
+/// row are not.
+struct MessageOrigin {
+    human: bool,
+    key: String,
+}
+fn message_origin(conn: &Connection, message_id: i64) -> rusqlite::Result<MessageOrigin> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT type,origin FROM cmd_history WHERE id=?1",
+            [message_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((mtype, origin)) = row else {
+        return Ok(MessageOrigin { human: false, key: "unknown:no-message-row".into() });
+    };
+    let a = super::conversations::history_author(
+        mtype.as_deref().unwrap_or(""),
+        origin.as_deref().unwrap_or(""),
+        &std::collections::HashMap::new(),
+    );
+    Ok(MessageOrigin { human: a.verdict == "person", key: a.key })
+}
 /// One SQLite writer transaction commits the entire graph and its message link.
 fn apply(
     conn: &Connection,
@@ -582,6 +611,7 @@ fn apply(
             }
         }
     }
+    let origin = message_origin(conn, message_id)?;
     let now = chrono::Utc::now().timestamp();
     let stamp = chrono::Local::now().format("%H:%M").to_string();
     let mut events = vec![];
@@ -673,19 +703,44 @@ fn apply(
                 now,
             )?
         };
-        if !created && matches!(task.action.as_str(), "update" | "verify") {
-            row.title = task.title.clone();
+        let reuse = matches!(task.action.as_str(), "update" | "verify");
+        // Only a person's own message may replace a card's requirements
+        // (AF-1768). A schedule, a peer worker, the harness or an unresolved
+        // origin naming the card appends: its prompt is a checklist ABOUT the
+        // card, not a new definition of it.
+        let supersede = !created && reuse && origin.human;
+        if supersede {
+            let prior_criteria = row.acceptance_criteria.as_deref().unwrap_or("[]");
             row.log = Some(bs::append_log(
                 row.log.as_deref(),
                 &stamp,
                 &format!(
-                    "MSG-{message_id} superseded prior requirements: {}",
-                    row.desc
+                    "MSG-{message_id} ({}) superseded prior requirements. Prior title: {} | prior criteria: {} | prior desc: {}",
+                    origin.key, row.title, prior_criteria, row.desc
                 ),
             ));
+            tracing::info!(
+                verdict = "intake_update_superseded",
+                card_id = %row.id,
+                message_id,
+                origin = %origin.key,
+                action = %task.action,
+                prior_desc_len = row.desc.len(),
+                "a person's message replaced the card's title, desc and criteria; the prior values are in the card log"
+            );
+            row.title = task.title.clone();
             row.desc = task.description.clone();
-        }
-        if !created && !matches!(task.action.as_str(), "update" | "verify") {
+        } else if !created {
+            if reuse {
+                tracing::info!(
+                    verdict = "intake_update_appended",
+                    card_id = %row.id,
+                    message_id,
+                    origin = %origin.key,
+                    action = %task.action,
+                    "a non-person message named this card; appended instead of replacing its title, desc and criteria"
+                );
+            }
             row.desc.push_str(&format!(
                 "\n\nRequest MSG-{message_id}: {}",
                 task.description
@@ -699,7 +754,7 @@ fn apply(
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
-        if matches!(task.action.as_str(), "update" | "verify") {
+        if supersede {
             criteria.clear();
         }
         for c in &task.acceptance_criteria {
@@ -2109,6 +2164,90 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    /// AF-1768: a card with a long record, its own criteria and a peer's
+    /// amended criterion, then an `update` naming it from `mtype`/`origin`.
+    fn update_named_card_from(mtype: &str, origin: &str) -> (bs::IssueRow, bs::IssueRow) {
+        let c = crate::db::migrate::test_memdb();
+        let mut old = bs::create_issue(
+            &c,
+            &new_issue("fixture", "MVS Facet double count", "Ten KB of investigation notes", "code"),
+            1,
+        )
+        .unwrap();
+        old.acceptance_criteria =
+            Some(json!(["facet counts once", "peer amended: reindex queued case covered"]).to_string());
+        bs::save_patched(&c, &mut old).unwrap();
+        let before = bs::get_issue(&c, &old.id).unwrap().unwrap();
+        c.execute(
+            "INSERT INTO cmd_history(id,session,text,type,ts,capture_pending,origin) VALUES (1,'fixture','MF-4470: read ref-check',?1,1,1,?2)",
+            rusqlite::params![mtype, origin],
+        )
+        .unwrap();
+        let (rows, _) = candidates(&c, "fixture", "MVS Facet double count ref-check", 24).unwrap();
+        let mut d = plan();
+        d.tasks.truncate(1);
+        d.tasks[0].existing_id = Some(old.id.clone());
+        d.tasks[0].action = "update".into();
+        d.tasks[0].title = "Read ref-check run and land or read failure".into();
+        d.tasks[0].description = "Green: land sha. Red: read the failure".into();
+        d.tasks[0].acceptance_criteria = vec!["ref-check run read".into(), "facet counts once".into()];
+        apply(&c, 1, "fixture", "MF-4470: read ref-check", &d, &rows, &json!({})).unwrap();
+        (before, bs::get_issue(&c, &old.id).unwrap().unwrap())
+    }
+
+    fn assert_appended(before: &bs::IssueRow, after: &bs::IssueRow, who: &str) {
+        assert_eq!(after.title, before.title, "{who} must not retitle the card");
+        assert!(
+            after.desc.starts_with(&before.desc),
+            "{who} must keep the card's whole desc: {:?}",
+            after.desc
+        );
+        assert!(after.desc.contains("Request MSG-1: Green: land sha. Red: read the failure"));
+        assert_eq!(
+            after.acceptance_criteria,
+            Some(
+                json!(["facet counts once", "peer amended: reindex queued case covered", "ref-check run read"])
+                    .to_string()
+            ),
+            "{who} must keep every prior criterion and add new ones once"
+        );
+    }
+
+    #[test]
+    fn a_scheduled_prompt_naming_a_card_appends_and_never_rewrites_it() {
+        let (before, after) = update_named_card_from("schedule", "[SCHED-3886] MF-4470: read cargo ref-check");
+        assert_appended(&before, &after, "a schedule");
+    }
+
+    #[test]
+    fn a_peer_worker_message_naming_a_card_appends_and_never_rewrites_it() {
+        let (before, after) = update_named_card_from("session", "mixpeek-cicd");
+        assert_appended(&before, &after, "a peer worker");
+    }
+
+    #[test]
+    fn an_unstamped_machine_message_naming_a_card_appends() {
+        let (before, after) = update_named_card_from("pickup", "board-drive");
+        assert_appended(&before, &after, "the harness");
+    }
+
+    #[test]
+    fn the_owners_own_message_supersedes_and_logs_every_prior_value() {
+        let (before, after) = update_named_card_from("user", "");
+        assert_eq!(after.title, "Read ref-check run and land or read failure");
+        assert_eq!(after.desc, "Green: land sha. Red: read the failure");
+        assert_eq!(
+            after.acceptance_criteria,
+            Some(json!(["ref-check run read", "facet counts once"]).to_string())
+        );
+        let log = after.log.unwrap();
+        assert!(log.contains("superseded prior requirements"), "{log}");
+        assert!(log.contains(&format!("Prior title: {}", before.title)), "{log}");
+        assert!(log.contains("Ten KB of investigation notes"), "{log}");
+        assert!(log.contains("peer amended: reindex queued case covered"), "prior criteria must be logged: {log}");
+        assert!(log.contains("person:owner"), "{log}");
     }
 
     #[test]

@@ -6979,3 +6979,14 @@ CARD: AF-1743
 SYMPTOM: Ethan, 10:45: studio-plg's session header read /Users/ethan/Dev/mixpeek/studio with a detached-HEAD warning, while all its work that day was in mixpeek worktrees .worktrees/studio-plg-wt36, -wt37, -wt38 and one Claude agent worktree under .claude/worktrees. A doc path the worker gave existed only in wt38, so the owner opened it and found nothing. Claude returns the shell to the launch cwd after every command, so the cwd amux reads is never the worktree.
 COST: the owner cannot see where a worker's uncommitted work lives, a file link from a worker looks broken, and the launch checkout's HEAD warning reads as a problem with work that is not there.
 FIX: open. The session view should list the worktrees a worker uses (git worktree list filtered by .worktrees/<worker>-* and .claude/worktrees, plus the checkout named in its land logs), each with branch or detached sha, dirty or clean and any queued land, and resolve a file path inside one in the file viewer.
+
+## A scheduled prompt naming a card rewrote that card's title, whole desc and criteria
+AREA: board
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-10
+SESSION: mixpeek-frustrations
+CARD: AF-1768
+SYMPTOM: a tmux schedule's prompt ("MF-4470: read ref-check cargo run <id> ... Green: land <sha> ... Red: read the failure") was captured as MSG-139443 (type schedule, origin [SCHED-3886] ...), decomposed, and intake chose action=update on the card it named. board_lifecycle::apply set the title to the prompt's, replaced the ~10 KB desc (old text only in one log line) and cleared acceptance_criteria with no log at all. MF-4922 lost a criterion a peer had just amended.
+COST: two cards' records (MF-4470, MF-4922) overwritten; restored by hand from the log and memory, the cleared criterion from the peer.
+FIX: apply reads the message's type and origin through conversations::history_author. Only a person's own message to the lane owning the card supersedes, and it first logs the prior title, criteria and desc in full (verdict=intake_update_superseded). A schedule, peer worker, harness, MCP or unknown origin appends "Request MSG-<id>: ..." to desc and adds criteria deduped, title untouched (verdict=intake_update_appended). Tests in board_lifecycle cover schedule, peer, harness and owner; mutating the origin check reds them.
