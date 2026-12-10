@@ -4040,6 +4040,9 @@ fn schedule_id_from_origin(origin: &str) -> Option<String> {
         .then(|| id.to_string())
 }
 
+/// How far BEFORE a delivered run's `ran_at` its Messages row may sit (seconds).
+const SCHEDULE_MESSAGE_LOOKBACK_S: i64 = 150;
+
 /// Repeated run errors and the cross-surface invariant for a delivered tmux
 /// run: there must be a corresponding row in Messages. These are scheduler
 /// failures even when the firing loop itself is ticking normally.
@@ -4181,7 +4184,14 @@ fn detect_schedule_run_health(conn: &Connection, now: f64) -> (Vec<Finding>, Vec
         } else {
             run.title.as_str()
         };
-        let from_ms = run.ran_at.saturating_sub(60) * 1000;
+        // THE MESSAGE CAN PRECEDE THE RUN ROW BY MINUTES (BACKS-21, SCHED-6,
+        // 2026-12-04): the writer records `cmd_history` when the text is
+        // delivered, and `schedule_runs.ran_at` after the delivery returns, so
+        // the row sits BEFORE the run by the delivery time. SCHED-6's was 96 s
+        // earlier, outside the old -60 s look-back, and filed a false
+        // "missing from Messages". The exact [SCHED-id] tag is the link; the
+        // window only bounds which row of that tag counts.
+        let from_ms = run.ran_at.saturating_sub(SCHEDULE_MESSAGE_LOOKBACK_S) * 1000;
         let to_ms = run.ran_at.saturating_add(120) * 1000;
         let message_exists = conn
             .query_row(
@@ -10325,6 +10335,24 @@ mod tests {
         conn.execute("INSERT INTO steering_history(id,session,text,queued_at,delivered_at,sender) VALUES('steer-1',?1,'run it',?2,?3,'')",
             rusqlite::params![session, ran as f64 + 1.0, ran as f64 + 276.0]).unwrap();
         assert!(!missing(&conn), "a steering row queued at run time and delivered is the artifact");
+    }
+
+    /// BACKS-21 / SCHED-6, 2026-12-04: the Messages row was written 96 s BEFORE
+    /// the run row. Inside the look-back it is the artifact; a row older than
+    /// the look-back is still missing (the window is bounded, not removed).
+    #[test]
+    fn a_message_written_before_the_run_row_is_not_missing() {
+        let now = 1_788_000_000i64;
+        for (early_s, expect_missing) in [(96i64, false), (140, false), (400, true)] {
+            let conn = schedule_health_conn();
+            conn.execute("INSERT INTO schedule_runs(schedule_id,ran_at,status,note,source) VALUES('SCHED-9',?1,'delivered','confirmed','cron-rs')", [now - 600]).unwrap();
+            let o = crate::runtime_jobs::scheduler::schedule_message_origin("Nightly sync", "SCHED-9", "cron-rs");
+            conn.execute("INSERT INTO cmd_history(text,type,session,ts,origin) VALUES('sync','schedule','worker-a',?1,?2)",
+                rusqlite::params![(now - 600 - early_s) * 1000, o]).unwrap();
+            let missing = super::detect_schedule_run_health(&conn, now as f64).0
+                .iter().any(|f| f.signature == "silent|schedule-message-missing|SCHED-9");
+            assert_eq!(missing, expect_missing, "message {early_s}s before the run row");
+        }
     }
 
     #[test]
