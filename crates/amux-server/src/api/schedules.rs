@@ -1170,6 +1170,55 @@ fn cadence_note(expr: &str, kind: &str) -> Option<Value> {
     Some(json!(note))
 }
 
+/// Fires a day above which a model schedule with no wake condition is named.
+pub const MODEL_FIRES_ADVICE_PER_DAY: f64 = 4.0;
+
+/// The scheduling practices a schedule breaks, said at creation and on every
+/// edit (owner, 2026-12-10: "make sure these are amux best practices that
+/// workers adhere to", after a schedules audit). States, never refuses, like
+/// [`cadence_note`]. The practices are in ~/.claude/CLAUDE.md's scheduler
+/// section; these are the ones a row's own fields can show:
+/// - a model schedule firing more than [`MODEL_FIRES_ADVICE_PER_DAY`] a day
+///   with no `when_check` (most such fires find nothing to do);
+/// - a schedule a worker's watcher fires by Run now (an event-only cron)
+///   whose cooldown is still the default, so nothing spaces its fires;
+/// - a shell command whose script file does not exist (SCHED-712 failed every
+///   day for weeks on a deleted script).
+pub(crate) fn practice_notes(kind: &str, expr: &str, when_check: &str, cooldown_s: i64, command: &str,
+    exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let per_day = ScheduleExpr::parse(expr).ok().and_then(|p| crate::runtime_jobs::scheduler::fires_per_day(&p));
+    if kind != "shell" && when_check.trim().is_empty() && per_day.is_some_and(|d| d > MODEL_FIRES_ADVICE_PER_DAY) {
+        out.push(format!(
+            "wakes a model ~{:.0} times a day with no when_check: put the check in a shell command that exits 0 only when \
+             there is something to do (exit 1 skips the fire for free), or use kind:'shell' if no judgment is needed",
+            per_day.unwrap_or(0.0)));
+    }
+    let event_only = expr.trim() == "0 0 1 1 *" || per_day.is_some_and(|d| d <= 1.0 / 300.0);
+    if kind != "shell" && event_only && cooldown_s <= COALESCE_ABOVE_S {
+        out.push(format!(
+            "looks fired by Run now from a watcher: set trigger_cooldown (e.g. 3600) so a worker's Run nows inside the \
+             window coalesce into one fire instead of a model turn each (above {COALESCE_ABOVE_S}s they do)"));
+    }
+    if kind == "shell" {
+        for tok in command.split_whitespace().take(4) {
+            let t = tok.trim_matches(|c| c == '\'' || c == '"' || c == ';');
+            if t.starts_with('/') && (t.ends_with(".sh") || t.ends_with(".py")) && !exists(t) {
+                out.push(format!("runs {t}, which does not exist, so every fire will fail"));
+            }
+        }
+    }
+    out
+}
+
+fn practice_notes_of(o: &Map<String, Value>) -> Option<Value> {
+    let f = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let cooldown = o.get("trigger_cooldown").and_then(Value::as_i64).unwrap_or(120);
+    let notes = practice_notes(&f("kind"), &f("schedule_expr"), &f("when_check"), cooldown, &f("command"),
+        &|p: &str| std::path::Path::new(p).exists());
+    (!notes.is_empty()).then(|| json!(notes))
+}
+
 /// A warning for a schedule whose target lane is isolated (AMUX-5241).
 ///
 /// desktop's scheduled escalation into an isolated lane was refused and nothing
@@ -1525,6 +1574,9 @@ pub async fn create(
                     .to_string();
                 if let Some(n) = cadence_note(&expr, &kind) {
                     o.insert("cadence_note".into(), n);
+                }
+                if let Some(n) = practice_notes_of(o) {
+                    o.insert("practice_notes".into(), n);
                 }
                 if fixed_date {
                     let id = o.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -2092,6 +2144,9 @@ pub async fn patch(
                     if let Some(n) = cadence_note(&expr, &kind) {
                         o.insert("cadence_note".into(), n);
                     }
+                    if let Some(n) = practice_notes_of(o) {
+                        o.insert("practice_notes".into(), n);
+                    }
                     if let Some(n) = when_note(o) {
                         o.insert("when_note".into(), n);
                     }
@@ -2392,6 +2447,69 @@ fn shell_run_ack(started: bool) -> Value {
     })
 }
 
+/// A schedule's `trigger_cooldown` above this also spaces the Run nows a
+/// worker fires itself. At the default (120 s) nothing changes.
+pub const COALESCE_ABOVE_S: i64 = 120;
+
+/// Seconds a worker-fired Run now of `sched` must wait, or `None` to run now.
+///
+/// Schedules audit, 2026-12-10 (owner: "clean them all up", then "make sure
+/// these are amux best practices that workers adhere to"): three model
+/// schedules that a worker's own watcher fires by Run now (SCHED-1109,
+/// SCHED-1834, SCHED-1025) were 873 of the 1,011 model turns schedules
+/// started that week, one every 10 to 15 minutes, and `trigger_cooldown`
+/// never spaced them because only event triggers read it. Now a model
+/// schedule whose cooldown is raised above [`COALESCE_ABOVE_S`] coalesces a
+/// worker's Run now inside the window into one fire at the window's end
+/// (whatever piled up in between is read by that one turn). The owner's Run
+/// now, an event trigger and a shell schedule are never held.
+pub(crate) fn coalesce_wait(kind: &str, enabled: bool, cooldown_s: i64, last_run: Option<f64>, now: f64,
+    by_owner: bool, by_event: bool) -> Option<f64> {
+    if by_owner || by_event || kind == "shell" || !enabled || cooldown_s <= COALESCE_ABOVE_S {
+        return None;
+    }
+    let wait = last_run? + cooldown_s as f64 - now;
+    (wait > 0.0).then_some(wait)
+}
+
+/// Move `next_run` to `due` when that is sooner, so the clock makes the one
+/// coalesced fire through the normal path. Returns whether it moved.
+pub(crate) fn pull_next_run(conn: &rusqlite::Connection, id: &str, due: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "UPDATE schedules SET next_run=?1 WHERE id=?2 AND enabled=1 AND deleted IS NULL \
+         AND (next_run IS NULL OR next_run = '' OR next_run > ?1)",
+        rusqlite::params![due, id],
+    )? > 0)
+}
+
+async fn coalesce_within_cooldown(state: &AppState, sched: &DurableSchedule, by_event: bool, headers: &HeaderMap,
+    source: &str) -> Option<Response> {
+    let last_run = sched.str_field("last_run").trim().parse::<f64>().ok()
+        .or_else(|| sched.raw().get("last_run").and_then(Value::as_f64));
+    let cooldown = sched.i64_field("trigger_cooldown", 120);
+    let wait = coalesce_wait(sched.str_field("kind"), sched.enabled(), cooldown, last_run, crate::config::now_f64(),
+        crate::api::standing_approvals::is_owner_request(headers), by_event)?;
+    // Minute resolution: the first whole minute at or after the window's end.
+    let due = fmt_minute(Local::now() + chrono::Duration::seconds(wait.ceil() as i64 + 59));
+    let (sid, due_w) = (sched.id().to_string(), due.clone());
+    let moved = state.store.write_async(move |conn| {
+        let moved = pull_next_run(conn, &sid, &due_w)?;
+        Ok(WriteOutcome { applied: moved, events: vec![] })
+    }).await;
+    if let Err(e) = moved {
+        tracing::warn!(schedule = %sched.id(), error = %e, measured = false, n_considered = 0,
+            verdict = "schedule_run_coalesce_failed", "could not hold a worker Run now inside the cooldown; running it now");
+        return None;
+    }
+    tracing::info!(schedule = %sched.id(), source = %source, cooldown_s = cooldown, runs_at = %due, measured = true,
+        n_considered = 1, verdict = "schedule_run_coalesced",
+        "a worker Run now inside the schedule's cooldown became one fire at the window's end");
+    Some((StatusCode::ACCEPTED, Json(json!({
+        "ok": true, "coalesced": true, "runs_at": due, "cooldown_s": cooldown, "source": source,
+        "why": format!("{} ran less than {cooldown}s ago; this Run now joins one fire at {due}, which reads everything that piled up", sched.id()),
+    }))).into_response())
+}
+
 pub async fn run_now(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -2487,6 +2605,10 @@ pub async fn run_now(
         Ok(Err(e)) => return internal(e),
         Err(e) => return internal(e),
     };
+
+    if let Some(resp) = coalesce_within_cooldown(&state, &sched, event.is_some(), &headers, &source).await {
+        return resp;
+    }
 
     // A shell command may legitimately take minutes. Waiting for it in the
     // HTTP handler left Run Now disabled with the old last-run timestamp and
@@ -3562,6 +3684,55 @@ mod tests {
         let want = scheduler::parse_minute("2026-10-18T16:54").unwrap().timestamp_millis();
         assert_eq!(v["next_run_ms"], json!(want));
         assert_eq!(v["run_at_ms"], Value::Null, "no time, no instant");
+    }
+
+    #[test]
+    fn practice_notes_name_each_broken_practice_and_nothing_else() {
+        let yes = |_: &str| true;
+        let no = |_: &str| false;
+        let n = super::practice_notes("tmux", "every 15m", "", 120, "check things", &yes);
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(n[0].contains("when_check"), "{n:?}");
+        assert!(super::practice_notes("tmux", "every 15m", "bash check.sh", 120, "x", &yes).is_empty(), "gated");
+        assert!(super::practice_notes("tmux", "daily at 9am", "", 120, "x", &yes).is_empty(), "once a day is fine");
+        let ev = super::practice_notes("tmux", "0 0 1 1 *", "", 120, "event run", &yes);
+        assert!(ev.iter().any(|x| x.contains("trigger_cooldown")), "{ev:?}");
+        assert!(super::practice_notes("tmux", "0 0 1 1 *", "", 3600, "event run", &yes).is_empty(), "spaced");
+        let sh = super::practice_notes("shell", "daily at 9am", "", 120, "bash /x/gone.sh --now", &no);
+        assert_eq!(sh, vec!["runs /x/gone.sh, which does not exist, so every fire will fail".to_string()]);
+        assert!(super::practice_notes("shell", "every 1m", "", 120, "bash /x/here.sh", &yes).is_empty(), "shell may run often");
+    }
+
+    #[test]
+    fn a_worker_run_now_inside_a_raised_cooldown_waits_and_only_then() {
+        let now = 10_000.0;
+        // Raised cooldown, ran 60 s ago, a worker asked: wait the rest.
+        assert_eq!(coalesce_wait("tmux", true, 3600, Some(now - 60.0), now, false, false), Some(3540.0));
+        // Past the window, the owner, an event, a shell job, a disabled row,
+        // the default cooldown and a never-run row all run now.
+        assert_eq!(coalesce_wait("tmux", true, 3600, Some(now - 3601.0), now, false, false), None);
+        assert_eq!(coalesce_wait("tmux", true, 3600, Some(now - 60.0), now, true, false), None);
+        assert_eq!(coalesce_wait("tmux", true, 3600, Some(now - 60.0), now, false, true), None);
+        assert_eq!(coalesce_wait("shell", true, 3600, Some(now - 60.0), now, false, false), None);
+        assert_eq!(coalesce_wait("tmux", false, 3600, Some(now - 60.0), now, false, false), None);
+        assert_eq!(coalesce_wait("tmux", true, COALESCE_ABOVE_S, Some(now - 60.0), now, false, false), None);
+        assert_eq!(coalesce_wait("tmux", true, 3600, None, now, false, false), None);
+    }
+
+    #[test]
+    fn a_coalesced_run_only_ever_moves_next_run_sooner() {
+        let conn = crate::db::migrate::test_memdb();
+        let ins = |id: &str, next: &str, enabled: i64| conn.execute(
+            "INSERT INTO schedules (id, title, command, session, schedule_expr, next_run, enabled, created, updated) VALUES (?1,'t','c','w','0 0 1 1 *',?2,?3,'2026-01-01','2026-01-01')",
+            rusqlite::params![id, next, enabled]).unwrap();
+        ins("FAR", "2027-01-01T00:00", 1);
+        ins("SOON", "2026-12-10T09:05", 1);
+        ins("OFF", "2027-01-01T00:00", 0);
+        assert!(pull_next_run(&conn, "FAR", "2026-12-10T10:00").unwrap());
+        assert!(!pull_next_run(&conn, "SOON", "2026-12-10T10:00").unwrap(), "never later than it already was");
+        assert!(!pull_next_run(&conn, "OFF", "2026-12-10T10:00").unwrap(), "a disabled schedule is not woken");
+        let next: String = conn.query_row("SELECT next_run FROM schedules WHERE id='FAR'", [], |r| r.get(0)).unwrap();
+        assert_eq!(next, "2026-12-10T10:00");
     }
 
     #[tokio::test]
