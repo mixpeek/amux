@@ -109,7 +109,9 @@ fn no_composer(platform: &str, who: &str, profile: &str, asked: &str, at: &str) 
     )
 }
 
-const FEED: &str = "https://www.linkedin.com/feed/";
+/// Opens the personal composer: the feed with its share box active, which
+/// LinkedIn redirects to /sharing/compose.
+const COMPOSE: &str = "https://www.linkedin.com/feed/?shareActive=true";
 /// LinkedIn's limit for a post's text.
 const MAX_CHARS: usize = 3000;
 
@@ -147,11 +149,15 @@ struct Target {
 const PERSONAL: Target = Target {
     account: "ethan",
     who: "Ethan Steininger",
-    url: FEED,
-    ready_js: "!![...document.querySelectorAll('[role=button],button')].find(e=>/^\\s*start a post\\s*$/i.test(e.innerText||''))",
-    open_js: "(()=>{const e=[...document.querySelectorAll('[role=button],button')].find(e=>/^\\s*start a post\\s*$/i.test(e.innerText||''));if(!e)return false;e.click();return true})()",
+    // The composer opens by URL. LinkedIn's 2026-12 feed draws "Start a post"
+    // as a div whose click() opens nothing, so #8 failed twice on 12-10 with
+    // "the LinkedIn composer did not open" while the button was on screen.
+    url: COMPOSE,
+    ready_js: "!!document.querySelector('div[role=textbox].ProseMirror, div.tiptap.ProseMirror[contenteditable=true]')",
+    open_js: "",
     editor: "div[role=textbox].ProseMirror, div.tiptap.ProseMirror[contenteditable=true]",
-    identity_js: "true",
+    // The composer names who it posts as on its first button.
+    identity_js: "[...document.querySelectorAll('button,[role=button]')].some(b=>/^\\s*Ethan Steininger\\s*$/.test(b.getAttribute('aria-label')||b.innerText||''))",
     media_label: "Media",
     // The feed is full of other people's posts: a new one there is not ours.
     list_url: "",
@@ -540,13 +546,22 @@ mod tests {
         }
     }
 
+    /// 12-10: clicking the feed's "Start a post" div opened nothing, twice.
+    /// The personal composer opens by URL, with nothing to click.
+    #[test]
+    fn the_personal_composer_opens_by_url() {
+        assert_eq!((PERSONAL.url, PERSONAL.open_js), (COMPOSE, ""));
+        assert!(PERSONAL.ready_js.contains("ProseMirror"), "ready means the editor is there");
+        assert!(PERSONAL.identity_js.contains("Ethan Steininger"), "the composer is checked to post as Ethan");
+    }
+
     #[test]
     fn a_sign_in_wall_is_named_and_a_slow_page_is_not() {
         let wall = "https://www.linkedin.com/authwall?trk=bf&sessionRedirect=https%3A%2F%2Fwww.linkedin.com%2Fcompany%2F146906104";
         for u in [wall, "https://www.linkedin.com/login/?session_redirect=x", "https://www.linkedin.com/uas/login?x", "https://x.com/i/flow/login"] {
             assert!(signin_wall(u), "{u}");
         }
-        for u in [PAGE.url, FEED, X_COMPOSE, "https://www.linkedin.com/company/146906104/admin/page-posts/published/", ""] {
+        for u in [PAGE.url, COMPOSE, "https://www.linkedin.com/sharing/compose", X_COMPOSE, "https://www.linkedin.com/company/146906104/admin/page-posts/published/", ""] {
             assert!(!signin_wall(u), "{u}");
         }
         let f = no_composer("LinkedIn", PAGE.who, PROFILE, PAGE.url, wall);
