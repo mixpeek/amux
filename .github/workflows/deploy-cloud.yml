@@ -42,8 +42,9 @@ name: Deploy to cloud.amux.io
 # unreviewed, un-CI'd commit could deploy, and a hand-deployed gateway fix was at
 # risk of silent revert by the next unrelated push. This trigger fires only after
 # CI is GREEN on main, on the exact commit CI passed (`head_sha`, pinned in every
-# checkout + the image tag below), never on a PR (`branches: [main]`), never on a
-# red run (the guard job's `if`). "A deploy nobody chose" is now "a deploy CI
+# checkout + the image tag below), never on a PR and never on a red run (both
+# enforced by the guard job's `if`; `branches: [main]` alone does not keep a
+# fork PR out, because a fork PR opened from the fork's own `main` passes it). "A deploy nobody chose" is now "a deploy CI
 # chose", which is the gate the old shape lacked.
 #
 # Caveat, stated so it is not a surprise: a commit that does NOT trigger `rust`
@@ -64,8 +65,9 @@ on:
         type: choice
         options: ['no', 'yes']
   # Auto-deploy after CI passes on main. Fires on EVERY completion of `rust`
-  # (including failures and PR runs); the guard job's `if` keeps only
-  # success-on-main, and `branches` pre-filters PR branches out.
+  # (including failures and PR runs); the guard job's `if` keeps only a
+  # successful push run of this repository's main. `branches` only
+  # pre-filters: a fork PR from the fork's own `main` passes it.
   workflow_run:
     workflows: ['rust']
     types: [completed]
