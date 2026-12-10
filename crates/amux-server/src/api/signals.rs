@@ -1174,7 +1174,11 @@ struct CatalogQuery {
 /// Every event type a subscription can listen to (event_subs::catalog).
 async fn event_catalog(State(state): State<AppState>, Query(q): Query<CatalogQuery>) -> Response {
     let days = q.days.unwrap_or(7).clamp(1, 90);
-    match state.store.read_async(move |conn| Ok(super::event_subs::catalog(conn, days)?)).await {
+    if let Some((mut v, age)) = super::event_subs::cached_catalog(days, crate::config::now_f64()) {
+        v["cached_age_s"] = json!(age.round());
+        return reply(StatusCode::OK, v);
+    }
+    match state.store.read_async(move |conn| Ok(super::event_subs::catalog_remembered(conn, days)?)).await {
         Ok(v) => reply(StatusCode::OK, v),
         Err(e) => reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"measured": false, "why_unmeasured": e.to_string()})),
     }

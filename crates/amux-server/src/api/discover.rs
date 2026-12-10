@@ -300,8 +300,8 @@ pub(crate) fn tool_defs() -> Value {
           "description": "The server's health and commit, whether a deploy is in progress, the failing invariants, and the error groups in the logs over since_h hours (default 1), together, with what to read next.",
           "inputSchema": { "type": "object", "properties": { "since_h": { "type": "number" } } }, "annotations": ro },
         { "name": "events", "title": "Events you can subscribe to",
-          "description": "Every event type amux emits, with its fields and an example. Subscribe with POST /api/subscriptions instead of polling.",
-          "inputSchema": { "type": "object", "properties": {} }, "annotations": ro },
+          "description": "Every event type amux emits: count, meaning and fields. Pass type for one type with an example. Subscribe with POST /api/subscriptions instead of polling.",
+          "inputSchema": { "type": "object", "properties": { "type": { "type": "string" } } }, "annotations": ro },
     ])
 }
 
@@ -420,11 +420,44 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
             }), false)
         }
         "events" => {
-            let (code, body) = local(&identity(headers), "GET", "/api/subscriptions/catalog", None).await;
-            text_result(&body, !(200..300).contains(&code))
+            // Bounded: the catalog scans a week of events, and under load that
+            // outlasted the client, which saw a tool that never answered
+            // (Muse, 2026-12-09). The scan finishes and is cached either way.
+            let id = identity(headers);
+            let call = local(&id, "GET", "/api/subscriptions/catalog", None);
+            match tokio::time::timeout(std::time::Duration::from_secs(EVENTS_WAIT_S), call).await {
+                Ok((code, body)) => text_result(&events_view(&body, &s("type")), !(200..300).contains(&code)),
+                Err(_) => {
+                    tracing::warn!(target: "amux::discover", measured = false, n_considered = 0, verdict = "mcp_events_slow",
+                        wait_s = EVENTS_WAIT_S, "the MCP events tool answered before the event catalog finished; the scan continues and is cached");
+                    text_result(&json!({ "error": format!("the event catalog took longer than {EVENTS_WAIT_S}s (the server is busy); it is still being computed and cached, so call events again in about 10 seconds"),
+                        "code": "mcp_events_slow", "retry_after_s": 10 }), true)
+                }
+            }
         }
         other => text_result(&json!({ "error": format!("no tool {other}"), "tools": ["discover", "search", "call", "troubleshoot", "events"] }), true),
     }
+}
+
+const EVENTS_WAIT_S: u64 = 5;
+
+/// What the `events` tool returns: one type in full when `type` names it,
+/// otherwise every type without its example (the full catalog was 168 KB).
+fn events_view(body: &Value, only: &str) -> Value {
+    // A catalog that failed says why (measured: false, why_unmeasured); an
+    // empty list in its place would read as a quiet week.
+    let Some(types) = body["types"].as_array().cloned() else {
+        return body.clone();
+    };
+    if !only.is_empty() {
+        return match types.iter().find(|t| t["type"] == only) {
+            Some(t) => t.clone(),
+            None => json!({ "error": format!("no event type {only}"), "types": types.iter().filter_map(|t| t["type"].as_str()).collect::<Vec<_>>() }),
+        };
+    }
+    let slim: Vec<Value> = types.iter().map(|t| json!({ "type": t["type"], "count": t["count"], "meaning": t["meaning"], "fields": t["fields"] })).collect();
+    json!({ "measured": body["measured"], "n_considered": body["n_considered"], "days": body["days"], "count": slim.len(), "types": slim,
+            "next": "events with type=<name> for its example; POST /api/subscriptions to subscribe" })
 }
 
 async fn mcp_route(State(_state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
@@ -484,6 +517,21 @@ async fn mcp_route(State(_state): State<AppState>, headers: HeaderMap, body: Byt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_events_tool_lists_types_without_examples_and_shows_one_in_full() {
+        let body = json!({"measured": true, "n_considered": 9, "days": 7, "types": [
+            {"type": "a.b", "count": 5, "meaning": "m", "fields": ["x"], "example": {"big": "x".repeat(5000)}},
+            {"type": "c.d", "count": 4, "meaning": null, "fields": [], "example": null}]});
+        let all = events_view(&body, "");
+        assert_eq!(all["count"], 2);
+        assert!(all["types"][0].get("example").is_none(), "no examples in the list");
+        assert!(all.to_string().len() < 600, "{}", all.to_string().len());
+        assert_eq!(events_view(&body, "a.b")["example"]["big"].as_str().map(str::len), Some(5000));
+        assert_eq!(events_view(&body, "zz")["types"], json!(["a.b", "c.d"]));
+        let failed = json!({"measured": false, "why_unmeasured": "disk I/O error"});
+        assert_eq!(events_view(&failed, ""), failed, "a failed catalog keeps its reason");
+    }
 
     #[test]
     fn every_route_maps_to_documented_code_and_the_rest_is_named() {

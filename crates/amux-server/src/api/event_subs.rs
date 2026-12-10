@@ -288,6 +288,34 @@ pub(crate) fn meaning(event_type: &str) -> Option<&'static str> {
 
 const SAMPLES_PER_TYPE: i64 = 20;
 
+/// How long a computed catalog is served again. It scans every event of the
+/// last `days` (about 366k rows for a week on 2026-12-09), which took over 6s
+/// under load and made the MCP `events` tool look hung (Muse, 2026-12-09).
+/// Event types change slowly, so two minutes old is fresh enough.
+pub(crate) const CATALOG_TTL_S: f64 = 120.0;
+
+fn catalog_cache() -> &'static std::sync::Mutex<std::collections::HashMap<i64, (f64, Value)>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<i64, (f64, Value)>>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// The catalog for `days` computed within [`CATALOG_TTL_S`], if any, with its age.
+pub(crate) fn cached_catalog(days: i64, now: f64) -> Option<(Value, f64)> {
+    let c = catalog_cache().lock().ok()?;
+    let (at, v) = c.get(&days)?;
+    (now - at < CATALOG_TTL_S).then(|| (v.clone(), now - at))
+}
+
+/// [`catalog`], remembered. Call it inside the read so a caller that stops
+/// waiting still leaves the result for the next one.
+pub(crate) fn catalog_remembered(conn: &rusqlite::Connection, days: i64) -> rusqlite::Result<Value> {
+    let v = catalog(conn, days)?;
+    if let Ok(mut c) = catalog_cache().lock() {
+        c.insert(days, (crate::config::now_f64(), v.clone()));
+    }
+    Ok(v)
+}
+
 /// Every type emitted in the last `days`, busiest first: count, last seen,
 /// the field names in its recent `data`, one example and its meaning.
 pub(crate) fn catalog(conn: &rusqlite::Connection, days: i64) -> rusqlite::Result<Value> {
@@ -803,6 +831,19 @@ mod tests {
         assert_eq!((d["title"].as_str(), d["status"].as_str(), d["old_status"].as_str()), (Some("Ship it"), Some("done"), Some("doing")));
         assert_eq!(board_event(&conn, "A-1", "UPDATE", Some("done"), Some("done"), None).0, "board.card.updated");
         assert_eq!(board_event(&conn, "A-1", "INSERT", None, Some("todo"), None).0, "board.card.created");
+    }
+
+    #[test]
+    fn a_computed_catalog_is_served_again_until_it_is_two_minutes_old() {
+        let conn = crate::db::migrate::test_memdb();
+        let days = 61; // a key no other test uses
+        assert!(cached_catalog(days, crate::config::now_f64()).is_none());
+        let v = catalog_remembered(&conn, days).unwrap();
+        let now = crate::config::now_f64();
+        let (hit, age) = cached_catalog(days, now).expect("remembered");
+        assert_eq!(hit, v);
+        assert!(age < 5.0);
+        assert!(cached_catalog(days, now + CATALOG_TTL_S + 1.0).is_none(), "stale after the TTL");
     }
 
     #[test]
