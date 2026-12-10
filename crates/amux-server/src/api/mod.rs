@@ -4,6 +4,7 @@
 //! in the OpenAPI spec (RR checklist) and — for legacy-compat paths — in the
 //! alias registry (RR-0018a).
 
+pub mod account_switch;
 pub mod agent_limit_resume;
 pub mod alerts;
 pub mod aliases;

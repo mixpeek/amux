@@ -3,7 +3,12 @@
 machine-wide Claude CLI login to the account whose capacity expires soonest.
 
 All workers share one login (the CLI's default credential), and a running
-worker picks up a new login without a restart, so a switch disrupts nothing.
+worker picks up a new login without a restart. Claude Code does stop a
+session started under the previous account on its next prompt, with a
+"This session belongs to another account" dialog whose default is Exit;
+the amux server answers it (AMUX_ACCOUNT_SWITCH_ACTION, default continue;
+off leaves it for a human) and the held prompt then goes through. With the
+server answering, a switch disrupts nothing (AF-1747, 2026-12-09).
 
 Subcommands:
   statusline     Claude Code status line command. Records the live rate_limits

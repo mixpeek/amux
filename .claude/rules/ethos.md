@@ -104,7 +104,7 @@ this one, does this feature get better with it, or does it become the ceiling?
 | ID | Issue | Status | Exit |
 |---|---|---|---|
 | D1 | Terminal-scraping as control plane | Mitigated. Report endpoint outranks scrape; scrape is fallback for hookless/crashed lanes | Every consumer reads reported state; scrapers demoted to liveness only |
-| D2 | amux answering prompts on model's behalf | Mitigated. Policy set once via prefs (`rate_limit_action`, `resume_mode_action`). Only these two prompts, per Ethan | Claude Code exposes rate-limit state via hook/JSON; delete pattern table |
+| D2 | amux answering prompts on model's behalf | Mitigated. Policy set once via prefs (`rate_limit_action`, `resume_mode_action`, `account_switch_action`). Only these three prompts, per Ethan. The third (owner request 2026-12-09, AF-1747): amux's own login rotator switches the machine-wide Claude login, and Claude Code then parks every older session behind an Exit-default account dialog, so the harness answers what the harness caused. Navigation reads the rendered options, never a key count | Claude Code exposes rate-limit state via hook/JSON; delete pattern table |
 | D3 | Hardcoded weak-model helpers | Fixed. `AMUX_HELPER_MODEL` in server.env | Exit met |
 | D4 | Caps on what model may see | Fixed. `AMUX_OBS_EVAL_CAP`/`AMUX_OBS_STATE_CAP` in server.env | Revisit defaults as windows grow |
 | D5 | Auto-compact at hardcoded 50% | Mitigated. Pref `auto_compact_threshold` (0 disables) | Models manage own context |

@@ -101,6 +101,7 @@ use Precedence::{ProcessFirst as PF, ProcessOnly as PO, ScopeFirst as SF, ScopeO
 /// Every key read through this module. Sorted by key; `registry_is_sorted_and_unique`
 /// pins that so a duplicate cannot carry two precedences.
 pub const REGISTRY: &[KeySpec] = &[
+    k("AMUX_ACCOUNT_SWITCH_ACTION", PO, "answer to the account-switch prompt (continue, copy, off)"),
     k("AMUX_ALLOW_AGENT_SESSION_DELETE", PO, "let an agent caller delete a worker"),
     k("AMUX_APPROVAL_TYPES", PF, "approval types a worker may file needs-you asks for"),
     k("AMUX_AUTO_RESUME", PF, "retry a turn that ended on a transient API error"),

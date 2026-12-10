@@ -3213,12 +3213,114 @@ pub(crate) fn is_resume_mode_prompt(raw: &str) -> bool {
 ///
 /// SCOPE (Ethan, 2026-08-19): this menu and the rate-limit menu are the ONLY
 /// prompts amux auto-answers (yolo's own permission flags aside). Do not
-/// generalize this mechanism to other selectors.
+/// generalize this mechanism to other selectors. Third and last addition,
+/// by owner request 2026-12-09: the account-switch dialog
+/// (`account_switch_action`), which amux's own login rotator causes.
 pub(crate) fn resume_mode_action() -> String {
     crate::environment::process("AMUX_RESUME_MODE_ACTION")
         .map(|v| v.trim().to_lowercase())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "summary".into())
+}
+
+/// The policy for Claude Code's "This session belongs to another account"
+/// dialog (ethos D2, owner request 2026-12-09, AF-1747): `continue` (default)
+/// picks "Continue, and don't ask again for A → B", `copy` picks "Copy to B and
+/// continue", `off` (or any unrecognised value) leaves it for a human.
+///
+/// Default on because the rotator (`scripts/claude-rotate.py`) is
+/// owner-enabled and its premise is that a login switch disrupts nothing;
+/// without an answer every switch froze every worker started under the old
+/// account, behind a menu whose highlighted default is Exit.
+pub(crate) fn account_switch_action() -> crate::api::account_switch::Action {
+    crate::api::account_switch::Action::parse(
+        crate::environment::process("AMUX_ACCOUNT_SWITCH_ACTION").as_deref(),
+    )
+}
+
+/// Answer the account-switch dialog if `pane` shows it. None: not on screen.
+/// Some(true): answered and gone. Some(false): present and left (policy off,
+/// no safe step, or still up after the answer).
+///
+/// Navigation reads the frame before EVERY key (`account_switch::next_step`),
+/// so a reordered menu moves the highlight to the named option, and Enter is
+/// pressed only when the re-read frame shows that option highlighted. Takes
+/// no lock: callers either hold the lane's send lock or, like the rate-limit
+/// answer, run before taking it. `state` None (the held-draft watcher has
+/// none) skips the session event; the log verdict is written either way.
+pub(crate) async fn answer_account_switch_prompt(
+    state: Option<&AppState>,
+    name: &str,
+    pane: &str,
+    detected_by: &str,
+) -> Option<bool> {
+    use crate::api::account_switch::{parse, next_step, Action, Step};
+    let first = parse(pane)?;
+    let action = account_switch_action();
+    let (from, to) = (first.from.clone(), first.to.clone());
+    if action == Action::Off {
+        // Once an hour per lane and pair, so a parked lane does not flood.
+        static LEFT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+            std::sync::OnceLock::new();
+        let key = format!("{name}\u{0}{from}\u{0}{to}");
+        let mut seen = LEFT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if seen.get(&key).is_none_or(|t| now_i64() - t >= 3600) {
+            seen.insert(key, now_i64());
+            tracing::warn!(worker = %name, %from, %to, action = "off", detected_by, measured = true,
+                n_considered = 1, verdict = "claude_account_switch_left",
+                "Claude Code's account-switch dialog is up and AMUX_ACCOUNT_SWITCH_ACTION=off; left for a human");
+        }
+        return Some(false);
+    }
+    let mut cur = first;
+    let mut keys: Vec<&'static str> = Vec::new();
+    let mut entered = false;
+    let mut stopped: Option<&'static str> = None;
+    // Two stages (menu, then confirmation), each at most a handful of moves.
+    for _ in 0..12 {
+        let key = match next_step(&cur, action) {
+            Step::Leave(why) => {
+                stopped = Some(why);
+                break;
+            }
+            Step::Key(k) => k,
+            Step::Enter => "Enter",
+        };
+        let (ok, msg) = send_keys_op(name, key).await;
+        if !ok {
+            tracing::warn!(worker = %name, key, detail = %msg, measured = true, n_considered = 1,
+                verdict = "claude_account_switch_key_failed", "could not press a key on the account-switch dialog");
+            stopped = Some("key_failed");
+            break;
+        }
+        keys.push(key);
+        entered |= key == "Enter";
+        sleep_ms(if key == "Enter" { 600 } else { 250 }).await;
+        match parse(&tmux_capture_live_frame(name).await) {
+            Some(p) => cur = p,
+            None => break,
+        }
+    }
+    let still_up = parse(&tmux_capture_live_frame(name).await).is_some();
+    let answered = entered && !still_up;
+    let verdict = if answered { "claude_account_switch_answered" } else { "claude_account_switch_unresolved" };
+    tracing::warn!(worker = %name, %from, %to, action = action.as_str(), keys = %keys.join(","),
+        stopped = stopped.unwrap_or(""), still_up, detected_by, measured = true, n_considered = 1, verdict,
+        "Claude Code's account-switch dialog (D2: amux answers it per AMUX_ACCOUNT_SWITCH_ACTION)");
+    let Some(state) = state else {
+        return Some(answered);
+    };
+    emit_event(
+        state,
+        name,
+        "session.account_switch_answered",
+        Some(json!({"from": from, "to": to, "action": action.as_str(), "keys": keys,
+            "answered": answered, "still_up": still_up, "stopped": stopped, "detected_by": detected_by})),
+        None,
+        "status",
+    )
+    .await;
+    Some(answered)
 }
 
 /// A transient 5xx / Overloaded API-error banner sitting at the TAIL of the pane
@@ -3343,6 +3445,13 @@ pub(crate) fn since_last_start_banner(clean: &str) -> &str {
 pub(crate) fn detect_claude_status(raw_output: &str) -> String {
     if raw_output.is_empty() {
         return String::new();
+    }
+    // Claude Code's account-switch dialog (AF-1747) highlights its row with
+    // the composer's own glyph, so the prompt scan below read a lane parked
+    // on it as idle, and a delivery typed into it picked the default, Exit.
+    // A lane on that dialog is waiting for an answer.
+    if crate::api::account_switch::parse(raw_output).is_some() {
+        return "waiting".into();
     }
     let clean = strip_ansi(raw_output);
     let clean = since_last_start_banner(&clean).to_string();
@@ -15125,6 +15234,11 @@ async fn send_text_inner_bound_body(
                 waiting = false;
             }
         }
+        // The account-switch dialog (D2, AF-1747): after a login rotation the
+        // lane's next prompt is held behind it, default highlight Exit.
+        if answer_account_switch_prompt(Some(state), name, &pane, "send").await == Some(true) {
+            waiting = false;
+        }
         if rate_limit_action() != "off" && is_rate_limit_menu(&pane) {
             // STAMP IT BEFORE ANSWERING, so the condition is visible even if the
             // keypress fails — and so a lane whose policy is `off` still shows
@@ -15977,6 +16091,16 @@ fn spawn_direct_draft_idle_submit(name: &str, text: &str, sent_at: f64, grace_s:
             let raw = tmux_capture(&name, 25).await;
             match composer_state(&raw) {
                 ComposerState::Typed(draft) => {
+                    // The account-switch dialog renders its highlighted row
+                    // under the same glyph as the composer, so it reads as a
+                    // human draft. Claude Code held the message behind it
+                    // ("nothing was sent"): answer it and keep watching, so
+                    // the transcript check (or the Enter/redelivery below)
+                    // confirms this message once the dialog is gone (AF-1747).
+                    if crate::api::account_switch::parse(&raw).is_some() {
+                        let _ = answer_account_switch_prompt(None, &name, &raw, "held_draft").await;
+                        continue;
+                    }
                     if !composer_holds_this_delivery(&draft, &text) {
                         break "direct_draft_changed_by_human";
                     }
@@ -26816,6 +26940,21 @@ async fn rate_limit_sweep(state: &AppState) -> usize {
             if ok {
                 continue;
             }
+        }
+
+        // ACCOUNT-SWITCH DIALOG (D2, owner request 2026-12-09, AF-1747): a
+        // login rotation parks every lane started under the old account here,
+        // usually with nothing else queued, so the sweep must answer it. Under
+        // the lane's send lock (try_lock: a send in flight answers it itself),
+        // since the answer is several keys long. Policy `off` falls through to
+        // the input-required stamp below like any other picker.
+        if crate::api::account_switch::parse(&pane).is_some() {
+            let send_lock = session_send_lock(name);
+            if let Ok(_guard) = send_lock.try_lock() {
+                if answer_account_switch_prompt(Some(state), name, &pane, "sweep").await == Some(true) {
+                    continue;
+                }
+            };
         }
 
         // YOLO LANE ON CLAUDE CODE'S rm SAFETY PROMPT (Ethan, AMUX-5850): the
