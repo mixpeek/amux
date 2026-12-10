@@ -87039,7 +87039,7 @@ function _obRenderList(where = 'main') {
         + ' data-ref="' + esc(it.ref) + '" onclick="event.stopPropagation()" onchange="_obSelect(this.dataset.ref,this.checked,' + q + ')">' : '<span class="ob-check-gap"></span>')
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '" aria-label="' + esc(_obChan(it.channel)[1]) + '">' + esc(ico) + '</span>'
       + '<div class="ob-row-main">'
-      + '<div class="ob-row-top"><span class="ob-row-worker">' + esc(it.worker || 'unknown worker') + '</span>'
+      + '<div class="ob-row-top"><span class="ob-row-worker">' + esc(it.worker_label || it.worker || 'unknown worker') + '</span>'
       + '<span class="ob-row-when">' + esc(_obWhen(it)) + '</span></div>'
       + '<div class="ob-row-title">' + esc((it.action ? it.action.charAt(0).toUpperCase() + it.action.slice(1) + ': ' : '') + _obTitle(it)) + '</div>'
       + '<div class="ob-row-to">' + esc((it.account ? it.account + ' → ' : '') + _obWho(it))
@@ -87151,7 +87151,7 @@ function _obRenderDetail(where = 'main') {
   pane.innerHTML = '<div class="ob-detail-head">'
       + '<button class="btn ob-back" onclick="_obBack(' + q2 + ')" aria-label="Back to the list">‹</button>'
       + '<span class="ob-ico ob-ch-' + esc(it.channel) + '">' + esc(ico) + '</span>'
-      + '<span class="ob-detail-title">' + esc(it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
+      + '<span class="ob-detail-title">' + esc(it.worker_label || it.worker || 'unknown worker') + ' <span class="ob-dim">· ' + esc(it.action || 'message') + '</span></span>'
       + (waited ? '<span class="ob-dim ob-waited">' + esc(waited) + '</span>' : '<span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>')
       + '</div>'
     + (actions ? '<div class="ob-actions">' + actions + '</div>' : '')

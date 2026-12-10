@@ -39,8 +39,16 @@ test('a worker\'s Outbound tab lists, counts and decides only that worker\'s mes
   const run = `${info.project.name}-${info.repeatEachIndex}-${Math.random().toString(36).slice(2, 7)}`;
   const alpha = `obw-a-${run}`;
   const beta = `obw-b-${run}`;
+  // A third worker's sequence, waiting on approval. AF-1781: every waiting
+  // sequence in the fleet used to land in every worker's tab, labelled with
+  // its owner. It needs no session: the feed reads the CRM.
+  const gamma = `obw-g-${run}`;
   const ids: string[] = [];
+  const contacts: string[] = [];
+  let seq = '';
   const teardown = async () => {
+    if (seq) await request.delete(`/api/crm/sequences/${seq}`, { headers: auth }).catch(() => {});
+    for (const c of contacts) await request.delete(`/api/crm/contacts/${c}`, { headers: auth }).catch(() => {});
     for (const id of ids) await request.post(`/api/outbound/${id}/reject`, { headers: auth, data: {} }).catch(() => {});
     // The page's own fetch, as the Artifacts spec deletes its workers.
     for (const w of [alpha, beta]) await page.evaluate(n => fetch('/api/sessions/' + encodeURIComponent(n), { method: 'DELETE' }).then(r => r.status), w).catch(() => 0);
@@ -63,6 +71,22 @@ test('a worker\'s Outbound tab lists, counts and decides only that worker\'s mes
       text: `alpha two ${run}`, reason: 'A partner launched' });
     const b1 = await file(beta, { channel: 'x', action: 'dm', to: '@fei', target_url: 'https://x.com/messages/compose',
       text: `beta one ${run}`, reason: 'Fei asked for the deck' });
+    const asGamma = { ...auth, 'X-Amux-Session': gamma };
+    const c = await request.post('/api/crm/contacts', { headers: auth, data: { name: `Gus Obw ${run}`, linkedin: `linkedin.com/in/gus-${run}`, company: 'Acme' } });
+    expect(c.ok(), await c.text()).toBeTruthy();
+    contacts.push((await c.json()).id);
+    const sq = await request.post('/api/crm/sequences', { headers: asGamma, data: { name: `Obw gamma ${run}`, steps: [
+      { day: 0, channel: 'linkedin', action: 'connect', template: `Hi {first_name} ${run}.` }] } });
+    expect(sq.ok(), await sq.text()).toBeTruthy();
+    seq = (await sq.json()).id;
+    const en = await request.post(`/api/crm/sequences/${seq}/enroll`, { headers: asGamma, data: { contact_ids: contacts, assignee: gamma } });
+    expect(en.ok(), await en.text()).toBeTruthy();
+    // The probe can see it: gamma's own view lists it, labelled gamma.
+    const feedG = await (await request.get('/api/outbound/feed?worker=' + encodeURIComponent(gamma), { headers: auth })).json();
+    expect(feedG.items.map((i: any) => i.ref), 'gamma\'s sequence waits in gamma\'s own view').toContain('crm:' + seq);
+    expect(feedG.items.every((i: any) => i.worker === gamma)).toBe(true);
+    expect(feedG.matched_by.sequence_owner).toBe(1);
+    expect(feedG.label_mismatch).toBe(0);
     await expect.poll(() => page.evaluate(async w => { await (window as any).fetchSessions(); return ((0, eval)('sessions') || []).some((s: any) => s.name === w); }, beta),
       { timeout: 30000 }).toBe(true);
 
@@ -72,11 +96,15 @@ test('a worker\'s Outbound tab lists, counts and decides only that worker\'s mes
     expect(feedA.worker).toBe(alpha);
     expect(feedA.counts.needs).toBe(2);
     expect(feedA.items.every((i: any) => i.worker === alpha)).toBe(true);
+    expect(feedA.items.map((i: any) => i.ref), 'another worker\'s sequence is not alpha\'s').not.toContain('crm:' + seq);
+    expect(feedA.matched_by).toEqual({ worker: feedA.listed, sequence_owner: 0, sequence_touches: 0 });
+    expect(feedA.label_mismatch).toBe(0);
 
     // ── alpha ──
     await openOutbound(page, alpha);
     await expect.poll(() => rowRefs(page), { timeout: 20000 }).toEqual([a1, a2].sort());
     expect(await rowWorkers(page)).toEqual([alpha]);
+    await expect(page.locator(`#obp-list .ob-row[data-ref="crm:${seq}"]`)).toHaveCount(0);
     // The counts are alpha's: the needs chip, the list head, the tab's count chip and the channels.
     await expect(page.locator('#obp-views .ob-view[data-v="needs"] .ob-count')).toHaveText('2');
     await expect(page.locator('#obp-views .ob-view[data-v="all"] .ob-count')).toHaveText(String(feedA.n_considered));
@@ -145,6 +173,6 @@ test('a worker\'s Outbound tab lists, counts and decides only that worker\'s mes
     await expect.poll(() => rowRefs(page), { timeout: 20000 }).toEqual([a1, a2].sort());
     await expect(page.locator('#obp-views .ob-view.on')).toHaveAttribute('data-v', 'needs');
   } finally {
-    await cleanup('reject the filed outbound messages and delete the two test workers', teardown, info);
+    await cleanup('reject the filed outbound messages, delete the two test workers and the gamma sequence', teardown, info);
   }
 });

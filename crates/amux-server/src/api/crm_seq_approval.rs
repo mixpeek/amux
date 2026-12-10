@@ -735,20 +735,24 @@ pub(crate) struct Waiting {
     pub state: &'static str,
     pub version: String,
     pub touches: Vec<String>,
+    /// Who wrote the waiting drafts (each touch's assignee), distinct, in
+    /// first-seen order. Often the sequence's own assignee; a sequence one
+    /// worker built can have its touches drafted by another (AF-1781).
+    pub touch_workers: Vec<String>,
     pub oldest: i64,
 }
 
 /// Every sequence with drafts that wait on its approval, oldest wait first.
 pub(crate) fn waiting(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Waiting>> {
-    let rows: Vec<(String, String, String, String, i64)> = conn
-        .prepare("SELECT t.id, t.sequence, t.contact_id, t.action, t.created FROM crm_touches t JOIN crm_sequences s ON s.id=t.sequence AND s.deleted IS NULL \
+    let rows: Vec<(String, String, String, String, i64, String)> = conn
+        .prepare("SELECT t.id, t.sequence, t.contact_id, t.action, t.created, COALESCE(t.assignee, '') FROM crm_touches t JOIN crm_sequences s ON s.id=t.sequence AND s.deleted IS NULL \
                   WHERE t.deleted IS NULL AND t.status='drafted' AND t.seq_hold=0 ORDER BY t.created, t.id")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .filter_map(Result::ok)
         .collect();
     let mut out: Vec<Waiting> = Vec::new();
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
-    for (id, seq, contact, action, created) in rows {
+    for (id, seq, contact, action, created, by) in rows {
         if !super::crm_outbound::outward(&action) || covers(conn, &seq, &contact) {
             continue;
         }
@@ -758,7 +762,7 @@ pub(crate) fn waiting(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Waiti
                 let i = (|| {
                     let (name, assignee): (String, String) = conn.query_row("SELECT name, assignee FROM crm_sequences WHERE id=?1", [&seq], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
                     let (state, _) = state_of(conn, &seq)?;
-                    out.push(Waiting { seq: seq.clone(), name, assignee, state, version: version(conn, &seq)?, touches: vec![], oldest: created });
+                    out.push(Waiting { seq: seq.clone(), name, assignee, state, version: version(conn, &seq)?, touches: vec![], touch_workers: vec![], oldest: created });
                     Some(out.len() - 1)
                 })();
                 seen.insert(seq.clone(), i);
@@ -767,6 +771,9 @@ pub(crate) fn waiting(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Waiti
         };
         if let Some(i) = i {
             out[i].touches.push(id);
+            if !by.is_empty() && !out[i].touch_workers.contains(&by) {
+                out[i].touch_workers.push(by);
+            }
         }
     }
     Ok(out)
@@ -788,7 +795,27 @@ pub(crate) fn needs_count(conn: &rusqlite::Connection) -> i64 {
 /// reads `scheduled` (it goes out on its day without asking), one its
 /// sequence's approval would cover is replaced by ONE item for the sequence
 /// with the summary, and ad-hoc or owner-held touches stay as they are.
-pub(crate) fn fold_feed(conn: &rusqlite::Connection, items: &mut Vec<Value>, totals: &mut HashMap<&'static str, u64>, crm: &mut HashMap<&'static str, u64>) {
+/// How a waiting sequence belongs to one worker's view: the worker owns the
+/// sequence (its assignee), or wrote one of the drafts its approval would
+/// send. None when it is neither, and the sequence stays off that worker's
+/// Outbound tab. The fleet view (`w` empty) takes every sequence, unlabelled
+/// by rule, as it always has.
+pub(crate) fn sequence_match(w: &str, s: &Waiting) -> Option<&'static str> {
+    if s.assignee == w {
+        Some("sequence_owner")
+    } else if s.touch_workers.iter().any(|t| t == w) {
+        Some("sequence_touches")
+    } else {
+        None
+    }
+}
+
+/// `w` is the worker the view is for ('' for every worker). Before AF-1781
+/// this pushed EVERY waiting sequence into every worker's feed, labelled
+/// with the sequence's assignee, so gtm-campaigns' tab listed amux's,
+/// amux-gtm's and gtm-engine's sequences. A worker's view now gets the
+/// sequences it owns or drafted for, each tagged `matched_by`.
+pub(crate) fn fold_feed(conn: &rusqlite::Connection, w: &str, items: &mut Vec<Value>, totals: &mut HashMap<&'static str, u64>, crm: &mut HashMap<&'static str, u64>) {
     let mut keep = Vec::with_capacity(items.len());
     let (mut removed, mut moved) = (0u64, 0u64);
     for mut it in std::mem::take(items) {
@@ -820,9 +847,17 @@ pub(crate) fn fold_feed(conn: &rusqlite::Connection, items: &mut Vec<Value>, tot
             removed += 1;
         }
     }
-    let seqs = waiting(conn).unwrap_or_default();
-    for w in &seqs {
+    let view = w;
+    let mut n = 0u64;
+    for w in &waiting(conn).unwrap_or_default() {
+        let matched = if view.is_empty() { None } else {
+            match sequence_match(view, w) {
+                Some(rule) => Some(rule),
+                None => continue,
+            }
+        };
         let Some(sum) = summary(conn, &w.seq) else { continue };
+        n += 1;
         let by_ch = sum["by_channel"].as_object().map(|o| o.iter().map(|(k, v)| format!("{} {k}", v.as_i64().unwrap_or(0))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
         let pending = sum["audience"]["pending"].as_i64().unwrap_or(0);
         let lead = match w.state {
@@ -830,7 +865,7 @@ pub(crate) fn fold_feed(conn: &rusqlite::Connection, items: &mut Vec<Value>, tot
             "new_enrollees_pending" => format!("{pending} new {} since you approved it", if pending == 1 { "person" } else { "people" }),
             _ => "Approve once and every step goes out on schedule".to_string(),
         };
-        keep.push(json!({
+        let mut row = json!({
             "ref": format!("crm:{}", w.seq), "kind": "crm", "id": w.seq, "channel": "sequence", "state": "needs",
             "worker": w.assignee, "created": w.oldest as f64, "action": "sequence",
             "text": format!("{}\n{lead}. {} waiting draft{} now; up to {by_ch} over the sequence.", w.name, w.touches.len(), if w.touches.len() == 1 { "" } else { "s" }),
@@ -838,9 +873,20 @@ pub(crate) fn fold_feed(conn: &rusqlite::Connection, items: &mut Vec<Value>, tot
             "to_name": w.name, "account": sum["mailboxes"].as_array().map(|a| a.iter().filter_map(|m| m["address"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
             "reason": lead, "sequence": w.seq, "is_sequence": true, "decidable": false, "editable": false,
             "via": "api", "connector": "", "connector_label": "the CRM", "touches": w.touches, "sequence_approval": sum,
-        }));
+        });
+        if let Some(rule) = matched {
+            // Two workers can share one sequence: the row stays the
+            // sequence owner's (its approval and redraft go to them) and
+            // says who wrote the drafts when that is someone else.
+            let others: Vec<&String> = w.touch_workers.iter().filter(|t| **t != w.assignee).collect();
+            row["matched_by"] = json!(rule);
+            if !others.is_empty() {
+                row["touches_by"] = json!(others);
+                row["worker_label"] = json!(format!("{}, touches by {}", w.assignee, others.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+        }
+        keep.push(row);
     }
-    let n = seqs.len() as u64;
     for t in [totals, crm] {
         let needs = t.entry("needs").or_insert(0);
         *needs = needs.saturating_sub(removed + moved) + n;
@@ -1068,7 +1114,7 @@ mod tests {
         let mut items: Vec<Value> = ts.iter().chain([adhoc["id"].as_str().unwrap().to_string()].iter())
             .map(|t| json!({"kind": "crm", "state": "needs", "id": t, "contact_id": if t == &ts[1] { ids[1].clone() } else { ids[0].clone() }})).collect();
         let (mut tot, mut crm) = (HashMap::from([("needs", 3u64)]), HashMap::from([("needs", 3u64)]));
-        fold_feed(&conn, &mut items, &mut tot, &mut crm);
+        fold_feed(&conn, "", &mut items, &mut tot, &mut crm);
         let seq_items: Vec<&Value> = items.iter().filter(|i| i["is_sequence"] == true).collect();
         assert_eq!(seq_items.len(), 1, "{items:?}");
         assert_eq!(seq_items[0]["touches"].as_array().unwrap().len(), 2);

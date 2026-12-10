@@ -793,6 +793,41 @@ fn fold_sent_touch_emails(items: &mut Vec<Value>) -> usize {
     gone.len()
 }
 
+/// For one worker's view, how many listed items each rule admitted, and how
+/// many rows carry a label that rule does not explain (AF-1781). Every source
+/// but sequences admits by the item's own worker (requester, author,
+/// assignee), so its row must read that worker; a sequence is admitted as its
+/// owner (`worker` is the view's) or as the writer of one of its drafts (the
+/// view's worker is in `touches_by`). A sequence row with no `matched_by` in a
+/// worker's view means the fold admitted it with no rule, which is the
+/// original bug, and counts as a mismatch. Null for the fleet view.
+fn matched_by(w: &str, items: &[Value]) -> (Value, Value) {
+    if w.is_empty() {
+        return (Value::Null, Value::Null);
+    }
+    let mut by: Map<String, Value> = ["worker", "sequence_owner", "sequence_touches"].iter().map(|k| (k.to_string(), json!(0))).collect();
+    let mut bad = Vec::new();
+    for it in items {
+        let seq = it["is_sequence"] == true;
+        let rule = it["matched_by"].as_str().unwrap_or(if seq { "none" } else { "worker" });
+        let ok = match rule {
+            "worker" | "sequence_owner" => it["worker"] == w,
+            "sequence_touches" => it["touches_by"].as_array().is_some_and(|a| a.iter().any(|t| t == w)),
+            _ => false,
+        };
+        let n = by.entry(rule.to_string()).or_insert(json!(0));
+        *n = json!(n.as_u64().unwrap_or(0) + 1);
+        if !ok {
+            bad.push(it["ref"].as_str().unwrap_or("").to_string());
+        }
+    }
+    if !bad.is_empty() {
+        tracing::warn!(target: "amux::outbound", worker = w, n = bad.len(), refs = %bad.join(","), measured = true, n_considered = items.len(),
+            verdict = "outbound_feed_label_disagrees_with_rule", "a worker's Outbound feed listed a row whose worker label its matching rule does not explain");
+    }
+    (Value::Object(by), json!(bad.len()))
+}
+
 pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     let links = links_in(conn);
     let w = q.worker.as_deref().map(str::trim).unwrap_or("");
@@ -805,10 +840,12 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     crm_items(conn, w, &links, &mut items, &mut totals, &mut crm_totals);
     // A sequence's drafts wait as ONE item for its approval, and the ones its
     // approval covers read scheduled (api/crm_seq_approval.rs).
-    crate::api::crm_seq_approval::fold_feed(conn, &mut items, &mut totals, &mut crm_totals);
+    crate::api::crm_seq_approval::fold_feed(conn, w, &mut items, &mut totals, &mut crm_totals);
     social_items(conn, w, &links, &mut items);
     chat_items(conn, w, &links, &mut items);
     let folded = fold_sent_touch_emails(&mut items);
+    // Over the same items as `listed`.
+    let (matched_by, label_mismatch) = matched_by(w, &items);
     if folded > 0 {
         let n = totals.entry("sent").or_insert(0);
         *n = n.saturating_sub(folded as u64);
@@ -851,6 +888,7 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
         "kinds": {"crm": {"counts": crm_counts, "n_considered": crm_totals.values().sum::<u64>()}},
         "measured": true, "n_considered": n_considered, "listed": listed, "folded": folded,
         "worker": if w.is_empty() { Value::Null } else { json!(w) },
+        "matched_by": matched_by, "label_mismatch": label_mismatch,
         "sources": ["email", "chat", "social", "outbound", "crm"],
         "history_per_source": HISTORY,
     })
@@ -1065,6 +1103,85 @@ mod tests {
         assert_eq!(s["sequence_approval"]["by_channel"]["linkedin"], 2, "{s}");
         assert_eq!(v["counts"]["needs"], 1);
         assert_eq!(v["kinds"]["crm"]["counts"]["needs"], 1);
+    }
+
+    // AF-1781 (owner, MSG-138591): gtm-campaigns' Outbound tab listed every
+    // waiting sequence in the fleet, labelled amux, amux-gtm and gtm-engine.
+    // A worker's view lists what it made or drafted for, each row labelled by
+    // the rule that admitted it; the fleet view still lists everything.
+    #[test]
+    fn a_workers_feed_lists_only_its_own_items_and_the_sequences_it_owns_or_drafted_for() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO outbound_requests (worker, channel, action, recipient, host, body, state, created_at)
+               VALUES ('alpha', 'x', 'dm', '@rio', 'x.com', 'alpha dm', 'held', 100), ('beta', 'x', 'dm', '@fei', 'x.com', 'beta dm', 'held', 101);
+             INSERT INTO crm_contacts (id, name, linkedin, created, updated) VALUES
+               ('p1', 'Ada', 'linkedin.com/in/ada', 1, 1), ('p2', 'Bo', 'linkedin.com/in/bo', 1, 1), ('p3', 'Cy', 'linkedin.com/in/cy', 1, 1), ('p4', 'Di', 'linkedin.com/in/di', 1, 1);
+             INSERT INTO crm_sequences (id, name, steps, assignee, created, updated) VALUES
+               ('SEQ-80', 'beta own', '[{\"day\":0,\"channel\":\"linkedin\",\"action\":\"connect\"}]', 'beta', 1, 1),
+               ('SEQ-81', 'beta built, alpha drafts', '[{\"day\":0,\"channel\":\"linkedin\",\"action\":\"connect\"}]', 'beta', 1, 1),
+               ('SEQ-82', 'gamma own', '[{\"day\":0,\"channel\":\"linkedin\",\"action\":\"connect\"}]', 'gamma', 1, 1);
+             INSERT INTO crm_enrollments (sequence_id, contact_id, step, created, updated) VALUES
+               ('SEQ-80', 'p1', 1, 1, 1), ('SEQ-81', 'p2', 1, 1, 1), ('SEQ-82', 'p3', 1, 1, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated) VALUES
+               ('TCH-180', 'p1', 'linkedin', 'connect', 'Hi Ada', 'beta', 'drafted', 'SEQ-80', 1, 100, 100),
+               ('TCH-181', 'p2', 'linkedin', 'connect', 'Hi Bo', 'alpha', 'drafted', 'SEQ-81', 1, 101, 101),
+               ('TCH-182', 'p3', 'linkedin', 'connect', 'Hi Cy', 'gamma', 'drafted', 'SEQ-82', 1, 102, 102);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, created, updated) VALUES
+               ('TCH-183', 'p4', 'linkedin', 'dm', 'Hi Di', 'alpha', 'drafted', 103, 103);",
+        )
+        .unwrap();
+        let view = |w: &str| build(&c, tmp.path(), &FeedQuery { worker: Some(w.into()), ..Default::default() });
+        let refs = |v: &Value| -> Vec<String> {
+            let mut r: Vec<String> = v["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "crm").map(|i| i["ref"].as_str().unwrap().to_string()).collect();
+            r.sort();
+            r
+        };
+
+        let a = view("alpha");
+        assert_eq!(refs(&a), ["crm:SEQ-81", "crm:TCH-183"], "alpha: its own touch and the sequence it drafted for, nothing of gamma's or beta's own: {a}");
+        let items = a["items"].as_array().unwrap();
+        assert!(items.iter().filter(|i| i["kind"] == "outbound").all(|i| i["worker"] == "alpha"), "{a}");
+        let shared = items.iter().find(|i| i["ref"] == "crm:SEQ-81").unwrap();
+        assert_eq!((shared["worker"].as_str(), shared["worker_label"].as_str(), shared["matched_by"].as_str()),
+            (Some("beta"), Some("beta, touches by alpha"), Some("sequence_touches")), "{shared}");
+        assert_eq!(a["matched_by"], json!({"worker": 2, "sequence_owner": 0, "sequence_touches": 1}));
+        assert_eq!(a["label_mismatch"], 0);
+        assert_eq!(a["counts"]["needs"], 3, "alpha's dm, its ad-hoc touch, one sequence");
+        assert_eq!(a["kinds"]["crm"]["counts"]["needs"], 2);
+
+        let b = view("beta");
+        assert_eq!(refs(&b), ["crm:SEQ-80", "crm:SEQ-81"], "beta owns both, gamma's stays off: {b}");
+        assert!(b["items"].as_array().unwrap().iter().all(|i| i["worker"] == "beta"), "every row reads beta: {b}");
+        assert_eq!(b["matched_by"], json!({"worker": 1, "sequence_owner": 2, "sequence_touches": 0}));
+        assert_eq!(b["label_mismatch"], 0);
+
+        let g = view("gamma");
+        assert_eq!(refs(&g), ["crm:SEQ-82"]);
+        assert_eq!(g["items"][0]["worker"], "gamma");
+        assert!(g["items"][0].get("worker_label").is_none(), "one worker's own sequence needs no second name");
+
+        // The fleet view is as it was: every sequence, no per-rule fields.
+        let all = build(&c, tmp.path(), &FeedQuery::default());
+        assert_eq!(refs(&all), ["crm:SEQ-80", "crm:SEQ-81", "crm:SEQ-82", "crm:TCH-183"]);
+        assert!(all["items"].as_array().unwrap().iter().all(|i| i.get("matched_by").is_none() && i.get("worker_label").is_none()));
+        assert_eq!((all["matched_by"].clone(), all["label_mismatch"].clone()), (Value::Null, Value::Null));
+    }
+
+    // The log signal: a row whose label its rule does not explain is counted.
+    #[test]
+    fn a_row_its_rule_does_not_explain_is_counted_as_a_label_mismatch() {
+        let items = vec![
+            json!({"ref": "outbound:1", "kind": "outbound", "worker": "alpha"}),
+            json!({"ref": "outbound:2", "kind": "outbound", "worker": "beta"}),
+            json!({"ref": "crm:SEQ-1", "kind": "crm", "is_sequence": true, "worker": "beta"}),
+            json!({"ref": "crm:SEQ-2", "kind": "crm", "is_sequence": true, "worker": "beta", "matched_by": "sequence_touches", "touches_by": ["alpha"]}),
+        ];
+        let (by, bad) = matched_by("alpha", &items);
+        assert_eq!(by, json!({"worker": 2, "sequence_owner": 0, "sequence_touches": 1, "none": 1}));
+        assert_eq!(bad, 2, "beta's dm and the sequence admitted with no rule");
+        assert_eq!(matched_by("", &items), (Value::Null, Value::Null));
     }
 
     #[test]
