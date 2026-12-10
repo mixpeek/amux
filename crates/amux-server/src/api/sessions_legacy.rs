@@ -2379,7 +2379,9 @@ fn shell_command(args: &str) -> String {
 
 /// A watch loop only waits for something else to happen.
 fn is_watch_command(cmd: &str) -> bool {
-    let c = cmd.trim_start();
+    // Settings first (`P=x; L=y; until ...`, mixpeek-docs 12-10) are not the command.
+    let stripped = strip_env_settings(cmd);
+    let c = stripped.trim_start_matches(|ch: char| ch.is_whitespace() || ch == ';' || ch == '&');
     ["until ", "while ", "sleep ", "tail -f", "tail -F"].iter().any(|p| c.starts_with(p))
 }
 
@@ -2437,7 +2439,7 @@ fn job_label(cmd: &str) -> String {
             return name.to_string();
         }
     }
-    let one = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = stripped.trim_start_matches(|ch: char| ch.is_whitespace() || ch == ';' || ch == '&').split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(60).collect()
 }
 
@@ -11694,6 +11696,8 @@ Checked, nothing of mine was at risk, no action needed from you.
             "a wrapper is labelled by what it runs, and a NAME=value reason is not the job");
         assert!(super::is_watch_command("until grep -q done log; do sleep 15; done"));
         assert!(!super::is_watch_command("cd /w && bash etl_rest2.sh"));
+        assert!(super::is_watch_command("P='done|fail'; L=/tmp/x.log; until grep -qE \"$P\" $L; do sleep 60; done"), "settings before a watch loop");
+        assert!(super::job_label("P=x; L=y; until grep -q a b; do sleep 1; done").starts_with("until"), "no leading separator");
 
         let roots = vec![("tsp".to_string(), "100".to_string()), ("lfv".to_string(), "200".to_string())];
         let ps = "100 1 S /bin/sh\n101 100 S+ claude\n102 101 Ss /bin/bash\n103 102 S sleep\n\
