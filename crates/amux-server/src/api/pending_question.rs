@@ -82,8 +82,10 @@ pub(crate) fn parse_screen(clean: &str) -> Option<Value> {
         return None;
     }
     // Up from the footer to option 1. Lines between options are their
-    // descriptions (gathered below); a rule ends the menu, and 60 lines is
-    // more than any menu Claude Code draws.
+    // descriptions (gathered below), and 60 lines is more than any menu
+    // Claude Code draws. A rule between options does not end it: a question
+    // with several tabs draws one above "Chat about this" (mxp-tubescience,
+    // 2026-12-10, where reading it as the end left only option 5).
     let mut options: Vec<(usize, String, String, bool)> = Vec::new();
     let mut first = foot;
     for i in (foot.saturating_sub(60)..foot).rev() {
@@ -97,8 +99,6 @@ pub(crate) fn parse_screen(clean: &str) -> Option<Value> {
             if n == 1 {
                 break;
             }
-        } else if l.trim().starts_with('\u{2500}') {
-            break;
         }
     }
     if options.is_empty() {
@@ -112,7 +112,7 @@ pub(crate) fn parse_screen(clean: &str) -> Option<Value> {
             cur = options.iter().position(|o| o.0 == n);
         } else if let Some(k) = cur {
             let t = l.trim();
-            if !t.is_empty() {
+            if !t.is_empty() && !t.starts_with('\u{2500}') && !t.starts_with('\u{2501}') {
                 let d = &mut options[k].2;
                 if !d.is_empty() {
                     d.push(' ');
@@ -147,7 +147,10 @@ pub(crate) fn parse_screen(clean: &str) -> Option<Value> {
         }
     }
     prompt.reverse();
-    let header = prompt.first().filter(|h| h.contains(" \u{00b7} ") || h.starts_with("Ask")).cloned();
+    // "Ask · topic", or a several-question menu's tabs ("← ☐ Terms ☐ Format ✔ Submit →").
+    let is_tabs = |h: &str| h.contains('\u{2610}') || h.contains('\u{2612}') || h.contains('\u{2714}');
+    let header = prompt.first().filter(|h| h.contains(" \u{00b7} ") || h.starts_with("Ask") || is_tabs(h))
+        .map(|h| h.trim_matches(['\u{2190}', '\u{2192}', ' ']).to_string());
     let question = prompt.iter().skip(usize::from(header.is_some())).cloned().collect::<Vec<_>>().join(" ");
     let complete = options.first().is_some_and(|o| o.0 == 1)
         && options.windows(2).all(|w| w[1].0 == w[0].0 + 1);
@@ -236,6 +239,39 @@ mod tests {
         assert_eq!(q["complete"], true);
         assert_eq!(q["header"], "Ask \u{00b7} Primis 85%");
         assert!(q["question"].as_str().unwrap().contains("also push Primis to 85%?"), "{q}");
+    }
+
+    #[test]
+    fn a_tabbed_menu_with_a_rule_before_chat_about_this_reads_all_five_options() {
+        let screen = concat!(
+            "\u{23fa} Re-creating the worktree to land the two documents.\n",
+            "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n",
+            "\u{2190}  \u{2610} Terms  \u{2610} Format  \u{2714} Submit  \u{2192}\n",
+            "\n",
+            "\u{2502} For Moshe's one-pager, what commercial terms should replace the placeholder line?\n",
+            "\n",
+            "\u{276f} 1. Free until live (Recommended)\n",
+            "     \"You don't pay for any month before Flawless runs on Mixpeek.\"\n",
+            "  2. Credit Dec + Jan\n",
+            "     \"If the checklist isn't signed off by Jan 15, December and January are credited.\"\n",
+            "  3. No offer in the doc\n",
+            "     Drop the line; you discuss money on the call yourself.\n",
+            "  4. Type something.\n",
+            "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n",
+            "  5. Chat about this\n",
+            "\n",
+            "Enter to select \u{00b7} Tab/Arrow keys to navigate \u{00b7} Esc to cancel\n",
+            "\u{2500}\u{2500}\u{2500}\u{2500} mxp-tubescience \u{2500}",
+        );
+        let q = parse_screen(screen).expect("a menu");
+        let labels: Vec<&str> = q["options"].as_array().unwrap().iter().map(|o| o["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, ["Free until live (Recommended)", "Credit Dec + Jan", "No offer in the doc", "Type something.", "Chat about this"], "{q}");
+        assert_eq!(q["complete"], true);
+        assert_eq!(q["selected"], 1);
+        assert_eq!(q["header"], "\u{2610} Terms  \u{2610} Format  \u{2714} Submit");
+        assert!(q["question"].as_str().unwrap().starts_with("For Moshe's one-pager"), "{q}");
+        assert!(q["options"][1]["description"].as_str().unwrap().contains("Jan 15"));
+        assert_eq!(q["options"][3]["description"], "", "the rule is not option 4's description");
     }
 
     #[test]
