@@ -667,8 +667,9 @@ async fn summary(State(state): State<AppState>) -> Response {
         // without an approve): the Outbound tab's "Needs approval" for CRM
         // touches (outbound_feed.rs crm_items), so the CRM tab's Outbound badge
         // and that tab agree.
-        let outbound_needs = n(&format!("SELECT COUNT(*) FROM crm_touches WHERE deleted IS NULL AND status='drafted' AND action NOT IN ({})",
-            crate::api::crm_outbound::auto_sql())).unwrap_or(0);
+        // A sequence waiting for its one approval counts once, not per touch
+        // (api/crm_seq_approval.rs), as the Outbound tab lists it.
+        let outbound_needs = crate::api::crm_seq_approval::needs_count(&conn);
         let watched = n("SELECT COUNT(*) FROM crm_channels WHERE deleted IS NULL AND watch=1").unwrap_or(0);
         Ok(json!({
             "people": people,

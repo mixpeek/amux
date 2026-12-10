@@ -12,8 +12,16 @@
 //! new card. [`sync`] runs after every draft, approve and decline, and on the
 //! crm-watch tick as a backstop.
 //!
+//! A touch in a sequence is not asked one by one (owner, 2026-12-09: "click
+//! approve for the sequence and all go out"): a sequence whose drafts no
+//! approval covers files ONE card, item `seq:<SEQ-id>`, whose Approve approves
+//! the sequence at the version the card shows (api/crm_seq_approval.rs) and
+//! whose Reject declines the drafts waiting on it. Only touches with no
+//! sequence, and ones the owner held, are batched as before.
+//!
 //! Log verdicts: crm_approval_card_filed, crm_approval_card_updated,
-//! crm_approval_card_closed, crm_approval_batch_decided.
+//! crm_approval_card_closed, crm_approval_batch_decided,
+//! crm_approval_card_superseded.
 
 use super::approval_cards::{self, Ask};
 use super::AppState;
@@ -42,7 +50,8 @@ pub fn batches(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Batch>> {
         "SELECT t.id, t.assignee, t.sequence, COALESCE(s.campaign_id,''), COALESCE(s.name,''), COALESCE(c.name,''), \
          t.channel, t.action FROM crm_touches t \
          LEFT JOIN crm_sequences s ON s.id=t.sequence LEFT JOIN crm_campaigns c ON c.id=s.campaign_id AND c.deleted IS NULL \
-         WHERE t.deleted IS NULL AND t.status='drafted' ORDER BY t.id")?;
+         WHERE t.deleted IS NULL AND t.status='drafted' \
+         AND (s.id IS NULL OR s.deleted IS NOT NULL OR t.seq_hold=1) ORDER BY t.id")?;
     type Row = (String, String, String, String, String, String, String, String);
     let rows: Vec<Row> = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
@@ -115,9 +124,59 @@ fn ask(b: &Batch) -> Ask {
 /// Bring the cards in line with the drafts: file a card for a batch without
 /// an open one, retitle one whose drafts changed, close one with none left.
 /// Returns the board events to publish.
+/// A sequence waiting for its one approval, as a card.
+fn seq_ask(conn: &rusqlite::Connection, w: &super::crm_seq_approval::Waiting) -> Ask {
+    let sum = super::crm_seq_approval::summary(conn, &w.seq).unwrap_or(Value::Null);
+    let people = sum["audience"]["active"].as_i64().unwrap_or(0);
+    let by_ch = sum["by_channel"].as_object().map(|o| o.iter().map(|(k, v)| format!("{} {k}", v.as_i64().unwrap_or(0))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let why = match w.state {
+        "changed_since_approval" => " (changed since you approved it)".to_string(),
+        "new_enrollees_pending" => format!(" ({} new people)", sum["audience"]["pending"].as_i64().unwrap_or(0)),
+        _ => String::new(),
+    };
+    Ask {
+        kind: KIND,
+        item_id: format!("seq:{}", w.seq),
+        requester: if w.assignee.is_empty() { "unassigned".into() } else { w.assignee.clone() },
+        title: format!("Approve sequence {}{why}: {people} people, up to {by_ch}", w.name),
+        question: format!("Approve sequence {} ({}) so every step goes out on schedule without asking per touch?", w.name, w.seq),
+        unblocks: "Approve covers every step for the people enrolled now; the rails (opt-outs, bounces, caps, send window, replies, voice, Subject) still hold any touch that fails one. A later change to the steps, copy, mailboxes or assignee, or a new person, asks again. Reject declines the drafts waiting on it.".into(),
+        desc: format!("The summary and Approve sequence are in the Outbound tab and on the sequence: /#view=crm&crm=sequences\n\nVersion {}; waiting drafts: {}", w.version, w.touches.join(", ")),
+        ask_type: "decision",
+        expires_at: None,
+        meta: json!({ "sequence": w.seq, "version": w.version, "state": w.state, "touches": w.touches, "summary": sum }),
+    }
+}
+
 pub fn sync_in(conn: &rusqlite::Connection, now: f64) -> rusqlite::Result<Vec<crate::db::PendingEvent>> {
     let mut events = Vec::new();
     let live = batches(conn)?;
+    let seqs = super::crm_seq_approval::waiting(conn)?;
+    for w in &seqs {
+        let a = seq_ask(conn, w);
+        match approval_cards::get_in(conn, KIND, &a.item_id)? {
+            Some(l) if l.decided_at.is_none() => {
+                if l.meta["version"] != a.meta["version"] || l.meta["touches"] != a.meta["touches"] || l.meta["state"] != a.meta["state"] {
+                    conn.execute("UPDATE _amux_approval_cards SET meta=?2 WHERE approval_ref=?1",
+                        rusqlite::params![approval_cards::approval_ref(KIND, &a.item_id), a.meta.to_string()])?;
+                    if let Some(card) = &l.card_id {
+                        conn.execute("UPDATE issues SET title=?2, ask_question=?3, updated=?4, rev=rev+1 WHERE id=?1",
+                            rusqlite::params![card, a.title.chars().take(180).collect::<String>(), a.question.chars().take(300).collect::<String>(), now as i64])?;
+                        events.push(task_event(card, amux_core::revision::MutationKind::Updated));
+                    }
+                    tracing::info!(target: "amux::crm", batch = %a.item_id, drafts = w.touches.len(), measured = true, n_considered = 1,
+                        verdict = "crm_approval_card_updated", "a sequence waiting for approval changed; its card says so");
+                }
+            }
+            _ => {
+                if let Some(card) = approval_cards::file_in(conn, &a, now)? {
+                    events.push(task_event(&card, amux_core::revision::MutationKind::Created));
+                    tracing::info!(target: "amux::crm", batch = %a.item_id, card = %card, drafts = w.touches.len(), measured = true, n_considered = 1,
+                        verdict = "crm_approval_card_filed", "a sequence waits on the owner as one Needs-you card");
+                }
+            }
+        }
+    }
     for b in &live {
         let link = approval_cards::get_in(conn, KIND, &b.key)?;
         match link {
@@ -152,10 +211,36 @@ pub fn sync_in(conn: &rusqlite::Connection, now: f64) -> rusqlite::Result<Vec<cr
         .filter_map(Result::ok)
         .collect();
     for (key, meta) in open {
-        if live.iter().any(|b| b.key == key) {
+        if live.iter().any(|b| b.key == key) || seqs.iter().any(|w| format!("seq:{}", w.seq) == key) {
             continue;
         }
         let ids: Vec<String> = meta["touches"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        // A sequence card closes as approved when its sequence now covers it.
+        if let Some(seq) = key.strip_prefix("seq:") {
+            let approved = super::crm_seq_approval::state_of(conn, seq).is_some_and(|s| s.0 == "approved");
+            let decision = if approved { "approved" } else { "rejected" };
+            let why = if approved { "the sequence was approved" } else { "no draft waits on this sequence any more" };
+            if let Some(card) = approval_cards::resolve_in(conn, KIND, &key, decision, "the CRM", Some(why), None, None, now)? {
+                events.push(task_event(&card, amux_core::revision::MutationKind::Updated));
+                tracing::info!(target: "amux::crm", batch = %key, card = %card, decision, measured = true, n_considered = 1,
+                    verdict = "crm_approval_card_closed", "a sequence's card closed: {why}");
+            }
+            continue;
+        }
+        // A per-batch card filed before sequences were approved as one: its
+        // drafts now wait on their sequence's own card.
+        let still: i64 = if ids.is_empty() { 0 } else {
+            conn.query_row(&format!("SELECT COUNT(*) FROM crm_touches WHERE id IN ({}) AND status='drafted'", placeholders(ids.len())),
+                rusqlite::params_from_iter(ids.iter()), |r| r.get(0))?
+        };
+        if still > 0 {
+            if let Some(card) = approval_cards::resolve_in(conn, KIND, &key, "superseded", "the CRM", Some("its drafts are now approved as one sequence; see the sequence's own card"), None, None, now)? {
+                events.push(task_event(&card, amux_core::revision::MutationKind::Updated));
+                tracing::info!(target: "amux::crm", batch = %key, card = %card, measured = true, n_considered = 1,
+                    verdict = "crm_approval_card_superseded", "a per-batch card gave way to its sequence's one approval");
+            }
+            continue;
+        }
         let approved: i64 = if ids.is_empty() { 0 } else {
             conn.query_row(&format!("SELECT COUNT(*) FROM crm_touches WHERE id IN ({}) AND status IN ('approved','done')", placeholders(ids.len())),
                 rusqlite::params_from_iter(ids.iter()), |r| r.get(0))?
@@ -200,6 +285,9 @@ pub async fn sync(state: &AppState) {
 /// Approve or Reject on a `crm` card: every draft still in the batch, through
 /// the CRM's own routes.
 pub async fn decide(state: &AppState, headers: &HeaderMap, key: &str, approve: bool, reason: Option<String>) -> Response {
+    if let Some(seq) = key.strip_prefix("seq:") {
+        return decide_sequence(state, headers, key, seq, approve, reason).await;
+    }
     let touches: Vec<String> = {
         let conn = match state.store.read() {
             Ok(c) => c,
@@ -242,6 +330,54 @@ pub async fn decide(state: &AppState, headers: &HeaderMap, key: &str, approve: b
     tracing::info!(target: "amux::crm", batch = %key, decision, done = done.len(), refused = refused.len(), measured = true,
         n_considered = touches.len(), verdict = "crm_approval_batch_decided", "the owner decided a batch of drafts from its card");
     Json(json!({ "ok": true, "decision": decision, "batch": key, "done": done, "refused": refused })).into_response()
+}
+
+/// Approve on a sequence's card approves the sequence at the version the card
+/// shows (a change since asks again: 409 with the new summary); Reject
+/// declines the drafts waiting on it with the owner's note.
+async fn decide_sequence(state: &AppState, headers: &HeaderMap, key: &str, seq: &str, approve: bool, reason: Option<String>) -> Response {
+    let (seen, touches) = {
+        let conn = match state.store.read() {
+            Ok(c) => c,
+            Err(e) => return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": e.to_string() }))).into_response(),
+        };
+        let seen = approval_cards::get_in(&conn, KIND, key).ok().flatten().and_then(|l| l.meta["version"].as_str().map(String::from)).unwrap_or_default();
+        (seen, super::crm_seq_approval::waiting_for(&conn, seq))
+    };
+    if approve {
+        let uri: axum::http::Uri = format!("/api/crm/sequences/{seq}/approve").parse().unwrap_or_default();
+        let r = super::crm_seq_approval::approve(state, headers, &uri, seq, &seen, None).await;
+        tracing::info!(target: "amux::crm", batch = %key, ok = r.status().is_success(), measured = true, n_considered = 1,
+            verdict = "crm_approval_batch_decided", "the owner decided a sequence from its card");
+        return r;
+    }
+    let mut done = Vec::new();
+    let mut refused = Vec::new();
+    let note = reason.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "declined from the sequence's approval card".into());
+    for id in &touches {
+        match super::crm_agent::decline_one(state, headers, id, &note).await {
+            Ok(()) => done.push(id.clone()),
+            Err(why) => refused.push(json!({ "touch": id, "why": why })),
+        }
+    }
+    let by = super::human_proof::proven(headers).map(|p| p.actor()).unwrap_or_else(|| "owner".into());
+    let (k, r) = (key.to_string(), reason.clone());
+    let closed = state
+        .store
+        .write_async(move |conn| {
+            let card = approval_cards::resolve_in(conn, KIND, &k, "rejected", &by, r.as_deref(), None, None, crate::config::now_f64())?;
+            let events = card.iter().map(|c| task_event(c, amux_core::revision::MutationKind::Updated)).collect::<Vec<_>>();
+            Ok(crate::db::WriteOutcome { applied: !events.is_empty(), events })
+        })
+        .await;
+    if let Err(e) = closed {
+        tracing::warn!(target: "amux::crm", batch = %key, error = %e, measured = false, n_considered = 1, verdict = "crm_approval_card_unresolved",
+            "a sequence's drafts were declined but its card could not be closed");
+    }
+    sync(state).await;
+    tracing::info!(target: "amux::crm", batch = %key, decision = "rejected", done = done.len(), refused = refused.len(), measured = true,
+        n_considered = touches.len(), verdict = "crm_approval_batch_decided", "the owner declined a sequence's waiting drafts from its card");
+    Json(json!({ "ok": true, "decision": "rejected", "batch": key, "done": done, "refused": refused })).into_response()
 }
 
 #[cfg(test)]
@@ -295,22 +431,26 @@ mod tests {
     async fn drafts_file_one_card_per_batch_and_its_approve_approves_them_all() {
         let (_app, state, seq) = setup().await;
         let cards = open_cards(&state);
-        assert_eq!(cards.len(), 1, "three drafts, one batch, one card: {cards:?}");
+        assert_eq!(cards.len(), 1, "three drafts, one sequence, one card: {cards:?}");
         let (key, card, meta) = cards[0].clone();
-        assert_eq!(key, format!("gtm|{seq}"));
+        // Owner, 2026-12-09: the card asks about the sequence, not its touches.
+        assert_eq!(key, format!("seq:{seq}"));
         assert_eq!(meta["touches"].as_array().unwrap().len(), 3, "{meta}");
+        assert!(meta["version"].as_str().is_some_and(|v| !v.is_empty()), "{meta}");
         assert!(card.is_some(), "a Needs-you card");
         let card = card.unwrap_or_default();
         let (status, title): (String, String) = state.store.read().unwrap()
             .query_row("SELECT status, title FROM issues WHERE id=?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(status, "needsyou");
-        assert!(title.starts_with("Approve 3 outreach drafts from gtm (sequence rb2b, 3 people)"), "{title}");
+        assert!(title.starts_with("Approve sequence rb2b: 3 people, up to 3 linkedin"), "{title}");
 
         let mut h = HeaderMap::new();
         h.insert("authorization", "Bearer owner-secret".parse().unwrap());
         let r = decide(&state, &h, &key, true, None).await;
         assert!(r.status().is_success());
         assert_eq!(statuses(&state, &seq), vec!["approved"; 3]);
+        let by: String = state.store.read().unwrap().query_row("SELECT approved_by FROM crm_touches WHERE sequence=?1 LIMIT 1", [&seq], |r| r.get(0)).unwrap();
+        assert!(by.starts_with(&format!("sequence:{seq}@")), "approved as the sequence: {by}");
         assert!(open_cards(&state).is_empty(), "the card closed on the decision");
         let status: String = state.store.read().unwrap().query_row("SELECT status FROM issues WHERE id=?1", [&card], |r| r.get(0)).unwrap();
         assert_eq!(status, "done");
@@ -326,9 +466,7 @@ mod tests {
         call(&app, "POST", &format!("/touches/{}/approve", ids[0]), &owner, None).await;
         let left = open_cards(&state);
         assert_eq!(left[0].2["touches"].as_array().unwrap().len(), 2, "the card follows the drafts: {left:?}");
-        let card = left[0].1.clone().unwrap();
-        let title: String = state.store.read().unwrap().query_row("SELECT title FROM issues WHERE id=?1", [&card], |r| r.get(0)).unwrap();
-        assert!(title.starts_with("Approve 2 outreach drafts"), "{title}");
+        assert!(left[0].1.is_some(), "a Needs-you card");
 
         let mut h = HeaderMap::new();
         h.insert("authorization", "Bearer owner-secret".parse().unwrap());
@@ -353,5 +491,20 @@ mod tests {
         call(&app, "PATCH", &format!("/touches/{t}"), &w, Some(json!({"body": "Hi Di, thanks for stopping by our site."}))).await;
         let cards = open_cards(&state);
         assert_eq!((cards.len(), cards[0].2["touches"].as_array().unwrap().len()), (1, 1), "{cards:?}");
+    }
+
+    // A touch with no sequence is still asked per item, in its worker's batch.
+    #[tokio::test]
+    async fn an_ad_hoc_touch_is_still_batched_per_item() {
+        let (app, state, _seq) = setup().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "gtm")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Di Four", "linkedin": "linkedin.com/in/di-four"}))).await;
+        let (st, t) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": p["id"], "channel": "linkedin", "action": "dm", "body": "Hi Di"}))).await;
+        assert!(st.is_success(), "{t}");
+        sync(&state).await;
+        let keys: Vec<String> = open_cards(&state).into_iter().map(|c| c.0).collect();
+        assert!(keys.contains(&"gtm|single".to_string()), "{keys:?}");
+        assert_eq!(keys.len(), 2, "the sequence's card and the ad-hoc batch: {keys:?}");
     }
 }

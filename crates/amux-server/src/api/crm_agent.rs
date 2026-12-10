@@ -666,9 +666,20 @@ async fn answer(r: Response) -> Result<(), String> {
 /// the person may still be reached. Ok(rows changed) or the refusal. Shared by
 /// the owner's approve and a step planned from copy the owner already approved.
 pub(crate) fn approve_in(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Result<usize, super::crm_outbound::Refusal>> {
+    approve_in_as(conn, id, "owner")
+}
+
+/// [`approve_in`] recorded as approved by `by`: "owner", or
+/// "sequence:<SEQ-id>@<version>" when the owner's approval of the sequence
+/// covers it (api/crm_seq_approval.rs). The same checks either way.
+pub(crate) fn approve_in_as(conn: &rusqlite::Connection, id: &str, by: &str) -> rusqlite::Result<Result<usize, super::crm_outbound::Refusal>> {
     // A paused or finished campaign holds its touches until it is active again.
     if let Some(why) = super::crm_campaigns::hold_refusal(conn, id) {
         return Ok(Err(("crm_campaign_paused", why, String::new())));
+    }
+    // So does a paused sequence (the owner's kill switch).
+    if let Some(why) = super::crm_seq_approval::paused_hold(conn, id) {
+        return Ok(Err(("crm_sequence_paused", why, String::new())));
     }
     // A cold email in a campaign with mailboxes goes out from the
     // ready inbox with the fewest sends today (crm_mailboxes.rs).
@@ -699,8 +710,8 @@ pub(crate) fn approve_in(conn: &rusqlite::Connection, id: &str) -> rusqlite::Res
         }
     }
     let n = conn.execute(
-        "UPDATE crm_touches SET status='approved', approved_by='owner', approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
-        rusqlite::params![now_secs(), id],
+        "UPDATE crm_touches SET status='approved', approved_by=?3, approved_at=?1, updated=?1 WHERE id=?2 AND deleted IS NULL AND status IN ('planned','drafted')",
+        rusqlite::params![now_secs(), id, by],
     )?;
     // A message on a chat channel is the CRM's to send, not its worker's.
     if n > 0 {
@@ -978,6 +989,8 @@ pub(crate) async fn tick(state: &AppState) {
     capture(state).await;
     watch_due(state).await;
     super::crm_outbound::announce_due(state).await;
+    // A sequence the owner approved approves its covered touches whose day has come.
+    super::crm_seq_approval::auto_approve(state, None).await;
     super::crm_approvals::sync(state).await;
     super::crm_voice::recheck_planned(state).await;
     super::crm_signups::pull(state).await;

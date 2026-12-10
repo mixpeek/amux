@@ -149,6 +149,12 @@ pub(crate) fn due(conn: &rusqlite::Connection, now: i64, window_open: bool) -> (
         if seen.contains(&mailbox) {
             continue;
         }
+        // A paused sequence holds what it already approved (the owner's kill
+        // switch), without taking its inbox's turn.
+        if let Some(why) = crate::api::crm_seq_approval::paused_hold(conn, &id) {
+            held.push((mailbox.clone(), format!("{id}: {why}")));
+            continue;
+        }
         // The campaign's own rules come first, and a touch they hold does not
         // take its inbox's turn: another campaign's email may go instead.
         let rules = crate::api::crm_campaigns::send_rules(conn, &id);
@@ -467,6 +473,11 @@ pub(crate) fn due_messages(conn: &rusqlite::Connection, now: i64, window_open: b
     let mut picked: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     for (id, channel, contact, body) in rows {
         if seen.contains(&channel) {
+            continue;
+        }
+        // A paused sequence holds what it already approved (the owner's kill switch).
+        if let Some(why) = crate::api::crm_seq_approval::paused_hold(conn, &id) {
+            held.push((id, why));
             continue;
         }
         let (cid, hold) = campaign_hold(conn, &id, now, window_open, &picked);

@@ -803,6 +803,9 @@ pub fn build(conn: &Connection, home: &Path, q: &FeedQuery) -> Value {
     browser_items(conn, w, &links, &mut items);
     let mut crm_totals = Totals::new();
     crm_items(conn, w, &links, &mut items, &mut totals, &mut crm_totals);
+    // A sequence's drafts wait as ONE item for its approval, and the ones its
+    // approval covers read scheduled (api/crm_seq_approval.rs).
+    crate::api::crm_seq_approval::fold_feed(conn, &mut items, &mut totals, &mut crm_totals);
     social_items(conn, w, &links, &mut items);
     chat_items(conn, w, &links, &mut items);
     let folded = fold_sent_touch_emails(&mut items);
@@ -995,15 +998,17 @@ mod tests {
     fn a_waiting_crm_email_names_the_inbox_it_goes_from() {
         let c = conn();
         let tmp = tempfile::tempdir().unwrap();
+        // Held by the owner (seq_hold), so each touch is asked on its own
+        // rather than as its sequence's one approval (crm_seq_approval.rs).
         c.execute_batch(
             "INSERT INTO crm_contacts (id, name, email, linkedin, created, updated) VALUES ('p1', 'Tiffani I', 'ti@elf.com', 'linkedin.com/in/ti', 1, 1);
              INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-50', 'brand', 1, 1, '[\"a@mxp.co\",\"b@mxp.co\"]');
-             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, mailbox, created, updated)
-               VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'ethan@usemixpeek.com', 100, 100);
-             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
-               VALUES ('TCH-121', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 101, 101);
-             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
-               VALUES ('TCH-122', 'p1', 'linkedin', 'connect', 'Hi', 'brand', 'drafted', 'SEQ-50', 2, 102, 102);",
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, mailbox, created, updated, seq_hold)
+               VALUES ('TCH-120', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 'ethan@usemixpeek.com', 100, 100, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
+               VALUES ('TCH-121', 'p1', 'email', 'email', 'Subject: 27 videos\nHi', 'brand', 'drafted', 'SEQ-50', 1, 101, 101, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
+               VALUES ('TCH-122', 'p1', 'linkedin', 'connect', 'Hi', 'brand', 'drafted', 'SEQ-50', 2, 102, 102, 1);",
         )
         .unwrap();
         let v = build(&c, tmp.path(), &FeedQuery::default());
@@ -1026,8 +1031,8 @@ mod tests {
         c.execute_batch(
             "INSERT INTO crm_contacts (id, name, email, created, updated) VALUES ('p1', 'Ada', 'ada@acme.io', 1, 1);
              INSERT INTO crm_sequences (id, name, created, updated, mailboxes) VALUES ('SEQ-60', 'auctions', 1, 1, '[\"a@mxp.co\"]');
-             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
-               VALUES ('TCH-130', 'p1', 'email', 'email', 'Hi Ada,\n\nthe matches are on one page', 'amux', 'drafted', 'SEQ-60', 3, 100, 100);",
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated, seq_hold)
+               VALUES ('TCH-130', 'p1', 'email', 'email', 'Hi Ada,\n\nthe matches are on one page', 'amux', 'drafted', 'SEQ-60', 3, 100, 100, 1);",
         )
         .unwrap();
         let v = build(&c, tmp.path(), &FeedQuery::default());
@@ -1035,6 +1040,31 @@ mod tests {
         assert_eq!(t["decidable"], false, "{t}");
         assert!(t["blocked"].as_str().unwrap().starts_with("no Subject line"), "{t}");
         assert!(t["decision_reason"].as_str().unwrap().contains("Subject"), "{t}");
+    }
+
+    // Owner, 2026-12-09: the queue lists a sequence awaiting approval as one
+    // item with its summary, not its touches.
+    #[test]
+    fn a_sequences_drafts_wait_as_one_item() {
+        let c = conn();
+        let tmp = tempfile::tempdir().unwrap();
+        c.execute_batch(
+            "INSERT INTO crm_contacts (id, name, linkedin, created, updated) VALUES ('p1', 'Ada', 'linkedin.com/in/ada', 1, 1), ('p2', 'Bo', 'linkedin.com/in/bo', 1, 1);
+             INSERT INTO crm_sequences (id, name, steps, assignee, created, updated) VALUES ('SEQ-70', 'connects', '[{\"day\":0,\"channel\":\"linkedin\",\"action\":\"connect\"}]', 'gtm', 1, 1);
+             INSERT INTO crm_enrollments (sequence_id, contact_id, step, created, updated) VALUES ('SEQ-70', 'p1', 1, 1, 1), ('SEQ-70', 'p2', 1, 1, 1);
+             INSERT INTO crm_touches (id, contact_id, channel, action, body, assignee, status, sequence, step, created, updated)
+               VALUES ('TCH-140', 'p1', 'linkedin', 'connect', 'Hi Ada', 'gtm', 'drafted', 'SEQ-70', 1, 100, 100),
+                      ('TCH-141', 'p2', 'linkedin', 'connect', 'Hi Bo', 'gtm', 'drafted', 'SEQ-70', 1, 101, 101);",
+        )
+        .unwrap();
+        let v = build(&c, tmp.path(), &FeedQuery::default());
+        let items = v["items"].as_array().unwrap();
+        assert!(items.iter().all(|i| i["id"] != "TCH-140" && i["id"] != "TCH-141"), "{items:?}");
+        let s = items.iter().find(|i| i["ref"] == "crm:SEQ-70").expect("the sequence is one item");
+        assert_eq!((s["state"].as_str(), s["is_sequence"].as_bool()), (Some("needs"), Some(true)));
+        assert_eq!(s["sequence_approval"]["by_channel"]["linkedin"], 2, "{s}");
+        assert_eq!(v["counts"]["needs"], 1);
+        assert_eq!(v["kinds"]["crm"]["counts"]["needs"], 1);
     }
 
     #[test]

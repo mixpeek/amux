@@ -81,6 +81,7 @@ pub mod crm_agent;
 pub mod crm_feeds;
 pub mod crm_approvals;
 pub mod crm_campaigns;
+pub mod crm_seq_approval;
 pub mod crm_mailboxes;
 pub mod crm_email;
 pub mod crm_close;
@@ -497,7 +498,7 @@ pub fn router_with_connector_transport(
         // CRM: a PORT of the python contract, not a new feature — the schema and
         // 308 live contacts survived the cutover with no routes to reach them
         // (AMUX-2929).
-        .nest("/api/crm", crm::routes().merge(crm_accounts::routes()).merge(crm_agent::routes()).merge(crm_outbound::routes()).merge(crm_voice::routes()).merge(crm_close::routes()).merge(crm_campaigns::routes()).merge(crm_mailboxes::routes()).merge(crm_rb2b::routes()).merge(crm_instantly::routes()))
+        .nest("/api/crm", crm::routes().merge(crm_accounts::routes()).merge(crm_agent::routes()).merge(crm_outbound::routes()).merge(crm_voice::routes()).merge(crm_close::routes()).merge(crm_campaigns::routes()).merge(crm_mailboxes::routes()).merge(crm_rb2b::routes()).merge(crm_instantly::routes()).merge(crm_seq_approval::routes()))
         .nest("/api/speedtest", speedtest::routes())
         .nest("/api/layout-presets", layout_presets::routes())
         // Social posting and results (AA-42): YouTube first, the rest report their gate.

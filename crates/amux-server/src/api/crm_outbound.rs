@@ -990,6 +990,8 @@ fn sequence_view(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Opti
     // Reply rate over the people a touch actually reached; null until someone is reached.
     seq["reached"] = json!(reached);
     seq["reply_rate"] = if reached > 0 { json!((replied as f64 / reached as f64 * 1000.0).round() / 1000.0) } else { Value::Null };
+    // The one approval that covers it (api/crm_seq_approval.rs).
+    seq["approval"] = super::crm_seq_approval::summary(conn, id).unwrap_or(Value::Null);
     seq["measured"] = json!(true);
     seq["n_considered"] = json!(enrollments.len());
     Ok(Some(seq))
@@ -1508,6 +1510,7 @@ pub(crate) fn take_due(conn: &rusqlite::Connection, today: &str) -> rusqlite::Re
          t.sequence, t.step, t.due_date, t.assignee FROM crm_touches t LEFT JOIN crm_contacts c ON c.id=t.contact_id LEFT JOIN crm_accounts a ON a.id=c.account_id \
          WHERE t.deleted IS NULL AND t.status IN ('planned','drafted','approved') AND t.due_date<>'' AND t.due_date<=?1 AND t.due_announced_at IS NULL \
          AND NOT EXISTS (SELECT 1 FROM crm_sequences s JOIN crm_campaigns cp ON cp.id=s.campaign_id WHERE s.id=t.sequence AND cp.deleted IS NULL AND cp.status IN ('paused','done')) \
+         AND NOT EXISTS (SELECT 1 FROM crm_sequences s WHERE s.id=t.sequence AND s.paused_at IS NOT NULL) \
          ORDER BY t.due_date LIMIT 200",
         &[&today as &dyn rusqlite::ToSql])?;
     let now = now_secs();
@@ -1532,9 +1535,9 @@ pub(crate) fn take_due(conn: &rusqlite::Connection, today: &str) -> rusqlite::Re
         r["next"] = json!(match (r["status"].as_str(), pooled) {
             (Some("planned"), true) => "draft it: read the brief, then amux crm draft <id> --stdin, starting the first email with a line Subject: ...; the owner approves it and the CRM sends it from the pool",
             (Some("planned"), false) => "draft it: read the brief, then amux crm draft <id> --stdin; the owner approves it",
-            (Some("drafted"), _) => "waiting for the owner's approval in the CRM tab (To approve)",
+            (Some("drafted"), _) => "waiting for the owner's approval in the CRM tab (To approve), or for its sequence's one approval",
             (_, true) => "approved: the CRM sends it from the pool in the send window; nothing to do",
-            _ => "approved: do it now, then amux crm done <id>",
+            _ => "approved: run amux crm window <id> as you start (it opens the browser window for its site), do it, then amux crm done <id>",
         });
         if !cid.is_empty() {
             r["brief_url"] = json!(format!("/api/crm/contacts/{cid}/brief"));

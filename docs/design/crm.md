@@ -143,6 +143,24 @@ on ... multi-touch ... LinkedIn, Twitter ... real time ... subscribe to a user
   approval emits `crm.touch.approved` to the assignee; the worker does it and
   records it done (`crm.touch.done`), which lands in the timeline. An outward
   touch cannot be marked done before it is approved.
+- **One approval per sequence** (owner, 2026-12-09: "click approve for the
+  sequence and all go out without me approving individual emails/LinkedIn
+  stuff"; `api/crm_seq_approval.rs`). A sequence's touches are not asked one
+  by one. The owner approves the sequence once, from a summary of what will go
+  out (counts by channel and step, audience, send window, mailboxes and
+  accounts); the approval records who, when, the version (a hash of the steps
+  and templates, mailboxes, assignee and campaign) and the people it covers.
+  Each covered touch is approved on its day through the same checks as a
+  per-touch approve, as `sequence:<SEQ-id>@<version>`. A change to the steps,
+  copy, mailboxes or assignee asks again; a person enrolled later is asked
+  about alone; an unchanged approved sequence never asks again. The rails stay
+  automatic and hold a touch with its reason rather than asking: opt-out,
+  bounce, do-not-contact, mailbox caps and rotation, the send window and
+  campaign limits, reply detection, the voice check and the Subject guard.
+  Pause is the kill switch. Ad-hoc touches, and a touch the owner holds, are
+  still approved one at a time. A LinkedIn or X touch's browser window opens
+  when its worker starts the send (`amux crm window TCH-N`), so an approval
+  from yesterday does not go stale.
 - **Automatic capture:** `crm-watch` attaches new `email.received` and
   `linkedin.message_received` events, and delivered sends in the sent-mail log,
   to the people they are from or to, and emits `crm.contact.replied` with how
@@ -170,8 +188,8 @@ on ... multi-touch ... LinkedIn, Twitter ... real time ... subscribe to a user
 3. **Lightfield mirror, then cutover.** Import, two-way sync, then amux the
    only writer; mixpeek's GTM scripts point at `/api/crm`.
 4. **Sequences on the email API.** Enrollments, stop rules, caps, unsubscribe
-   footer and list; workers draft each touch; owner approval per send until a
-   standing approval names the sequence.
+   footer and list; workers draft each touch; one owner approval per
+   sequence (and per material change or new person), not per send.
 5. **Instantly exit.** Only after mailbox rotation, warmup and deliverability
    monitoring exist (or a cheaper sending rail is chosen). Spending money on
    mailboxes or a rail is the owner's decision.

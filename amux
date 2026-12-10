@@ -7199,6 +7199,21 @@ d = json.load(sys.stdin)
 if d.get("error"): print("error:", d["error"], "(" + d.get("code", "") + ")", file=sys.stderr); sys.exit(1)
 print(d.get("deal_id"), "->", d.get("to"), "| next:", d.get("next_step"), "| call notes", d.get("call_notes"))'
       ;;
+    window)
+      # amux crm window TCH-1: you are starting a touch its approved sequence
+      # covers; opens the browser window for its site (LinkedIn, X) now, so an
+      # approval from yesterday is not stale. Refused for a touch no approved
+      # sequence covers, or one that is not yours.
+      local tid="${1:-}"; [ -n "$tid" ] || die "Usage: amux crm window TCH-1"
+      _curl -sk -X POST -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/touches/$tid/window"; echo
+      ;;
+    seq-approval)
+      # amux crm seq-approval SEQ-1: what one Approve of the sequence covers
+      # (counts by channel and step, audience, send window, mailboxes) and its
+      # recorded approval. Approving is the owner's click in the dashboard.
+      local sid="${1:-}"; [ -n "$sid" ] || die "Usage: amux crm seq-approval SEQ-1"
+      _curl -sk -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/crm/sequences/$sid/approval"; echo
+      ;;
     accepted)
       # amux crm accepted TCH-1: a sent LinkedIn connect was accepted. A sequence
       # step that waits for it ("after": "accepted") is planned now; the reply's
@@ -7302,6 +7317,8 @@ Agents (docs/design/crm.md):
   amux crm done TCH-1 [url=U] [failed] --stdin       Record a touch done (outward ones need approval first)
   amux crm skip TCH-1 --stdin                         Close a touch without doing it, with why
   amux crm accepted TCH-1                             A sent LinkedIn connect was accepted; plans a step waiting for it
+  amux crm window TCH-1                               Starting a touch an approved sequence covers: opens its browser window now
+  amux crm seq-approval SEQ-1                         What one Approve of a sequence covers, and its recorded approval
   amux crm demo-done DEAL-1 trial|proposal "next step" [notes="..."]   After the demo: move the deal on, close the owner's demo card
   amux crm brief PPL-1                      Everything known about a person, to make a touch personal
   amux crm voice [VOX-1|add --stdin]        The voice touches are written in; examples from the owner's edits

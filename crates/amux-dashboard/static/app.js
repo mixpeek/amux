@@ -51025,6 +51025,85 @@ function _crmSeqProgressHtml(p) {
   if (people.length > 500) h += '<div class="crm-meta">Showing the first 500 of ' + people.length + '.</div>';
   return h;
 }
+// ONE APPROVAL PER SEQUENCE (owner, 2026-12-09 22:19: "click approve for the
+// sequence and all go out without me approving individual emails/LinkedIn
+// stuff"). GET /api/crm/sequences/{id}/approval: what one Approve covers, by
+// channel and step, the audience, the send window, the mailboxes and
+// accounts. Rendered the same in the sequence drawer and the Outbound tab.
+const _SEQ_STATE = { unapproved: ['cx-warn', 'Not approved'], approved: ['cx-ok', 'Approved'],
+  changed_since_approval: ['cx-warn', 'Changed since approval'], new_enrollees_pending: ['cx-warn', 'New people to approve'] };
+function _seqApprovalHtml(a, where) {
+  if (!a || !a.id) return '';
+  const st = _SEQ_STATE[a.state] || ['cx-idle', a.state];
+  const aud = a.audience || {};
+  const ch = Object.entries(a.by_channel || {}).map(([k, n]) => n + ' ' + (_obChan(k)[1] || k)).join(', ');
+  const rec = a.approval;
+  const when = t => t ? new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const lead = a.state === 'approved' ? 'Every step goes out on schedule. Nothing asks per touch.'
+    : a.state === 'changed_since_approval' ? 'The steps, copy, mailboxes or assignee changed after your approval. Nothing more goes out until you approve this version.'
+    : a.state === 'new_enrollees_pending' ? (aud.pending + ' ' + (aud.pending === 1 ? 'person' : 'people') + ' joined after your approval. The ' + aud.covered + ' you approved keep going; Approve adds the new ones.')
+    : 'One Approve sends every step below to everyone enrolled, on schedule, with no per-touch approvals.';
+  const btn = a.state === 'approved' ? '' : '<button class="btn primary seq-approve" data-id="' + esc(a.id) + '" data-v="' + esc(a.version) + '" data-n="' + Number(aud.active || 0)
+    + '" data-w="' + esc(where || '') + '" onclick="_seqApprove(this)">' + (a.state === 'new_enrollees_pending' ? 'Approve ' + aud.pending + ' new' : 'Approve sequence') + '</button>';
+  const pause = '<button class="btn seq-pause" data-id="' + esc(a.id) + '" data-p="' + (a.paused ? '0' : '1') + '" data-w="' + esc(where || '') + '" onclick="_seqPause(this)">'
+    + (a.paused ? 'Resume sequence' : 'Pause sequence') + '</button>';
+  const steps = (a.steps || []).map(s => '<li class="seq-ap-step"><span class="seq-ap-n">' + esc(String(s.step)) + '</span><span>'
+    + esc(_obChan(s.channel)[1] + ' ' + s.action) + ' · ' + esc(s.only_if_accepted ? 'after they accept' + (s.day ? ', +' + s.day + 'd' : '') : 'day +' + (s.day || 0))
+    + ' · ' + esc((s.outward ? 'up to ' + s.would_go : 'no message') + (s.assignee && s.channel !== 'email' ? ', by ' + s.assignee : ''))
+    + '<span class="crm-meta seq-ap-src">' + esc(s.text) + '</span></span></li>').join('');
+  const camp = (a.send || {}).campaign;
+  const mb = (a.mailboxes || []).map(m => m.address + (m.status && m.status !== 'ready' && m.status !== 'active' ? ' (' + m.status + ')' : '')).join(', ');
+  const acc = (a.accounts || []).map(x => x.how).join('; ');
+  const held = (a.held || []);
+  return '<div class="seq-ap" data-seq="' + esc(a.id) + '"><div class="seq-ap-head"><span class="cx-pill ' + st[0] + '">' + esc(st[1]) + '</span>'
+    + (a.paused ? '<span class="cx-pill cx-bad">Paused</span>' : '')
+    + '<span class="seq-ap-total">' + esc((a.would_go || 0) + ' messages to ' + (aud.active || 0) + ' ' + (aud.active === 1 ? 'person' : 'people') + (ch ? ': ' + ch : '')) + '</span></div>'
+    + '<div class="crm-meta seq-ap-lead">' + esc(a.paused ? 'Paused: nothing is approved, sent or typed until you resume it.' : lead) + '</div>'
+    + '<div class="ob-actions seq-ap-actions">' + btn + pause + '</div>'
+    + '<ol class="seq-ap-steps">' + steps + '</ol>'
+    + '<dl class="seq-ap-dl">'
+    + '<dt>Sends</dt><dd>' + esc((a.send || {}).window || '') + (camp && camp.daily_limit ? esc(', up to ' + camp.daily_limit + ' a day') : '') + '</dd>'
+    + (mb ? '<dt>From</dt><dd>' + esc(mb) + ' (rotating)</dd>' : '')
+    + (acc ? '<dt>Accounts</dt><dd>' + esc(acc) + '</dd>' : '')
+    + '<dt>Still automatic</dt><dd>' + esc((a.rails || []).join('; ')) + '</dd>'
+    + (rec ? '<dt>Approved</dt><dd>' + esc('by ' + rec.by + ' ' + when(rec.at) + ', ' + rec.audience + ' people, version ' + String(rec.version).slice(0, 8) + (rec.current ? '' : ' (not the current version)')) + '</dd>' : '')
+    + (held.length ? '<dt>Held by a rail</dt><dd>' + held.slice(0, 5).map(h => esc(h.touch + ': ' + h.reason)).join('<br>') + (held.length > 5 ? esc(' and ' + (held.length - 5) + ' more') : '') + '</dd>' : '')
+    + (a.held_by_owner ? '<dt>You held</dt><dd>' + esc(a.held_by_owner + ' touch' + (a.held_by_owner === 1 ? '' : 'es') + ', asked one by one') + '</dd>' : '')
+    + '</dl></div>';
+}
+function _seqAfter(where) {
+  if (where === 'crm') {
+    if (_crm.open && _crm.open.kind === 'sequence') { _crm.shown = ''; _crmDrawerRender(); }
+    _crmLoad().catch(e => console.warn('[crm] reload after a sequence decision failed', e));
+  } else _obLoad(true, where || 'main');
+}
+async function _seqApprove(btn) {
+  const id = btn.dataset.id, where = btn.dataset.w;
+  btn.disabled = true; btn.textContent = 'Approving…';
+  try {
+    const r = await _crmApi('/sequences/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: JSON.stringify({ version: btn.dataset.v, audience: Number(btn.dataset.n) }) });
+    showToast('Sequence approved: ' + (r.auto_approved || 0) + ' due now' + (r.held ? ', ' + r.held + ' held by a rail' : '') + '. The rest go out on their days.');
+  } catch (e) {
+    showToast(e.status === 409 ? 'It changed since you looked: ' + e.message + '. Read the new summary and approve again.' : 'Not approved: ' + e.message);
+  }
+  _seqAfter(where);
+}
+async function _seqPause(btn) {
+  const id = btn.dataset.id, where = btn.dataset.w, pause = btn.dataset.p === '1';
+  btn.disabled = true;
+  try {
+    await _crmApi('/sequences/' + encodeURIComponent(id) + (pause ? '/pause' : '/resume'), { method: 'POST' });
+    showToast(pause ? 'Sequence paused: nothing of it goes out.' : 'Sequence resumed.');
+  } catch (e) { showToast('Could not ' + (pause ? 'pause' : 'resume') + ': ' + e.message); }
+  _seqAfter(where);
+}
+function _obOpenSequence(id, where = 'main') {
+  if (!id) return;
+  _obLeavePeek(where);
+  switchView('crm');
+  _crmOpen('sequence', id);
+}
+
 function _crmSequenceHtml(q, pool, prog) {
   const ed = _crmSeqSteps(q);
   const p = '/sequences/' + encodeURIComponent(q.id);
@@ -51038,6 +51117,7 @@ function _crmSequenceHtml(q, pool, prog) {
     + '<span class="cx-pill ' + (active ? 'cx-ok' : 'cx-idle') + '">' + esc(active ? 'active' : 'idle') + '</span>'
     + '<span class="crm-name crm-dname">' + esc(q.name) + '</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
   h += '<div class="crm-stats crm-seq-stats">' + tile(enrolled, 'Enrolled') + tile(q.reached || 0, 'Reached') + tile(replied + rate, 'Replied') + tile(g.booked || 0, 'Booked') + '</div>';
+  if (q.approval) h += '<div class="cx-sec">Approval</div>' + _seqApprovalHtml(q.approval, 'crm');
   h += _crmSeqProgressHtml(prog);
 
   // Steps
@@ -86614,7 +86694,7 @@ const _OB_VIEWS = [
 const _OB_CHANNEL = {
   email: ['✉', 'Email'], x: ['𝕏', 'X'], twitter: ['𝕏', 'X'], linkedin: ['in', 'LinkedIn'], slack: ['#', 'Slack'],
   telegram: ['✈', 'Telegram'], discord: ['◎', 'Discord'], whatsapp: ['◔', 'WhatsApp'], whatsapp_app: ['◔', 'WhatsApp'],
-  imessage: ['◌', 'iMessage'], reddit: ['◉', 'Reddit'], hn: ['Y', 'Hacker News'], devto: ['D', 'DEV'], youtube: ['▶', 'YouTube'],
+  sequence: ['⇶', 'Sequence'], imessage: ['◌', 'iMessage'], reddit: ['◉', 'Reddit'], hn: ['Y', 'Hacker News'], devto: ['D', 'DEV'], youtube: ['▶', 'YouTube'],
 };
 function _obChan(c) { return _OB_CHANNEL[c] || ['↗', c ? c.charAt(0).toUpperCase() + c.slice(1) : 'Other']; }
 const _OB_STATE_PILL = {
@@ -86915,6 +86995,18 @@ function _obRenderDetail(where = 'main') {
     pane.innerHTML = '<div class="ob-empty">Pick a message to see everything about it before it goes out.</div>';
     side.innerHTML = '';
     _obRoot(where).classList.remove('ob-detail-open');
+    return;
+  }
+  if (it.is_sequence) {
+    pane.innerHTML = '<div class="ob-detail-head">'
+        + '<button class="btn ob-back" onclick="_obBack(' + q2 + ')" aria-label="Back to the list">‹</button>'
+        + '<span class="ob-ico ob-ch-sequence">' + esc(_obChan('sequence')[0]) + '</span>'
+        + '<span class="ob-detail-title">' + esc(it.to_name || it.id) + ' <span class="ob-dim">· sequence ' + esc(it.id) + '</span></span></div>'
+      + _seqApprovalHtml(it.sequence_approval, where)
+      + '<div class="ob-actions"><button class="btn ob-open-seq" data-id="' + esc(it.id) + '" onclick="_obOpenSequence(this.dataset.id,' + q2 + ')">Open sequence</button></div>'
+      + '<div class="ob-section"><div class="ob-section-h">Waiting drafts (' + (it.touches || []).length + ')</div><div class="ob-section-b">'
+      + esc((it.touches || []).join(', ')) + '</div></div>';
+    side.innerHTML = '';
     return;
   }
   const [ico, chName] = _obChan(it.channel);

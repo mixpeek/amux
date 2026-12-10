@@ -12131,6 +12131,22 @@ body.intent-simple .tab-bar-outer { padding-top: env(safe-area-inset-top); }
 .ob-dim { color: var(--dim); font-weight: 400; font-size: var(--fs-sm); }
 .ob-back { display: none; }
 .ob-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0; }
+/* One approval per sequence (crm_seq_approval.rs): the summary one Approve covers. */
+.seq-ap { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); margin: var(--space-2) 0; }
+.seq-ap-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.seq-ap-total { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.seq-ap .crm-meta.seq-ap-lead, .seq-ap .seq-ap-src { white-space: normal; overflow: visible; }
+.seq-ap-steps { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; gap: var(--space-1); }
+.seq-ap-step { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
+.seq-ap-n { flex: none; width: 1.5em; height: 1.5em; border-radius: var(--radius-round); display: inline-flex; align-items: center; justify-content: center; background: var(--bg-inset); font-size: var(--fs-sm); }
+.seq-ap-src { display: block; }
+.seq-ap-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; font-size: var(--fs-sm); }
+.seq-ap-dl dt { color: var(--dim); }
+.seq-ap-dl dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .seq-ap-actions .btn { flex: 1; min-height: 44px; }
+  .seq-ap-dl { grid-template-columns: minmax(0, 1fr); }
+}
 .ob-sched { margin: 0 0 var(--space-3); }
 .ob-sched-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ob-fields { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 var(--space-3); font-size: var(--fs-sm); }

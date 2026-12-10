@@ -18,7 +18,9 @@
 //! Outside a window, the browser refuses a worker's typing on an outbound site
 //! (`outbound_needs_approval`), so the hold is enforced where the send happens.
 //! An approved CRM touch (crm_agent approve_touch) opens the same window for
-//! its target, because the owner already saw that exact message there.
+//! its target, because the owner already saw that exact message there. A
+//! touch approved by its sequence's approval (api/crm_seq_approval.rs) opens
+//! it too, and its worker renews it when it starts the send.
 //!
 //! FULL CONTEXT. Every hold, here and in the other kinds, carries one context
 //! object (see [`context`]): channel, action, account, recipient, target, the
@@ -74,7 +76,7 @@ fn now() -> i64 {
     crate::config::now_f64() as i64
 }
 
-fn window_s() -> i64 {
+pub(crate) fn window_s() -> i64 {
     std::env::var(WINDOW_ENV).ok().and_then(|v| v.trim().parse().ok()).filter(|v: &i64| *v > 0).unwrap_or(1800)
 }
 
@@ -255,9 +257,16 @@ pub fn window_in(conn: &Connection, worker: &str, host: &str, at: i64) -> Option
         .flatten()
         .map(id_label);
     out.or_else(|| {
+        // The window runs from the approval, or from when the worker began a
+        // touch its approved sequence covers (crm_seq_approval: POST
+        // /api/crm/touches/{id}/window), so yesterday's approval is not stale.
+        // A touch with no target URL is matched by its channel's site. A
+        // paused sequence's touches open nothing.
         let mut st = conn
-            .prepare("SELECT id, target_url FROM crm_touches WHERE assignee = ?1 AND status = 'approved'
-                        AND deleted IS NULL AND COALESCE(approved_at, 0) > ?2")
+            .prepare("SELECT t.id, CASE WHEN t.target_url <> '' THEN t.target_url WHEN t.channel = 'linkedin' THEN 'https://www.linkedin.com/'
+                        WHEN t.channel = 'x' THEN 'https://x.com/' ELSE '' END FROM crm_touches t WHERE t.assignee = ?1 AND t.status = 'approved'
+                        AND t.deleted IS NULL AND MAX(COALESCE(t.approved_at, 0), COALESCE(t.window_opened_at, 0)) > ?2
+                        AND NOT EXISTS (SELECT 1 FROM crm_sequences s WHERE s.id = t.sequence AND s.paused_at IS NOT NULL)")
             .ok()?;
         let rows: Vec<(String, String)> = st
             .query_map(rusqlite::params![worker, at - window_s()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
