@@ -23114,6 +23114,37 @@ function _detectTextLinks(plain) {
     }
     add(m.index, end, 'url', val);
   }
+  // A WRAPPED PATH IS ONE LINK (owner, 2026-12-10: "Sometimes split by pane is
+  // not visible here"). Claude Code wraps a long path at the pane width and
+  // indents the rest: ".../customers/tubescience/stratrat/" then
+  // "  BACKEND-GAP-2026-12-10.md". The head linked alone as a FOLDER, so the
+  // link opened the folder and its menu had no "Open in split pane". A path that
+  // runs to the end of a line takes the next line's first token when that token
+  // is path text (no spaces) and the join names a file or a longer path. A head
+  // ending in "/" is a wrap at any line length; one that stops mid-name only on
+  // a long line. An empty line or a prose word ends it as before. Runs first, so
+  // the head's own folder or file match below cannot claim the range.
+  const wrapHead = /(^|[\s(\x60'"=:\[@])((?:\/|~\/)[\w.\/@+-]*[\w\/@+-])(?=\n)/g;
+  while ((m = wrapHead.exec(plain))) {
+    const st = m.index + m[1].length;
+    let val = m[2], end = st + val.length, open = true, joined = 0;
+    while (open && plain[end] === '\n') {
+      const lineLen = end - (plain.lastIndexOf('\n', end - 1) + 1);
+      if (!val.endsWith('/') && lineLen < 40) break;   // a short line is not a wrap
+      const tail = /^[ \t]*([\w.@+-][\w.\/@+-]*)(?=[\s,;:!?)\]'"\x60]|$)/.exec(plain.slice(end + 1));
+      if (!tail) break;
+      const t2 = trim(tail[1]);
+      // Path text: more path ("a/b") or a file name with an extension.
+      if (!t2 || !(t2.includes('/') || new RegExp(fileEnd + '$').test(t2))) break;
+      val += t2;
+      end += 1 + tail[0].length - tail[1].length + t2.length;
+      open = t2 === tail[1];
+      joined++;
+    }
+    if (!joined || !notCall(end)) continue;
+    const last = val.slice(val.lastIndexOf('/', val.length - 2) + 1);
+    add(st, end, new RegExp(fileEnd + '$').test(last) || !_isOutputFolderPath(val) ? 'file' : 'dir', val);
+  }
   // `@` before a path is Claude Code's file-mention marker, not part of the path.
   const abs = new RegExp(String.raw`(^|[\s(\x60'"=:\[@])((?:\/|\.\.?\/|~\/)[\w.\/@+-]*\w` + fileEnd + String.raw`(?::\d+(?::\d+)?)?)(?![\w\/])`, 'g');
   while ((m = abs.exec(plain))) { const st = m.index + m[1].length, en = st + m[2].length; if (notCall(en)) add(st, en, 'file', m[2]); }
@@ -23533,10 +23564,46 @@ async function _fileCtxRun(act) {
     window.open(location.origin + location.pathname + (c.output ? _linkViewerQuery() : '') + '#path=' + _encodeHashPath(c.full), '_blank');
     return;
   }
+  if (act === 'split') return _fileCtxSplit(c);
   if (c.ready) await c.ready;
   if (act === 'open') return c.output ? _openPathFromOutput(c.raw) : openFilePreview(c.full);
-  if (act === 'split') return _peekSplitOpenFile(c.full);
   if (act === 'copy') return _copyFilePath(c.full);
+}
+// SPLIT OPENS AT ONCE, AND ONCE (owner, 2026-12-10: "Split isnt even
+// working"). The menu awaited the server's resolve of the path before asking
+// for the pane; two clicks at 14:58:16Z and :19Z both opened at :31Z, so it
+// looked dead, was clicked again, and opened two panes. An absolute path needs
+// no lookup and opens now. A relative one shows a toast and waits at most
+// _FILE_SPLIT_WAIT_MS for the server, then opens the local join against the
+// worker's cwd. A second split of the same path inside _FILE_SPLIT_DEDUPE_MS
+// is the impatient re-click and is dropped. Every split beacons its wait
+// (kind split, split_path_resolved / split_path_resolve_slow with resolve_ms).
+const _FILE_SPLIT_WAIT_MS = 1500, _FILE_SPLIT_DEDUPE_MS = 4000;
+let _fileCtxLastSplit = { raw: '', at: -Infinity };
+async function _fileCtxSplit(c) {
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const t0 = now();
+  if (c.raw === _fileCtxLastSplit.raw && t0 - _fileCtxLastSplit.at < _FILE_SPLIT_DEDUPE_MS) {
+    _splitBeacon('split_path_duplicate_ignored', { since_ms: Math.round(t0 - _fileCtxLastSplit.at) });
+    return;
+  }
+  _fileCtxLastSplit = { raw: c.raw, at: t0 };
+  const absolute = !c.output || /^(?:\/|~\/)/.test(c.raw);
+  let full = absolute ? c.full : _resolveOutputPath(c.raw), timedOut = false;
+  if (!absolute && c.ready) {
+    showToast('Opening in a split pane...');
+    let timer = null;
+    timedOut = await Promise.race([
+      c.ready.then(() => false),
+      new Promise(r => { timer = setTimeout(() => r(true), _FILE_SPLIT_WAIT_MS); }),
+    ]);
+    clearTimeout(timer);
+    if (!timedOut) full = c.full;
+  }
+  const ms = Math.round(now() - t0);
+  _splitBeacon(ms > 2000 ? 'split_path_resolve_slow' : 'split_path_resolved', { resolve_ms: ms, absolute, timed_out: timedOut });
+  if (ms > 2000) console.warn('[amux] split_path_resolve_slow', { path: c.raw, resolve_ms: ms, timed_out: timedOut });
+  return _peekSplitOpenFile(full);
 }
 document.addEventListener('contextmenu', (e) => {
   const link = e.target.closest && e.target.closest('.file-link[data-path], .md-link[data-path], .md-file-link[data-file]:not([data-dir]), .fe-row[data-type="file"][data-path]');

@@ -43,3 +43,34 @@ test('prose after a link at a line end is not swallowed', () => {
   // A short line is not a wrap.
   assert.deepEqual(urls('https://x.com/a\n123abc'), ['https://x.com/a']);
 });
+
+// A wrapped PATH is one link too (owner, 2026-12-10: "Sometimes split by pane is
+// not visible here"). Claude Code wrapped a long path at the pane width and
+// indented the rest; the head linked alone as a folder (data-dir), so the link
+// opened the folder and its menu offered no split.
+const files = plain => detect(plain).filter(l => l.type === 'file' || l.type === 'dir');
+const HEAD = '/Users/ethan/.amux/tmp/mxp-tubescience/wt-save/customers/tubescience/stratrat/';
+
+test('wrapped path joins: a folder head and an indented file name are one file link', () => {
+  const plain = '  Saved to\n  ' + HEAD + '\n  BACKEND-GAP-2026-12-10.md\n\n  Next step.';
+  const links = files(plain);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].type, 'file');
+  assert.equal(links[0].value, HEAD + 'BACKEND-GAP-2026-12-10.md');
+  assert.equal(plain.slice(links[0].start, links[0].end), HEAD + '\n  BACKEND-GAP-2026-12-10.md');
+});
+
+test('wrapped path joins mid-name on a long line, across two breaks', () => {
+  const head = 'see /Users/ethan/Dev/amux/crates/amux-dashboard/sta';
+  const mid = 'tic/generated/very/deep/folder/tree/for/the/app-split';
+  const links = files(head + '\n' + mid + '\n-pane.js for the change');
+  assert.deepEqual(links.map(l => [l.type, l.value]),
+    [['file', '/Users/ethan/Dev/amux/crates/amux-dashboard/static/generated/very/deep/folder/tree/for/the/app-split-pane.js']]);
+});
+
+test('wrapped path does not join prose, an empty line, or a short mid-name line', () => {
+  assert.deepEqual(files(HEAD + '\n  then run the tests').map(l => [l.type, l.value]), [['dir', HEAD]]);
+  assert.deepEqual(files(HEAD + '\n\n  BACKEND-GAP-2026-12-10.md').map(l => l.value), [HEAD]);
+  // A short line that stops mid-name is not a wrap.
+  assert.ok(!files('/tmp/abc\nnotes.md').some(l => l.value.includes('abcnotes')));
+});
