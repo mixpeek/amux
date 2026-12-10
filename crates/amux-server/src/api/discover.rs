@@ -163,7 +163,7 @@ pub(crate) fn index() -> Value {
         "guide": GUIDE,
         "families": list,
         "coverage": { "routes": total, "documented": documented, "undocumented": undocumented, "modules_with_docs": catalog::MODULE_DOCS.len() },
-        "mcp": { "endpoint": "/api/mcp-server", "transport": "streamable-http (JSON-RPC over POST)", "tools": ["discover", "search", "call", "troubleshoot", "events"] },
+        "mcp": { "endpoint": "/api/mcp-server", "transport": "streamable-http (JSON-RPC over POST)", "tools": tool_defs().as_array().map(|t| t.iter().filter_map(|d| d["name"].as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default() },
         "troubleshoot": ["GET /health", "GET /api/pull", "GET /api/health/invariants", "GET /api/logs/analyze?since_h=1", "GET /api/debug/routes"],
         "events": "GET /api/subscriptions/catalog",
         "measured": true, "n_considered": total,
@@ -800,5 +800,13 @@ mod tests {
         assert!(g["result"]["contents"][0]["text"].as_str().unwrap().contains("## Troubleshoot"));
         let (_, e) = rpc(json!({"jsonrpc":"2.0","id":7,"method":"nope"})).await;
         assert_eq!(e["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn the_index_lists_every_mcp_tool_the_server_serves() {
+        let listed: Vec<String> = index()["mcp"]["tools"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+        let served: Vec<String> = tool_defs().as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(listed, served);
+        assert!(listed.iter().any(|t| t == "ask"), "{listed:?}");
     }
 }
