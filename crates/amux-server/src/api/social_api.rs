@@ -201,11 +201,6 @@ async fn guide(Path(id): Path<String>) -> Response {
     .into_response()
 }
 
-/// The bearer for one call: the env token, or a fresh session token.
-async fn bearer(http: &reqwest::Client, p: &Platform, base: &str) -> Result<String, String> {
-    bearer_with(http, p, base, &env).await
-}
-
 /// [`bearer`] with the credential lookup supplied, so a caller can read an
 /// account's own `<KEY>_<ACCOUNT>` first (api/social_account.rs).
 pub(crate) async fn bearer_with(http: &reqwest::Client, p: &Platform, base: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> Result<String, String> {
@@ -255,7 +250,32 @@ async fn api_call(State(_state): State<AppState>, headers: HeaderMap, Path(id): 
     }
     let base = base_of(p);
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default();
-    let token = match bearer(&http, p, &base).await {
+    // `account` reads that account's own `<KEY>_<ACCOUNT>` (refreshed first
+    // when due), as the publishers do; with none given and no default key, the
+    // one named account there is (2026-12-10: X @mixpeek read as "not set").
+    let file_env = crate::config::parse_env_file(&crate::config::amux_home().join("server.env"));
+    let mut account = body.get("account").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if account.is_empty() {
+        if let Cred::Bearer(k) = p.cred {
+            let named = super::connectors::named_accounts(&file_env, k);
+            if env(k).is_none() && named.len() == 1 {
+                account = named[0].clone();
+            }
+        }
+    }
+    if !account.is_empty() {
+        if let super::connectors::Refresh::Failed(why) =
+            super::connectors::refresh_social_token(&crate::config::amux_home(), p.id, &account).await
+        {
+            tracing::warn!(target: "amux::social", verdict = "api_call_refresh_failed", platform = p.id, %account, %why);
+        }
+    }
+    let slug: String = account.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    let lookup = |k: &str| -> Option<String> {
+        let own = (!slug.is_empty()).then(|| env(&format!("{k}_{slug}"))).flatten();
+        own.or_else(|| env(k))
+    };
+    let token = match bearer_with(&http, p, &base, &lookup).await {
         Ok(t) => t,
         Err(e) => {
             tracing::warn!(target: "amux::social", platform = p.id, measured = false, n_considered = 1, verdict = "social_api_no_credential", "{e}");

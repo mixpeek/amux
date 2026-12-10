@@ -42,7 +42,7 @@
 mod declared_oauth;
 #[path = "social_oauth.rs"]
 mod social_oauth;
-pub(crate) use social_oauth::{refresh_social_token, sweep_social_tokens};
+pub(crate) use social_oauth::{refresh_social_token, sweep_social_tokens, Refresh};
 
 use super::AppState;
 use crate::config::{amux_home, canonical_port, parse_env_file};
@@ -737,6 +737,25 @@ fn has_token(p: &Provider) -> bool {
 /// Non-empty value of an env key, server.env first (the write target), then the
 /// process env — the same precedence config.rs uses. Returns the VALUE, only for
 /// presence/masking; never emitted raw.
+/// Named accounts holding their own copy of an API-key connector's key, as
+/// `<KEY>_<ACCOUNT>` in server.env (how the browser grant stores a named
+/// account, social_oauth.rs). On 2026-12-10 the owner granted X @mixpeek and
+/// LinkedIn as account "mixpeek"; the grant stored X_ACCESS_TOKEN_MIXPEEK
+/// and the publishers read it, but the connector list, its test and the API
+/// pass-through read only X_ACCESS_TOKEN and called both "needs_credentials".
+/// Lower-case slugs; `_SECRET` and the like are a different key, not an account.
+pub(crate) fn named_accounts(file_env: &std::collections::BTreeMap<String, String>, key: &str) -> Vec<String> {
+    let prefix = format!("{key}_");
+    file_env
+        .iter()
+        .filter(|(k, v)| !v.trim().is_empty() && k.starts_with(&prefix))
+        .map(|(k, _)| k[prefix.len()..].to_string())
+        .filter(|slug| !slug.is_empty() && slug.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        .filter(|slug| !matches!(slug.as_str(), "SECRET" | "ID" | "URL" | "KEY"))
+        .map(|slug| slug.to_ascii_lowercase())
+        .collect()
+}
+
 fn env_val(file_env: &std::collections::BTreeMap<String, String>, key: &str) -> Option<String> {
     file_env
         .get(key)
@@ -1165,7 +1184,11 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                     })
                 })
                 .collect();
-            let all_creds_set = key_status.iter().all(|k| k["set"].as_bool().unwrap_or(false));
+            let named = match p.auth {
+                Auth::ApiKey { key_env } => named_accounts(&file_env, key_env),
+                _ => Vec::new(),
+            };
+            let all_creds_set = key_status.iter().all(|k| k["set"].as_bool().unwrap_or(false)) || !named.is_empty();
             // Where the credential came from, so the tab can say "reusing the
             // existing Google client" rather than looking un-configured (AMUX-3341).
             let in_server_env = keys.iter().all(|k| env_val(&file_env, k).is_some());
@@ -2750,8 +2773,34 @@ async fn test_connection_inner(
         _ => unreachable!(),
     };
     let Some(key) = env_val(&file_env, key_env) else {
-        return Json(json!({"ok":false,"status":"needs_credentials","measured":false}))
-            .into_response();
+        // A named account's own key (`<KEY>_<ACCOUNT>`): test each, refreshed
+        // first when the browser grant stored an expiry.
+        let named = named_accounts(&file_env, key_env);
+        if named.is_empty() || p.test_url.is_empty() {
+            return Json(json!({"ok":false,"status":"needs_credentials","measured":false}))
+                .into_response();
+        }
+        let mut checks = Vec::new();
+        for account in named {
+            let refresh = match refresh_social_token(&ctx.home, p.id, &account).await {
+                social_oauth::Refresh::Failed(why) => {
+                    tracing::warn!(target: "amux::connectors", verdict = "named_account_refresh_failed", platform = p.id, %account, %why);
+                    Some(why)
+                }
+                _ => None,
+            };
+            let env_now = parse_env_file(&ctx.home.join("server.env"));
+            let Some(k) = env_val(&env_now, &format!("{key_env}_{}", account.to_ascii_uppercase())) else { continue };
+            let mut check = provider_canary(&ctx, p.id, p.test_url, &k).await;
+            check["account"] = json!(account);
+            if let Some(why) = refresh {
+                check["refresh_error"] = json!(why);
+            }
+            checks.push(check);
+        }
+        let ok = !checks.is_empty() && checks.iter().all(|c| c["ok"] == true);
+        return Json(json!({"ok":ok,"status":if ok {"connected"} else {"error"},
+            "measured":!checks.is_empty() && checks.iter().all(|c|c["measured"]==true),"accounts":checks})).into_response();
     };
     if p.test_url.is_empty() && id != "telegram" {
         return Json(json!({"ok": false, "status": "untested", "measured": false,
@@ -4363,6 +4412,19 @@ mod declared_connector_tests {
 
 #[cfg(test)]
 mod tests {
+    /// 2026-12-10: an OAuth grant for @mixpeek stored X_ACCESS_TOKEN_MIXPEEK and the
+    /// connector read only X_ACCESS_TOKEN. A named account counts; a sibling key does not.
+    #[test]
+    fn a_named_accounts_own_key_counts_and_a_lookalike_key_does_not() {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("X_ACCESS_TOKEN_MIXPEEK".to_string(), "t".to_string());
+        env.insert("X_ACCESS_TOKEN_SECRET".to_string(), "s".to_string());
+        env.insert("X_ACCESS_TOKEN_EMPTY".to_string(), " ".to_string());
+        env.insert("X_ACCESS_TOKEN_lower".to_string(), "t".to_string());
+        assert_eq!(super::named_accounts(&env, "X_ACCESS_TOKEN"), vec!["mixpeek".to_string()]);
+        assert!(super::named_accounts(&env, "LINKEDIN_ACCESS_TOKEN").is_empty());
+    }
+
     /// Connector e2e, 2026-10-08: Gmail listed "connected" while its own test
     /// failed. A failed real test turns the status into "error" with its words;
     /// a passing test, or a "needs_*" answer that tried nothing, does not.
