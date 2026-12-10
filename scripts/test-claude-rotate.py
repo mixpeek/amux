@@ -37,6 +37,14 @@ def row(email, five, week, resets="2026-10-20T00:00:00-04:00"):
 
 
 old = {"switched_at": 0}
+# 12-10: a 3-day-old 98% reading of the current account is not "spent": wait for a fresh one.
+import datetime as _dt
+_stale = dict(row("a", 22, 98.1), observed_at=(rot.now() - _dt.timedelta(days=3)).isoformat())
+t, why = rot.decide("a", [_stale, row("b", 0, 20)], old)
+expect((t, why) == (None, "current_reading_stale"), f"a stale spent reading holds, got {(t, why)}")
+_fresh = dict(row("a", 22, 98.1), observed_at=rot.now().isoformat())
+t, why = rot.decide("a", [_fresh, row("b", 0, 20)], old)
+expect(t == "b", f"a fresh spent reading still switches, got {(t, why)}")
 # Under the preempt line: stay.
 t, why = rot.decide("a", [row("a", 10, 70), row("b", 0, 20, "2026-10-25T00:00:00-04:00")], old)
 expect(t is None, f"70% weekly holds ({why})")

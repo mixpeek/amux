@@ -652,9 +652,33 @@ def unproven(state, at_s=None):
     return {e for e, t in (state.get("unproven") or {}).items() if at_s - float(t) < FAIL_BACKOFF_S}
 
 
+# A READING THIS OLD DOES NOT SAY THE CURRENT ACCOUNT IS SPENT (owner, 12-10
+# 08:5x): runmixpeek's last reading was 98.1% from 12-07; the owner switched to
+# it, and the next tick switched straight back with "current_exhausted" while
+# the usage API read it at 41.1%. A stale reading still ranks other accounts
+# (a safe upper bound there), but leaving the current one waits for a fresh
+# measurement, which every tick takes for an account with a saved login.
+STALE_DECIDE_S = int(os.environ.get("CLAUDE_ROTATE_STALE_DECIDE_S", str(3 * 3600)))
+
+
+def reading_age_s(r, at=None):
+    """Seconds since a row's reading, or None when it has none."""
+    o = r.get("observed_at") if r else None
+    if not o:
+        return None
+    try:
+        return ((at or now()) - dt.datetime.fromisoformat(o)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+
+
 def decide(current, rows, state, at=None, unreachable=()):
     """Return (target or None, reason). `unreachable` accounts are never targets."""
     at = at or now()
+    cur0 = next((r for r in rows if r["email"] == current), None)
+    age = reading_age_s(cur0, at)
+    if cur0 is not None and not cur0["usable"] and age is not None and age > STALE_DECIDE_S:
+        return None, "current_reading_stale"
     dead = ({e.lower() for e in unreachable} | unproven(state)) - {current}
     skip = (backed_off(state) | dead) - {current}
     marked = [dict(r, usable=False) if r["email"] in skip else r for r in rows]
