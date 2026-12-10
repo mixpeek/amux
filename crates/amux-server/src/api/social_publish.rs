@@ -207,6 +207,42 @@ pub enum When {
     NextSlot(Option<String>),
 }
 
+/// Copy every draft's media into `dir` and point the drafts at the copies, so
+/// a queued post owns its files. A file already in `dir` is kept as is, and
+/// one path used by several drafts of the group is copied once.
+fn keep_media(dir: &std::path::Path, mut drafts: Vec<Draft>) -> Result<Vec<Draft>, String> {
+    let mut kept: std::collections::HashMap<String, String> = Default::default();
+    let mut keep = |src: &str| -> Result<String, String> {
+        if src.is_empty() || std::path::Path::new(src).starts_with(dir) {
+            return Ok(src.to_string());
+        }
+        if let Some(k) = kept.get(src) {
+            return Ok(k.clone());
+        }
+        let from = std::path::Path::new(src);
+        let name = from.file_name().ok_or_else(|| format!("the media path {src} names no file"))?;
+        let mut to = dir.join(name);
+        // Two different files with one name in one group keep both.
+        if kept.values().any(|v| std::path::Path::new(v) == to) {
+            to = dir.join(format!("{}-{}", kept.len(), name.to_string_lossy()));
+        }
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+        std::fs::copy(from, &to).map_err(|e| format!("could not keep the media {src}: {e}"))?;
+        let out = to.to_string_lossy().into_owned();
+        tracing::info!(from = %src, to = %out, measured = true, n_considered = 1, verdict = "social_media_kept",
+            "a queued post's media was copied into amux's social-media folder");
+        kept.insert(src.to_string(), out.clone());
+        Ok(out)
+    };
+    for d in &mut drafts {
+        d.file = keep(&d.file)?;
+        for f in &mut d.files {
+            *f = keep(f)?;
+        }
+    }
+    Ok(drafts)
+}
+
 pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, drafts: Vec<Draft>, when: When, reason: &str) -> Response {
     let at = social::now();
     if let When::At(w) = when {
@@ -245,6 +281,14 @@ pub async fn enqueue(state: &AppState, ctx: &SocialCtx, headers: &HeaderMap, dra
         }
     }
     let group = group_id();
+    // The media goes into amux's own folder before the row is written: a held
+    // post can wait days for the owner, and the caller's file may be gone by
+    // then (12-04: two posts' video sat in a /var/folders temp dir that was
+    // cleared while they waited, and both failed with no file to upload).
+    let drafts = match keep_media(&crate::config::amux_home().join("social-media").join(&group), drafts) {
+        Ok(d) => d,
+        Err(e) => return social::err(StatusCode::BAD_REQUEST, e),
+    };
     let session = social::caller(headers);
     let held = needs_owner(ctx, headers, &drafts);
     let rows: Vec<(String, String, String)> = drafts
@@ -736,6 +780,38 @@ async fn record_posted(state: &AppState, c: &Claimed, p: Published) {
 
 #[cfg(test)]
 mod hold_tests {
+
+    #[test]
+    fn a_queued_post_keeps_its_own_copy_of_its_media() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("caller-temp");
+        std::fs::create_dir_all(&src).unwrap();
+        let (video, image) = (src.join("clip.mp4"), src.join("a.png"));
+        std::fs::write(&video, b"video").unwrap();
+        std::fs::write(&image, b"image").unwrap();
+        let dir = tmp.path().join("social-media").join("sg-1");
+        let v = video.to_string_lossy().to_string();
+        let drafts = vec![
+            Draft { platform: "linkedin".into(), file: v.clone(), ..Default::default() },
+            Draft { platform: "x".into(), file: v.clone(), files: vec![image.to_string_lossy().into()], ..Default::default() },
+            Draft { platform: "devto".into(), ..Default::default() },
+        ];
+        let out = keep_media(&dir, drafts).unwrap();
+        // The caller's folder is cleared, as a temp dir is while a post waits.
+        std::fs::remove_dir_all(&src).unwrap();
+        assert!(out[0].file.starts_with(dir.to_str().unwrap()), "{}", out[0].file);
+        assert_eq!(out[0].file, out[1].file, "one source is kept once for the group");
+        assert_eq!(std::fs::read(&out[0].file).unwrap(), b"video");
+        assert_eq!(std::fs::read(&out[1].files[0]).unwrap(), b"image");
+        assert_eq!(out[2].file, "", "a post with no media stays without");
+        // Already kept: queued again from its copy, nothing moves.
+        let again = keep_media(&dir, out.clone()).unwrap();
+        assert_eq!(again[0].file, out[0].file);
+        // A missing file is refused before anything is queued.
+        let gone = vec![Draft { platform: "x".into(), file: v, ..Default::default() }];
+        assert!(keep_media(&dir, gone).unwrap_err().contains("could not keep the media"));
+    }
+
     use super::*;
 
     fn ctx(pairs: &'static [(&'static str, &'static str)]) -> SocialCtx {
