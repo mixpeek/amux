@@ -47,7 +47,9 @@ const counters = async () => (await amux.req('GET', '/api/contract/counters', un
 const ids = r => (r.body.pending || []).map(d => d.id);
 const hold = async lane => {
   const r = await amux.req('POST', '/api/email/send', {
-    to: 'buyer@customer.example', subject: 'e2e ' + lane, body: 'held draft from ' + lane, force_new_thread: true,
+    // One recipient per lane: a second held email to someone who already has one
+    // waiting is refused (email_recipient_has_pending, 9a1be8b98).
+    to: `buyer-${lane}@customer.example`, subject: 'e2e ' + lane, body: 'held draft from ' + lane, force_new_thread: true,
   }, 15000, W(lane));
   check(`a. ${lane}'s external send is held`, r.status === 403 && /^apr_/.test(r.body.approval_id || ''), r);
   return r.body.approval_id;

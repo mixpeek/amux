@@ -75,7 +75,9 @@ const decide = (ref, decision, headers, extra = {}) =>
 const restart = async env => { await amux.down(); Object.assign(amux.env, env); await amux.up(); };
 const holdEmail = async (w, subject) => {
   const r = await amux.req('POST', '/api/email/send', {
-    to: 'buyer@customer.example', subject, body: 'held draft', force_new_thread: true,
+    // One recipient per draft: a second held email to someone who already has one
+    // waiting is refused (email_recipient_has_pending, 9a1be8b98).
+    to: `buyer-${String(subject).toLowerCase().replace(/[^a-z0-9]+/g, '-')}@customer.example`, subject, body: 'held draft', force_new_thread: true,
   }, 15000, AS(w));
   return r.body.approval_id;
 };
