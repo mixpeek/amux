@@ -1806,12 +1806,14 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | vp-play | `_vpTogglePlay` | onclick |
 | app.js | + (_vxShowAll ? Show less : Show more (…)) + | `_vxRenderList` | onclick |
 | app.js | Details | `_vxRenderPlayer` | onclick |
+| app.js | Log (…) | `_vxRenderPlayer` | onclick |
 | app.js | Transcript | `_vxRenderPlayer` | onclick |
 | app.js | Manage retention | `_vxRetentionToggle` | onclick |
 | app.js | + | `_vxSeek` | onclick |
 | app.js | Back 15 seconds | `_vxSeek` | onclick |
 | app.js | Forward 15 seconds | `_vxSeek` | onclick |
 | app.js | Playback speed | `_vxSpeed` | onclick |
+| app.js | Show log | `_vxToggleLog` | onclick |
 | app.js | More actions | `_vxToggleMenu` | onclick |
 | app.js | Voice settings | `_vxToggleSettings` | onclick |
 | app.js | Back | `_wfwBack` | onclick |

@@ -82246,11 +82246,18 @@ setTimeout(_cvLoadProfiles, 3500);
 // a worker cannot interrupt a turn it is in the middle of.
 //
 // ENGINES. "openai" (default when the server has OPENAI_API_KEY): WebRTC
-// speech to speech with OpenAI Realtime. The server mints a short-lived client
-// secret carrying the worker's context and one tool, ask_worker, which this
-// page answers through the chat companion. "browser" (free fallback, also
-// used when minting or connecting fails): Web Speech in, the chat companion's
-// streamed reply spoken sentence by sentence as it arrives.
+// speech to speech with OpenAI Realtime, full duplex (server VAD, barge-in).
+// The server mints a short-lived client secret carrying the worker's context
+// and its tools (api/converse_tools.rs): ask_worker, which this page answers
+// through the chat companion; tell_worker (the worker's own terminal, only
+// when the owner says so); and amux's MCP tools as amux_*, which this page
+// forwards to POST /api/converse/<worker>/tool, where they run AS the worker
+// (Ethan, 2026-12-10: "worker bound, so as if I'm interacting with the
+// worker"). In the iOS app the same engine runs natively (ConverseBridge.swift)
+// so the conversation keeps going with the phone locked; a page's WebRTC mic
+// is suspended on lock. "browser" (free fallback, also used when minting or
+// connecting fails): Web Speech in, the chat companion's streamed reply spoken
+// sentence by sentence as it arrives.
 //
 // LOG. api/converse.rs keeps each conversation (transcript, both audio sides
 // when they can be recorded, billed audio usage and per-reply first-audio
@@ -82366,7 +82373,8 @@ function _vxSkeleton(worker) {
     +   '<div class="vx-wave-row"><span class="vx-elapsed" id="vx-elapsed">0:00</span>'
     +     '<canvas class="vx-wave" id="vx-wave" height="44" aria-hidden="true"></canvas>'
     +     '<span class="vx-state" id="vx-state">Ready</span></div>'
-    +   '<div class="vx-live" id="vx-live" aria-live="polite"></div>'
+    +   '<div class="vx-live" id="vx-live" aria-live="polite" aria-label="Transcript"></div>'
+    +   '<div class="vx-log" id="vx-log" role="log" aria-label="Log: what happened"></div>'
     +   '<div class="vx-controls">'
     +     '<div class="vx-ctl"><button class="vx-round" id="vx-mute" data-repeatable onclick="_vxToggleMute()" aria-label="Mute" disabled>&#x1F507;</button><span id="vx-mute-lbl">Mute</span></div>'
     // data-repeatable: Start/End and Mute are toggles. Without it the shared
@@ -82375,6 +82383,7 @@ function _vxSkeleton(worker) {
     // bound to the button.
     +     '<div class="vx-ctl"><button class="vx-round vx-call" id="vx-call" data-repeatable onclick="_vxCallButton()" aria-label="Start conversation">&#x260E;</button><span id="vx-call-lbl">Start</span></div>'
     +     '<div class="vx-ctl"><button class="vx-round" id="vx-voice-btn" onclick="_vxToggleSettings()" aria-label="Voice settings" aria-expanded="true">&#x2699;</button><span>Voice</span></div>'
+    +     '<div class="vx-ctl vx-ctl-log"><button class="vx-round" id="vx-log-btn" data-repeatable onclick="_vxToggleLog()" aria-label="Show log" aria-pressed="false">&#x2630;</button><span id="vx-log-lbl">Log</span></div>'
     +   '</div>'
     +   '<form class="vx-type" onsubmit="event.preventDefault();_vxTypeSend()"><input class="input" id="vx-type-input" placeholder="Or type to ' + w + '" autocomplete="off"><button class="btn" type="submit">Send</button></form>'
     +   '<div class="vx-settings" id="vx-settings">'
@@ -82408,6 +82417,12 @@ async function _vxRender() {
     _vxP = null; _vxShowAll = false; _vxMenuOpen = null;
     panel.dataset.worker = worker;
     panel.innerHTML = _vxSkeleton(worker);
+    // On a phone the settings start folded behind the Voice button.
+    if (window.matchMedia && matchMedia('(max-width: 600px)').matches) {
+      const st = document.getElementById('vx-settings'), vb = document.getElementById('vx-voice-btn');
+      if (st) st.classList.add('vx-collapsed');
+      if (vb) vb.setAttribute('aria-expanded', 'false');
+    }
     const pers = document.getElementById('vx-personality');
     if (pers) pers.value = _vxPref('personality', 'default');
   }
@@ -82453,7 +82468,8 @@ function _vxEngineNote() {
     ? 'Powered by <b>OpenAI Realtime</b>' + (oa && oa.model ? ' (' + esc(oa.model) + ')' : '')
     : 'Engine: <b>Browser speech</b>';
   if (!note) return;
-  let html = '<div>Questions about the worker go to its chat, which answers beside it, so a conversation never interrupts the worker.</div>';
+  let html = '<div>Questions about the worker go to its chat, which answers beside it, so a conversation never interrupts the worker. With OpenAI Realtime the voice can also use amux as this worker (board, schedules, messages, other workers), and type into the worker itself when you say so.</div>';
+  if (chosen === 'openai' && _vxNativeAvail()) html += '<div>In this app the call runs natively, so it keeps going with the phone locked.</div>';
   if (oa && !oa.available) html += '<div>OpenAI Realtime: ' + esc(oa.reason || 'unavailable') + '</div>';
   if (chosen === 'openai' && oa && oa.available) html += '<div>' + esc(oa.reason || '') + '</div>';
   if (chosen === 'browser' && !_vxRecognitionCtor()) html += '<div>This browser has no speech recognition, so speak-to-send is off. Type below instead, or use Chrome, Edge or Safari.</div>';
@@ -82539,6 +82555,8 @@ function _vxSetState(label) {
   }
 }
 function _vxPaintLive() {
+  const wrap = document.querySelector('#peek-converse-panel .vx-wrap');
+  if (wrap) wrap.classList.toggle('vx-on', !!_vx.active);
   const call = document.getElementById('vx-call');
   const callLbl = document.getElementById('vx-call-lbl');
   const mute = document.getElementById('vx-mute');
@@ -82559,7 +82577,7 @@ function _vxPaintLive() {
   if (!live) return;
   const turns = (_vx.active || _vx.lastTurns) ? (_vx.turns || _vx.lastTurns || []) : [];
   const worker = _vx.worker || peekSession || 'Worker';
-  let html = turns.slice(-6).map(t => '<div class="vx-turn vx-turn-' + esc(t.role) + '"><span class="vx-who">'
+  let html = turns.filter(t => t.role !== 'system').slice(-6).map(t => '<div class="vx-turn vx-turn-' + esc(t.role) + '"><span class="vx-who">'
     + (t.role === 'user' ? 'You' : t.role === 'worker' ? esc(worker) : 'Note') + ' <i>' + _vxClock(t.t_ms) + '</i></span>'
     + '<span class="vx-said">' + esc(t.text) + '</span></div>').join('');
   if (_vx.active && _vx.interim) html += '<div class="vx-turn vx-turn-user vx-interim"><span class="vx-who">You</span><span class="vx-said">' + esc(_vx.interim) + '</span></div>';
@@ -82585,10 +82603,19 @@ async function _vxStart() {
   const want = (document.getElementById('vx-engine') || {}).value || 'browser';
   _vx = { active: true, worker, id, startedAt: Date.now(), turns: [], muted: false, speaking: false, speakingText: '',
           interim: '', consumed: 0, resultsLen: 0, chunks: [], saved: false, queue: [], qBusy: false,
-          state: 'Starting...', engine: want, workerVoiceRecorded: false, rtCalls: new Set(), rtTurns: {}, rtUserT: {},
+          state: 'Starting...', engine: want, workerVoiceRecorded: false, rtCalls: new Set(), rtTurns: {}, rtUserT: {}, events: [],
           usage: { audio_in_ms: 0, audio_out_ms: 0, input_audio_tokens: 0, output_audio_tokens: 0,
                    input_text_tokens: 0, output_text_tokens: 0, cached_tokens: 0, responses: 0, tool_calls: 0 } };
   _vxPaintLive();
+  _vxPaintLog();
+  if (want === 'openai' && _vxNativeAvail() && _vxNativeStart(id)) {
+    _vx.timer = setInterval(() => {
+      const el = document.getElementById('vx-elapsed');
+      if (el && _vx.active) el.textContent = _vxClock(_vxT());
+    }, 500);
+    _vxMediaSession(true);
+    return;
+  }
   const device = _vxPref('device', '');
   const constraints = { audio: Object.assign({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }, device ? { deviceId: { exact: device } } : {}) };
   try {
@@ -82643,11 +82670,52 @@ async function _vxStart() {
   _vxPaintLive();
   _vxEngineNote();
   _vxDrawWave();
+  _vxMediaSession(true);
 }
-function _vxNote(text) {
+// THE LOG IS NOT THE TRANSCRIPT (owner, 2026-12-10: the transcript shows only
+// what was said; the log shows what happened). Tool calls with their
+// arguments and results, sends to the worker, refusals with the reason,
+// reconnects and errors go here, each with its time, and are saved beside the
+// turns as the record's `events`.
+function _vxNote(text, kind) {
   if (!_vx.active) { showToast(text); return; }
-  _vx.turns.push({ role: 'system', text, t_ms: _vxT() });
-  _vxPaintLive();
+  _vxEvent(kind || 'error', text);
+}
+function _vxEvent(kind, text, extra) {
+  if (!_vx || !_vx.events) return null;
+  const ev = Object.assign({ t_ms: _vxT(), kind, text: String(text || '') }, extra || {});
+  _vx.events.push(ev);
+  _vxPaintLog();
+  return ev;
+}
+function _vxLogRows(events, startedAt) {
+  const rows = (events || []).map(e => {
+    const at = new Date((startedAt || 0) + (e.t_ms || 0));
+    return '<div class="vx-log-row vx-log-' + esc(e.kind || 'note') + '"><time datetime="' + esc(at.toISOString()) + '" title="' + esc(at.toLocaleString()) + '">'
+      + esc(at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })) + '</time>'
+      + '<span class="vx-log-kind">' + esc(e.kind || 'note') + '</span>'
+      + '<span class="vx-log-text">' + esc(e.text || '') + (e.detail ? '<span class="vx-log-detail">' + esc(e.detail) + '</span>' : '') + '</span></div>';
+  }).join('');
+  return rows || '<div class="vx-hint">Nothing has happened yet: tool calls, sends, refusals, reconnects and errors show here.</div>';
+}
+function _vxPaintLog() {
+  const el = document.getElementById('vx-log');
+  if (!el) return;
+  const evs = (_vx.active || _vx.lastEvents) ? (_vx.events || _vx.lastEvents || []) : [];
+  el.innerHTML = _vxLogRows(evs.slice(-80), _vx.startedAt);
+  el.scrollTop = el.scrollHeight;
+  const b = document.getElementById('vx-log-btn');
+  if (b) b.dataset.count = String(evs.length);
+}
+// On a phone the transcript and the log share one area; this swaps them.
+function _vxToggleLog() {
+  const wrap = document.querySelector('#peek-converse-panel .vx-wrap');
+  if (!wrap) return;
+  const on = wrap.classList.toggle('vx-show-log');
+  const b = document.getElementById('vx-log-btn'), l = document.getElementById('vx-log-lbl');
+  if (b) { b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.setAttribute('aria-label', on ? 'Show transcript' : 'Show log'); }
+  if (l) l.textContent = on ? 'Transcript' : 'Log';
+  if (on) _vxPaintLog(); else _vxPaintLive();
 }
 
 // ── the chat companion link: how a conversation reaches the worker ──────────
@@ -82799,6 +82867,7 @@ function _vxTypeSend() {
   const text = (inp && inp.value || '').trim();
   if (!text) return;
   inp.value = '';
+  if (_vx.active && _vx.engine === 'openai-native') { showToast('In the app, talk to ' + _vx.worker + '; typing goes to its Chat tab.'); return; }
   const go = () => _vx.engine === 'openai' ? _vxRtTyped(text) : _vxSendUtterance(text, Date.now());
   if (!_vx.active) { _vxStart().then(go); return; }
   go();
@@ -82826,6 +82895,7 @@ async function _vxSendUtterance(text, utterEndAt) {
   if (!_vx.active) return;
   if (res.text) { show(res.text); chunker.end(res.text); }
   if (res.error && !res.text) _vxNote(_vx.worker + "'s chat did not answer: " + res.error);
+  else _vxEvent('ask', 'Asked ' + _vx.worker + "'s chat", { detail: text.slice(0, 300) });
   delete turn.utterEndAt;
   _vxSave();
   if (!_vx.speaking) _vxSetState(_vx.muted ? 'Muted' : 'Listening...');
@@ -82951,23 +83021,33 @@ function _vxInterrupt() {
 // worker's context and one tool, ask_worker; the browser opens the WebRTC call
 // with it. The real API key never reaches this page. Barge-in is the model's
 // own server VAD (interrupt_response). Both audio sides go into the recording.
-async function _vxRtStart(id) {
+async function _vxRtStart(id, resume) {
   const worker = _vx.worker;
   let d = {};
   try {
     const r = await fetch(API + '/api/converse/' + encodeURIComponent(worker) + '/realtime-session',
-      { method: 'POST', headers: _authHeaders(), _skipOutbox: true });
+      { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), _skipOutbox: true,
+        body: JSON.stringify({ transport: 'webrtc', resume: resume || '' }) });
     d = await r.json().catch(() => ({}));
     if (!r.ok || !d.client_secret) throw new Error(d.reason || ('HTTP ' + r.status));
   } catch (e) {
     _vxTrack('converse_realtime_fallback', { stage: 'mint', error: String(e && e.message || e) });
-    _vxNote('OpenAI Realtime is unavailable (' + (e.message || e) + '). Using browser speech instead.');
+    if (!_vx.rtReconnecting) _vxNote('OpenAI Realtime is unavailable (' + (e.message || e) + '). Using browser speech instead.');
     return false;
   }
   if (_vx.id !== id) return false;
   try {
     const pc = new RTCPeerConnection();
     _vx.pc = pc;
+    // A network change (Wi-Fi to cellular, a tunnel) drops the call: re-mint
+    // and carry on with the transcript so far.
+    pc.onconnectionstatechange = () => {
+      if (_vx.id !== id || _vx.pc !== pc || !_vx.active) return;
+      const st = pc.connectionState;
+      clearTimeout(_vx.rtDropTimer);
+      if (st === 'failed') _vxRtReconnect('connection_failed');
+      else if (st === 'disconnected') _vx.rtDropTimer = setTimeout(() => { if (_vx.pc === pc && pc.connectionState === 'disconnected') _vxRtReconnect('connection_disconnected'); }, 4000);
+    };
     const el = document.createElement('audio');
     el.autoplay = true;
     el.setAttribute('playsinline', '');
@@ -83001,11 +83081,126 @@ async function _vxRtStart(id) {
     return true;
   } catch (e) {
     _vxTrack('converse_realtime_fallback', { stage: 'webrtc', error: String(e && e.message || e) });
-    _vxNote('Could not connect to OpenAI Realtime (' + (e.message || e) + '). Using browser speech instead.');
+    if (!_vx.rtReconnecting) _vxNote('Could not connect to OpenAI Realtime (' + (e.message || e) + '). Using browser speech instead.');
     _vxRtClose();
     return false;
   }
 }
+// What a resumed session is told it already said: the newest spoken turns.
+function _vxResumeText() {
+  const worker = _vx.worker || 'worker';
+  const lines = (_vx.turns || []).filter(t => t.role !== 'system' && (t.text || '').trim())
+    .map(t => (t.role === 'user' ? 'Owner: ' : worker + ': ') + t.text.trim());
+  let out = '';
+  for (let i = lines.length - 1; i >= 0; i--) { if (out.length + lines[i].length > 3800) break; out = lines[i] + '\n' + out; }
+  return out.trim();
+}
+async function _vxRtReconnect(reason) {
+  if (!_vx.active || _vx.engine !== 'openai' || _vx.rtReconnecting) return;
+  const id = _vx.id;
+  _vx.rtReconnecting = true;
+  _vxTrack('converse_realtime_reconnect', { reason });
+  _vxEvent('reconnect', 'Connection lost (' + reason + '); reconnecting with the conversation so far');
+  _vxSetState('Reconnecting...');
+  try {
+    for (let attempt = 0; attempt < 5 && _vx.id === id && _vx.active; attempt++) {
+      _vxRtClose();
+      _vx.remoteSrc = null;
+      if (attempt) await new Promise(r => setTimeout(r, Math.min(16000, 1000 * 2 ** (attempt - 1))));
+      if (navigator.onLine === false) continue;
+      if (await _vxRtStart(id, _vxResumeText())) {
+        _vxEvent('reconnect', 'Reconnected after a network change (' + reason + ')');
+        _vxSetState('Listening...');
+        _vxPaintLive();
+        return;
+      }
+    }
+    if (_vx.id === id && _vx.active) { _vxTrack('converse_realtime_reconnect_failed', { reason }); _vxNote('Could not reconnect to OpenAI Realtime. Press End, then Start to try again.'); }
+  } finally { if (_vx.id === id) _vx.rtReconnecting = false; }
+}
+window.addEventListener('online', () => { if (_vx.active && _vx.engine === 'openai' && (!_vx.pc || _vx.pc.connectionState !== 'connected')) _vxRtReconnect('online'); });
+try { if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', () => { if (_vx.active && _vx.engine === 'openai' && _vx.pc && _vx.pc.connectionState !== 'connected') _vxRtReconnect('network_change'); }); } catch (e) { console.warn('[converse] no network-change events here', e); }
+
+// Lock screen and headset controls (Media Session), and the screen kept on
+// while a page call is live (Wake Lock): a page's mic stops when the phone
+// locks, so the page asks the screen to stay on. The iOS app runs the call
+// natively instead and does not need it.
+function _vxMediaSession(on) {
+  const ms = navigator.mediaSession;
+  if (ms) {
+    try {
+      if (on) {
+        ms.metadata = new MediaMetadata({ title: 'Talking with ' + (_vx.worker || 'worker'), artist: 'amux Converse', album: _vx.muted ? 'Muted' : (_vx.state || '') });
+        ms.playbackState = _vx.muted ? 'paused' : 'playing';
+        // A browser without an action (hangup, togglemicrophone) throws; the
+        // others still apply.
+        const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { console.debug('[converse] media action unsupported:', a, e && e.message); } };
+        set('pause', () => { if (_vx.active && !_vx.muted) _vxToggleMute(); });
+        set('play', () => { if (_vx.active && _vx.muted) _vxToggleMute(); });
+        set('stop', () => { if (_vx.active) _vxEnd(); });
+        set('hangup', () => { if (_vx.active) _vxEnd(); });
+        set('togglemicrophone', () => { if (_vx.active) _vxToggleMute(); });
+      } else {
+        ms.playbackState = 'none';
+        ['pause', 'play', 'stop', 'hangup', 'togglemicrophone'].forEach(a => { try { ms.setActionHandler(a, null); } catch (e) { console.debug('[converse] media action unsupported:', a, e && e.message); } });
+      }
+    } catch (e) { _vxTrack('converse_media_session_failed', { error: String(e && e.message || e) }); }
+  }
+  if (on && !_vx.wakeLock && navigator.wakeLock && _vx.engine !== 'openai-native') {
+    navigator.wakeLock.request('screen').then(l => { if (_vx.active) _vx.wakeLock = l; else l.release().catch(() => {}); }).catch(() => {});
+  } else if (!on && _vx.wakeLock) {
+    try { _vx.wakeLock.release(); } catch (e) { console.debug('[converse] wake lock already released', e && e.message); }
+    _vx.wakeLock = null;
+  }
+}
+// A wake lock is dropped whenever the page hides; take it back on return.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && _vx.active) { _vx.wakeLock = null; _vxMediaSession(true); } });
+
+// ── the iOS app's native call (ConverseBridge.swift) ───────────────────────
+// Same server mint, same tools route, but the app owns the mic and the
+// socket under its audio background mode, so a locked phone keeps talking.
+// The app pushes its state here; it also saves the conversation log itself.
+function _vxNativeAvail() {
+  try { return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxConverse); } catch (e) { return false; }
+}
+function _vxNativePost(msg) {
+  try { window.webkit.messageHandlers.amuxConverse.postMessage(msg); return true; }
+  catch (e) { _vxTrack('converse_native_post_failed', { op: msg && msg.op, error: String(e && e.message || e) }); return false; }
+}
+window._nativeConverseStatus = function(st) {
+  if (!st || !_vx || _vx.engine !== 'openai-native' || (st.conversation_id && st.conversation_id !== _vx.id)) return;
+  if (Array.isArray(st.turns)) {
+    _vx.turns = st.turns.filter(t => t.role !== 'system').map(t => ({ role: t.role, text: t.text, t_ms: t.t_ms || 0 }));
+    _vx.events = st.turns.filter(t => t.role === 'system').map(t => ({ t_ms: t.t_ms || 0, kind: /refus/i.test(t.text) ? 'refused' : /error|fail/i.test(t.text) ? 'error' : 'tool', text: t.text }));
+    if (Array.isArray(st.events)) _vx.events = st.events;
+    _vxPaintLog();
+  }
+  _vx.muted = !!st.muted;
+  if (st.error) _vx.nativeError = st.error;
+  if (st.active) {
+    _vxSetState(st.state === 'Listening' || st.state === 'Thinking' || st.state === 'Speaking' || st.state === 'Reconnecting' ? st.state + '...' : (st.state || 'Listening...'));
+    _vx.speaking = st.state === 'Speaking';
+  } else if (_vx.active) {
+    // The app ended it (hung up from the lock screen, or gave up reconnecting).
+    _vx.active = false;
+    _vx.lastTurns = _vx.turns;
+    if (st.error) _vxNote('The app ended the call: ' + st.error);
+    _vxMediaSession(false);
+    _vxSetState('Ready');
+    const w = _vx.worker, cid = _vx.id;
+    setTimeout(() => { if (peekSession === w && !_vx.active) _vxLoadHistory(w).then(() => _vxSelect(cid)).catch(() => {}); }, 1500);
+  }
+  _vxPaintLive();
+};
+function _vxNativeStart(id) {
+  _vx.engine = 'openai-native';
+  if (!_vxNativePost({ op: 'start', worker: _vx.worker, conversation_id: id })) return false;
+  _vxSetState('Connecting...');
+  _vxPaintLive();
+  _vxEngineNote();
+  return true;
+}
+
 function _vxRtSend(ev) {
   try { if (_vx.dc && _vx.dc.readyState === 'open') { _vx.dc.send(JSON.stringify(ev)); return true; } } catch (e) {}
   _vxTrack('converse_realtime_send_failed', { type: ev.type });
@@ -83042,6 +83237,10 @@ function _vxRtEvent(m) {
   const u = _vx.usage;
   switch (m.type) {
     case 'input_audio_buffer.speech_started':
+      // BARGE-IN, heard at once: the server cancels the reply and truncates
+      // what was played (interrupt_response over WebRTC), and the page cuts
+      // the voice locally now rather than a round trip later.
+      if (_vx.speaking && _vx.remoteEl) { _vx.remoteEl.muted = true; _vx.bargeIns = (_vx.bargeIns || 0) + 1; }
       _vx.userSpeechAt = now;
       if (m.item_id) _vx.rtUserT[m.item_id] = _vxT();
       _vxSetState('Listening...');
@@ -83063,6 +83262,7 @@ function _vxRtEvent(m) {
       break;
     }
     case 'output_audio_buffer.started':
+      if (_vx.remoteEl) _vx.remoteEl.muted = false;
       _vx.outAudioAt = now;
       _vx.speaking = true;
       if (_vx.rtUtterEnd) {
@@ -83076,6 +83276,7 @@ function _vxRtEvent(m) {
       break;
     case 'output_audio_buffer.stopped':
     case 'output_audio_buffer.cleared':
+      if (_vx.remoteEl) _vx.remoteEl.muted = false;
       if (_vx.outAudioAt) u.audio_out_ms += now - _vx.outAudioAt;
       _vx.outAudioAt = 0;
       _vx.speaking = false;
@@ -83121,17 +83322,18 @@ function _vxRtEvent(m) {
 async function _vxRtTool(callId, name, args) {
   if (!callId || _vx.rtCalls.has(callId)) return;
   _vx.rtCalls.add(callId);
+  if (name !== 'ask_worker') return _vxRtServerTool(callId, name, args);
   let request = '';
   try { request = String(JSON.parse(args || '{}').request || ''); } catch (e) {}
   if (name !== 'ask_worker') request = request || String(args || '');
   _vx.usage.tool_calls += 1;
   const worker = _vx.worker;
-  _vx.turns.push({ role: 'system', text: 'Asked ' + worker + "'s chat: " + request, t_ms: _vxT() });
+  _vxEvent('tool', 'ask_worker: asked ' + worker + "'s chat", { tool: 'ask_worker', call_id: callId, detail: request });
   _vxSetState('Asking ' + worker + '...');
   _vxPaintLive();
   const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)');
   if (!_vx.active) return;
-  _vx.turns.push({ role: 'system', text: worker + "'s chat answered: " + (res.text || res.error || '(nothing)').slice(0, 600), t_ms: _vxT() });
+  _vxEvent(res.text ? 'result' : 'error', worker + "'s chat " + (res.text ? 'answered' : 'did not answer'), { tool: 'ask_worker', call_id: callId, ok: !!res.text, detail: (res.text || res.error || '(nothing)').slice(0, 2000) });
   _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId,
     output: JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }) } });
   _vxRtSend({ type: 'response.create' });
@@ -83139,8 +83341,42 @@ async function _vxRtTool(callId, name, args) {
   _vxSave();
 }
 
+// Every other tool runs on the server AS THE WORKER (converse_tools.rs): the
+// worker's scope and boundaries apply, owner-only actions are refused, and the
+// full result is kept in the conversation log while the model hears at most
+// ~2000 characters of it.
+async function _vxRtServerTool(callId, name, args) {
+  const worker = _vx.worker, id = _vx.id;
+  _vx.usage.tool_calls += 1;
+  let label = name;
+  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = 'tell ' + worker + ': ' + (a.text || ''); else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
+  _vxEvent(name === 'tell_worker' ? 'send' : 'tool', name === 'tell_worker' ? label : name + ': ' + label, { tool: name, call_id: callId, detail: String(args || '{}').slice(0, 2000) });
+  _vxSetState(name === 'tell_worker' ? 'Telling ' + worker + '...' : 'Working...');
+  _vxPaintLive();
+  let d = {};
+  try {
+    const r = await fetch(API + '/api/converse/' + encodeURIComponent(worker) + '/tool', { method: 'POST', _skipOutbox: true,
+      headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ name, arguments: args || '{}', call_id: callId, conversation_id: id }) });
+    d = await r.json().catch(() => ({}));
+    if (!r.ok && !d.output) d = { ok: false, output: JSON.stringify({ error: d.error || ('HTTP ' + r.status) }) };
+  } catch (e) {
+    d = { ok: false, output: JSON.stringify({ error: 'the amux server did not answer: ' + (e.message || e) }) };
+  }
+  if (!d.ok) _vxTrack('converse_tool_failed', { tool: name, code: d.code || '', refused: !!d.refused });
+  if (_vx.id !== id || !_vx.active) return;
+  const out = typeof d.output === 'string' ? d.output : JSON.stringify(d.output || {});
+  _vxEvent(d.refused ? 'refused' : d.ok ? 'result' : 'error', (d.refused ? 'Refused ' : d.ok ? 'Done ' : 'Failed ') + label + (d.code ? ' (' + d.code + ')' : ''),
+    { tool: name, call_id: callId, ok: !!d.ok, code: d.code || '', detail: out.slice(0, 2000) });
+  _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output: out } });
+  _vxRtSend({ type: 'response.create' });
+  _vxPaintLive();
+  _vxSave();
+}
+
 function _vxToggleMute() {
   if (!_vx.active) return;
+  if (_vx.engine === 'openai-native') { _vx.muted = !_vx.muted; _vxNativePost({ op: _vx.muted ? 'mute' : 'unmute' }); _vxSetState(_vx.muted ? 'Muted' : 'Listening...'); _vxPaintLive(); _vxMediaSession(true); return; }
   _vx.muted = !_vx.muted;
   if (_vx.stream) _vx.stream.getAudioTracks().forEach(t => { t.enabled = !_vx.muted; });
   if (_vx.muted) {
@@ -83157,7 +83393,7 @@ function _vxToggleMute() {
 function _vxRecordBody(final, c) {
   const _vx = c;   // the conversation being saved, which may not be the live one
   const now = Date.now();
-  const turns = _vx.turns.filter(t => (t.role !== 'system' || final) && (t.text || '').trim())
+  const turns = _vx.turns.filter(t => t.role !== 'system' && (t.text || '').trim())
     .map(t => Object.assign({ role: t.role, text: t.text, t_ms: t.t_ms || 0 }, t.first_audio_ms !== undefined ? { first_audio_ms: t.first_audio_ms } : {}))
     .sort((a, b) => a.t_ms - b.t_ms);
   const u = Object.assign({}, _vx.usage);
@@ -83170,6 +83406,7 @@ function _vxRecordBody(final, c) {
     ended_at: final ? now : null,
     duration_ms: now - _vx.startedAt,
     turns,
+    events: (_vx.events || []).map(e => ({ t_ms: e.t_ms || 0, kind: e.kind, text: e.text, tool: e.tool, call_id: e.call_id, ok: e.ok, code: e.code, detail: e.detail })),
     usage: u,
   };
 }
@@ -83202,6 +83439,20 @@ async function _vxSaveNow(final, c, rev) {
 async function _vxEnd() {
   if (!_vx.active) return;
   const c = _vx;
+  _vxMediaSession(false);
+  if (c.engine === 'openai-native') {
+    // The app hangs up and saves the log itself (it has the full transcript
+    // even if this page was suspended for part of the call).
+    c.active = false;
+    clearInterval(c.timer);
+    _vxNativePost({ op: 'stop' });
+    c.lastTurns = c.turns;
+    c.lastEvents = c.events;
+    _vxSetState('Ready');
+    _vxPaintLive();
+    setTimeout(() => { if (peekSession === c.worker && !_vx.active) _vxLoadHistory(c.worker).then(() => _vxSelect(c.id)).catch(() => {}); }, 1500);
+    return;
+  }
   clearTimeout(c.sendTimer);
   if (c.interim) { c.turns.push({ role: 'user', text: c.interim, t_ms: Date.now() - c.startedAt }); c.interim = ''; }
   _vxInterrupt();
@@ -83225,7 +83476,8 @@ async function _vxEnd() {
   try { if (c.stream) c.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { if (c.ctx) c.ctx.close(); } catch (e) {}
   c.lastTurns = c.turns;
-  if (_vx === c) { _vxSetState('Saving...'); _vxPaintLive(); }
+  c.lastEvents = c.events;
+  if (_vx === c) { _vxSetState('Saving...'); _vxPaintLive(); _vxPaintLog(); }
   const saved = await _vxSave(true, c);
   if (saved && blob && blob.size) {
     try {
@@ -83397,6 +83649,11 @@ async function _vxSelect(id, opts) {
   let rec;
   try { rec = await _vxFetchRecord(id); }
   catch (e) { if (!opts.quiet) showToast('Could not open that conversation: ' + (e.message || e)); return; }
+  // Older records kept notes as system turns; those belong to the log, and
+  // the replay indexes the transcript by position, so move them here once.
+  const notes = (rec.turns || []).filter(t => t.role === 'system').map(t => ({ t_ms: t.t_ms || 0, kind: 'note', text: t.text }));
+  rec.turns = (rec.turns || []).filter(t => t.role !== 'system');
+  rec.events = (rec.events || []).concat(notes).sort((x, y) => (x.t_ms || 0) - (y.t_ms || 0));
   _vxP = { rec, pos: 0, rate: 1, playing: false, audio: null, spoken: new Set(), loading: false };
   _vxMenuOpen = null;
   _vxRenderList();
@@ -83416,6 +83673,8 @@ function _vxRenderPlayer() {
   const r = _vxP.rec, worker = r.worker || peekSession;
   const D = _vxDuration();
   const turns = r.turns || [];
+  const evs = r.events || [];
+  const log = _vxLogRows(evs, r.started_at);
   const transcript = turns.map((t, i) => '<div class="vx-pturn" data-i="' + i + '" onclick="_vxSeek(' + (t.t_ms || 0) + ')">'
     + '<span class="vx-pavatar vx-pavatar-' + esc(t.role) + '">' + (t.role === 'user' ? 'Y' : t.role === 'worker' ? 'W' : 'i') + '</span>'
     + '<div><div class="vx-who">' + (t.role === 'user' ? 'You' : t.role === 'worker' ? esc(worker) : 'Note') + ' <i>' + _vxClock(t.t_ms) + '</i>'
@@ -83445,8 +83704,9 @@ function _vxRenderPlayer() {
     +   '<button class="vx-pbtn" onclick="_vxDownload(\'' + escJs(r.id) + '\',\'' + (a ? 'audio' : 'transcript') + '\')" aria-label="Download">&#x2B07;</button>'
     + '</div>'
     + '<div class="vx-ptabs"><button class="vx-ptab' + (_vxPlayerTab === 'transcript' ? ' active' : '') + '" onclick="_vxPlayerTab=\'transcript\';_vxRenderPlayer()">Transcript</button>'
+    + '<button class="vx-ptab' + (_vxPlayerTab === 'log' ? ' active' : '') + '" onclick="_vxPlayerTab=\'log\';_vxRenderPlayer()">Log (' + evs.length + ')</button>'
     + '<button class="vx-ptab' + (_vxPlayerTab === 'details' ? ' active' : '') + '" onclick="_vxPlayerTab=\'details\';_vxRenderPlayer()">Details</button></div>'
-    + '<div class="vx-pbody" id="vx-pbody">' + (_vxPlayerTab === 'details' ? details : transcript) + '</div>';
+    + '<div class="vx-pbody" id="vx-pbody">' + (_vxPlayerTab === 'details' ? details : _vxPlayerTab === 'log' ? '<div class="vx-log vx-plog">' + log + '</div>' : transcript) + '</div>';
   _vxPaintPos();
 }
 function _vxPaintPos() {

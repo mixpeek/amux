@@ -7080,6 +7080,24 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxMediaSession": {
+      "kind": "command._vxMediaSession",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxNativePost": {
+      "kind": "command._vxNativePost",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxNativeStart": {
+      "kind": "command._vxNativeStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxNew": {
       "kind": "command._vxNew",
       "feedback_required": true,
@@ -7128,8 +7146,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxRtReconnect": {
+      "kind": "command._vxRtReconnect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxRtSend": {
       "kind": "command._vxRtSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxRtServerTool": {
+      "kind": "command._vxRtServerTool",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

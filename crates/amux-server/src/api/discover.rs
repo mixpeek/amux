@@ -397,7 +397,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 /// all of it; the text item is the minified JSON when that is small, else a
 /// one-line headline that points at `structuredContent`. It used to be the
 /// whole value pretty-printed beside the same value, so every call paid twice.
-fn text_result(v: &Value, is_error: bool) -> Value {
+pub(crate) fn text_result(v: &Value, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": result_text(v) }], "structuredContent": v, "isError": is_error })
 }
 
@@ -496,7 +496,7 @@ fn identity(headers: &HeaderMap) -> Vec<(String, String)> {
     id
 }
 
-async fn local(ident: &[(String, String)], method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+pub(crate) async fn local(ident: &[(String, String)], method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     let client = reqwest::Client::builder().danger_accept_invalid_certs(true).timeout(std::time::Duration::from_secs(60)).build().unwrap_or_default();
     let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let url = format!("https://127.0.0.1:{}{path}", crate::legacy_port::canonical_port());
@@ -570,13 +570,12 @@ pub(crate) fn ask_args(args: &Value) -> Result<(String, String, u64, &'static st
 /// Ask: the send (or steer) route, then the correlated reply route, both as the caller.
 /// No new primitive: a send and a history read an agent could make with
 /// `call`, joined so a question is not fire-and-forget (AF-1719).
-async fn ask(headers: &HeaderMap, args: &Value) -> Value {
+async fn ask(id: &[(String, String)], args: &Value) -> Value {
     let (worker, text, wait_s, via) = match ask_args(args) {
         Ok(a) => a,
         Err(why) => return text_result(&json!({ "error": why, "code": "mcp_ask_refused" }), true),
     };
-    let id = identity(headers);
-    let (code, sent) = local(&id, "POST", &format!("/api/sessions/{worker}/{via}"), Some(json!({ "text": text }))).await;
+    let (code, sent) = local(id, "POST", &format!("/api/sessions/{worker}/{via}"), Some(json!({ "text": text }))).await;
     if !(200..300).contains(&code) || sent.get("ok").and_then(Value::as_bool) == Some(false) {
         return text_result(&json!({ "error": format!("the {via} did not go"), "status": code, "response": sent }), true);
     }
@@ -595,7 +594,7 @@ async fn ask(headers: &HeaderMap, args: &Value) -> Value {
     let started = std::time::Instant::now();
     let deadline = std::time::Duration::from_secs(wait_s);
     loop {
-        let (rc, r) = local(&id, "GET", &reply_path, None).await;
+        let (rc, r) = local(id, "GET", &reply_path, None).await;
         let waited_s = started.elapsed().as_secs();
         let measured = r.get("measured").and_then(Value::as_bool).unwrap_or(false);
         let n_considered = r.get("n_considered").and_then(Value::as_u64).unwrap_or(0);
@@ -622,7 +621,6 @@ async fn ask(headers: &HeaderMap, args: &Value) -> Value {
 }
 
 async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
-    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     // A published app is held to its own allowlist, and its token is consumed
     // before this handler, so the loopback hop could not carry it: the call
     // would reach the API as nobody. An app calls the API directly instead.
@@ -631,6 +629,13 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
             "a published app asked the MCP server to call the API for it; refused");
         return text_result(&json!({ "error": "a published app calls the amux API directly, within its allowlist", "code": "mcp_call_app_refused" }), true);
     }
+    call_tool_as(&identity(headers), name, args).await
+}
+
+/// The MCP tools, run with an explicit hop identity. The MCP route passes the
+/// caller's own headers; Converse (converse.rs) passes the worker's.
+pub(crate) async fn call_tool_as(ident: &[(String, String)], name: &str, args: &Value) -> Value {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match name {
         "discover" => {
             let f = s("family");
@@ -655,28 +660,28 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
                 measured = v["measured"].as_bool().unwrap_or(false), n_considered = v["n_considered"].as_u64().unwrap_or(0), verdict = "mcp_search", "search");
             text_result(&v, false)
         }
-        "session" => session_tool(headers, &s("worker")).await,
+        "session" => session_tool(ident, &s("worker")).await,
         "call" => {
             let (method, path) = (s("method").to_uppercase(), s("path"));
             if let Some(why) = call_refusal(&method, &path) {
                 return text_result(&json!({ "error": why, "code": "mcp_call_refused" }), true);
             }
-            let (code, body) = local(&identity(headers), &method, &path, args.get("body").cloned().filter(|b| !b.is_null())).await;
+            let (code, body) = local(ident, &method, &path, args.get("body").cloned().filter(|b| !b.is_null())).await;
             tracing::info!(target: "amux::discover", method = %method, path = %path, status = code, measured = true, n_considered = 1, verdict = "mcp_call", "an MCP client called the amux API");
             text_result(&json!({ "status": code, "body": body }), !(200..300).contains(&code))
         }
-        "ask" => ask(headers, args).await,
+        "ask" => ask(ident, args).await,
         "troubleshoot" => {
             let since = args.get("since_h").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(1.0).clamp(0.1, 168.0);
             let detail = args.get("detail").and_then(Value::as_bool).unwrap_or(false);
-            let id = identity(headers);
+            let id = ident;
             let logs_path = format!("/api/logs/analyze?since_h={since}");
             let (h, pull, inv, logs, res) = tokio::join!(
-                local(&id, "GET", "/health", None),
-                local(&id, "GET", "/api/pull", None),
-                local(&id, "GET", "/api/health/invariants", None),
-                local(&id, "GET", &logs_path, None),
-                local(&id, "GET", "/api/resources", None),
+                local(id, "GET", "/health", None),
+                local(id, "GET", "/api/pull", None),
+                local(id, "GET", "/api/health/invariants", None),
+                local(id, "GET", &logs_path, None),
+                local(id, "GET", "/api/resources", None),
             );
             let src = Sources { health: &h, pull: &pull, invariants: &inv, logs: &logs, resources: &res };
             let mut out = troubleshoot_view(&src);
@@ -693,8 +698,7 @@ async fn call_tool(headers: &HeaderMap, name: &str, args: &Value) -> Value {
             // Bounded: the catalog scans a week of events, and under load that
             // outlasted the client, which saw a tool that never answered
             // (Muse, 2026-12-09). The scan finishes and is cached either way.
-            let id = identity(headers);
-            let call = local(&id, "GET", "/api/subscriptions/catalog", None);
+            let call = local(ident, "GET", "/api/subscriptions/catalog", None);
             match tokio::time::timeout(std::time::Duration::from_secs(EVENTS_WAIT_S), call).await {
                 Ok((code, body)) => text_result(&events_view(&body, &s("type")), !(200..300).contains(&code)),
                 Err(_) => {
@@ -858,20 +862,19 @@ fn troubleshoot_view(src: &Sources) -> Value {
 /// The `session` tool: one worker, composed from the routes that already know
 /// it (AF-1731), so "is this worker blocked on the owner or making progress"
 /// is one call rather than board, goal, history and transcript reads.
-async fn session_tool(headers: &HeaderMap, worker: &str) -> Value {
+async fn session_tool(id: &[(String, String)], worker: &str) -> Value {
     if worker.is_empty() || !worker.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || worker.starts_with('.') {
         return text_result(&json!({ "error": "worker is a worker name: letters, digits, '-', '_' and '.'", "code": "mcp_session_refused" }), true);
     }
-    let id = identity(headers);
     let (sess_path, cards_path, hist_path) = (
         format!("/api/sessions/{worker}"),
         format!("/api/board?session={worker}&status=needsyou"),
         format!("/api/history?session={worker}&limit=1"),
     );
     let (sess, cards, hist) = tokio::join!(
-        local(&id, "GET", &sess_path, None),
-        local(&id, "GET", &cards_path, None),
-        local(&id, "GET", &hist_path, None),
+        local(id, "GET", &sess_path, None),
+        local(id, "GET", &cards_path, None),
+        local(id, "GET", &hist_path, None),
     );
     if !(200..300).contains(&sess.0) {
         tracing::info!(target: "amux::discover", worker, status = sess.0, measured = false, n_considered = 0, verdict = "mcp_session_unknown", "session: the worker could not be read");

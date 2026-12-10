@@ -26,12 +26,15 @@
 //! Realtime API over browser WebRTC. This server mints a short-lived client
 //! secret per conversation (`POST /api/converse/{worker}/realtime-session`)
 //! carrying instructions built from the worker's own records (no model call)
-//! and one function tool, `ask_worker`, which the browser answers by asking
-//! the worker's chat companion (`<worker>@chat`, the Chat tab's lane). The API
-//! key never reaches the page or the log. `browser` (Web Speech in,
-//! speechSynthesis out, replies also from the chat companion) is the free
-//! fallback. Neither engine ever uses the worker's terminal send path, so a
-//! conversation never interrupts the worker.
+//! and the worker's tools (`converse_tools.rs`): `ask_worker` (the worker's
+//! chat companion, `<worker>@chat`, which answers beside it), `tell_worker`
+//! (the worker's own terminal, only when the owner says so) and amux's own MCP
+//! tool set as `amux_*`, each run AS THE WORKER through
+//! `POST /api/converse/{worker}/tool`. The API key never reaches the page or
+//! the log. The same mint serves the native iOS app over WebSocket
+//! (`{"transport":"websocket"}` returns `ws_url`), which keeps a conversation
+//! going with the phone locked. `browser` (Web Speech in, speechSynthesis out,
+//! replies from the chat companion) is the free fallback.
 
 use super::AppState;
 use axum::body::Bytes;
@@ -59,6 +62,8 @@ const OPENAI_BASE: &str = "https://api.openai.com/v1";
 /// A client secret only has to live long enough to open the WebRTC call.
 const SECRET_TTL_SECS: u64 = 120;
 const CONTEXT_MAX_CHARS: usize = 3000;
+/// How much of the transcript so far a resumed session carries.
+pub(crate) const RESUME_MAX_CHARS: usize = 4000;
 const DEFAULT_RETENTION_DAYS: u32 = 30;
 const DAY_MS: i64 = 86_400_000;
 /// A long conversation at opus bitrates is a few MB per 10 minutes; 200 MB is
@@ -66,12 +71,16 @@ const DAY_MS: i64 = 86_400_000;
 const MAX_AUDIO_BYTES: usize = 200 * 1024 * 1024;
 const MAX_TURNS: usize = 5_000;
 const MAX_TURN_CHARS: usize = 40_000;
+/// The conversation's LOG (what happened, apart from what was said).
+const MAX_EVENTS: usize = 5_000;
+const MAX_EVENT_TEXT: usize = 4_000;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/converse/config", get(config))
         .route("/api/converse/sweep", post(sweep_now))
         .route("/api/converse/{worker}/realtime-session", post(realtime_session_route))
+        .route("/api/converse/{worker}/tool", post(super::converse_tools::tool_route))
         .route(
             "/api/converse/{worker}/conversations",
             get(list).post(upsert),
@@ -94,7 +103,7 @@ pub(crate) fn store_root(home: &Path) -> PathBuf {
     home.join("converse")
 }
 
-fn valid_worker(w: &str) -> bool {
+pub(crate) fn valid_worker(w: &str) -> bool {
     !w.is_empty()
         && w.len() <= 128
         && !w.contains("..")
@@ -104,18 +113,18 @@ fn valid_worker(w: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     (6..=64).contains(&id.len())
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn err(status: StatusCode, msg: impl Into<String>) -> Response {
+pub(crate) fn err(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({"error": msg.into()}))).into_response()
 }
 
@@ -189,7 +198,7 @@ fn decorate(mut v: Value, worker: &str, days: u32, now: i64) -> Value {
     v
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
@@ -315,14 +324,36 @@ pub(crate) fn worker_context(conn: Option<&rusqlite::Connection>, worker: &str) 
 pub(crate) fn instructions(worker: &str, context: &str) -> String {
     format!(
         "You are the voice of the amux worker \"{worker}\", talking with its owner hands-free. \
-         Reply in short, natural spoken sentences with no markdown, lists or code. \
-         The context below is all you know directly. For anything about the worker's real current \
-         state, its files, code, board or progress, or to get it to do something, call the \
-         ask_worker tool with one clear request. That goes to the worker's chat companion, which \
-         can look deeper and relay to the worker without interrupting its current work. Say a \
-         short filler such as \"Let me check\" before calling it. Never claim something was done \
-         unless ask_worker said so.\n\nContext:\n{context}"
+         Reply in short, natural spoken sentences with no markdown, lists or code. If the owner \
+         starts talking while you speak, stop and listen. \
+         The context below is all you know directly. Your tools act as this worker: \
+         ask_worker puts a question or request to the worker's chat companion, which looks deeper \
+         and relays to the worker without interrupting it; use it for anything about the worker's \
+         real state, files, code or progress. tell_worker types a message into the worker's own \
+         terminal; use it only when the owner explicitly says to tell, send or have the worker do \
+         something, and say what you will send first. The amux_ tools are the whole amux API as \
+         this worker (board, schedules, messages, memories, other workers): amux_search finds \
+         where something is, amux_discover shows a family's routes, amux_call calls one, \
+         amux_session says whether a worker is working or waiting, amux_ask asks another \
+         worker and waits for its answer, amux_troubleshoot says what is wrong. Owner-only actions such as approving a send, a \
+         payment or a grant are refused for you; tell the owner to do those in the dashboard. \
+         Say a short filler such as \"Let me check\" before a tool. Never claim something was \
+         done unless a tool said so.\n\nContext:\n{context}"
     )
+}
+
+/// The instructions for a resumed conversation (a reconnect after a network
+/// change re-mints the secret): the transcript so far, bounded, newest kept.
+pub(crate) fn instructions_resumed(worker: &str, context: &str, resume: &str) -> String {
+    let base = instructions(worker, context);
+    let r = resume.trim();
+    if r.is_empty() {
+        return base;
+    }
+    let n = r.chars().count();
+    let tail: String = r.chars().skip(n.saturating_sub(RESUME_MAX_CHARS)).collect();
+    format!("{base}\n\nThis conversation was interrupted by a network change and has resumed. \
+             Do not greet the owner again; continue from here. The conversation so far:\n{tail}")
 }
 
 pub(crate) fn ask_worker_tool() -> Value {
@@ -338,6 +369,13 @@ pub(crate) fn ask_worker_tool() -> Value {
     })
 }
 
+/// The Realtime session. FULL DUPLEX: the mic is always open (no push to
+/// talk); server VAD ends a turn and answers it (`create_response`), and the
+/// owner speaking over a reply cancels it (`interrupt_response`: barge-in).
+/// Over WebRTC OpenAI also truncates the played item itself; over WebSocket
+/// (the native app) the client truncates. Echo cancellation is the client's
+/// (getUserMedia `echoCancellation`, iOS voice processing); `near_field` noise
+/// reduction is the server's half.
 pub(crate) fn realtime_session(model: &str, voice: &str, transcribe: &str, instructions: &str) -> Value {
     json!({
         "expires_after": {"anchor": "created_at", "seconds": SECRET_TTL_SECS},
@@ -345,18 +383,28 @@ pub(crate) fn realtime_session(model: &str, voice: &str, transcribe: &str, instr
             "type": "realtime",
             "model": model,
             "instructions": instructions,
-            "tools": [ask_worker_tool()],
+            "tools": super::converse_tools::voice_tools(),
             "tool_choice": "auto",
             "audio": {
                 "input": {
                     "transcription": {"model": transcribe},
-                    "turn_detection": {"type": "server_vad", "silence_duration_ms": 450,
+                    "noise_reduction": {"type": "near_field"},
+                    "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300,
+                                       "silence_duration_ms": 450,
                                        "create_response": true, "interrupt_response": true},
                 },
                 "output": {"voice": voice},
             },
         },
     })
+}
+
+/// The WebSocket URL for a model on an API base (`https://…/v1` -> `wss://…/v1/realtime?model=`).
+pub(crate) fn ws_url(base: &str, model: &str) -> String {
+    let b = base.strip_prefix("https://").map(|r| format!("wss://{r}"))
+        .or_else(|| base.strip_prefix("http://").map(|r| format!("ws://{r}")))
+        .unwrap_or_else(|| base.to_string());
+    format!("{b}/realtime?model={}", urlencode(model))
 }
 
 /// Mint a short-lived client secret. Only `value`, `expires_at` and the
@@ -402,10 +450,22 @@ pub(crate) async fn mint(base: &str, key: &str, body: &Value) -> Result<Value, (
     }))
 }
 
-async fn realtime_session_route(State(state): State<AppState>, AxPath(worker): AxPath<String>) -> Response {
+async fn realtime_session_route(
+    State(state): State<AppState>,
+    AxPath(worker): AxPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if !valid_worker(&worker) {
         return err(StatusCode::BAD_REQUEST, "invalid worker name");
     }
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "realtime-session") {
+        return refused;
+    }
+    // Optional body: {"transport": "webrtc"|"websocket", "resume": "<transcript so far>"}.
+    let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let transport = req["transport"].as_str().unwrap_or("webrtc").to_string();
+    let resume = req["resume"].as_str().unwrap_or("").to_string();
     let home = crate::config::amux_home();
     let Some(key) = openai_key(&home) else {
         tracing::info!(worker = %worker, verdict = "realtime_no_key", measured = true, n_considered = 1,
@@ -427,19 +487,25 @@ async fn realtime_session_route(State(state): State<AppState>, AxPath(worker): A
     })
     .await
     .unwrap_or_else(|_| format!("Worker: {worker}"));
-    let body = realtime_session(&model, &voice, &transcribe, &instructions(&worker, &context));
+    let body = realtime_session(&model, &voice, &transcribe, &instructions_resumed(&worker, &context, &resume));
+    let tool_names: Vec<Value> = body["session"]["tools"].as_array().map(|a| a.iter().map(|t| t["name"].clone()).collect()).unwrap_or_default();
     let started = std::time::Instant::now();
     match mint(&base, &key, &body).await {
         Ok(mut out) => {
             tracing::info!(worker = %worker, model = %model, voice = %voice, context_chars = context.chars().count(),
+                transport = %transport, resumed = !resume.trim().is_empty(), tools = tool_names.len(),
                 mint_ms = started.elapsed().as_millis() as u64, verdict = "realtime_secret_minted",
                 "[converse] OpenAI Realtime client secret minted (key not logged)");
             out["ok"] = json!(true);
             out["model"] = json!(model);
             out["voice"] = json!(voice);
             out["calls_url"] = json!(format!("{base}/realtime/calls"));
+            out["ws_url"] = json!(ws_url(&base, &model));
+            out["transport"] = json!(transport);
             out["context_chars"] = json!(context.chars().count());
             out["tool"] = json!("ask_worker");
+            out["tools"] = json!(tool_names);
+            out["resumed"] = json!(!resume.trim().is_empty());
             Json(out).into_response()
         }
         Err((status, message)) => {
@@ -545,7 +611,11 @@ async fn get_one(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
     let path = store_root(&home).join(&worker).join(format!("{id}.json"));
     let now = now_ms();
     match read_record(&path).map(|v| decorate(v, &worker, days, now)) {
-        Some(v) if v["expires_at"].as_i64().unwrap_or(0) > now => Json(v).into_response(),
+        Some(mut v) if v["expires_at"].as_i64().unwrap_or(0) > now => {
+            // Every tool call in full (the model heard a truncated copy).
+            v["tool_calls"] = json!(super::converse_tools::read_tool_log(&store_root(&home).join(&worker), &id));
+            Json(v).into_response()
+        }
         Some(_) => err(StatusCode::GONE, "this conversation has expired"),
         None => err(StatusCode::NOT_FOUND, "no such conversation"),
     }
@@ -584,6 +654,47 @@ fn clean_turns(v: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The log: tool calls with arguments and results, sends to the worker,
+/// refusals with the reason, reconnects and errors, each at `t_ms`. A client
+/// that still sends notes as `system` turns (an older page, the native app)
+/// has them moved here, so the transcript holds only what was said.
+fn clean_events(events: &Value, turns: &Value) -> Vec<Value> {
+    let s = |v: &Value, n: usize| v.as_str().map(|x| x.trim().chars().take(n).collect::<String>()).filter(|x| !x.is_empty());
+    let mut out: Vec<Value> = events
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .take(MAX_EVENTS)
+                .filter_map(|e| {
+                    let text = s(&e["text"], MAX_EVENT_TEXT)?;
+                    let kind: String = s(&e["kind"], 24).unwrap_or_else(|| "note".into())
+                        .chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).collect();
+                    let mut ev = json!({"t_ms": e["t_ms"].as_i64().unwrap_or(0).max(0), "kind": kind, "text": text});
+                    for (k, n) in [("tool", 64), ("call_id", 80), ("code", 64), ("detail", MAX_EVENT_TEXT)] {
+                        if let Some(v) = s(&e[k], n) {
+                            ev[k] = json!(v);
+                        }
+                    }
+                    if let Some(ok) = e["ok"].as_bool() {
+                        ev["ok"] = json!(ok);
+                    }
+                    Some(ev)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(a) = turns.as_array() {
+        for t in a.iter().filter(|t| t["role"] == "system").take(MAX_EVENTS) {
+            if let Some(text) = s(&t["text"], MAX_EVENT_TEXT) {
+                out.push(json!({"t_ms": t["t_ms"].as_i64().unwrap_or(0).max(0), "kind": "note", "text": text}));
+            }
+        }
+    }
+    out.sort_by_key(|e| e["t_ms"].as_i64().unwrap_or(0));
+    out.truncate(MAX_EVENTS);
+    out
+}
+
 /// Billed usage the browser measured: audio milliseconds each way and the
 /// Realtime token counts from `response.done`. Numbers only.
 fn clean_usage(v: &Value) -> Value {
@@ -616,7 +727,8 @@ fn short(s: Option<&str>, max: usize) -> String {
 /// Build the stored record from a client body, keeping fields the server owns
 /// (`created_at`, `audio`) from any previous version.
 fn build_record(worker: &str, id: &str, body: &Value, prev: Option<&Value>, now: i64) -> Value {
-    let turns = clean_turns(&body["turns"]);
+    let turns: Vec<Value> = clean_turns(&body["turns"]).into_iter().filter(|t| t["role"] != "system").collect();
+    let events = clean_events(&body["events"], &body["turns"]);
     // A client may name its own start (it knows when the mic opened), but not
     // a future one: expiry is derived from it.
     let started_at = body["started_at"]
@@ -650,6 +762,7 @@ fn build_record(worker: &str, id: &str, body: &Value, prev: Option<&Value>, now:
         "ended_at": ended_at,
         "duration_ms": duration_ms,
         "turns": turns,
+        "events": events,
         "usage": clean_usage(&body["usage"]),
         "audio": prev.map(|p| p["audio"].clone()).unwrap_or(Value::Null),
         "rev": body["rev"].as_i64().unwrap_or(0),
@@ -731,6 +844,11 @@ fn audio_files(dir: &Path, id: &str) -> Vec<PathBuf> {
                 && p.extension().and_then(|e| e.to_str()) != Some("json")
         })
         .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn audio_files_for_test(dir: &Path, id: &str) -> Vec<PathBuf> {
+    audio_files(dir, id)
 }
 
 async fn delete_one(AxPath((worker, id)): AxPath<(String, String)>) -> Response {
@@ -1081,6 +1199,31 @@ mod tests {
         assert_eq!(r["duration_ms"], json!(1200));
     }
 
+    #[test]
+    fn the_log_is_kept_apart_from_the_transcript() {
+        let body = json!({
+            "turns": [
+                {"role": "user", "text": "file a card", "t_ms": 100},
+                {"role": "system", "text": "Tool amux_call POST /api/board", "t_ms": 900},
+                {"role": "worker", "text": "Done.", "t_ms": 2000},
+            ],
+            "events": [
+                {"t_ms": 1500, "kind": "refused", "text": "Refused POST /x (boundary_refused)", "tool": "amux_call", "ok": false, "code": "boundary_refused", "detail": "{\"error\":\"boundary email\"}"},
+                {"t_ms": 1000, "kind": "tool<script>", "text": "amux_call: POST /api/board", "call_id": "c1"},
+                {"t_ms": 5, "kind": "note", "text": "   "},
+            ],
+        });
+        let r = build_record("w", "abcdef", &body, None, 1_800_000_000_000);
+        let roles: Vec<&str> = r["turns"].as_array().unwrap().iter().filter_map(|t| t["role"].as_str()).collect();
+        assert_eq!(roles, ["user", "worker"], "the transcript is only what was said");
+        let ev = r["events"].as_array().unwrap();
+        let kinds: Vec<&str> = ev.iter().filter_map(|e| e["kind"].as_str()).collect();
+        assert_eq!(kinds, ["note", "toolscript", "refused"], "ordered by time; a system turn moves to the log; kinds are cleaned");
+        assert_eq!(ev[2]["code"], json!("boundary_refused"));
+        assert_eq!(ev[2]["ok"], json!(false));
+        assert_eq!(ev[1]["call_id"], json!("c1"));
+    }
+
     /// A local stand-in for api.openai.com: answers the mint with a secret,
     /// or with an error that echoes the bearer token, to prove neither path
     /// lets the real key out.
@@ -1090,6 +1233,7 @@ mod tests {
             let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
             assert_eq!(body["session"]["type"], json!("realtime"));
             assert_eq!(body["session"]["tools"][0]["name"], json!("ask_worker"));
+            assert!(body["session"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "amux_call"), "{body}");
             if echo_key_in_error {
                 (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": format!("bad credentials {auth}; Incorrect API key provided: sk-proj-********Dv0A.")}})))
             } else {
@@ -1117,14 +1261,34 @@ mod tests {
     }
 
     #[test]
-    fn the_session_carries_bounded_context_and_one_tool() {
+    fn the_session_is_full_duplex_with_barge_in_and_carries_the_worker_tools() {
         let ctx = worker_context(None, "no-such-worker-xyz");
         assert!(ctx.contains("No amux worker by this name exists"));
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
-        assert_eq!(s["session"]["tools"].as_array().unwrap().len(), 1);
-        assert_eq!(s["session"]["audio"]["input"]["turn_detection"]["interrupt_response"], json!(true));
-        assert!(s["session"]["instructions"].as_str().unwrap().contains("ask_worker"));
+        let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        let mut want = vec!["ask_worker".to_string(), "tell_worker".to_string()];
+        want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
+        assert_eq!(names, want);
+        assert!(names.contains(&"amux_call"));
+        for t in s["session"]["tools"].as_array().unwrap() {
+            assert_eq!(t["type"], json!("function"), "{t}");
+            assert!(t["description"].as_str().unwrap().chars().count() <= 240, "compact for voice: {t}");
+            assert_eq!(t["parameters"]["type"], json!("object"), "{t}");
+        }
+        let td = &s["session"]["audio"]["input"]["turn_detection"];
+        assert_eq!(td["type"], json!("server_vad"), "no push to talk: the server detects turns");
+        assert_eq!(td["interrupt_response"], json!(true), "barge-in: speech cancels the reply");
+        assert_eq!(td["create_response"], json!(true));
+        assert_eq!(s["session"]["audio"]["input"]["noise_reduction"]["type"], json!("near_field"));
+        let ins = s["session"]["instructions"].as_str().unwrap();
+        assert!(ins.contains("ask_worker") && ins.contains("tell_worker") && ins.contains("amux_call"));
+        let resumed = instructions_resumed("w", "Worker: w", &"x".repeat(RESUME_MAX_CHARS * 2));
+        assert!(resumed.contains("has resumed"));
+        assert!(resumed.chars().count() <= instructions("w", "Worker: w").chars().count() + RESUME_MAX_CHARS + 200);
+        assert_eq!(instructions_resumed("w", "c", "  "), instructions("w", "c"));
+        assert_eq!(ws_url("https://api.openai.com/v1", "gpt-realtime-2.1"), "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1");
+        assert_eq!(ws_url("http://127.0.0.1:9/v1", "m"), "ws://127.0.0.1:9/v1/realtime?model=m");
         assert_eq!(latency_summary(&[json!({"first_audio_ms": 900}), json!({}), json!({"first_audio_ms": 300})]),
             json!({"n": 2, "median_ms": 900, "max_ms": 900}));
     }

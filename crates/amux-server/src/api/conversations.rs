@@ -321,6 +321,10 @@ pub(crate) fn history_author(mtype: &str, origin: &str, names: &HashMap<String, 
     }
     // An MCP client driving amux with the owner's credential (mcp_lineage).
     if t == super::mcp_lineage::MSG_TYPE {
+        // The owner by voice through a worker's Converse tab (converse.rs).
+        if let Some(w) = o.strip_prefix(super::mcp_lineage::CONVERSE_PREFIX) {
+            return HistoryAuthor { key: format!("converse:{w}"), name: super::mcp_lineage::converse_author(w), verdict: "mcp" };
+        }
         let n = o.strip_prefix("mcp:").unwrap_or(o);
         let n = if n.is_empty() { super::mcp_lineage::UNKNOWN } else { n };
         return HistoryAuthor { key: format!("mcp:{n}"), name: format!("{n} via MCP"), verdict: "mcp" };

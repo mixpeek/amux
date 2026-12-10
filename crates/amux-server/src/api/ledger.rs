@@ -211,7 +211,7 @@ pub async fn stamp(req: Request, next: Next) -> Response {
     // An MCP client that drove the call (mcp_lineage) is a name the request
     // asserted, never the actor: the actor stays whoever the credential proved.
     if let Some(c) = super::mcp_lineage::current() {
-        p.claimed = Some(format!("mcp:{c}"));
+        p.claimed = Some(super::mcp_lineage::origin_of(&c));
     }
     // A message this request delivers records who the server proved sent it
     // (instruction_provenance), not a name the body or a header claimed.

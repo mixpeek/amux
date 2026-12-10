@@ -155,6 +155,36 @@ pub fn hop_headers(headers: &HeaderMap) -> Vec<(String, String)> {
     ]
 }
 
+/// The via a Converse tool call carries (converse.rs): `converse:<worker>`.
+/// The owner, speaking to that worker's voice agent, drove the call; the
+/// worker's identity (or the owner's, for the two owner-relay tools) is what
+/// the request runs as. Attribution only, like every via.
+pub const CONVERSE_PREFIX: &str = "converse:";
+
+/// The hop headers for a Converse tool call on behalf of the owner via `worker`.
+pub fn converse_hop_headers(worker: &str) -> Vec<(String, String)> {
+    let w = clean_lane(worker);
+    vec![
+        ("x-amux-client".into(), format!("amux-converse; worker={w}")),
+        (VIA_HEADER.into(), format!("{CONVERSE_PREFIX}{w}")),
+        (PROOF_HEADER.into(), proof().to_string()),
+    ]
+}
+
+/// A worker name as it rides a via: the name's own characters, nothing else.
+fn clean_lane(raw: &str) -> String {
+    raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@')).take(128).collect()
+}
+
+/// The stored origin for a via: `converse:<worker>` as it is, else `mcp:<client>`.
+pub fn origin_of(via: &str) -> String {
+    if via.starts_with(CONVERSE_PREFIX) {
+        via.to_string()
+    } else {
+        format!("mcp:{via}")
+    }
+}
+
 /// The MCP client this request is attributed to, if any.
 pub fn current() -> Option<String> {
     super::instruction_provenance::current().via
@@ -181,6 +211,10 @@ pub fn verified(headers: &mut HeaderMap) -> Option<String> {
             verdict = "mcp_via_forged_ignored", "a request carried x-amux-via without this server's proof; ignored and stripped");
         return None;
     }
+    // A Converse via names a worker, which may be longer than a client name.
+    if let Some(w) = via.strip_prefix(CONVERSE_PREFIX).map(clean_lane).filter(|w| !w.is_empty()) {
+        return Some(format!("{CONVERSE_PREFIX}{w}"));
+    }
     let name = clean(via.strip_prefix("mcp:").unwrap_or(&via));
     Some(if name.is_empty() { UNKNOWN.to_string() } else { name })
 }
@@ -200,7 +234,7 @@ pub async fn layer(mut req: Request, next: Next) -> Response {
 pub fn history_stamp(ctype: &str, origin: String) -> (String, String) {
     match current() {
         Some(c) if super::history::HUMAN_TYPES.contains(&ctype.trim().to_lowercase().as_str()) => {
-            (MSG_TYPE.to_string(), format!("mcp:{c}"))
+            (MSG_TYPE.to_string(), origin_of(&c))
         }
         _ => (ctype.to_string(), origin),
     }
@@ -209,9 +243,18 @@ pub fn history_stamp(ctype: &str, origin: String) -> (String, String) {
 /// A Messages post's author name when an MCP client wrote it.
 pub fn post_author_name(name: String) -> String {
     match current() {
-        Some(c) => format!("{c} via MCP"),
+        Some(c) => match c.strip_prefix(CONVERSE_PREFIX) {
+            Some(w) => converse_author(w),
+            None => format!("{c} via MCP"),
+        },
         None => name,
     }
+}
+
+/// How a Converse-driven message names its author: the owner, by voice,
+/// through that worker's Converse tab.
+pub fn converse_author(worker: &str) -> String {
+    format!("owner via Converse ({worker})")
 }
 
 #[cfg(test)]

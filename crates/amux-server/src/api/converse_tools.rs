@@ -1,0 +1,582 @@
+//! Converse tools: a voice conversation acts AS ITS WORKER (owner, 2026-12-10:
+//! "It should be able to interact with the worker and just everything around
+//! Amux, like full MCP, et cetera, but it should be worker bound, so as if I'm
+//! interacting with the worker").
+//!
+//!   POST /api/converse/{worker}/tool   {name, arguments, call_id?, conversation_id?}
+//!
+//! The Realtime model (browser WebRTC, or the native iOS app over WebSocket)
+//! calls a function; the client forwards it here and passes `output` back to
+//! the model. The tools are:
+//!
+//! - `ask_worker`: the worker's chat companion (`<worker>@chat`), which answers
+//!   beside the worker without interrupting it. The browser answers this one
+//!   itself over the Chat tab's stream; the native app, whose page is
+//!   suspended when the phone is locked, sends it here and this route waits
+//!   for the companion's reply.
+//! - `tell_worker`: the worker's own terminal, through the ordinary send path
+//!   (queued if the worker is busy). Only when the owner says so.
+//! - `amux_<tool>`: amux's own MCP tool set (`discover::tool_defs`:
+//!   discover, search, call, troubleshoot, events), derived from the MCP
+//!   server's list so a new MCP tool reaches voice on the next build.
+//!
+//! WHO EACH ONE RUNS AS. The `amux_*` tools run as THE WORKER: the loopback hop
+//! carries `X-Amux-Session: <worker>` and a per-call run token
+//! (`worker_identity::mint_run`, the token a scheduled shell run of that lane
+//! gets), and never the owner's bearer. So the worker's scope, groups, board
+//! switch and every owner-only refusal apply exactly as when the worker itself
+//! calls. On top of that, before anything is sent, a call is refused when the
+//! worker's `boundaries.toml` deny rules would refuse the same request as a
+//! `curl` (`boundary_refused`), or when it is an owner-only decision such as
+//! approving a held send, a payment or a grant (`owner_only_refused`).
+//! `ask_worker` and `tell_worker` relay the OWNER's words, so they run with the
+//! caller's own credential.
+//!
+//! LINEAGE. Every hop carries the via `converse:<worker>` (mcp_lineage), so a
+//! message it sends is stored as type `mcp`, origin `converse:<worker>` ("owner
+//! via Converse (<worker>)"), and the interaction ledger records
+//! `claimed=converse:<worker>` beside the proven actor.
+//!
+//! VOICE. The model hears at most [`VOICE_OUTPUT_CHARS`] of a result; the full
+//! result is appended to `<AMUX_HOME>/converse/<worker>/<conversation_id>.tools`
+//! (JSON lines, deleted with the conversation) and returned by
+//! `GET /api/converse/{worker}/conversations/{id}` as `tool_calls`.
+//!
+//! SIGNAL: one `verdict=converse_tool_call` line per call with worker, tool,
+//! ok, refused, code, status and duration.
+
+use super::AppState;
+use axum::extract::{Path as AxPath, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// What the model hears of one tool result.
+pub(crate) const VOICE_OUTPUT_CHARS: usize = 2000;
+/// A tool description the model reads every turn: one or two sentences.
+const DESC_MAX_CHARS: usize = 220;
+/// How long a server-side `ask_worker` waits for the chat companion.
+const ASK_WAIT: Duration = Duration::from_secs(150);
+/// One tool result kept in the conversation's tool log.
+const LOG_RESULT_MAX_BYTES: usize = 200_000;
+
+// ---- the tool list ----------------------------------------------------------
+
+fn compact(desc: &str) -> String {
+    let d = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Up to the second sentence end, then the hard cap.
+    let mut cut = d.len();
+    let mut ends = 0;
+    for (i, c) in d.char_indices() {
+        if c == '.' && d[i + 1..].starts_with(' ') {
+            ends += 1;
+            if ends == 2 {
+                cut = i + 1;
+                break;
+            }
+        }
+    }
+    let d = &d[..cut];
+    if d.chars().count() > DESC_MAX_CHARS {
+        format!("{}...", d.chars().take(DESC_MAX_CHARS - 3).collect::<String>())
+    } else {
+        d.to_string()
+    }
+}
+
+/// Every function tool a Converse session gets, in the order the model sees
+/// them. The `amux_*` tools are the MCP server's own list, compacted.
+pub(crate) fn voice_tools() -> Vec<Value> {
+    let mut out = vec![
+        super::converse::ask_worker_tool(),
+        json!({
+            "type": "function",
+            "name": "tell_worker",
+            "description": "Type a message into the worker's own terminal (queued if it is busy). Only when the owner explicitly says to tell, send or have the worker do something.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "The message, in the owner's words."}},
+                "required": ["text"],
+            },
+        }),
+    ];
+    if let Some(defs) = super::discover::tool_defs().as_array() {
+        for d in defs {
+            let Some(name) = d["name"].as_str() else { continue };
+            let mut desc = compact(d["description"].as_str().unwrap_or(""));
+            if name == "call" {
+                desc = "Call an amux API route as this worker (method, path such as /api/board?session=me, optional body). Find the route with amux_search or amux_discover first.".into();
+            }
+            out.push(json!({
+                "type": "function",
+                "name": format!("amux_{name}"),
+                "description": desc,
+                "parameters": d["inputSchema"].clone(),
+            }));
+        }
+    }
+    out
+}
+
+// ---- planning (pure) ----------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Plan {
+    Refuse { code: &'static str, why: String },
+    /// One of the MCP tools, run as the worker.
+    Mcp { tool: String, args: Value },
+    /// The chat companion, as the owner.
+    Ask { request: String },
+    /// The worker's terminal, as the owner.
+    Tell { text: String },
+}
+
+/// The model sends `arguments` as a JSON string; a client may pass an object.
+pub(crate) fn parse_args(raw: &Value) -> Value {
+    match raw {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok().filter(Value::is_object).unwrap_or_else(|| json!({})),
+        Value::Object(_) => raw.clone(),
+        _ => json!({}),
+    }
+}
+
+/// An owner-only decision, refused for a voice call acting as the worker
+/// whatever the worker's own gates would say: releasing a held send, a
+/// payment, a grant, a credential. The server's own gates refuse most of these
+/// for a worker too; this is the second wall, and it names the rule.
+pub(crate) fn owner_only_refusal(method: &str, path: &str) -> Option<String> {
+    if method == "GET" {
+        // Reading is the worker's right; revealing a secret is not.
+        let p = path.split('?').next().unwrap_or("").to_ascii_lowercase();
+        if p.split('/').any(|seg| seg == "reveal") || p.starts_with("/api/vault/") && p.contains("/value") {
+            return Some("revealing a stored secret is the owner's".into());
+        }
+        return None;
+    }
+    let p = path.split('?').next().unwrap_or("").to_ascii_lowercase();
+    let segs: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    const DECISIONS: [&str; 9] = ["approve", "approve-all", "reject", "deny", "grant", "release", "reveal", "approvals-approve", "unlock"];
+    if let Some(seg) = segs.iter().find(|s| DECISIONS.contains(s)) {
+        return Some(format!("`{seg}` is an owner decision"));
+    }
+    const OWNER_FAMILIES: [&str; 7] = ["vault", "grants", "order", "payments", "cards", "connectors", "auth"];
+    if segs.first() == Some(&"api") {
+        if let Some(fam) = segs.get(1).filter(|f| OWNER_FAMILIES.contains(f)) {
+            return Some(format!("changing /api/{fam} is the owner's"));
+        }
+    }
+    None
+}
+
+/// What `boundaries.toml` says about this request as the worker would make it:
+/// the same deny rules the worker's guard applies to its own `curl`.
+pub(crate) fn boundary_refusal(registry: &[toml::Table], worker: &str, method: &str, path: &str, body: &Value) -> Option<(String, String)> {
+    use crate::opencode::acp::{Approval, PermissionAsk};
+    let mut cmd = format!("curl -sk -X {method} -H 'X-Amux-Session: {worker}' \"$AMUX_URL{path}\"");
+    if !body.is_null() {
+        cmd.push_str(&format!(" -H 'Content-Type: application/json' -d '{body}'"));
+    }
+    let ask = PermissionAsk {
+        tool: "bash".into(),
+        title: Some(cmd.clone()),
+        kind: Some("execute".into()),
+        locations: vec![cmd.clone()],
+        input: Some(cmd),
+        option_ids: vec!["once".into(), "reject".into()],
+    };
+    let d = crate::opencode::boundary_policy::BoundaryPolicy::from_registry(registry.to_vec()).decide_detailed(&ask);
+    match (d.approval, d.refused_by) {
+        (Approval::Reject, Some(by)) => Some(by),
+        (Approval::Reject, None) => Some(("boundary".into(), "refused by boundaries.toml".into())),
+        _ => None,
+    }
+}
+
+/// Decide what a tool call is, and refuse it before anything is sent when it
+/// cannot go. Pure: no I/O, so every refusal is unit-testable.
+pub(crate) fn plan(registry: &[toml::Table], worker: &str, name: &str, raw_args: &Value) -> Plan {
+    let args = parse_args(raw_args);
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    match name {
+        "ask_worker" => {
+            let r = s("request");
+            if r.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "ask_worker needs a request".into() } } else { Plan::Ask { request: r } }
+        }
+        "tell_worker" => {
+            let t = s("text");
+            if t.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker needs the text to send".into() } } else { Plan::Tell { text: t } }
+        }
+        _ => {
+            let Some(tool) = name.strip_prefix("amux_") else {
+                return Plan::Refuse { code: "converse_tool_unknown", why: format!("no tool {name}") };
+            };
+            let known: Vec<String> = super::discover::tool_defs().as_array().map(|a| a.iter().filter_map(|d| d["name"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+            if !known.iter().any(|k| k == tool) {
+                return Plan::Refuse { code: "converse_tool_unknown", why: format!("no tool {name}") };
+            }
+            if tool == "call" {
+                let method = s("method").to_uppercase();
+                let path = s("path");
+                if let Some(why) = super::discover::call_refusal(&method, &path) {
+                    return Plan::Refuse { code: "mcp_call_refused", why: why.to_string() };
+                }
+                let body = args.get("body").cloned().unwrap_or(Value::Null);
+                if let Some((boundary, reason)) = boundary_refusal(registry, worker, &method, &path, &body) {
+                    return Plan::Refuse { code: "boundary_refused", why: format!("boundary {boundary}: {reason}") };
+                }
+                if let Some(why) = owner_only_refusal(&method, &path) {
+                    return Plan::Refuse { code: "owner_only_refused", why: format!("{why}; the owner does this in the dashboard") };
+                }
+            }
+            Plan::Mcp { tool: tool.to_string(), args }
+        }
+    }
+}
+
+/// The hop identity of a call made AS the worker: its session header, a run
+/// token when the lane is covered by worker identity, and the Converse via.
+/// Never the owner's bearer or cookie.
+pub(crate) fn worker_ident(worker: &str, token: Option<&str>) -> Vec<(String, String)> {
+    let mut id = vec![("x-amux-session".to_string(), worker.to_string())];
+    if let Some(t) = token {
+        id.push((super::worker_identity::TOKEN_HEADER.to_string(), t.to_string()));
+    }
+    id.extend(super::mcp_lineage::converse_hop_headers(worker));
+    id
+}
+
+/// The hop identity of a call that relays the OWNER's words: the caller's own
+/// credential (an owner proven by `?_token=` gets the bearer it presented),
+/// plus the Converse via.
+fn caller_ident(state: &AppState, headers: &HeaderMap, uri: &Uri, worker: &str) -> Vec<(String, String)> {
+    let mut id: Vec<(String, String)> = ["authorization", "cookie"]
+        .iter()
+        .filter_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).map(|v| (h.to_string(), v.to_string())))
+        .collect();
+    if !id.iter().any(|(k, _)| k == "authorization") && super::auth::has_owner_token(state, headers, uri) {
+        if let Some(t) = state.auth_token.as_deref() {
+            id.push(("authorization".into(), format!("Bearer {t}")));
+        }
+    }
+    id.extend(super::mcp_lineage::converse_hop_headers(worker));
+    id
+}
+
+/// Refuse a lane (a worker's own `X-Amux-Session`) driving a Converse route:
+/// a worker must not borrow another worker's identity through it. A person
+/// (the owner, or a verified member) passes.
+pub(crate) fn lane_caller_refusal(headers: &HeaderMap, worker: &str, route: &'static str) -> Option<Response> {
+    let caller = super::session_verbs::hdr_worker(headers);
+    if caller.is_empty() || super::org::local_member_actor(headers).is_some() {
+        if matches!(super::human_proof::check(headers, "converse"), super::human_proof::Verdict::Refused) {
+            tracing::warn!(worker, route, measured = true, n_considered = 1, verdict = "converse_anonymous_refused",
+                "[converse] an unproven caller was refused a Converse route");
+            return Some((StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "anonymous_refused",
+                "error": "Converse acts for the owner; this request proved no owner credential"}))).into_response());
+        }
+        return None;
+    }
+    tracing::warn!(worker, caller = %caller, route, measured = true, n_considered = 1, verdict = "converse_lane_refused",
+        "[converse] a worker tried to drive a Converse route; refused");
+    Some((StatusCode::FORBIDDEN, Json(json!({"ok": false, "code": "converse_lane_refused",
+        "error": format!("Converse is the owner's voice; {caller} cannot drive {worker}'s Converse tab")}))).into_response())
+}
+
+// ---- results ----------------------------------------------------------------
+
+/// The text the model hears: the result as compact JSON (or its text),
+/// truncated with a note when it was longer.
+pub(crate) fn voice_output(result: &Value) -> (String, bool, usize) {
+    let full = match result {
+        Value::String(s) => s.clone(),
+        v => serde_json::to_string(v).unwrap_or_default(),
+    };
+    let n = full.chars().count();
+    if n <= VOICE_OUTPUT_CHARS {
+        return (full, false, n);
+    }
+    let head: String = full.chars().take(VOICE_OUTPUT_CHARS).collect();
+    (format!("{head} ... (truncated for voice: {n} characters in full, kept in the conversation log)"), true, n)
+}
+
+fn log_path(dir: &Path, conversation_id: &str) -> std::path::PathBuf {
+    dir.join(format!("{conversation_id}.tools"))
+}
+
+fn append_tool_log(dir: &Path, conversation_id: &str, entry: &Value) {
+    use std::io::Write;
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let mut line = serde_json::to_string(entry).unwrap_or_default();
+    line.push('\n');
+    let wrote = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path(dir, conversation_id))
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+    if let Err(e) = wrote {
+        tracing::warn!(conversation_id, error = %e, verdict = "converse_tool_log_failed",
+            "[converse] a tool result could not be kept in the conversation log");
+    }
+}
+
+/// Every tool call kept for a conversation, oldest first.
+pub(crate) fn read_tool_log(dir: &Path, conversation_id: &str) -> Vec<Value> {
+    std::fs::read_to_string(log_path(dir, conversation_id))
+        .map(|s| s.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .unwrap_or_default()
+}
+
+// ---- execution --------------------------------------------------------------
+
+/// `ask_worker` server-side: send to the chat companion as the owner, then
+/// wait for the assistant message of that turn.
+async fn ask_companion(state: &AppState, ident: &[(String, String)], worker: &str, request: &str) -> (bool, u16, Value) {
+    let key = super::chat_worker::companion_key(worker);
+    let msg_id = format!("cv-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let text = format!("{request}\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)");
+    let (code, body) = super::discover::local(ident, "POST", &format!("/api/sessions/{key}/send"), Some(json!({"text": text, "msg_id": msg_id}))).await;
+    if !(200..300).contains(&code) {
+        return (false, code, json!({"error": "the chat companion did not take the question", "status": code, "body": body}));
+    }
+    let deadline = Instant::now() + ASK_WAIT;
+    let mut turn: Option<String> = None;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let msgs = super::chat_worker::read_messages(state, &key, 40, None);
+        if turn.is_none() {
+            turn = msgs.iter().find(|m| m["role"] == "user" && m["msg_id"] == json!(msg_id)).and_then(|m| m["turn_id"].as_str().map(str::to_string));
+        }
+        if let Some(t) = turn.as_deref() {
+            if let Some(m) = msgs.iter().find(|m| m["role"] == "assistant" && m["turn_id"] == json!(t)) {
+                let err = m["error"].as_str().unwrap_or("");
+                return if err.is_empty() {
+                    (true, code, json!({"reply": m["text"]}))
+                } else {
+                    (false, code, json!({"error": err, "reply": m["text"]}))
+                };
+            }
+        }
+    }
+    (false, code, json!({"error": format!("no answer within {} seconds; the chat is still working and its answer will be in the Chat tab", ASK_WAIT.as_secs()), "msg_id": msg_id}))
+}
+
+pub(crate) async fn tool_route(
+    State(state): State<AppState>,
+    AxPath(worker): AxPath<String>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(body): Json<Value>,
+) -> Response {
+    if !super::converse::valid_worker(&worker) || worker.contains('@') {
+        return super::converse::err(StatusCode::BAD_REQUEST, "invalid worker name");
+    }
+    if let Some(refused) = lane_caller_refusal(&headers, &worker, "tool") {
+        return refused;
+    }
+    if !super::session_verbs::env_path(&worker).exists() {
+        return super::converse::err(StatusCode::NOT_FOUND, format!("worker '{worker}' not found"));
+    }
+    let name = body["name"].as_str().unwrap_or("").trim().to_string();
+    let call_id: String = body["call_id"].as_str().unwrap_or("").chars().take(80).collect();
+    let conversation_id = body["conversation_id"].as_str().filter(|c| super::converse::valid_id(c)).map(str::to_string);
+    let raw_args = body.get("arguments").cloned().unwrap_or(Value::Null);
+    let member = super::org::local_member_actor(&headers).is_some();
+    let started = Instant::now();
+    let (registry, _, _) = super::boundaries::load();
+
+    let plan = plan(&registry, &worker, &name, &raw_args);
+    let (ok, refused, code, status, result): (bool, bool, String, u16, Value) = match plan {
+        Plan::Refuse { code, why } => (false, true, code.to_string(), 0, json!({"error": why, "code": code})),
+        Plan::Mcp { .. } if member => (false, true, "converse_tool_member_refused".into(), 0,
+            json!({"error": "acting as the worker is the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
+        Plan::Mcp { tool, args } => {
+            let token = super::worker_identity::mint_run(&crate::config::amux_home(), &worker);
+            let ident = worker_ident(&worker, token.as_ref().map(|t| t.value.as_str()));
+            let r = super::discover::call_tool_as(&ident, &tool, &args).await;
+            drop(token);
+            let is_err = r["isError"].as_bool().unwrap_or(false);
+            let out = r["structuredContent"].clone();
+            let status = out["status"].as_u64().unwrap_or(if is_err { 0 } else { 200 }) as u16;
+            let code = out["body"]["code"].as_str().or_else(|| out["code"].as_str()).unwrap_or("").to_string();
+            (!is_err, false, code, status, out)
+        }
+        Plan::Ask { request } => {
+            let ident = caller_ident(&state, &headers, &uri, &worker);
+            let (ok, status, r) = ask_companion(&state, &ident, &worker, &request).await;
+            (ok, false, String::new(), status, r)
+        }
+        Plan::Tell { text } => {
+            let ident = caller_ident(&state, &headers, &uri, &worker);
+            let (status, r) = super::discover::local(&ident, "POST", &format!("/api/sessions/{worker}/send"), Some(json!({"text": text}))).await;
+            let ok = (200..300).contains(&status);
+            let code = r["code"].as_str().unwrap_or("").to_string();
+            (ok, false, code, status, json!({"status": status, "sent": ok, "body": r}))
+        }
+    };
+    let ms = started.elapsed().as_millis() as u64;
+    tracing::info!(worker = %worker, tool = %name, ok, refused, code = %code, status, ms, call_id = %call_id,
+        measured = true, n_considered = 1, verdict = "converse_tool_call",
+        "[converse] a voice tool call ran as the worker (via converse:{worker})");
+    let (output, truncated, full_chars) = voice_output(&result);
+    if let Some(cid) = conversation_id.as_deref() {
+        let mut kept = result.clone();
+        if serde_json::to_string(&kept).map(|s| s.len()).unwrap_or(0) > LOG_RESULT_MAX_BYTES {
+            let s = serde_json::to_string(&kept).unwrap_or_default();
+            kept = json!({"truncated_at_bytes": LOG_RESULT_MAX_BYTES, "text": s.chars().take(LOG_RESULT_MAX_BYTES).collect::<String>()});
+        }
+        let dir = super::converse::store_root(&crate::config::amux_home()).join(&worker);
+        append_tool_log(&dir, cid, &json!({
+            "t": super::converse::now_ms(), "call_id": call_id, "name": name, "arguments": parse_args(&raw_args),
+            "ok": ok, "refused": refused, "code": code, "status": status, "ms": ms, "result": kept,
+        }));
+    }
+    Json(json!({
+        "ok": ok, "refused": refused, "code": code, "status": status, "tool": name, "call_id": call_id,
+        "output": output, "truncated": truncated, "full_chars": full_chars, "ms": ms,
+        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker") { "owner".to_string() } else { worker.clone() },
+        "via": format!("{}{worker}", super::mcp_lineage::CONVERSE_PREFIX),
+    }))
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn registry() -> Vec<toml::Table> {
+        super::super::boundaries::layer(super::super::boundaries::DEFAULT_REGISTRY).expect("the committed boundaries.toml parses")
+    }
+
+    #[test]
+    fn the_tool_list_is_the_mcp_servers_compacted_plus_the_two_worker_tools() {
+        let tools = voice_tools();
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        let mcp: Vec<String> = super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())).collect();
+        assert_eq!(&names[..2], ["ask_worker", "tell_worker"]);
+        assert_eq!(names[2..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
+        for t in &tools {
+            assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_call_runs_as_the_worker_and_never_carries_the_owner_credential() {
+        let id = worker_ident("w1", Some("tok"));
+        let get = |k: &str| id.iter().find(|(h, _)| h == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("x-amux-session"), Some("w1"));
+        assert_eq!(get(super::super::worker_identity::TOKEN_HEADER), Some("tok"));
+        assert_eq!(get(super::super::mcp_lineage::VIA_HEADER), Some("converse:w1"), "lineage rides every hop");
+        assert!(get(super::super::mcp_lineage::PROOF_HEADER).is_some());
+        assert_eq!(get("authorization"), None, "the owner bearer never rides a worker call");
+        assert_eq!(get("cookie"), None);
+        assert_eq!(get("x-amux-client"), Some("amux-converse; worker=w1"));
+        let p = plan(&registry(), "w1", "amux_call", &json!(r#"{"method":"get","path":"/api/board?session=w1"}"#));
+        assert_eq!(p, Plan::Mcp { tool: "call".into(), args: json!({"method": "get", "path": "/api/board?session=w1"}) });
+    }
+
+    #[tokio::test]
+    async fn the_via_is_verified_and_recorded_as_converse_lineage() {
+        use axum::http::HeaderValue;
+        let mut h = HeaderMap::new();
+        for (k, v) in super::super::mcp_lineage::converse_hop_headers("amux") {
+            h.insert(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(&v).unwrap());
+        }
+        let via = super::super::mcp_lineage::verified(&mut h).expect("the server's own proof verifies");
+        assert_eq!(via, "converse:amux");
+        let (t, o) = super::super::mcp_lineage::scoped(via.clone(), async { super::super::mcp_lineage::history_stamp("user", String::new()) }).await;
+        assert_eq!((t.as_str(), o.as_str()), ("mcp", "converse:amux"), "the owner's relayed words read as Converse, not typed");
+        let author = super::super::mcp_lineage::scoped(via, async { super::super::mcp_lineage::post_author_name("Ethan".into()) }).await;
+        assert_eq!(author, "owner via Converse (amux)");
+        // A forged via (no proof) is dropped.
+        let mut forged = HeaderMap::new();
+        forged.insert(super::super::mcp_lineage::VIA_HEADER, HeaderValue::from_static("converse:amux"));
+        assert_eq!(super::super::mcp_lineage::verified(&mut forged), None);
+    }
+
+    #[test]
+    fn owner_only_actions_are_refused_before_anything_is_sent() {
+        for (m, p) in [
+            ("POST", "/api/crm/touches/T-1/approve"),
+            ("POST", "/api/outbound/OUT-3/approve"),
+            ("POST", "/api/grants/G-1/grant"),
+            ("PATCH", "/api/vault/items/x"),
+            ("POST", "/api/order"),
+            ("POST", "/api/connectors/slack/credentials"),
+        ] {
+            let args = json!({"method": m, "path": p});
+            match plan(&registry(), "w1", "amux_call", &args) {
+                Plan::Refuse { code, .. } => assert!(code == "owner_only_refused" || code == "boundary_refused", "{m} {p}: {code}"),
+                other => panic!("{m} {p} was not refused: {other:?}"),
+            }
+        }
+        // The worker's own reads and writes go.
+        assert!(matches!(plan(&registry(), "w1", "amux_call", &json!({"method": "GET", "path": "/api/board?session=w1"})), Plan::Mcp { .. }));
+        assert!(matches!(plan(&registry(), "w1", "amux_call", &json!({"method": "POST", "path": "/api/board", "body": {"title": "x"}})), Plan::Mcp { .. }));
+        assert!(matches!(plan(&registry(), "w1", "amux_call", &json!({"method": "POST", "path": "/api/email/approvals/A-1/edit", "body": {"body": "x"}})), Plan::Mcp { .. }),
+            "editing a held message is the worker's");
+        assert!(owner_only_refusal("POST", "/api/crm/touches/T-1/approve").is_some());
+    }
+
+    #[test]
+    fn a_boundary_refusal_surfaces_with_its_rule() {
+        // boundaries.toml `email`: a worker may not release a held email.
+        let p = plan(&registry(), "w1", "amux_call", &json!({"method": "POST", "path": "/api/email/approve/abc"}));
+        match p {
+            Plan::Refuse { code, why } => {
+                assert_eq!(code, "boundary_refused");
+                assert!(why.contains("email"), "names the boundary: {why}");
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+        assert!(boundary_refusal(&registry(), "w1", "GET", "/api/board", &Value::Null).is_none());
+    }
+
+    #[test]
+    fn unknown_and_malformed_tools_are_refused() {
+        assert!(matches!(plan(&registry(), "w", "rm_rf", &json!({})), Plan::Refuse { code: "converse_tool_unknown", .. }));
+        assert!(matches!(plan(&registry(), "w", "amux_nope", &json!({})), Plan::Refuse { code: "converse_tool_unknown", .. }));
+        assert!(matches!(plan(&registry(), "w", "ask_worker", &json!("not json")), Plan::Refuse { code: "converse_tool_bad_args", .. }));
+        assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/mcp-server"})), Plan::Refuse { code: "mcp_call_refused", .. }));
+        assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/../oauth/token"})), Plan::Refuse { code: "mcp_call_refused", .. }));
+        assert_eq!(plan(&registry(), "w", "tell_worker", &json!({"text": "run the tests"})), Plan::Tell { text: "run the tests".into() });
+        assert_eq!(plan(&registry(), "w", "ask_worker", &json!(r#"{"request":"status?"}"#)), Plan::Ask { request: "status?".into() });
+    }
+
+    #[test]
+    fn a_lane_cannot_drive_a_converse_route() {
+        let mut h = HeaderMap::new();
+        h.insert("x-amux-session", "peer".parse().unwrap());
+        let r = lane_caller_refusal(&h, "w1", "tool").expect("a lane is refused");
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert!(lane_caller_refusal(&HeaderMap::new(), "w1", "tool").is_none(), "the owner's dashboard passes");
+    }
+
+    #[test]
+    fn voice_output_is_truncated_and_the_full_result_is_logged() {
+        let big = json!({"rows": "x".repeat(VOICE_OUTPUT_CHARS * 3)});
+        let (out, truncated, n) = voice_output(&big);
+        assert!(truncated);
+        assert!(n > VOICE_OUTPUT_CHARS * 3);
+        assert!(out.chars().count() < VOICE_OUTPUT_CHARS + 200);
+        assert!(out.contains("kept in the conversation log"));
+        let dir = tempfile::tempdir().unwrap();
+        append_tool_log(dir.path(), "cv-abcdef", &json!({"name": "amux_call", "result": big}));
+        append_tool_log(dir.path(), "cv-abcdef", &json!({"name": "ask_worker", "result": {"reply": "ok"}}));
+        let log = read_tool_log(dir.path(), "cv-abcdef");
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0]["result"], big, "the full result is kept");
+        // The tool log is one of the conversation's files: deleted with it.
+        assert_eq!(super::super::converse::audio_files_for_test(dir.path(), "cv-abcdef").len(), 1);
+    }
+
+    #[test]
+    fn descriptions_are_compacted_to_two_sentences() {
+        assert_eq!(compact("One. Two. Three."), "One. Two.");
+        assert!(compact(&"word ".repeat(200)).chars().count() <= DESC_MAX_CHARS);
+    }
+}

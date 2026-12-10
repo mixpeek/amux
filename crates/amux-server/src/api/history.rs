@@ -762,6 +762,7 @@ pub(crate) fn sender_sql() -> String {
              ELSE 'unknown' END \
            WHEN origin LIKE 'member:%' THEN substr(origin, 8) \
            WHEN COALESCE(type,'')='mcp' AND origin LIKE 'mcp:%' THEN substr(origin, 5) || ' via MCP' \
+           WHEN COALESCE(type,'')='mcp' AND origin LIKE 'converse:%' THEN 'owner via Converse (' || substr(origin, 10) || ')' \
            WHEN COALESCE(type,'')='chat' AND origin='chat-companion' THEN 'owner' \
            WHEN COALESCE(type,'')='schedule' AND origin LIKE '[SCHED-%]%' AND instr(origin, ']')>2 \
              THEN substr(origin, 2, instr(origin, ']')-2) \
