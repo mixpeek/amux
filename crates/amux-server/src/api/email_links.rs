@@ -47,6 +47,24 @@ pub(crate) fn urls(text: &str) -> Vec<String> {
             out.push(u.to_string());
         }
     }
+    // A BARE DOMAIN IS A LINK TOO (amux, 12-10): SEQ-33's first email carried
+    // "youtube.com/shorts/..." and "elf.mxp.co" with no scheme, Gmail showed
+    // both as links, and the check read "no links". A word that is a host on a
+    // common TLD, standing alone (not after "@", so an address is not one), is
+    // checked as https://. The TLD list keeps "Node.js" and "e.g." out.
+    static BARE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    if let Some(bare) = BARE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)(?:^|[\s(<\[])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|co|io|ai|net|org|app|dev|us|uk|so|xyz|me|tv|ly|gg|info|biz|edu|gov|be)\b(?:/[^\s<>"'`\]\[(){}|\\^]*)?)"#).ok()
+    }) {
+        let rest = re.replace_all(text, " ");
+        for c in bare.captures_iter(&rest) {
+            let u = c[1].trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']);
+            let full = format!("https://{u}");
+            if !out.iter().any(|x| x == &full || x.trim_start_matches("https://").trim_start_matches("http://") == u) {
+                out.push(full);
+            }
+        }
+    }
     out
 }
 
@@ -231,6 +249,9 @@ mod tests {
         let b = "Book here: https://calendly.com/mixpeek. Or (https://mixpeek.com/demo), \
                  again https://calendly.com/mixpeek and <https://x.io/a?b=1#c>; mailto:a@b.co http://";
         assert_eq!(urls(b), vec!["https://calendly.com/mixpeek", "https://mixpeek.com/demo", "https://x.io/a?b=1#c"]);
+        // Bare domains count; an address, "Node.js" and "e.l.f." do not.
+        let bare = "Here it is:\n\nyoutube.com/shorts/XtKeOIXd3b0\n\nEvery video is at elf.mxp.co. Mail ethan@usemixpeek.com; built on Node.js, e.l.f.'s data, e.g. this (see mixpeek.com/demo).";
+        assert_eq!(urls(bare), vec!["https://youtube.com/shorts/XtKeOIXd3b0", "https://elf.mxp.co", "https://mixpeek.com/demo"]);
     }
 
     #[test]

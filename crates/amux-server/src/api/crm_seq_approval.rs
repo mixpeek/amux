@@ -637,6 +637,9 @@ pub(crate) fn window_refusal(conn: &rusqlite::Connection, touch: &str, caller: O
     if !covers(conn, &seq, &contact) {
         return Some(("crm_window_not_sequence_approved", format!("sequence {seq} is not approved for this person at its current version")));
     }
+    if let Some((_, why, _)) = super::crm_outbound::repeat_first_touch(conn, touch) {
+        return Some(("crm_touch_repeat", why));
+    }
     None
 }
 

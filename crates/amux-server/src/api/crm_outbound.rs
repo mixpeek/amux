@@ -187,6 +187,101 @@ pub(crate) fn no_comment_target(channel: &str) -> Refusal {
      String::new())
 }
 
+/// A person's address keys: the email lowercased with any `+tag` dropped (and
+/// Gmail's dots, which Gmail ignores), and the LinkedIn profile slug.
+pub(crate) fn person_keys(email: &str, linkedin: &str) -> (String, String) {
+    let e = email.trim().to_lowercase();
+    let email = match e.split_once('@') {
+        Some((user, domain)) if !user.is_empty() && !domain.is_empty() => {
+            let user = user.split('+').next().unwrap_or(user);
+            let (user, domain) = if domain == "gmail.com" || domain == "googlemail.com" { (user.replace('.', ""), "gmail.com") } else { (user.to_string(), domain) };
+            format!("{user}@{domain}")
+        }
+        _ => String::new(),
+    };
+    let l = linkedin.trim().to_lowercase();
+    let slug = l.split("/in/").nth(1).map(|r| r.split(['/', '?', '#']).next().unwrap_or("").to_string()).unwrap_or_default();
+    (email, slug)
+}
+
+/// Every live contact id that is this person, itself first: the same
+/// normalised email or the same LinkedIn slug under another id.
+pub(crate) fn same_person(conn: &rusqlite::Connection, contact: &str) -> Vec<String> {
+    let mut ids = vec![contact.to_string()];
+    let Ok((email, linkedin)) = conn.query_row("SELECT COALESCE(email,''), COALESCE(linkedin,'') FROM crm_contacts WHERE id=?1", [contact], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }) else {
+        return ids;
+    };
+    let (e, l) = person_keys(&email, &linkedin);
+    let domain = e.split_once('@').map(|(_, d)| d.to_string()).unwrap_or_default();
+    let like_e = if domain.is_empty() { String::new() } else if domain == "gmail.com" { "%@g%mail.com".to_string() } else { format!("%@{domain}") };
+    let like_l = if l.is_empty() { String::new() } else { format!("%/in/{l}%") };
+    if like_e.is_empty() && like_l.is_empty() {
+        return ids;
+    }
+    let rows: Vec<(String, String, String)> = conn
+        .prepare("SELECT id, COALESCE(email,''), COALESCE(linkedin,'') FROM crm_contacts WHERE deleted IS NULL AND id<>?1 \
+                  AND ((?2<>'' AND lower(email) LIKE ?2) OR (?3<>'' AND lower(linkedin) LIKE ?3))")
+        .and_then(|mut st| st.query_map(rusqlite::params![contact, like_e, like_l], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+        .unwrap_or_default();
+    for (id, em, li) in rows {
+        let (e2, l2) = person_keys(&em, &li);
+        if (!e.is_empty() && e2 == e) || (!l.is_empty() && l2 == l) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// THE REPEAT RAIL (owner, 12-10: "no person gets the same or overlapping
+/// message twice" across sequences, channels, duplicate contact ids and
+/// plus-address aliases). A first touch (a sequence's step 1, or a touch with
+/// no sequence) is refused when the same person, under any of their contact
+/// ids, already had a first touch from ANOTHER sequence within
+/// AMUX_CRM_REPEAT_DAYS (default 90), on any channel, or has one open there
+/// that was created first. Steps of one sequence (its email, then its connect)
+/// never refuse each other. The owner's own connected accounts are seeds and
+/// are exempt. Checked where a touch leaves: the CRM sender before each email,
+/// and a LinkedIn or X touch's window.
+pub(crate) fn repeat_first_touch(conn: &rusqlite::Connection, touch: &str) -> Option<Refusal> {
+    let (contact, sequence, step, action, n): (String, String, i64, String, i64) = conn
+        .query_row("SELECT contact_id, COALESCE(sequence,''), COALESCE(step,0), action, CAST(substr(id,5) AS INTEGER) FROM crm_touches WHERE id=?1 AND deleted IS NULL",
+            [touch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .ok()?;
+    if contact.is_empty() || !outward(&action) || (!sequence.is_empty() && step > 1) {
+        return None;
+    }
+    let email: String = conn.query_row("SELECT COALESCE(email,'') FROM crm_contacts WHERE id=?1", [&contact], |r| r.get(0)).unwrap_or_default();
+    let (norm, _) = person_keys(&email, "");
+    if !email.trim().is_empty() && (crate::api::crm_mailboxes::connected(&email.trim().to_lowercase()) || crate::api::crm_mailboxes::connected(&norm)) {
+        return None;
+    }
+    let ids = same_person(conn, &contact);
+    let since = now_secs() - crate::config::env_i64("AMUX_CRM_REPEAT_DAYS", 90).max(0) * 86_400;
+    for id in &ids {
+        let prior: Option<(String, String, String)> = conn
+            .query_row(
+                &format!("SELECT id, COALESCE(sequence,''), status FROM crm_touches WHERE contact_id=?1 AND deleted IS NULL AND id<>?2 \
+                 AND action NOT IN ({}) AND (COALESCE(sequence,'')='' OR COALESCE(step,0)<=1) \
+                 AND ((?3<>'' AND COALESCE(sequence,'')<>?3) OR (?3='' AND COALESCE(sequence,'')<>'')) \
+                 AND ((status='done' AND done_at>=?4) OR (status IN ('planned','drafted','approved') AND CAST(substr(id,5) AS INTEGER)<?5)) \
+                 ORDER BY status='done' DESC, done_at DESC LIMIT 1", auto_sql()),
+                rusqlite::params![id, touch, &sequence, since, n],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        if let Some((pid, pseq, pstatus)) = prior {
+            let alias = if id != &contact { format!(" (the same person as {id})") } else { String::new() };
+            let from = if pseq.is_empty() { "an ad-hoc touch".to_string() } else { format!("sequence {pseq}") };
+            tracing::info!(target: "amux::crm", touch, prior = %pid, prior_status = %pstatus, contact = %contact, same_as = %id, measured = true,
+                n_considered = ids.len(), verdict = "crm_touch_repeat_refused", "a first touch would reach a person another sequence already reached");
+            return Some(("crm_touch_repeat", format!("{pid} from {from} already {} this person{alias}", if pstatus == "done" { "reached" } else { "is queued for" }), pid));
+        }
+    }
+    None
+}
+
 /// [`guard`], and for a `comment` step the post it comments on.
 fn step_guard(conn: &rusqlite::Connection, contact: &str, channel: &str, action: &str, sequence: &str) -> Option<Refusal> {
     guard(conn, contact, channel, action, sequence, false).or_else(|| {
@@ -1588,6 +1683,54 @@ mod tests {
             ids.push(p["id"].as_str().unwrap().to_string());
         }
         (app, state, ids)
+    }
+
+    // Owner, 12-10: no person gets the same or overlapping first touch from two
+    // sequences, under any contact id or a plus-address alias; steps of one
+    // sequence do not refuse each other; the owner's connected accounts are seeds.
+    #[tokio::test]
+    async fn a_first_touch_is_refused_when_another_sequence_already_reached_the_person() {
+        let (app, state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let mut ids = vec![];
+        for (n, e, l) in [("Dee One", "unconnected.dee@delta.io", ""), ("Dee Alias", "Unconnected.Dee+news@delta.io", ""),
+                          ("Lin Kd", "", "https://www.linkedin.com/in/lin-kd/"), ("Lin Again", "", "https://uk.linkedin.com/in/lin-kd?x=1"),
+                          ("Seed Owner", "seed@owner.io", "")] {
+            let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": n, "email": e, "linkedin": l}))).await;
+            ids.push(p["id"].as_str().unwrap().to_string());
+        }
+        let got: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let g = got.clone();
+        state.store.write_async(move |conn| {
+            let now = now_secs();
+            // (id, contact, channel, action, sequence, step, status)
+            for (t, who, ch, ac, seq, step, st) in [
+                ("TCH-901", 0, "email", "email", "SEQ-A", 1, "done"),
+                ("TCH-902", 2, "linkedin", "connect", "SEQ-A", 1, "done"),
+                ("TCH-903", 4, "email", "email", "SEQ-A", 1, "done"),
+                ("TCH-904", 0, "email", "email", "SEQ-A", 2, "approved"),
+                ("TCH-910", 1, "email", "email", "SEQ-B", 1, "approved"),
+                ("TCH-911", 4, "email", "email", "SEQ-B", 1, "approved"),
+                ("TCH-920", 3, "linkedin", "connect", "SEQ-C", 1, "approved"),
+                ("TCH-930", 0, "linkedin", "connect", "SEQ-A", 1, "approved"),
+            ] {
+                conn.execute("INSERT INTO crm_touches (id, contact_id, channel, action, sequence, step, status, done_at, created, updated) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+                    rusqlite::params![t, &ids[who], ch, ac, seq, step, st, if st == "done" { Some(now) } else { None }, now])?;
+            }
+            let r = |t: &str| repeat_first_touch(conn, t).map(|r| r.0.to_string());
+            *g.lock().unwrap() = vec![
+                r("TCH-910"), // B to the plus-address alias of a person A emailed: refused
+                r("TCH-920"), // C's connect to the same LinkedIn slug under another id and URL form: refused
+                r("TCH-911"), // the owner's own connected address is a seed: allowed
+                r("TCH-904"), // A's own step 2: a follow-up is not a first touch
+                r("TCH-930"), // A's connect to a person A already emailed: one sequence's steps never refuse each other
+            ];
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let got = got.lock().unwrap().clone();
+        let repeat = Some("crm_touch_repeat".to_string());
+        assert_eq!(got, vec![repeat.clone(), repeat, None, None, None], "{got:?}");
+        assert_eq!(person_keys("J.Doe+x@GoogleMail.com", "https://www.linkedin.com/in/J-Doe/?a=1"), ("jdoe@gmail.com".to_string(), "j-doe".to_string()));
     }
 
     // gtm-engine, 2026-11-30: a person's next step is neither planned nor

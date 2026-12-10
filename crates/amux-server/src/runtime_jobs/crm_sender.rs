@@ -290,7 +290,9 @@ async fn send_cold(state: &AppState, gmail: &crate::integrations::email::GmailCl
         let t = s.touch.clone();
         let refusal = read(state, move |c| {
             let contact: String = c.query_row("SELECT contact_id FROM crm_touches WHERE id=?1", [&t], |r| r.get(0)).unwrap_or_default();
-            crate::api::crm_outbound::guard(c, &contact, "email", "email", "", true).map(|g| g.1)
+            crate::api::crm_outbound::guard(c, &contact, "email", "email", "", true)
+                .or_else(|| crate::api::crm_outbound::repeat_first_touch(c, &t))
+                .map(|g| g.1)
         })
         .await
         .flatten();

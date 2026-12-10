@@ -50061,7 +50061,7 @@ function switchView(view) {
   // The Outbound tab shows every held message itself; the approvals banner
   // above it would show the same emails a second time.
   document.body.classList.toggle('view-outbound', view === 'outbound');
-  if (view === 'crm') _crmLoad(); else if (typeof _crmClose === 'function' && _crm.open) _crmClose();
+  if (view === 'crm') { _crmDeepLink(); _crmLoad(); } else if (typeof _crmClose === 'function' && _crm.open) _crmClose();
   if (view === 'connectors') _connectorsTabLoad();
   if (view === 'policies') _polLoad();
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
@@ -50356,6 +50356,20 @@ function _crmSearch(v) {
   _crm.timer = setTimeout(_crmLoad, 250);
 }
 
+// Deep links (owner, 12-10: "one-click links for everything I must do"):
+// #view=crm&seq=SEQ-33 opens that sequence's drawer, with its Approve sequence
+// button; #view=crm&person=PPL-12 and &company=ACC-3 open a person or company.
+function _crmDeepLink() {
+  const h = window._viewParams || location.hash || '';
+  const m = /[#&](seq|person|company)=([A-Za-z]+-\d+)(?:&|$)/.exec(h);
+  if (!m) return;
+  window._viewParams = null;
+  const kind = m[1] === 'seq' ? 'sequence' : m[1];
+  const view = kind === 'sequence' ? 'sequences' : kind === 'person' ? 'people' : 'companies';
+  if (_crm.view !== view) { if (_crm.open) _crmClose(); _crm.view = view; _crm.stage = ''; }
+  console.info('[crm] deep link opens', kind, m[2]);
+  _crmOpen(kind, m[2].toUpperCase());
+}
 function _crmSet(kind, v) {
   _crm.limit = _CRM_PAGE;
   if (kind === 'view') {
