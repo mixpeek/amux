@@ -779,8 +779,8 @@ pane_agent_state() {
   # holding only the wrapper read as an agent, so `amux start` answered
   # "already running" for a stopped worker (mixpeek-general). Three levels
   # cover pane shell -> wrapper -> agent with one to spare.
-  local frontier="$pid" depth next k st kc
-  for depth in 1 2 3; do
+  local frontier="$pid" next k st kc
+  for _ in 1 2 3; do
     next=""
     for k in $(pgrep -P "$frontier" 2>/dev/null | tr '\n' ' '); do
       st=$(ps -p "$k" -o stat= 2>/dev/null) || continue
