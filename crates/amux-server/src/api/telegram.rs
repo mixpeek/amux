@@ -179,6 +179,41 @@ async fn send(
             }
             (StatusCode::OK, Json(json!({ "sent": true, "chat_id": chat_id, "approval": approval }))).into_response()
         }
-        Err(e) => err(StatusCode::BAD_GATEWAY, json!({ "error": e })),
+        Err(e) => {
+            // Telegram answered 4xx: this send was refused (a deleted group, a
+            // blocked bot), which is the caller's chat link, not amux failing.
+            // Only a transport failure or a 5xx is a bad gateway.
+            let refused = send_error_is_refusal(&e);
+            tracing::warn!(chat_id, refused, measured = true, n_considered = 1, verdict = "telegram_send_failed", error = %e,
+                "telegram: the send did not go out");
+            if refused {
+                err(StatusCode::UNPROCESSABLE_ENTITY, json!({ "code": "telegram_chat_refused", "error": e }))
+            } else {
+                err(StatusCode::BAD_GATEWAY, json!({ "error": e }))
+            }
+        }
+    }
+}
+
+/// True when `send_message_with` failed because Telegram answered with a 4xx
+/// other than 429 (rate limiting is transient: it stays a bad gateway).
+fn send_error_is_refusal(e: &str) -> bool {
+    e.split("(HTTP ")
+        .nth(1)
+        .and_then(|rest| rest.get(..3))
+        .is_some_and(|code| code.starts_with('4') && code != "429" && code.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod send_refusal_tests {
+    use super::send_error_is_refusal;
+
+    #[test]
+    fn a_4xx_from_telegram_is_a_refusal_and_anything_else_is_not() {
+        assert!(send_error_is_refusal("Telegram send rejected (HTTP 403)"));
+        assert!(send_error_is_refusal("Telegram send rejected (HTTP 400)"));
+        assert!(!send_error_is_refusal("Telegram send rejected (HTTP 502)"));
+        assert!(!send_error_is_refusal("Telegram send rejected (HTTP 429)"), "rate limiting is transient");
+        assert!(!send_error_is_refusal("connection reset by peer"));
     }
 }
