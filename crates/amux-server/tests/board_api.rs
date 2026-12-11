@@ -9358,3 +9358,54 @@ async fn an_unchanged_board_with_nothing_stale_still_answers_304() {
     let (st, _, _) = send_with(&app, "GET", "/api/board", None, &[("if-none-match", &etag)]).await;
     assert_eq!(st, StatusCode::NOT_MODIFIED);
 }
+
+// ---- GET /api/board?match= (AF-1789) --------------------------------------
+//
+// Workers searched the board by downloading all of it (?all=1&slim=0) and
+// grepping title+desc themselves. The filter runs on the server now, over the
+// whole desc even for a slim reply, and says it ran.
+
+#[tokio::test]
+async fn board_match_filters_on_id_title_and_desc_and_says_it_ran() {
+    let (app, _dir) = app();
+    let a = create(&app, json!({"title": "alpha card", "desc": "mentions Zebra and lion", "session": "w1"})).await;
+    let b = create(&app, json!({"title": "beta card", "desc": "zebra only", "session": "w2"})).await;
+    create(&app, json!({"title": "gamma card", "desc": "nothing here", "session": "w1"})).await;
+    let (a, b) = (a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string());
+    let ids = |v: &Value| -> Vec<String> {
+        let mut x: Vec<String> = v.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+        x.sort();
+        x
+    };
+
+    let (st, h, v) = send(&app, "GET", "/api/board?match=zebra&slim=0", None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(ids(&v), want, "a word in desc matches, case-insensitively");
+    assert_eq!(hdr(&h, "x-amux-match"), "zebra");
+    assert_eq!(hdr(&h, "x-amux-match-considered"), "3");
+
+    let (_, _, v) = send(&app, "GET", "/api/board?match=ZEBRA%20lion", None).await;
+    assert_eq!(ids(&v), vec![a.clone()], "every word must appear");
+    assert!(v[0].get("desc").is_none(), "a slim reply stays slim; the match read the whole desc");
+
+    let (st, _, v) = send(&app, "GET", "/api/board?q=lion", None).await;
+    assert_eq!(st, StatusCode::OK, "q is an alias of match now: {v}");
+    assert_eq!(ids(&v), vec![a.clone()]);
+
+    let (_, _, v) = send(&app, "GET", "/api/board?match=card&session=w1", None).await;
+    assert_eq!(v.as_array().unwrap().len(), 2, "match composes with session");
+
+    let (_, _, v) = send(&app, "GET", "/api/board?match=zebra&count=1", None).await;
+    assert_eq!(v["count"], json!(2), "count counts the filtered set: {v}");
+
+    let (_, h, v) = send(&app, "GET", &format!("/api/board?match={}", b.to_lowercase()), None).await;
+    assert_eq!(ids(&v), vec![b.clone()], "the id is searched too");
+    assert!(h.get("x-amux-full-dump").is_none());
+
+    // A slim list loads only a prefix of each desc; a match must read it all.
+    let deep = create(&app, json!({"title": "delta card", "desc": format!("{} platypus", "x".repeat(2000))})).await;
+    let (_, _, v) = send(&app, "GET", "/api/board?match=platypus", None).await;
+    assert_eq!(ids(&v), vec![deep["id"].as_str().unwrap().to_string()], "a word past the slim prefix is found");
+}

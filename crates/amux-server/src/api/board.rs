@@ -118,6 +118,25 @@ pub fn routes() -> Router<AppState> {
         .layer(axum::middleware::from_fn(refuse_isolated_caller))
 }
 
+/// Refusal counts per (worker, path) at which `board_off_write_retried` warns:
+/// the first since this server started (the builder restarts it on every main
+/// commit, so a count alone might never grow), the third, then each tenfold
+/// step. A script that never stops is named a few times a day, not every run.
+fn board_off_warn_at(n: u64) -> bool {
+    n == 1 || n == 3 || (n >= 10 && n.to_string().strip_prefix('1').is_some_and(|z| z.bytes().all(|b| b == b'0')))
+}
+
+/// Counts board_off refusals per worker and path for this process. Returns
+/// the count when it is one `board_off_warn_at` names (AF-1791).
+fn note_board_off_refusal(worker: &str, path: &str) -> Option<u64> {
+    static COUNTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    let mut map = COUNTS.get_or_init(Default::default).lock().ok()?;
+    let n = map.entry(format!("{worker}\0{path}")).or_insert(0);
+    *n += 1;
+    board_off_warn_at(*n).then_some(*n)
+}
+
 /// An ISOLATED worker has no board (Ethan, 2026-10-10: "isolated = no
 /// understanding of board").
 ///
@@ -150,6 +169,17 @@ async fn refuse_isolated_caller(
             tracing::info!(target: "amux::board", session = %name, method = %req.method(), path = %req.uri().path(),
                 measured = true, n_considered = 1, verdict = "board_unused_refused",
                 "board: refused a request from a worker whose board switches are all off");
+            // AF-1791: a refusal that repeats is a script or standing
+            // instruction still pointed at a board the worker no longer has
+            // (mixpeek-homepage-claude: 67 refused writes to one card in two
+            // weeks, every ~65 min, from a cron script). The info line above
+            // fires per request and reads as noise; this one names the repeat.
+            if let Some(n) = note_board_off_refusal(&name, req.uri().path()) {
+                tracing::warn!(target: "amux::board", session = %name, method = %req.method(), path = %req.uri().path(),
+                    refusals = n, measured = true, n_considered = n, verdict = "board_off_write_retried",
+                    "board: '{name}' has no board and has been refused {n} time(s) on this path since this server started; \
+                     something it runs (a script, schedule or standing instruction) still writes to the board (AF-1791)");
+            }
             return err(StatusCode::FORBIDDEN, json!({
                 "error": format!("'{name}' has every board switch off, so it has no board"),
                 "code": "board_off",
@@ -1757,9 +1787,12 @@ async fn get_contract(
                 "read_it_as": "an absent key on a slim row means null: row.get(k) is None either way. A key with a value is never dropped this way; the keys dropped regardless of value are `slim_omits`",
                 "why": "AMUX-5374: ~21 always-null keys per row took the 10k-card list from 4.1MB to 6.8MB",
             },
-            "not_a_filter": {
-                "q / query / search": "REFUSED with 400 — /api/board does not search, it would \
-                                       return the entire board. Use /api/search?q=",
+            "text_filter": {
+                "match": "?match=<words>: cards whose id, title or desc contain every word, \
+                          case-insensitive, over all cards (no terminal cap). q, query and search \
+                          are aliases. x-amux-match and x-amux-match-considered say it ran (AF-1789)",
+                "full_dump": "an unscoped ?slim=0 list of 1000+ cards answers with x-amux-full-dump: 1 \
+                              and logs board_full_dump naming the caller",
             },
             "terminal_cap": {
                 "default_unscoped": 100,
@@ -4135,7 +4168,7 @@ fn note_slow_board_list(elapsed: std::time::Duration, rows: usize, slim: bool, p
 
 // ---- GET /api/board ------------------------------------------------------
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct ListParams {
     #[serde(default)]
     pub status: Option<String>,
@@ -4226,6 +4259,11 @@ pub struct ListParams {
     pub query: Option<String>,
     #[serde(default)]
     pub search: Option<String>,
+    // `?match=` (AF-1789): the text filter the three keys above were refused
+    // for lacking. They are its aliases now, because the filter RUNS and the
+    // reply says so in `x-amux-match`.
+    #[serde(default, rename = "match")]
+    pub match_text: Option<String>,
 }
 
 /// Query keys GET /api/board actually consumes. Anything else is dropped
@@ -4256,7 +4294,79 @@ const RECOGNISED_BOARD_PARAMS: &[&str] = &[
     "q",
     "query",
     "search",
+    "match",
 ];
+
+/// The words of a `?match=` filter (AF-1789), lowercased. `None` when no
+/// filter was asked for or it holds no word, so an empty `?q=` lists as before.
+fn match_terms(p: &ListParams) -> Option<Vec<String>> {
+    let raw = p
+        .match_text
+        .as_deref()
+        .or(p.q.as_deref())
+        .or(p.query.as_deref())
+        .or(p.search.as_deref())?;
+    let terms: Vec<String> = raw.split_whitespace().map(str::to_lowercase).collect();
+    (!terms.is_empty()).then_some(terms)
+}
+
+/// Rows above which an unscoped full-prose list counts as a dump of the board.
+const FULL_DUMP_MIN_ROWS: usize = 1000;
+
+/// An unscoped, unfiltered, full-prose list of at least `FULL_DUMP_MIN_ROWS`
+/// cards (AF-1789): the read a worker makes to grep the board itself.
+fn is_full_dump(slim: bool, scoped: bool, by_ids: bool, matched: bool, rows: usize) -> bool {
+    !slim && !scoped && !by_ids && !matched && rows >= FULL_DUMP_MIN_ROWS
+}
+
+/// Every term appears in the card's id, title or desc, case-insensitively.
+fn row_matches(r: &bs::IssueRow, terms: &[String]) -> bool {
+    let hay = format!("{}\n{}\n{}", r.id, r.title, r.desc).to_lowercase();
+    terms.iter().all(|t| hay.contains(t.as_str()))
+}
+
+#[cfg(test)]
+mod board_load_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unscoped_unfiltered_full_list_of_the_board_is_a_dump() {
+        assert!(is_full_dump(false, false, false, false, FULL_DUMP_MIN_ROWS));
+        assert!(!is_full_dump(true, false, false, false, 30_000), "slim");
+        assert!(!is_full_dump(false, true, false, false, 30_000), "session= or status=");
+        assert!(!is_full_dump(false, false, true, false, 30_000), "ids=");
+        assert!(!is_full_dump(false, false, false, true, 30_000), "match=");
+        assert!(!is_full_dump(false, false, false, false, FULL_DUMP_MIN_ROWS - 1), "a small board");
+    }
+
+    #[test]
+    fn a_repeated_board_off_refusal_warns_first_third_then_tenfold() {
+        let warned: Vec<u64> = (1..=1200).filter(|n| board_off_warn_at(*n)).collect();
+        assert_eq!(warned, vec![1, 3, 10, 100, 1000]);
+    }
+
+    #[test]
+    fn board_off_refusals_are_counted_per_worker_and_path() {
+        let w = "af1791-test-worker";
+        assert_eq!(note_board_off_refusal(w, "/api/board/X-1/status-update"), Some(1));
+        assert_eq!(note_board_off_refusal(w, "/api/board/X-1/status-update"), None);
+        assert_eq!(note_board_off_refusal(w, "/api/board/X-2"), Some(1), "another path counts apart");
+        assert_eq!(note_board_off_refusal(w, "/api/board/X-1/status-update"), Some(3));
+    }
+
+    #[test]
+    fn match_terms_are_lowercased_words_and_q_is_an_alias() {
+        let p = |m: Option<&str>, q: Option<&str>| ListParams {
+            match_text: m.map(str::to_string),
+            q: q.map(str::to_string),
+            ..Default::default()
+        };
+        assert_eq!(match_terms(&p(Some("Zebra  Lion"), None)), Some(vec!["zebra".into(), "lion".into()]));
+        assert_eq!(match_terms(&p(None, Some("lion"))), Some(vec!["lion".into()]));
+        assert_eq!(match_terms(&p(Some("  "), None)), None, "an empty filter lists as before");
+        assert_eq!(match_terms(&p(None, None)), None);
+    }
+}
 /// Cache-buster keys clients legitimately append; never a filter typo, so they
 /// are not surfaced as "ignored" (that would be pure noise on every polled tab).
 pub(crate) const BENIGN_QUERY_KEYS: &[&str] = &[
@@ -4689,25 +4799,13 @@ pub async fn list_board(
         }
     }
 
-    if let Some(term) =
-        p.q.as_deref()
-            .or(p.query.as_deref())
-            .or(p.search.as_deref())
-    {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            axum::Json(serde_json::json!({
-                "ok": false,
-                "error": "/api/board does not search — it would have returned the ENTIRE board",
-                "you_sent": term,
-                "use_instead": format!("/api/search?q={term}"),
-                "why": "This param was silently ignored until 2026-08-11, so the full board came \
-                        back looking like ranked results. Refusing loudly beats answering wrongly.",
-                "board_filters": ["status", "session", "archived", "done_limit", "all", "slim", "full", "quota", "count", "ids", "limit", "offset"],
-            })),
-        )
-            .into_response();
-    }
+    // TEXT FILTER (AF-1789). `?q=` was refused from 2026-08-11 because it was
+    // silently ignored and the whole board came back looking like results.
+    // Refusing it did not stop the searching: workers fetched `?all=1&slim=0`
+    // (~260 MB, ~5 s) and grepped title+desc themselves, 265 times a day
+    // (measured 2026-12-11). So the filter runs here now, before any row is
+    // built, and `x-amux-match` says it ran.
+    let terms = match_terms(&p);
     let split = |s: &Option<String>| -> Vec<String> {
         s.as_deref()
             .unwrap_or("")
@@ -4782,7 +4880,8 @@ pub async fn list_board(
     // `?all=1` uncaps the terminal set for the unscoped list — the documented,
     // now-discoverable escape from the render cap (AMUX-3154). An explicit
     // `?done_limit=N` still wins over it (a caller who names a bound gets it).
-    let uncap_all = qp_truthy(p.all.as_deref());
+    // A text search is a bounded question too: it searches every card.
+    let uncap_all = qp_truthy(p.all.as_deref()) || terms.is_some();
     let done_limit = p
         .done_limit
         .unwrap_or(if scoped || uncap_all { 0 } else { 100 });
@@ -4805,7 +4904,8 @@ pub async fn list_board(
     // not need the whole string. `Full` is not a fallback here, it is the shape
     // `?full=1` / `?slim=0` asked for, and it is what every other caller of
     // these two functions still gets.
-    let prose = if slim {
+    // A text filter reads the whole desc even for a slim reply.
+    let prose = if slim && terms.is_none() {
         bs::Prose::SlimDerivations
     } else {
         bs::Prose::Full
@@ -4826,7 +4926,7 @@ pub async fn list_board(
     // A plain count needs no card bodies: hydrating them to take a length cost
     // the dashboard's archive badge 3.4 s on average (AF-1151). Quota and ids
     // have their own selections, so they stay on the path below.
-    if qp_truthy(p.count.as_deref()) && !quota && ids.is_none() {
+    if qp_truthy(p.count.as_deref()) && !quota && ids.is_none() && terms.is_none() {
         return match store
             .read_async(move |conn| {
                 Ok(bs::count_issues_capped(
@@ -4905,11 +5005,15 @@ pub async fn list_board(
         Ok((kept, term_total, term_kept, working, attempt_nums, phases))
     })
     .await;
-    let (kept, term_total, term_kept, working, attempt_nums, mut phases) = match joined {
+    let (mut kept, term_total, term_kept, working, attempt_nums, mut phases) = match joined {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => return internal(e),
         Err(e) => return internal(e),
     };
+    let match_considered = kept.len();
+    if let Some(terms) = terms.as_deref() {
+        kept.retain(|r| row_matches(r, terms));
+    }
     let total = kept.len();
     let now = now_secs();
 
@@ -5032,6 +5136,23 @@ pub async fn list_board(
     // drops the param and answers with the whole board) can tell the two apart.
     if let Some(n) = ids_asked {
         put(&mut headers, "x-amux-ids-asked", n.to_string());
+    }
+    // AF-1789: the filter ran, over how many cards. An older server drops the
+    // param and answers with everything; this header is how a client tells.
+    if let Some(terms) = terms.as_deref() {
+        put(&mut headers, "x-amux-match", terms.join(" "));
+        put(&mut headers, "x-amux-match-considered", match_considered.to_string());
+    }
+    // AF-1789: the whole board with every desc and log. The request-log
+    // middleware turns this marker into a `board_full_dump` WARN naming the
+    // caller, and the hint is for a caller that reads headers.
+    if is_full_dump(slim, p.session.is_some() || p.status.is_some(), ids_asked.is_some(), terms.is_some(), items.len()) {
+        put(&mut headers, "x-amux-full-dump", "1".to_string());
+        put(
+            &mut headers,
+            "x-amux-hint",
+            "this was the whole board with every desc and log; ?session=<worker> or ?match=<words> answers the usual question in a fraction of it".to_string(),
+        );
     }
     // BACKE-3228: announce any query params we ignored, so a filter typo cannot
     // masquerade as an empty/absent result. Non-breaking (informational header).

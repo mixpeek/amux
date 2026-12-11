@@ -5354,6 +5354,66 @@ Names the peer this card is handed off to, without moving it onto their board.
       echo "$result" | _board_outcome "$id" "" "shepherd set to ${who:-none}"
       return $?
       ;;
+    grep|search)
+      # AF-1789. Workers searched the board by downloading all of it
+      # (?all=1&slim=0, ~260 MB, ~5 s) and grepping title+desc themselves, 265
+      # times a day on 2026-12-11. The server filters now (?match=); this is
+      # the verb for it. Every word must appear in the id, title or desc.
+      local words=() q_session="" open_only=0 as_json=0
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --session) q_session="${2:-}"; shift ;;
+          --mine) q_session="${AMUX_SESSION:-}" ;;
+          --open) open_only=1 ;;
+          --json) as_json=1 ;;
+          -*) die "Usage: amux board grep <words...> [--session W|--mine] [--open] [--json]" ;;
+          *) words+=("$1") ;;
+        esac
+        shift
+      done
+      [[ ${#words[@]} -gt 0 ]] || die "Usage: amux board grep <words...> [--session W|--mine] [--open] [--json]"
+      local qs
+      qs=$(python3 -c 'import sys,urllib.parse as u; print(u.quote(" ".join(sys.argv[1:])))' "${words[@]}")
+      local url="$AMUX_API/api/board?slim=0&match=$qs"
+      [[ -n "$q_session" ]] && url="$url&session=$(python3 -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1]))' "$q_session")"
+      local hdrs body
+      hdrs=$(mktemp "${TMPDIR:-/tmp}/amux-grep-h.XXXXXX"); body=$(mktemp "${TMPDIR:-/tmp}/amux-grep-b.XXXXXX")
+      _curl -sk -m 60 -D "$hdrs" -o "$body" -H "X-Amux-Session: ${AMUX_SESSION:-}" "$url" || { rm -f "$hdrs" "$body"; die "server unreachable"; }
+      python3 - "$hdrs" "$body" "$open_only" "$as_json" "${words[@]}" <<'PY'
+import json, sys
+hdrs, body, open_only, as_json, words = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5:]
+h = {}
+for line in open(hdrs, errors="replace"):
+    k, _, v = line.partition(":")
+    h[k.strip().lower()] = v.strip()
+if "x-amux-match" not in h:
+    sys.exit("amux board grep: this server does not filter (no x-amux-match header); it is older than AF-1789")
+try:
+    rows = json.load(open(body))
+except ValueError:
+    sys.exit("amux board grep: server returned no JSON (restarting?) -- retry in a moment")
+if isinstance(rows, dict):
+    sys.exit("amux board grep: " + str(rows.get("error") or rows))
+if open_only:
+    rows = [r for r in rows if not r.get("archived") and r.get("status") not in ("done", "verified", "discarded")]
+if as_json:
+    json.dump(rows, sys.stdout); print(); sys.exit(0)
+low = [w.lower() for w in words]
+for r in rows:
+    tag = " archived" if r.get("archived") else ""
+    print("%s  [%s%s]  %s  %s" % (r["id"], r.get("status", "?"), tag, r.get("session") or "-", r.get("title") or ""))
+    d = r.get("desc") or ""
+    i = d.lower().find(low[0])
+    if i >= 0 and low[0] not in (r.get("title") or "").lower():
+        s = d[max(0, i - 60): i + 100].replace("\n", " ")
+        print("      ..." + s + "...")
+print("%d card(s) match %r, of %s searched%s" % (len(rows), " ".join(words), h.get("x-amux-match-considered", "?"),
+      " (open only)" if open_only else ""), file=sys.stderr)
+PY
+      local rc=$?
+      rm -f "$hdrs" "$body"
+      return $rc
+      ;;
     show|cat)
       # AF-66. Assignment/idle nudges tell agents to read a card with
       # `amux board show <ID>` -- and the verb did not exist, so it fell through
@@ -6348,6 +6408,8 @@ ${BOLD}amux board${RESET} — manage board issues from the CLI
 
   amux whoami                      Live worker identity vs inherited env (mismatch warns)
   amux board ls [--all]            List open issues (--all includes archived)
+  amux board grep <words...>       Cards whose id, title or desc hold every word, filtered by
+                                   the server (--mine, --session W, --open, --json)
   amux board show <ID>             Print one card in full (title, desc, gate, history)
   amux board add <title>           Create a new todo issue
   amux board request <worker> <title>  File a card on THEIR board, callback to you

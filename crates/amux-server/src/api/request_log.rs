@@ -497,6 +497,20 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
         .unwrap_or_default();
     let worker = worker_of(&path, &query);
     let family = family_of(&path);
+    // AF-1790: started before the handler runs, so the caller's socket is
+    // still open when lsof looks for it.
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|ci| ci.0);
+    let infer_eligible = peer
+        .is_some_and(|p| should_infer_caller(&amux_session, client.is_some(), p.ip(), &family));
+    let inference = peer
+        .filter(|_| infer_eligible)
+        .and_then(|p| InferSlot::take().map(|slot| (p.port(), slot)))
+        .map(|(port, slot)| {
+            tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                infer_local_caller(port)
+            })
+        });
 
     let res = next.run(req).await;
     let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -592,31 +606,183 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
             meta.insert("action".into(), json!(truncate_chars(v, 40)));
         }
     }
-    let req_meta = if meta.is_empty() {
-        None
-    } else {
-        Some(Value::Object(meta).to_string())
+    let full_dump = res.headers().contains_key("x-amux-full-dump");
+    let finish = move |meta: serde_json::Map<String, Value>, inferred: Option<InferredCaller>| {
+        let mut meta = meta;
+        if let Some(i) = &inferred {
+            meta.insert("caller_infer".into(), json!(i.verdict));
+            if let Some(w) = &i.worker {
+                meta.insert("caller_inferred".into(), json!(w));
+            }
+        }
+        if full_dump {
+            // AF-1789: one line per whole-board read, naming who made it.
+            tracing::warn!(
+                target: "board",
+                verdict = "board_full_dump",
+                caller_session = %amux_session,
+                caller_inferred = %inferred.as_ref().and_then(|i| i.worker.as_deref()).unwrap_or(""),
+                caller_infer = inferred.as_ref().map(|i| i.verdict).unwrap_or("not_needed"),
+                caller_ua = %user_agent,
+                resp_bytes = resp_bytes.unwrap_or(-1),
+                latency_ms = latency_ms as u64,
+                "GET /api/board returned the whole board with every desc and log; \
+                 ?session= or ?match= answers the usual question in a fraction of it (AF-1789)"
+            );
+        }
+        let req_meta = if meta.is_empty() {
+            None
+        } else {
+            Some(Value::Object(meta).to_string())
+        };
+        logger.send(LogRow {
+            ts,
+            method,
+            path,
+            family,
+            status,
+            latency_ms,
+            client_ip,
+            user_agent,
+            amux_session,
+            worker,
+            req_bytes,
+            resp_bytes,
+            answered_by,
+            error_body,
+            req_meta,
+            client,
+        });
     };
-
-    logger.send(LogRow {
-        ts,
-        method,
-        path,
-        family,
-        status,
-        latency_ms,
-        client_ip,
-        user_agent,
-        amux_session,
-        worker,
-        req_bytes,
-        resp_bytes,
-        answered_by,
-        error_body,
-        req_meta,
-        client,
-    });
+    match inference {
+        // The row waits for the lookup; the response does not.
+        Some(handle) => {
+            tokio::spawn(async move {
+                let inferred = match tokio::time::timeout(INFER_WAIT, handle).await {
+                    Ok(Ok(i)) => i,
+                    _ => InferredCaller::verdict("timeout"),
+                };
+                finish(meta, Some(inferred));
+            });
+        }
+        None => finish(meta, infer_eligible.then(|| InferredCaller::verdict("busy"))),
+    }
     res
+}
+
+// ---------------------------------------------------------------------------
+// Caller inference for headerless local requests (AF-1790)
+// ---------------------------------------------------------------------------
+//
+// A curl from a worker's shell sends no X-Amux-Session: CLAUDE.md's read
+// recipes do not set it. Measured 2026-12-11: 1,466 board requests a day came
+// from local processes with no caller, 362 of them whole-board dumps, and the
+// heavy readers could only be found by grepping transcripts. The caller's
+// process still holds its end of the socket, and its environment carries
+// AMUX_SESSION, so the server can name it. Limited to the board family and to
+// INFER_MAX_IN_FLIGHT lookups at once: one lsof is ~60 ms, and every unnamed
+// request (143k a day, mostly /api/computer) would be hours of CPU.
+
+/// Longest the log row waits for a lookup before recording `timeout`.
+const INFER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Concurrent lookups allowed; past it the row records `busy`.
+const INFER_MAX_IN_FLIGHT: usize = 2;
+static INFER_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A held lookup slot, released on drop.
+struct InferSlot;
+
+impl InferSlot {
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering::SeqCst;
+        INFER_IN_FLIGHT
+            .fetch_update(SeqCst, SeqCst, |n| (n < INFER_MAX_IN_FLIGHT).then_some(n + 1))
+            .ok()
+            .map(|_| InferSlot)
+    }
+}
+
+impl Drop for InferSlot {
+    fn drop(&mut self) {
+        INFER_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Whose process sent a request, and how sure we are.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InferredCaller {
+    /// `resolved`, `no_session` (process found, no AMUX_SESSION),
+    /// `no_process` (socket already closed or not found), `unavailable`
+    /// (lsof could not run), `timeout`.
+    pub verdict: &'static str,
+    pub pid: Option<u32>,
+    pub worker: Option<String>,
+}
+
+impl InferredCaller {
+    fn verdict(v: &'static str) -> Self {
+        Self { verdict: v, pid: None, worker: None }
+    }
+}
+
+/// A request worth a lookup: no caller named, not a dashboard tab (those send
+/// X-Amux-Client), from this machine, and on the board.
+fn should_infer_caller(caller: &str, has_client: bool, ip: std::net::IpAddr, family: &str) -> bool {
+    caller.is_empty() && !has_client && ip.is_loopback() && family.starts_with("/api/board")
+}
+
+/// Pids from `lsof -F p` output other than `own`, in order.
+fn pids_from_lsof(out: &str, own: u32) -> Vec<u32> {
+    let mut pids: Vec<u32> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix('p'))
+        .filter_map(|p| p.trim().parse().ok())
+        .filter(|p| *p != own)
+        .collect();
+    pids.dedup();
+    pids
+}
+
+/// AMUX_SESSION from a process environment: NUL-separated (/proc) or the
+/// space-separated tail of `ps -E` (macOS). The last occurrence wins, since on
+/// macOS the command line comes first and may itself mention the variable.
+fn session_from_env(env: &str) -> Option<String> {
+    env.split(['\0', ' ', '\n'])
+        .filter_map(|kv| kv.strip_prefix("AMUX_SESSION="))
+        .map(str::trim)
+        .rfind(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+fn process_env(pid: u32) -> Option<String> {
+    if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
+        return Some(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The worker whose process holds the client end of a local TCP connection
+/// from `peer_port`. Blocking: run it off the runtime.
+pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
+    let out = match std::process::Command::new("lsof")
+        .args(["-nP", &format!("-iTCP:{peer_port}"), "-sTCP:ESTABLISHED", "-Fp"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return InferredCaller::verdict("unavailable"),
+    };
+    let pids = pids_from_lsof(&String::from_utf8_lossy(&out.stdout), std::process::id());
+    let Some(&pid) = pids.first() else {
+        return InferredCaller::verdict("no_process");
+    };
+    match process_env(pid).as_deref().and_then(session_from_env) {
+        Some(w) => InferredCaller { verdict: "resolved", pid: Some(pid), worker: Some(w) },
+        None => InferredCaller { verdict: "no_session", pid: Some(pid), worker: None },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -9305,5 +9471,63 @@ mod caller_attribution_tests {
     #[test]
     fn no_identity_headers_stays_anonymous() {
         assert_eq!(caller_from_headers(&HeaderMap::new()), "");
+    }
+}
+
+#[cfg(test)]
+mod caller_infer_tests {
+    use super::*;
+
+    #[test]
+    fn only_unnamed_local_board_requests_are_looked_up() {
+        let lo: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+        let far: std::net::IpAddr = "10.0.0.5".parse().unwrap();
+        assert!(should_infer_caller("", false, lo, "/api/board"));
+        assert!(should_infer_caller("", false, "::1".parse().unwrap(), "/api/board"));
+        assert!(!should_infer_caller("w1", false, lo, "/api/board"), "the caller named itself");
+        assert!(!should_infer_caller("", true, lo, "/api/board"), "a dashboard tab");
+        assert!(!should_infer_caller("", false, far, "/api/board"), "another machine");
+        assert!(!should_infer_caller("", false, lo, "/api/computer"), "outside the board");
+    }
+
+    #[test]
+    fn lsof_pids_skip_the_server_itself() {
+        assert_eq!(pids_from_lsof("p100\nf7\np200\nf9\n", 100), vec![200]);
+        assert_eq!(pids_from_lsof("", 1), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn the_session_is_read_from_either_environment_shape() {
+        assert_eq!(session_from_env("A=1\0AMUX_SESSION=w1\0B=2\0").as_deref(), Some("w1"));
+        // macOS `ps -E`: the command line comes first and may mention it.
+        let ps = "curl -H X AMUX_SESSION=fake TERM=x AMUX_SESSION=real-w HOME=/h\n";
+        assert_eq!(session_from_env(ps).as_deref(), Some("real-w"));
+        assert_eq!(session_from_env("A=1 AMUX_SESSION= B=2"), None);
+    }
+
+    /// The real lookup: a child process with AMUX_SESSION set holds a
+    /// connection, and the server side names it from the peer port.
+    #[test]
+    fn a_local_client_process_is_named_from_its_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", &format!(
+                "import socket,time; s=socket.create_connection(('127.0.0.1',{port})); time.sleep(30)")])
+            .env("AMUX_SESSION", "af1790-worker")
+            .spawn()
+            .expect("python3 runs");
+        let (_conn, peer) = listener.accept().unwrap();
+        let got = infer_local_caller(peer.port());
+        let _ = child.kill();
+        let _ = child.wait();
+        if got.verdict == "unavailable" {
+            // No lsof on this host: the lookup says so rather than guessing.
+            assert!(std::process::Command::new("lsof").arg("-v").output().is_err(), "{got:?}");
+            return;
+        }
+        assert_eq!(got.verdict, "resolved", "{got:?}");
+        assert_eq!(got.worker.as_deref(), Some("af1790-worker"));
+        assert_eq!(got.pid, Some(child.id()));
     }
 }
