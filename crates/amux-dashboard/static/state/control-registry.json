@@ -6270,14 +6270,50 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scrHelp": {
+      "kind": "command._scrHelp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrInOldIosApp": {
+      "kind": "command._scrInOldIosApp",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrInit": {
+      "kind": "command._scrInit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scrReloadList": {
       "kind": "command._scrReloadList",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scrRender": {
+      "kind": "command._scrRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scrRetry": {
       "kind": "command._scrRetry",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrSetMode": {
+      "kind": "command._scrSetMode",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_scrSetPref": {
+      "kind": "command._scrSetPref",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

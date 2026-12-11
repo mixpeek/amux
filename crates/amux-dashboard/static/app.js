@@ -80278,8 +80278,19 @@ function _scrToggle() {
     return;
   }
   if (k === 'browser') { if (_scr.state === 'idle') _scrBrowserStart(); else _scrBrowserStop(); return; }
-  _scr.msg = 'This browser cannot record the screen.';
+  _scr.msg = _scrInOldIosApp() ? 'Update the amux app to record the screen.' : 'This browser cannot record the screen.';
   _scrRender();
+}
+// The amux iOS app built before its screen recorder (amuxScreenRecorder,
+// 2026-12-10) has no bridge, and the page told the owner, inside the amux
+// app, to "use the amux app" (owner, 2026-12-11 screenshot: "this didn't
+// work ... at all"). Say the app is out of date instead, and beacon it once
+// per page so the logs show how many phones run a copy that predates it.
+let _scrOldAppTold = false;
+function _scrInOldIosApp() {
+  const old = /AmuxApp/.test(navigator.userAgent || '') && _scrKind() === 'none';
+  if (old && !_scrOldAppTold) { _scrOldAppTold = true; _recorderBeacon('screen_recorder_app_too_old', {}); }
+  return old;
 }
 
 async function _scrBrowserStart() {
@@ -80398,6 +80409,8 @@ function _scrHelp(k) {
     + 'iOS shows its red indicator. The video is saved to the recordings folder when it stops.';
   if (k === 'browser') return 'In a browser you pick a tab, window or screen. Chrome and Edge can include a tab\'s sound, and the whole system\'s sound on Windows; '
     + 'a browser on a Mac cannot hear other apps, so use the amux Mac app to capture a call in Zoom or Teams. Your microphone is mixed in. The browser shows its own sharing bar.';
+  if (_scrInOldIosApp()) return 'This copy of the amux app is from before screen recording. Update it (TestFlight or the App Store) to record the screen here; '
+    + 'until then, the amux Mac app or a computer browser can.';
   return 'This browser cannot record the screen. On an iPhone or iPad, use the amux app; on a computer, Chrome, Edge, Firefox or Safari, or the amux Mac app.';
 }
 function _scrRender() {

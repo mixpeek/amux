@@ -226,3 +226,33 @@ test('in the iOS app the button opens the system recording sheet and shows queue
   expect(await page.evaluate(() => (window as any).__sent.map((m: any) => m.op))).toContain('pick');
   await expect(page.locator('#rec-screen-help')).toContainText('iOS shows its red indicator');
 });
+
+// Owner, 2026-12-11 (screenshot from the iPhone app): a copy of the amux iOS
+// app built before its screen recorder has no amuxScreenRecorder bridge, and
+// the page told him, inside the amux app, to "use the amux app". It now says
+// the app is out of date, and beacons screen_recorder_app_too_old once.
+test('an amux iOS app too old to record the screen is told to update, not to use the amux app', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 AmuxApp' });
+    // beforeEach gives every page a fake screen share; this copy of the app's
+    // web view has none, on the prototype or the instance.
+    Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', { configurable: true, value: undefined });
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { configurable: true, writable: true, value: undefined });
+    (window as any).webkit = { messageHandlers: {} };
+    (window as any).__beacons = [];
+    const f = window.fetch.bind(window);
+    window.fetch = (u: any, o: any) => {
+      if (String(u).includes('/api/client-debug') && o && o.body) { try { (window as any).__beacons.push(JSON.parse(o.body)); } catch {} }
+      return f(u, o);
+    };
+  });
+  await useTempFolder(page);
+  await openRecord(page);
+  await expect(page.locator('#rec-screen')).toHaveAttribute('data-engine', 'none');
+  await expect(page.locator('#rec-screen-help')).toContainText('from before screen recording');
+  await expect(page.locator('#rec-screen-help')).not.toContainText('use the amux app');
+  const told = () => page.evaluate(() => (window as any).__beacons.filter((b: any) => b.verdict === 'screen_recorder_app_too_old').length);
+  await expect.poll(told).toBe(1);
+  await page.locator('#rec-screen-btn').click({ force: true });
+  await expect.poll(told).toBe(1);   // once per page, however often it renders
+});
