@@ -1311,7 +1311,17 @@ pub(crate) fn load_meta(name: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Bumped after every save_meta, so `conversation_claims` never serves a
+/// claim set older than this process's last meta write.
+static META_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub(crate) fn save_meta(name: &str, meta: &Map<String, Value>) {
+    write_meta(name, meta);
+    // After the write, so a claim set built mid-write is never kept.
+    META_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn write_meta(name: &str, meta: &Map<String, Value>) {
     let _ = std::fs::create_dir_all(sessions_dir());
     // Write-then-rename. A plain write truncates first, and `load_meta` maps
     // an unparsable (half-written) file to an EMPTY map, so a concurrent
@@ -4636,17 +4646,22 @@ fn read_transcript_display_name(jf: &Path) -> Option<String> {
 /// not four.
 pub(crate) fn conversation_claims() -> std::collections::BTreeMap<String, String> {
     use std::sync::{Mutex, OnceLock};
-    type Cache = (f64, std::collections::BTreeMap<String, String>);
+    // Keyed on the sessions dir and META_GEN as well as age: the bleed guard
+    // in session_jsonl_path reads it once per lookup, and a claim saved a
+    // moment ago must already exclude that conversation there.
+    type Cache = (f64, PathBuf, u64, std::collections::BTreeMap<String, String>);
     static C: OnceLock<Mutex<Cache>> = OnceLock::new();
     let now = now_f64();
-    let cache = C.get_or_init(|| Mutex::new((0.0, std::collections::BTreeMap::new())));
+    let dir = sessions_dir();
+    let generation = META_GEN.load(std::sync::atomic::Ordering::Relaxed);
+    let cache = C.get_or_init(|| Mutex::new((0.0, PathBuf::new(), 0, std::collections::BTreeMap::new())));
     if let Ok(g) = cache.lock() {
-        if now - g.0 < 30.0 && !g.1.is_empty() {
-            return g.1.clone();
+        if now - g.0 < 30.0 && g.1 == dir && g.2 == generation && !g.3.is_empty() {
+            return g.3.clone();
         }
     }
     let mut map = std::collections::BTreeMap::new();
-    if let Ok(rd) = std::fs::read_dir(sessions_dir()) {
+    if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().and_then(|x| x.to_str()) != Some("env") {
@@ -4666,7 +4681,7 @@ pub(crate) fn conversation_claims() -> std::collections::BTreeMap<String, String
         }
     }
     if let Ok(mut g) = cache.lock() {
-        *g = (now, map.clone());
+        *g = (now, dir, generation, map.clone());
     }
     map
 }
@@ -5148,25 +5163,14 @@ pub(crate) fn session_jsonl_path(name: &str) -> Option<PathBuf> {
     // conversation and every file `amux` edited was reported as "also edited
     // by amux-rust" on a clean self-authored commit. A name is a label; a meta
     // claim is a decision, and the decision outranks the label.
-    let mut owned = std::collections::BTreeSet::new();
-    if let Ok(rd) = std::fs::read_dir(sessions_dir()) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) != Some("env") {
-                continue;
-            }
-            let Some(other) = p.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if other == name {
-                continue;
-            }
-            let ocid = meta_str(&load_meta(other), "cc_conversation_id");
-            if !ocid.is_empty() {
-                owned.insert(ocid);
-            }
-        }
-    }
+    // From the shared claim cache: building this set here parsed every
+    // worker's meta file on each lookup, 1173 of goal_keeper's 2131 samples
+    // in a 30 s profile at 235 workers (Mac cpu RCA 20261211-021148).
+    let owned: std::collections::BTreeSet<String> = conversation_claims()
+        .into_iter()
+        .filter(|(_, lane)| lane != name)
+        .map(|(cid, _)| cid)
+        .collect();
     for (_, jf) in &files {
         if jf
             .file_stem()
@@ -6077,6 +6081,45 @@ fn strip_harness_envelopes(text: &str) -> String {
     let paste_tag = cached_re!(r"</?pasted_content\b[^>]*>");
     let out = paste_tag.replace_all(&out, "");
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod conversation_claims_cache {
+    use super::*;
+
+    /// The claim set behind the shared-workdir bleed guard is cached (Mac cpu
+    /// RCA 20261211-021148). A sibling's claim saved through update_meta must
+    /// still take effect on the very next lookup, not 5 s later.
+    #[test]
+    fn a_sibling_claim_is_seen_on_the_next_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        std::env::set_var("HOME", dir.path());
+        std::fs::create_dir_all(sessions_dir()).unwrap();
+        let wd = dir.path().join("work");
+        std::fs::create_dir_all(&wd).unwrap();
+        let project = claude_home().join("projects").join(project_name(&wd.to_string_lossy()));
+        std::fs::create_dir_all(&project).unwrap();
+        let (x, y) = ("0000c1a1-1111-4222-8333-00000000000a", "0000c1a1-1111-4222-8333-00000000000b");
+        for c in [x, y] {
+            std::fs::write(project.join(format!("{c}.jsonl")), "{}\n").unwrap();
+        }
+        for n in ["claims-a", "claims-b"] {
+            std::fs::write(env_path(n), format!("CC_DIR={}\n", wd.display())).unwrap();
+        }
+        // An unrelated claim, so the cached set is non-empty (an empty set is
+        // never served from the cache).
+        std::fs::write(env_path("claims-c"), format!("CC_DIR={}\n", dir.path().display())).unwrap();
+        update_meta("claims-c", &[("cc_conversation_id", json!("0000c1a1-1111-4222-8333-00000000000c"))]);
+        assert_eq!(session_jsonl_path("claims-a"), None, "two unclaimed transcripts: ambiguous");
+        update_meta("claims-b", &[("cc_conversation_id", json!(x))]);
+        assert_eq!(
+            session_jsonl_path("claims-a"),
+            Some(project.join(format!("{y}.jsonl"))),
+            "b's claim on x leaves y as a's only candidate"
+        );
+        assert_eq!(conversation_claims().get(x).map(String::as_str), Some("claims-b"));
+    }
 }
 
 #[cfg(test)]
