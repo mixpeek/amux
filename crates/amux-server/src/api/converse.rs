@@ -846,6 +846,19 @@ fn audio_files(dir: &Path, id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The audio a new upload replaces: every file of the conversation except
+/// its record and its tool log (`<id>.tools`, converse_tools.rs), which an
+/// upload deleted as "old audio" until the desktop e2e caught it. Delete and
+/// the retention sweep still remove the tool log with the conversation.
+fn previous_audio(dir: &Path, id: &str) -> Vec<PathBuf> {
+    audio_files(dir, id).into_iter().filter(|p| p.extension().and_then(|e| e.to_str()) != Some("tools")).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn previous_audio_for_test(dir: &Path, id: &str) -> Vec<PathBuf> {
+    previous_audio(dir, id)
+}
+
 #[cfg(test)]
 pub(crate) fn audio_files_for_test(dir: &Path, id: &str) -> Vec<PathBuf> {
     audio_files(dir, id)
@@ -912,7 +925,7 @@ async fn put_audio(
         let Some(mut rec) = read_record(&json_path) else {
             return Err((StatusCode::NOT_FOUND, "save the conversation before its audio".to_string()));
         };
-        for p in audio_files(&dir, &id) {
+        for p in previous_audio(&dir, &id) {
             let _ = std::fs::remove_file(p);
         }
         let ext = ext_for_mime(&mime);

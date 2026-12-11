@@ -572,6 +572,11 @@ mod tests {
         assert_eq!(log[0]["result"], big, "the full result is kept");
         // The tool log is one of the conversation's files: deleted with it.
         assert_eq!(super::super::converse::audio_files_for_test(dir.path(), "cv-abcdef").len(), 1);
+        // ...and an audio upload, which replaces the previous audio, keeps it.
+        std::fs::write(dir.path().join("cv-abcdef.webm"), b"x").unwrap();
+        let replaced = super::super::converse::previous_audio_for_test(dir.path(), "cv-abcdef");
+        assert_eq!(replaced.len(), 1, "{replaced:?}");
+        assert!(replaced[0].ends_with("cv-abcdef.webm"));
     }
 
     #[test]

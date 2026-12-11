@@ -586,18 +586,30 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     // ── amux as the worker: a card it files is the worker's ───────────────
     const title = `converse e2e card ${worker}`;
     const made = await call('call_board', 'amux_call', { method: 'POST', path: '/api/board', body: { title, session: worker, status: 'todo' } });
-    expect(made.ok, JSON.stringify(made)).toBe(true);
     expect(made.as).toBe(worker);
     expect(made.via).toBe(`converse:${worker}`);
-    const cardId = JSON.parse(made.output).body.id;
-    expect(cardId, made.output).toBeTruthy();
-    const card = await (await request.get(`/api/board/${cardId}`, { headers: auth })).json();
-    expect(card.creator, 'the call ran as the worker, not with the owner bearer').toBe(worker);
+    // A worker has a board only when its Board switch (or AMUX_BOARD_DEFAULT)
+    // is on. Either answer proves the call ran AS the worker: with a board the
+    // card is the worker's, and without one the worker's own refusal comes
+    // back, which the owner's dashboard is never given.
+    let cardId = '';
+    if (made.ok) {
+      cardId = JSON.parse(made.output).body.id;
+      expect(cardId, made.output).toBeTruthy();
+      const card = await (await request.get(`/api/board/${cardId}`, { headers: auth })).json();
+      expect(card.creator, 'the call ran as the worker, not with the owner bearer').toBe(worker);
+    } else {
+      expect(made.code, made.output).toBe('board_off');
+      expect(made.output).toContain(`'${worker}' has every board switch off`);
+      const owner = await request.post('/api/board', { headers: auth, data: { title: title + ' (owner)', session: worker, status: 'todo' } });
+      expect(owner.status(), 'the owner is not refused, so the refusal was the worker\'s').toBeLessThan(300);
+      cardId = (await owner.json()).id;
+    }
 
     // A read as the worker.
-    const listed = await call('call_list', 'amux_call', { method: 'GET', path: `/api/board?session=${encodeURIComponent(worker)}` });
-    expect(listed.ok).toBe(true);
-    expect(listed.output).toContain(title);
+    const listed = await call('call_list', 'amux_call', { method: 'GET', path: `/api/sessions/${encodeURIComponent(worker)}` });
+    expect(listed.ok, listed.output).toBe(true);
+    expect(listed.output).toContain(worker);
     await page.screenshot({ path: testInfo.outputPath(`converse-call-${testInfo.project.name}.png`) });
 
     // ── refusals the model hears ─────────────────────────────────────────
@@ -642,9 +654,9 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
       full = await (await request.get(`${conv}/${rec.id}`, { headers: auth })).json();
       return full.ended_at ? 'final' : 'mid';
     }, { timeout: 15_000 }).toBe('final');
-    expect(full.tool_calls.map((t: any) => t.call_id)).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown']);
+    expect(full.tool_calls.map((t: any) => t.call_id), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown']);
     expect(full.tool_calls[1].result.status).toBe(200);
-    expect(JSON.stringify(full.tool_calls[1].result)).toContain(title);
+    expect(JSON.stringify(full.tool_calls[1].result)).toContain(worker);
     expect(full.usage.tool_calls).toBe(4);
     // The record keeps both: the transcript, and the log as `events`.
     expect(full.turns.every((t: any) => t.role !== 'system')).toBe(true);
@@ -653,8 +665,8 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     expect(refusedEv, JSON.stringify(full.events)).toBeTruthy();
     expect(refusedEv.t_ms).toBeGreaterThan(0);
     expect(full.events.some((e: any) => e.kind === 'tool' && e.call_id === 'call_board' && (e.detail || '').includes('/api/board'))).toBe(true);
-    expect(full.events.some((e: any) => e.kind === 'result' && e.call_id === 'call_board' && e.ok === true)).toBe(true);
-    await safeCleanup('delete the e2e card', () => request.delete(`/api/board/${cardId}`, { headers: auth }));
+    expect(full.events.some((e: any) => ['result', 'error'].includes(e.kind) && e.call_id === 'call_board')).toBe(true);
+    if (cardId) await safeCleanup('delete the e2e card', () => request.delete(`/api/board/${cardId}`, { headers: auth }));
   } finally {
     await cleanup();
   }
