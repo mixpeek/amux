@@ -38,8 +38,16 @@ class NativeStatus(unittest.TestCase):
             root=Path(tmp)
             data={'hook_event_name':'PreToolUse','session_id':'thread','turn_id':'turn',
                   'prompt':'private prompt','tool_input':{'secret':'never retained'}}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                self.assertTrue(all(pool.map(lambda _: observer.observe(data,root,'worker','abc','codex',100.0),range(32))))
+            # This cell asserts that no edge is lost, not that the lock is fast: on a
+            # loaded runner 32 writers can exceed the 1 s production lock budget
+            # (AF-1287). The budget's own behaviour is covered by the cells below.
+            saved = observer.LOCK_BUDGET_S
+            observer.LOCK_BUDGET_S = 60.0
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    self.assertTrue(all(pool.map(lambda _: observer.observe(data,root,'worker','abc','codex',100.0),range(32))))
+            finally:
+                observer.LOCK_BUDGET_S = saved
             folder=root/'status-events/worker/abc'
             files=sorted(p for p in folder.glob('*.json') if p.name!='counter.json')
             self.assertEqual(len(files),32)
