@@ -3428,6 +3428,17 @@ fn frustration_ledger_check(state: &AppState) -> Vec<InvariantResult> {
                 .map(|it| it.flatten().collect())
         })
         .unwrap_or_default();
+    // Highest number this board has minted per prefix (AMUX-441).
+    let local_max: std::collections::BTreeMap<String, u64> = conn
+        .prepare(
+            "SELECT substr(id, 1, instr(id,'-')-1), MAX(CAST(substr(id, instr(id,'-')+1) AS INTEGER)) \
+             FROM issues WHERE instr(id,'-')>1 GROUP BY 1",
+        )
+        .and_then(|mut st| {
+            st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map(|it| it.flatten().map(|(p, n)| (p, n.max(0) as u64)).collect())
+        })
+        .unwrap_or_default();
     let mut rows: Vec<checks::LedgerRow> = Vec::new();
     let mut cardless: Vec<(usize, String)> = Vec::new();
     for (line, title, file_status, session, cards) in entries {
@@ -3471,10 +3482,11 @@ fn frustration_ledger_check(state: &AppState) -> Vec<InvariantResult> {
         }
     }
     let mut out = checks::frustration_ledger_agrees_with_board(&rows, source);
-    out.extend(checks::frustration_cards_are_reachable(
+    out.extend(checks::frustration_cards_are_reachable_bounded(
         &rows,
         &cardless,
         &local_prefixes,
+        &local_max,
         source,
     ));
     // AF-430.
