@@ -15222,7 +15222,15 @@ p.communicate(msg.encode())
             # 2 is an unreadable remote: the waiter's state is unknown, so keep
             # yielding (the cap still ends it) rather than read it as gone (L13).
             if [ "$_orc" = 2 ]; then _land_rl_say "verdict=land_remote_lease_yield_unread: could not read the wait refs after ${_ys}s; still yielding"; continue; fi
-            [ "$_orc" = 0 ] || { _yend="stopped waiting"; break; }
+            if [ "$_orc" != 0 ]; then
+              # The waiter's ref goes when it takes the lease, so the lease read
+              # above can predate the take that emptied the ref (AMUX-560: CI
+              # flaked "stopped waiting" where "took it" was true). Read the
+              # lease once more before naming why the yield ended.
+              _ycur="$(_land_rl_ls "$_r" "$_ref" 2>/dev/null)" || _ycur=""
+              if [ -n "$_ycur" ] && [ "$_ycur" != "$_cur" ]; then _yend="took it"; else _yend="stopped waiting"; fi
+              break
+            fi
           done
           _land_rl_say "verdict=land_remote_lease_yield_done: $_waiter $_yend after ${_ys}s"
           _w=$(( _w + _ys )); continue
