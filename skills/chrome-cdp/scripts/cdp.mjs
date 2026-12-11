@@ -14,7 +14,8 @@
 // CDP_NO_RELAY=1 connects directly. amux saved profiles (AMUX_PROFILE/CDP_PORT)
 // never show the modal and never use the relay.
 
-import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync, openSync } from 'fs';
+import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync, openSync, realpathSync } from 'fs';
+import { fileURLToPath } from 'url';
 import { homedir } from 'os';
 import { resolve } from 'path';
 import { spawn, execFileSync } from 'child_process';
@@ -59,10 +60,16 @@ function saveWorkerTabs(ids) {
   if (TABS_FILE) writeFileSync(TABS_FILE, JSON.stringify(ids), { mode: 0o600 });
 }
 
+// The daemon protocol's version, in its socket name. A tab daemon outlives
+// the script it started from (20 min idle, forever on a busy tab), so a
+// daemon from before the outbound hold would run writes unchecked. A new
+// client never connects to an older daemon; it starts its own.
+const DAEMON_PROTO = 'og1';
+
 function sockPath(targetId) {
   return IS_WINDOWS
-    ? `\\\\.\\pipe\\cdp-${targetId}`
-    : resolve(RUNTIME_DIR, `cdp-${targetId}.sock`);
+    ? `\\\\.\\pipe\\cdp-${DAEMON_PROTO}-${targetId}`
+    : resolve(RUNTIME_DIR, `cdp-${DAEMON_PROTO}-${targetId}.sock`);
 }
 
 // DRIVE AN AMUX SAVED PROFILE (AMUX-3674).
@@ -621,6 +628,65 @@ async function loadAllStr(cdp, sid, selector, intervalMs = 1500) {
 }
 
 // Send a raw CDP command and return the result as JSON
+// ---------------------------------------------------------------------------
+// The outbound hold (owner, 12-11 via mxp-tubescience: "make sure responses go
+// thru the amux outbound approval flow"). A worker posted to Slack as Ethan
+// through `cdp eval` (a fetch to chat.postMessage with the page's token) and
+// nothing held it: the hold covered only the amux browser. Every command that
+// can put words on a page now asks amux first, as the calling worker, with the
+// page's URL: POST /api/outbound/check, the same gate the amux browser uses.
+// On a site that messages people (app.slack.com, x.com, linkedin.com, ...) it
+// passes only inside the window the owner's approval of an OUT-n opened for
+// this worker. If amux cannot answer, the write is refused: the hold fails
+// closed.
+// ---------------------------------------------------------------------------
+
+/// What the gate needs to judge a command, or null for one that cannot write.
+export function outboundAction(cmd, args) {
+  if (cmd === 'type') return { action: 'type', script: '' };
+  if (cmd === 'eval') return { action: 'eval', script: String(args[0] || '') };
+  if (cmd !== 'evalraw') return null;
+  const method = String(args[0] || '');
+  const params = String(args[1] || '');
+  if (method === 'Input.insertText' || method.startsWith('DOM.set') || method === 'DOM.removeNode'
+      || (method === 'Input.dispatchKeyEvent' && /"text"\s*:/.test(params))) {
+    return { action: 'type', script: '' };
+  }
+  if (method.startsWith('Runtime.') || method.startsWith('Network.') || method.startsWith('Fetch.')
+      || method.startsWith('Page.addScript')) {
+    return { action: 'eval', script: params || method };
+  }
+  return null;
+}
+
+function amuxBase() {
+  try { return execFileSync('amux', ['url'], { encoding: 'utf8', timeout: 5000 }).trim(); }
+  catch { return (process.env.AMUX_URL || 'https://localhost:8824').trim(); }
+}
+
+/// Null when amux lets `worker` run this command on `url`; else the refusal.
+function outboundRefusal(worker, url, gate) {
+  let status = '', body = '';
+  try {
+    const out = execFileSync('curl', ['-sk', '--max-time', '10', '-w', '\n%{http_code}', '-X', 'POST',
+      '-H', 'Content-Type: application/json', '-H', `X-Amux-Session: ${worker}`,
+      '--data-binary', '@-', `${amuxBase()}/api/outbound/check`],
+      { encoding: 'utf8', timeout: 15000, input: JSON.stringify({ url, action: gate.action, script: gate.script, via: 'cdp' }) });
+    const nl = out.lastIndexOf('\n');
+    body = out.slice(0, nl); status = out.slice(nl + 1).trim();
+  } catch (e) {
+    status = '000'; body = String(e.message || e);
+  }
+  if (status === '200') return null;
+  let msg = `amux could not check the outbound hold (HTTP ${status}), so this write is refused`;
+  try {
+    const v = JSON.parse(body);
+    if (v.code) msg = `${v.code}: ${v.error || ''}${v.next ? `\nNext: ${v.next}` : ''}`;
+  } catch {}
+  process.stderr.write(`[amux] verdict=cdp_outbound_refused worker=${worker} http=${status}\n`);
+  return msg;
+}
+
 async function evalRawStr(cdp, sid, method, paramsJson) {
   if (!method) throw new Error('CDP method required (e.g. "DOM.getDocument")');
   let params = {};
@@ -764,10 +830,16 @@ async function runDaemon(targetId) {
   }
 
   // Handle a command
-  async function handleCommand({ cmd, args }) {
+  async function handleCommand({ cmd, args, worker }) {
     resetIdle();
     try {
       let result;
+      const gate = outboundAction(cmd, args);
+      if (gate) {
+        const info = await cdp.send('Target.getTargetInfo', { targetId });
+        const refused = outboundRefusal(worker || 'unattributed-cdp', info?.targetInfo?.url || '', gate);
+        if (refused) return { ok: false, error: refused };
+      }
       switch (cmd) {
         case 'list': {
           const pages = await getPages(cdp);
@@ -1280,7 +1352,10 @@ async function main() {
     process.exit(1);
   }
 
-  const response = await sendCommand(conn, { cmd, args: cmdArgs });
+  // Who is asking, for the outbound hold: a daemon is shared by every worker
+  // that drives this tab, so the identity travels with each command.
+  const worker = (process.env.AMUX_SESSION || process.env.AMUX_WORKER || '').trim();
+  const response = await sendCommand(conn, { cmd, args: cmdArgs, worker });
 
   if (response.ok) {
     if (response.result) console.log(response.result);
@@ -1290,4 +1365,14 @@ async function main() {
   }
 }
 
-main().catch(e => { console.error(e.message); process.exit(1); });
+// Run only as a program, so a test can import outboundAction without
+// starting a command.
+// Real paths on both sides: `amux cdp` runs a snapshot under /var/folders,
+// which macOS links to /private/var, and node reports the resolved one.
+const isMain = (() => {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+})();
+if (isMain) {
+  main().catch(e => { console.error(e.message); process.exit(1); });
+}

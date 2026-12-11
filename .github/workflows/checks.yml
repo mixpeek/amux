@@ -131,6 +131,10 @@ jobs:
         run: python3 scripts/site-funnel.py --self-test
       - name: browser methods registry and agent adapters
         run: node --test tests/browser-methods.test.mjs
+      # amux cdp asks the outbound hold before any command that can put words
+      # on a page (owner, 12-11: Slack DMs had gone out through cdp unheld).
+      - name: amux cdp outbound hold
+        run: node --test skills/chrome-cdp/scripts/cdp-outbound.test.mjs
       # The stall watchdog pages the owner only for a wake that is absent from
       # the worker's history after a retry, and counts a worker's own sends as
       # progress (2026-10-26 13:47Z false page).

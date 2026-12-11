@@ -279,6 +279,34 @@ pub fn window_in(conn: &Connection, worker: &str, host: &str, at: i64) -> Option
 
 // ── The browser gate ───────────────────────────────────────────────────────
 
+/// A site's API methods that only read (lowercased). A POST naming one of
+/// these and no send method is not a send.
+const SITE_API_READS: &[&str] = &[
+    "conversations.history", "conversations.replies", "conversations.info", "conversations.list",
+    "conversations.members", "users.conversations", "users.info", "users.list", "search.messages",
+    "auth.test", "team.info", "client.counts", "client.boot",
+];
+
+/// Whether EVERY fetch in a (lowercased) script targets a literal
+/// `.../api/<method>` URL whose method is a read. A fetch whose URL is a
+/// variable, another endpoint, or any write method makes it false, so one
+/// read method in a script cannot cover a write beside it.
+fn fetches_only_reads(lower: &str) -> bool {
+    static FETCH: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    // A pattern that cannot build reads every script as a write: fail closed.
+    let Some(re) = FETCH.get_or_init(|| regex::Regex::new(r#"fetch\s*\(\s*(['"`])([^'"`]*)['"`]"#).ok()) else {
+        return false;
+    };
+    let calls = lower.matches("fetch(").count() + lower.matches("fetch (").count();
+    let urls: Vec<&str> = re.captures_iter(lower).filter_map(|c| c.get(2).map(|m| m.as_str())).collect();
+    calls > 0
+        && urls.len() == calls
+        && urls.iter().all(|u| {
+            let path = u.split(['?', '#']).next().unwrap_or("");
+            path.rsplit_once("/api/").map(|(_, m)| SITE_API_READS.contains(&m)).unwrap_or(false)
+        })
+}
+
 /// Whether a browser action puts text into the page: typing, filling, a
 /// paste, a file upload, or script that writes into a field or clicks.
 pub fn action_writes(action: &str, body: &Value) -> bool {
@@ -290,10 +318,24 @@ pub fn action_writes(action: &str, body: &Value) -> bool {
         }
         "eval" => {
             let s = body.get("script").and_then(Value::as_str).unwrap_or("");
-            ["insertText", "execCommand", ".value=", ".value =", "innerText=", "innerText =", "textContent=",
-             "textContent =", "innerHTML=", "innerHTML =", "dispatchEvent", ".click(", ".submit(", "DataTransfer"]
+            let dom = ["insertText", "execCommand", ".value=", ".value =", "innerText=", "innerText =", "textContent=",
+                "textContent =", "innerHTML=", "innerHTML =", "dispatchEvent", ".click(", ".submit(", "DataTransfer"]
                 .iter()
-                .any(|p| s.contains(p))
+                .any(|p| s.contains(p));
+            // A script can also send without touching the page: a request to
+            // the site's own API with the page's token. On 12-11 a worker
+            // posted Slack DMs as the owner through `cdp eval` with a fetch to
+            // chat.postMessage, and none of the DOM patterns above matched.
+            let lower = s.to_ascii_lowercase();
+            let api = ["chat.postmessage", "chat.update", "chat.memessage", "chat.schedulemessage", "files.upload",
+                "files.completeuploadexternal", "sendbeacon", "xmlhttprequest", "websocket("]
+                .iter()
+                .any(|p| lower.contains(p));
+            // Slack's web API takes even its reads as a POST form, so a POST
+            // that names only read methods is a read (mxp-tubescience, 12-11:
+            // it reads a customer's replies with conversations.history).
+            let posts = (lower.contains("fetch(") || lower.contains("fetch (")) && lower.contains("post") && !fetches_only_reads(&lower);
+            dom || api || posts
         }
         _ => false,
     }
@@ -1034,6 +1076,26 @@ mod tests {
         assert!(action_writes("eval", &json!({"script": "document.execCommand('insertText', false, 'hi')"})));
         assert!(action_writes("eval", &json!({"script": "document.querySelector('button').click()"})));
         assert!(!action_writes("eval", &json!({"script": "document.title"})));
+        // 12-11: a Slack DM posted through `cdp eval` with the page's token.
+        let slack = "fetch('/api/chat.postMessage', {method: 'POST', body: new URLSearchParams({token, channel: 'D07', text: 'hi'})})";
+        assert!(action_writes("eval", &json!({"script": slack})));
+        assert!(action_writes("eval", &json!({"script": "x.callMethod('chat.update', {ts, text})"})));
+        assert!(action_writes("eval", &json!({"script": "fetch(u, {method:'POST'})"})));
+        assert!(!action_writes("eval", &json!({"script": "await (await fetch('/api/conversations.history')).json()"})),
+            "a read through the site's API is not a send");
+        let read = "fetch('/api/conversations.history', {method: 'POST', body: new URLSearchParams({token, channel: 'D07'})})";
+        assert!(!action_writes("eval", &json!({"script": read})), "Slack takes its reads as a POST form too");
+        let both = "await fetch('/api/conversations.history', {method:'POST'}); await fetch('/api/chat.postMessage', {method:'POST'})";
+        assert!(action_writes("eval", &json!({"script": both})), "a send method still counts beside a read");
+        // Land review F1-F3: a read beside a write it does not name.
+        for w in ["fetch('/api/conversations.history', {method:'POST'}); fetch('/api/chat.delete', {method:'POST', body:'ts=1'})",
+                  "fetch('/api/conversations.history'); fetch('/api/conversations.setPurpose', {method:'POST'})",
+                  "fetch('/api/conversations.history', {method:'POST'}); fetch('/services/hooks/inbound', {method:'POST'})",
+                  "fetch(url, {method:'POST'}); 'conversations.history'"] {
+            assert!(action_writes("eval", &json!({"script": w})), "{w}");
+        }
+        let two_reads = "await fetch('https://x.slack.com/api/conversations.replies?ts=1', {method:'POST'}); await fetch(`/api/users.info`, {method:'POST'})";
+        assert!(!action_writes("eval", &json!({"script": two_reads})), "only reads, every fetch a literal read URL");
         assert!(!action_writes("click", &json!({"x": 1, "y": 2})));
         assert!(!action_writes("scroll", &json!({"dy": 400})));
     }
