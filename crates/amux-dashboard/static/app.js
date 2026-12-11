@@ -22260,7 +22260,11 @@ async function _peekComputerLoad() {
   }
   // The newest screenshot is what the worker sees now: large, above the steps.
   const latest = rows.find(x => x.screenshot);
+  // Which desktop the worker used (owner, 12-11): your screen in the
+  // background, or in front when the worker is allowed the foreground.
+  const desk = latest && latest.desktop ? (/foreground/.test(latest.desktop) ? 'your screen, in front' : 'your screen, background') : '';
   list.innerHTML = (latest ? '<li class="pcu-now"><span class="pcu-now-label">Latest view · ' + esc(latest.apps || '') + ' · '
+      + (desk ? '<span class="pcu-desk" title="' + esc(latest.desktop) + '">' + esc(desk) + '</span> · ' : '')
       + esc(timeAgo(latest.ts / 1000)) + '</span><button type="button" class="pcu-shot pcu-shot-big" data-path="' + esc(latest.screenshot) + '" title="Open this screenshot"><img alt="What the worker saw last" src="'
       + esc(_authUrl(API + '/api/file/raw?path=' + encodeURIComponent(latest.screenshot))) + '"></button></li>' : '')
     + rows.map(x => {

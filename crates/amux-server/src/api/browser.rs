@@ -1402,6 +1402,24 @@ async fn start_inner(
     {
         return denied.response();
     }
+    // NEVER ON THE OWNER'S SCREEN BY DEFAULT (owner, 12-11: "worker clicks
+    // and typing never land on the screen Ethan is using"). A worker's start
+    // is headless unless it asks for a window; asking is refused unless that
+    // worker is switched on with AMUX_BROWSER_OWNER_SCREEN=1. The owner's own
+    // starts (no worker attribution) are unchanged.
+    if let Some(worker) = attrib.as_deref().filter(|w| !w.trim().is_empty()) {
+        if body.headless == Some(false) && !owner_screen_allowed(&home, worker) {
+            tracing::warn!(worker, profile = %body.profile, measured = true, n_considered = 1,
+                verdict = "browser_owner_screen_refused",
+                "browser: a worker asked for a visible window on the owner's screen; refused");
+            return err(StatusCode::FORBIDDEN, json!({
+                "ok": false, "code": "owner_screen_refused", "desktop": DESKTOP_OWNER_SCREEN,
+                "error": "a visible window opens on the owner's screen; workers run headless",
+                "next": format!("Drop headless:false (the page runs headless; the owner signs in through the dashboard Browser tab's live view), \
+                    use the sandbox desktop (amux computer), or ask the owner to set {OWNER_SCREEN_KEY}=1 for {worker}."),
+            }));
+        }
+    }
     // TAKEOVER GUARD (AMUX-3063). One browser per machine means start REPLACES
     // whatever is running — including another session's staged, logged-in
     // page. Refuse a cross-session replace unless the caller says takeover
@@ -1600,6 +1618,7 @@ async fn start_inner(
             // that wants the window can raise it with `amux browser identify`.
             let headless = body.headless.unwrap_or(true);
             let minimized = !headless && chrome::start_minimized_by_default();
+            v["desktop"] = json!(start_desktop(headless, minimized));
             if let Some(p) = headed_launch_pointer(headless, minimized, &body.profile) {
                 v["tell_the_human"] = json!(p);
             }
@@ -1937,6 +1956,30 @@ async fn status_inner() -> Response {
 /// about to write "please log in" to a person, and it is the surface every
 /// caller already reads without opting in (ethos rule 1).
 ///
+/// Which desktop a browser ran on, named in every start and route result.
+pub(crate) const DESKTOP_HEADLESS: &str = "headless: no window";
+pub(crate) const DESKTOP_OWNER_SCREEN: &str = "owner screen";
+pub(crate) const DESKTOP_OWNER_SCREEN_MINIMIZED: &str = "owner screen, minimized window";
+pub(crate) const DESKTOP_SANDBOX: &str = "sandbox desktop (amux computer)";
+/// The scoped switch that lets one worker open a visible window.
+pub(crate) const OWNER_SCREEN_KEY: &str = "AMUX_BROWSER_OWNER_SCREEN";
+
+pub(crate) fn start_desktop(headless: bool, minimized: bool) -> &'static str {
+    match (headless, minimized) {
+        (true, _) => DESKTOP_HEADLESS,
+        (false, true) => DESKTOP_OWNER_SCREEN_MINIMIZED,
+        (false, false) => DESKTOP_OWNER_SCREEN,
+    }
+}
+
+/// Process env first, then worker > group > global, like every scoped switch.
+fn owner_screen_allowed(home: &std::path::Path, worker: &str) -> bool {
+    crate::environment::resolve_in(home, crate::environment::Scope::Lane(worker), OWNER_SCREEN_KEY,
+        crate::environment::process(OWNER_SCREEN_KEY).as_deref())
+        .map(|r| matches!(r.value.trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
 /// `None` for a headless launch: there is no window, so the sentence would be a
 /// lie about the one state where it is easiest to believe.
 fn headed_launch_pointer(headless: bool, minimized: bool, profile: &str) -> Option<String> {
@@ -5260,6 +5303,22 @@ mod tests {
         Router::new()
             .nest("/api/browser", routes())
             .with_state(test_state())
+    }
+
+    /// Owner, 12-11: worker clicks never land on the owner's screen. A
+    /// worker asking for a visible window is refused before any launch.
+    #[tokio::test]
+    async fn a_workers_visible_window_is_refused_before_launch() {
+        assert_eq!(start_desktop(true, false), DESKTOP_HEADLESS);
+        assert_eq!(start_desktop(false, true), DESKTOP_OWNER_SCREEN_MINIMIZED);
+        if std::env::var(OWNER_SCREEN_KEY).is_ok() {
+            return; // the process env would allow it; nothing to assert here
+        }
+        let (st, v, _) = send(&app(), "POST", "/api/browser/start",
+            Some(r#"{"session":"owner-screen-test-worker","profile":"owner-screen-test","headless":false,"url":"about:blank"}"#)).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+        assert_eq!(v["code"], "owner_screen_refused", "{v}");
+        assert!(v["next"].as_str().unwrap_or("").contains(OWNER_SCREEN_KEY), "{v}");
     }
 
     async fn send(

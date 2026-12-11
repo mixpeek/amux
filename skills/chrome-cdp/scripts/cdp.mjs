@@ -1208,7 +1208,22 @@ async function main() {
     // AMUX_SESSION) it still opens where you are looking.
     const worker = !!process.env.AMUX_SESSION;
     const { targetId } = await cdp.send('Target.createTarget', worker ? { url, newWindow: true, background: true } : { url });
-    if (worker) process.stderr.write(`[amux] opened in a background window, not your active one (worker ${process.env.AMUX_SESSION})\n`);
+    // OFF THE OWNER'S SCREEN (owner, 12-11: "worker clicks and typing never
+    // land on the screen Ethan is using"). The background window is minimized
+    // at once, so it never sits in front of him; CDP input and screenshots
+    // reach the page without the window being shown.
+    let desktop = 'owner Chrome, active window';
+    if (worker) {
+      desktop = 'owner Chrome, background window';
+      try {
+        const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId });
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+        desktop = 'owner Chrome, minimized window';
+      } catch (e) {
+        process.stderr.write(`[amux] verdict=cdp_minimize_failed: ${e.message}\n`);
+      }
+      process.stderr.write(`[amux] desktop: ${desktop} (worker ${process.env.AMUX_SESSION})\n`);
+    }
     // Refresh cache; new tab may not appear in getTargets immediately, so add it manually
     const pages = await getPages(cdp);
     if (!pages.some(p => p.targetId === targetId)) {

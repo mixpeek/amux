@@ -264,7 +264,8 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
             &json!({ "ts": chrono::Utc::now().timestamp_millis(), "worker": w, "tool": tool,
                      "apps": label, "pid": pid, "window_id": window_id, "verdict": verdict,
                      "detail": mac::step_detail(&tool, &args),
-                     "code": code, "screenshot": shot, "ms": ms as u64 }),
+                     "code": code, "screenshot": shot, "ms": ms as u64,
+                     "desktop": mac_desktop(policy.foreground) }),
         )
     };
     let refuse = |r: mac::Refusal| {
@@ -347,10 +348,15 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     let shot = dir.join(format!("{stem}-{ms}.png"));
     let t0 = std::time::Instant::now();
     let res = mac::call(&tool, &args, Some(&shot)).await;
-    // An action that pulled its app forward gives the person theirs back
-    // (launch_app and bring_to_front ask for the front, so they keep it).
+    // An action that pulled its app forward gives the person theirs back.
+    // launch_app and bring_to_front ask for the front, and keep it only for a
+    // worker allowed the foreground (AMUX_MAC_FOREGROUND=1): otherwise the
+    // owner's own app comes back, so a worker's app never stays in front of
+    // him (owner, 12-11: "worker clicks and typing never land on the screen
+    // Ethan is using").
+    let keeps_front = policy.foreground && matches!(tool.as_str(), "launch_app" | "bring_to_front");
     let mut front_given_back = None;
-    if acting && !matches!(tool.as_str(), "launch_app" | "bring_to_front") {
+    if acting && !keeps_front {
         if let Some(before) = front_before.filter(|b| !targets.contains(b)) {
             let after = mac::frontmost(&home).await;
             if after.as_ref().is_some_and(|a| targets.contains(a))
@@ -384,7 +390,8 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
                 strip_images(o);
             }
             Json(json!({ "ok": true, "worker": w, "tool": tool, "apps": label, "result": v,
-                         "screenshot": shot_s, "pruned": pruned, "front_given_back": front_given_back }))
+                         "screenshot": shot_s, "pruned": pruned, "front_given_back": front_given_back,
+                         "desktop": mac_desktop(policy.foreground) }))
             .into_response()
         }
         Err(e) => {
@@ -402,6 +409,18 @@ async fn call(headers: HeaderMap, body: Option<Json<Value>>) -> Response {
                 json!({ "error": e, "code": "driver_error", "tool": tool }),
             )
         }
+    }
+}
+
+/// Which desktop a Mac-app call used. The driver works on this Mac's own
+/// display; with background delivery it never takes the owner's pointer and
+/// gives the front app back. A separate display for worker apps is the Mac
+/// app's to build (desktop/amux-computer.swift), so until then this says so.
+pub(crate) fn mac_desktop(foreground: bool) -> &'static str {
+    if foreground {
+        "owner screen, foreground (AMUX_MAC_FOREGROUND=1)"
+    } else {
+        "owner screen, background delivery: no pointer, front app given back"
     }
 }
 
