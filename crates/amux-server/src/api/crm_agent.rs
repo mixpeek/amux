@@ -420,8 +420,15 @@ async fn list_touches(State(state): State<AppState>, Query(q): Query<HashMap<Str
         // owner reads every email before one click sends the sequence.
         for t in rows.iter_mut().filter(|t| matches!(t["status"].as_str(), Some("planned" | "drafted"))) {
             let (seq, contact, step) = (t["sequence"].as_str().unwrap_or(""), t["contact_id"].as_str().unwrap_or(""), t["step"].as_i64().unwrap_or(0));
-            if let Some(later) = later_copy(&conn, seq, contact, step) {
+            let (seq, contact) = (seq.to_string(), contact.to_string());
+            if let Some(later) = later_copy(&conn, &seq, &contact, step) {
                 t["later_copy"] = later;
+            }
+            let (id, due) = (t["id"].as_str().unwrap_or("").to_string(), t["due_date"].as_str().unwrap_or("").to_string());
+            match super::crm_seq_approval::coverage(&conn, &id, &seq, &contact, &due) {
+                Some(Ok(c)) => t["covered_by"] = c,
+                Some(Err(why)) => t["awaiting"] = json!(why),
+                None => {}
             }
         }
         Ok(rows)

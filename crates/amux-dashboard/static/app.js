@@ -50689,11 +50689,24 @@ function _crmVoiceLine(t) {
     + (v.override ? ' · sent as written because: ' + esc(v.override) : '') + ' · ' + esc(linkText) + ' · ' + esc(slop) + '</span>';
 }
 
+// A sequence step its approved sequence covers needs no one: it is approved
+// on its due day (owner, 12-10: "Follow ups if part of the sequence should
+// not need approval"). One that waits says what it waits for.
+function _crmCoverLine(t) {
+  if (t.covered_by) return '<span class="crm-meta crm-covered">Approved by sequence ' + esc(t.covered_by.sequence) + (t.covered_by.goes_on ? ', sends ' + esc(_crmCoverDay(t.covered_by.goes_on)) : '') + '</span>';
+  if (t.awaiting && ['planned', 'drafted'].includes(t.status)) return '<span class="crm-meta crm-awaiting">Waits: ' + esc(t.awaiting) + '</span>';
+  return '';
+}
+function _crmCoverDay(d) {
+  const x = new Date(d + 'T12:00:00');
+  return isNaN(x) ? d : x.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
 function _crmTouchCard(t, withWho) {
   const open = ['planned', 'drafted', 'approved'].includes(t.status);
   const who = withWho ? '<button class="crm-link" data-id="' + esc(t.contact_id || t.account_id) + '" data-kind="' + (t.contact_id ? 'person' : 'company') + '" onclick="_crmOpen(this.dataset.kind,this.dataset.id)">' + esc(t.contact_name || t.account_name) + '</button> · ' : '';
   return '<div class="crm-ix crm-touch" data-id="' + esc(t.id) + '"><span class="crm-ix-head">' + who + esc([t.channel, t.action, t.sequence ? t.sequence + ' step ' + t.step : '', t.due_date ? 'due ' + t.due_date : '', t.assignee ? 'by ' + t.assignee : ''].filter(Boolean).join(' · '))
-    + ' <span class="cx-pill ' + (_CRM_TOUCH_PILL[t.status] || 'cx-idle') + '">' + esc(t.status) + '</span></span>'
+    + ' <span class="cx-pill ' + (t.covered_by ? 'cx-ok' : (_CRM_TOUCH_PILL[t.status] || 'cx-idle')) + '">' + esc(t.covered_by ? 'approved by sequence' : t.status) + '</span></span>'
+    + _crmCoverLine(t)
     + (open && t.status !== 'approved'
       ? '<textarea class="input crm-ta" aria-label="Touch text" data-id="' + esc(t.id) + '" onchange="_crmTouchText(this.dataset.id,this.value)">' + esc(t.body || '') + '</textarea>'
       : (t.body ? '<span class="crm-ix-text">' + esc(t.body) + '</span>' : ''))
@@ -50702,7 +50715,7 @@ function _crmTouchCard(t, withWho) {
     // A worker writes result_url: only an http(s) link becomes a link (never javascript:).
     + (t.result || t.result_url ? '<span class="crm-meta">' + esc(t.result || '') + (/^https?:\/\//i.test(t.result_url || '') ? ' · <a class="crm-link" target="_blank" rel="noopener" href="' + esc(t.result_url) + '">link</a>' : '') + '</span>' : '')
     + (open ? '<div class="crm-actions">'
-      + (t.status === 'drafted' ? '<button class="btn primary" data-id="' + esc(t.id) + '" onclick="_crmTouchApprove(this.dataset.id)">Approve</button>' : '')
+      + (t.status === 'drafted' && !t.covered_by ? '<button class="btn primary" data-id="' + esc(t.id) + '" onclick="_crmTouchApprove(this.dataset.id)">Approve</button>' : '')
       // An approved touch that happens off a screen (a call, a letter, a meeting) is recorded here.
       + (t.status === 'approved' ? '<button class="btn" data-id="' + esc(t.id) + '" onclick="_crmTouchDone(this.dataset.id)">Done</button>' : '')
       + '<button class="btn" data-id="' + esc(t.id) + '" onclick="_crmTouchSkip(this.dataset.id)">Skip</button></div>' : '')
@@ -50838,6 +50851,7 @@ async function _crmTouchHtml(t) {
   let foot = '';
   if (open) {
     const id = esc(t.id);
+    foot += _crmCoverLine(t);
     foot += '<div class="crm-actions crm-decide">'
       + (editing
         ? '<button class="btn primary" data-id="' + id + '" onclick="_crmSaveDraft(this.dataset.id)"' + dis + '>Save draft</button><button class="btn" onclick="_crm.editing=\'\';_crmDrawerRender()">Cancel</button>'

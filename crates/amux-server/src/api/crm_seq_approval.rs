@@ -189,6 +189,36 @@ pub(crate) fn covers(conn: &rusqlite::Connection, seq: &str, contact: &str) -> b
     rec.contacts.get(contact) == Some(&copy_hash(&copy))
 }
 
+/// Whether a waiting touch needs the owner (owner, 12-10 09:03: "Follow ups if
+/// part of the sequence should not need approval"). A drafted or planned step
+/// of an approved, unpaused sequence whose person is covered is approved by the
+/// sequence on its due day (not before: approving picks the inbox and counts
+/// against today's cap), so it reads as covered, never as waiting for the
+/// owner: Ok({sequence, version, goes_on}). Otherwise Err(why it waits).
+/// None for a touch with no sequence.
+pub(crate) fn coverage(conn: &rusqlite::Connection, touch: &str, seq: &str, contact: &str, due: &str) -> Option<Result<Value, String>> {
+    if seq.is_empty() {
+        return None;
+    }
+    if let Some(why) = paused_hold(conn, touch) {
+        return Some(Err(why));
+    }
+    let held: i64 = conn.query_row("SELECT COALESCE(seq_hold,0) FROM crm_touches WHERE id=?1", [touch], |r| r.get(0)).unwrap_or(0);
+    if held != 0 {
+        return Some(Err("the owner held this touch: it waits for an approval of its own".into()));
+    }
+    if covers(conn, seq, contact) {
+        let v = recorded(conn, seq).map(|r| r.version.chars().take(8).collect::<String>()).unwrap_or_default();
+        return Some(Ok(json!({ "sequence": seq, "version": v, "goes_on": due })));
+    }
+    Some(Err(match recorded(conn, seq) {
+        Some(r) if !r.version.is_empty() && version(conn, seq).as_deref() != Some(r.version.as_str()) =>
+            format!("{seq} changed since its approval: re-approve the sequence"),
+        Some(r) if !r.version.is_empty() => format!("this person joined {seq} after its approval: approve the new enrollees"),
+        _ => format!("{seq} is not approved yet"),
+    }))
+}
+
 /// Why a touch may not go out now because its sequence is paused, if it is.
 /// Read by approve_in_as, the CRM sender and the browser window.
 pub(crate) fn paused_hold(conn: &rusqlite::Connection, touch: &str) -> Option<String> {
@@ -975,6 +1005,36 @@ mod tests {
         assert_eq!(logged, 1, "who approved what is kept");
         // An unchanged approved sequence asks nothing again.
         assert!(waiting(&state.store.read().unwrap()).unwrap().is_empty());
+    }
+
+    // Owner, 12-10 09:03: "Follow ups if part of the sequence should not need
+    // approval". A later step planned after the approval reads as covered by
+    // the sequence (approved on its day), not as waiting for the owner; after
+    // a change it says it waits for a re-approve.
+    #[tokio::test]
+    async fn a_later_step_of_an_approved_sequence_reads_covered_not_waiting() {
+        let (app, state, seq, ids) = setup(linkedin_steps()).await;
+        enroll(&app, &seq, &ids[..1]).await;
+        assert_eq!(approve_now(&app, &seq).await.0, StatusCode::OK);
+        let (s2, who) = (seq.clone(), ids[0].clone());
+        state.store.write_async(move |c| {
+            c.execute("INSERT INTO crm_touches (id, contact_id, channel, action, sequence, step, status, due_date, created, updated) \
+                       VALUES ('TCH-777', ?1, 'linkedin', 'dm', ?2, 2, 'drafted', '2099-01-05', 1, 1)", rusqlite::params![who, s2])?;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).await.unwrap();
+        let row = |app: Router, who: String| async move {
+            let (_, t) = call(&app, "GET", &format!("/touches?contact_id={who}"), &OWNER, None).await;
+            t.as_array().unwrap().iter().find(|x| x["id"] == "TCH-777").cloned().unwrap()
+        };
+        let r = row(app.clone(), ids[0].clone()).await;
+        assert_eq!((r["covered_by"]["sequence"].as_str(), r["covered_by"]["goes_on"].as_str()), (Some(seq.as_str()), Some("2099-01-05")), "{r}");
+        assert!(r.get("awaiting").is_none(), "{r}");
+        let mut steps = linkedin_steps();
+        steps[1]["template"] = json!("Thanks, {first_name}. A new line.");
+        call(&app, "PATCH", &format!("/sequences/{seq}"), &OWNER, Some(json!({"steps": steps}))).await;
+        let r = row(app.clone(), ids[0].clone()).await;
+        assert!(r.get("covered_by").is_none(), "{r}");
+        assert!(r["awaiting"].as_str().unwrap_or("").contains("re-approve"), "{r}");
     }
 
     // A stale version is refused with the new summary, and a step-copy change
