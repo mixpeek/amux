@@ -894,6 +894,18 @@ fn design_budget_ms(target: &str) -> f64 {
 fn outlier_ms() -> f64 {
     env_f64("AMUX_AUTOFIX_OUTLIER_MS", 10_000.0).max(250.0)
 }
+/// A slow request logged while the host's 1-minute load was at least this many
+/// times its core count is a candidate for the overloaded-host tail rule
+/// (AMUX-537). `AMUX_AUTOFIX_OUTLIER_OVERLOAD_X`.
+fn outlier_overload_x() -> f64 {
+    env_f64("AMUX_AUTOFIX_OUTLIER_OVERLOAD_X", 2.0).max(1.0)
+}
+/// ...and only while the route's slow calls stay under this share of its calls
+/// in the window, so a sustained slowdown (AMUX-3907: 1,055 slow rows) still
+/// files. `AMUX_AUTOFIX_OUTLIER_TAIL_RATE`.
+fn outlier_tail_rate() -> f64 {
+    env_f64("AMUX_AUTOFIX_OUTLIER_TAIL_RATE", 0.02).clamp(0.0, 1.0)
+}
 /// How many times a dead route must be hit by a browser before it is a card.
 fn dead_route_min_hits() -> i64 {
     env_i64("AMUX_AUTOFIX_DEAD_ROUTE_MIN_HITS", 3).max(1)
@@ -3282,6 +3294,51 @@ fn detect_latency_with_scan_cap(
                 ),
             ));
             continue;
+        }
+        // A TAIL ON AN OVERLOADED HOST IS NOT A ROUTE FAULT (AMUX-537).
+        //
+        // `GET /api/board` filed three times for one-minute bursts (11.1 s,
+        // 11.6 s, 4.6 s) while the host's load was 11-15 on 4 cores, against a
+        // 24 h median of 0.46 s over 101 calls. The card's own text says the
+        // floor holds no baseline and tells the reader to check the load, and
+        // AMUX-80, closed for the same cause, refiled here the moment it
+        // closed. The two facts the reader was told to check are both in the
+        // data this arm already holds, so check them here and say so:
+        //   1. the worst row was logged under load >= `outlier_overload_x()` x cores, and
+        //   2. the slow calls are a small share (<= `outlier_tail_rate()`) of the
+        //      route's calls in the window.
+        // Either missing (no load recorded, no total, or a rate above the bound)
+        // files as before, so a sustained slowdown and an unmeasured row both
+        // still reach a card. A suppression is RECORDED, not silent.
+        if let (Some(load), Some(cores)) = (worst_load1, host_ncpu()) {
+            let (lt, rt) = totals.get(&target).copied().unwrap_or((0, 0));
+            let total = lt + rt;
+            let share = if total > 0 { n_over_budget as f64 / total as f64 } else { 1.0 };
+            let load_x = load / cores.max(1) as f64;
+            if total > 0 && load_x >= outlier_overload_x() && share <= outlier_tail_rate() {
+                tracing::info!(
+                    target = %target, measured = true, n_considered = total,
+                    n_over = n_over_budget, load_x = load_x, share = share,
+                    verdict = "latency_tail_on_overloaded_host",
+                    "latency outlier not filed: a tail on an overloaded host"
+                );
+                suppressed.push(sup(
+                    DetectorKind::Latency,
+                    &format!("latency|outlier|{method}|{target}|{}", last_ts as i64),
+                    &format!(
+                        "worst {:.1}s on {method} {target} was logged at 1-minute load {load:.1} on \
+                         {cores} cores ({load_x:.1}x, rule at {:.1}x), and the {n_over_budget} slow \
+                         call(s) are {:.2}% of {total} calls in the window (rule at {:.1}%). That is \
+                         a tail on an overloaded host, not this route's own fault. A sustained \
+                         slowdown (a higher share) or a row with no load recorded still files.",
+                        worst / 1000.0,
+                        outlier_overload_x(),
+                        share * 100.0,
+                        outlier_tail_rate() * 100.0
+                    ),
+                ));
+                continue;
+            }
         }
         // OCCURRENCE IDENTITY in the signature (AMUX-3472). An outlier report
         // is about SPECIFIC requests, not a standing condition — but the
@@ -16535,6 +16592,41 @@ mod tests {
             sig1, sig3,
             "a NEW slow request must be a NEW signature, filed whatever became of the old card"
         );
+    }
+
+    /// AMUX-537: one slow call on an overloaded host, against a route that is
+    /// otherwise fast, is a tail and is recorded as suppressed. The same call
+    /// with the host quiet, with no load recorded, or amid many slow calls, files.
+    #[tokio::test]
+    async fn a_lone_slow_call_on_an_overloaded_host_is_a_recorded_tail_not_a_card() {
+        let cores = host_ncpu().unwrap_or(4).max(1) as f64;
+        for (load, extra_slow, expect_card, why) in [
+            (Some(cores * 3.0), 0usize, false, "overloaded host, one slow call in ~100"),
+            (Some(cores * 0.2), 0, true, "quiet host: the route itself"),
+            (None, 0, true, "no load recorded: unmeasured files"),
+            (Some(cores * 3.0), 5, true, "overloaded but sustained (6 slow in 106): files"),
+        ] {
+            let (st, _d) = state();
+            let now = unix_now();
+            let mk = |ts: f64, ms: f64| Row {
+                ts, method: "GET", path: "/api/board", family: "/api/board",
+                status: 200, body: "", worker: "", ua: "curl/8", ms,
+            };
+            for i in 0..100 { log_row(&st, mk(now - 3000.0 - i as f64, 300.0)); }
+            for i in 0..extra_slow { log_row(&st, mk(now - 2500.0 - i as f64, 12_000.0)); }
+            log_row(&st, mk(now - 100.0, 11_000.0));
+            if let Some(l) = load {
+                st.store.write(move |conn| {
+                    conn.execute("UPDATE _amux_request_log SET load1 = ?1 WHERE latency_ms >= 10000", [l])?;
+                    Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+                }).unwrap();
+            }
+            let (found, supp) = detect_latency(&st.store.read().unwrap(), now);
+            let filed = found.iter().any(|f| f.signature.starts_with("latency|outlier|GET|/api/board"));
+            assert_eq!(filed, expect_card, "{why}");
+            let recorded = supp.iter().any(|x| x.reason.contains("overloaded host"));
+            assert_eq!(recorded, !expect_card, "{why}: a suppression must be recorded, a card must not also be");
+        }
     }
 
     /// A single absurd request files on its own rather than being folded into a
