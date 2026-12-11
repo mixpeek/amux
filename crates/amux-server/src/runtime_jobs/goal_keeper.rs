@@ -881,13 +881,10 @@ pub enum Decision {
 }
 
 /// The minimum gap between two continuations of one worker, by anyone.
-/// A worker's goal, and its transcript tail only when it has one.
-fn goal_and_tail(path: &std::path::Path) -> (Option<Goal>, Vec<serde_json::Value>) {
-    let goal = cached_goal(path).ok().flatten();
-    let records = if goal.is_some() { crate::api::session_verbs::iter_jsonl_tail(path, 6_000_000) } else { Vec::new() };
-    TAILS_PARSED.fetch_add(goal.is_some() as u64, std::sync::atomic::Ordering::Relaxed);
-    TAILS_SKIPPED.fetch_add(goal.is_none() as u64, std::sync::atomic::Ordering::Relaxed);
-    (goal, records)
+/// Whether the keeper's decision reads the transcript tail: only for a goal
+/// that is active and not met (decide_with skips the rest before any record).
+fn wants_tail(res: &Resolved) -> bool {
+    res.active && res.state != "met"
 }
 
 /// Transcript tails the keeper parsed (a worker with a goal) and skipped (no
@@ -1194,10 +1191,11 @@ async fn tick(app: crate::api::AppState) {
         // worker's JSONL each tick, goal or not, was the server's largest CPU
         // cost (Mac cpu RCA 20261211-021148: 1382 of ~4000 samples, server at
         // 286-309%, about 60 idle workers and almost none with a goal).
-        let (records, footer, goal) = tokio::task::spawn_blocking(move || {
-            let (goal, records) = goal_and_tail(&path);
+        let tail_path = path.clone();
+        let (footer, goal) = tokio::task::spawn_blocking(move || {
+            let goal = cached_goal(&path).ok().flatten();
             let footer = footer_goal_active(&n2).unwrap_or(false);
-            (records, footer, goal)
+            (footer, goal)
         })
         .await
         .unwrap_or_default();
@@ -1230,6 +1228,18 @@ async fn tick(app: crate::api::AppState) {
                 continue;
             }
         }
+        // The tail is parsed only when the decision can use it: a met or
+        // inactive goal is skipped by decide_with before it reads a record.
+        // Most idle workers carry an old met or cleared goal, so gating on
+        // "has a goal" alone still parsed nearly all of them (re-measured
+        // after b1c14e8f3: 1239 samples against 1382).
+        let records = if wants_tail(&res) {
+            TAILS_PARSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            tokio::task::spawn_blocking(move || crate::api::session_verbs::iter_jsonl_tail(&tail_path, 6_000_000)).await.unwrap_or_default()
+        } else {
+            TAILS_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Vec::new()
+        };
         let now_s = now as i64;
         let account_changed_at = crate::api::session_verbs::observe_claude_account_change(now_s);
         let gate = limit_gate(&records, now_s, account_changed_at);
@@ -1458,17 +1468,14 @@ mod loop_tests {
 
 #[cfg(test)]
 mod tests {
-    // Mac cpu RCA 20261211-021148: a worker with no goal costs no tail parse.
+    // Mac cpu RCA 20261211-021148: a met or inactive goal costs no tail parse.
     #[test]
-    fn a_worker_without_a_goal_is_not_parsed() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("t.jsonl");
-        std::fs::write(&p, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n".repeat(50)).unwrap();
-        let before = TAILS_SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
-        let (goal, records) = goal_and_tail(&p);
-        assert!(goal.is_none());
-        assert!(records.is_empty(), "no goal, no parse");
-        assert!(TAILS_SKIPPED.load(std::sync::atomic::Ordering::Relaxed) > before);
+    fn only_an_active_unmet_goal_reads_the_tail() {
+        let r = |state: &'static str, active: bool| super::Resolved { state, why: String::new(), active, footer: Some(active) };
+        assert!(wants_tail(&r("unmet", true)));
+        assert!(!wants_tail(&r("met", true)));
+        assert!(!wants_tail(&r("cleared", false)));
+        assert!(!wants_tail(&r("unmet", false)));
     }
 
     /// mixpeek-dev 2026-10-31 21:43-22:01Z: tubescience-parity's turn had
