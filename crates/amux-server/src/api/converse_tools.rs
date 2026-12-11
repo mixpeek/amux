@@ -225,10 +225,22 @@ fn urldecode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn scope_refusal(worker: &str, others: &[String]) -> Plan {
+/// The workers this call names that `worker` may not message, with the send
+/// path's own reason. Converse carries the worker's REACH (owner, 2026-12-11
+/// 4:05pm, MSG-141697: "exactly like amux send from that worker"): an admin
+/// worker reaches every worker, a grouped one the members of its groups and
+/// open groups, a paired peer its pair. `reach` is that check:
+/// session_verbs::peer_input_refusal, not a second copy of it.
+fn unreachable(others: &[String], reach: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    others.iter().filter_map(|o| reach(o).map(|why| (o.clone(), why))).collect()
+}
+
+fn reach_refusal(worker: &str, refused: &[(String, String)]) -> Plan {
+    let names: Vec<&str> = refused.iter().map(|(o, _)| o.as_str()).collect();
     Plan::Refuse {
-        code: "converse_scope_refused",
-        why: format!("this conversation acts only on {worker}; {} is another worker. Open Converse from that worker to act on it.", others.join(", ")),
+        code: "converse_reach_refused",
+        why: format!("this conversation has {worker}'s reach, and {worker} may not message {}: {}",
+            names.join(", "), refused.first().map(|(_, w)| w.as_str()).unwrap_or("")),
     }
 }
 
@@ -296,6 +308,12 @@ pub(crate) fn boundary_refusal(registry: &[toml::Table], worker: &str, method: &
 /// Decide what a tool call is, and refuse it before anything is sent when it
 /// cannot go. Pure: no I/O, so every refusal is unit-testable.
 pub(crate) fn plan(registry: &[toml::Table], worker: &str, name: &str, raw_args: &Value) -> Plan {
+    let reach = |other: &str| super::session_verbs::peer_input_refusal(worker, other).map(|r| r.reason);
+    plan_with(registry, worker, name, raw_args, &reach)
+}
+
+/// `plan` with the reach check passed in, so a test can name who is reachable.
+pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_args: &Value, reach: &dyn Fn(&str) -> Option<String>) -> Plan {
     let args = parse_args(raw_args);
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     match name {
@@ -357,19 +375,21 @@ pub(crate) fn plan(registry: &[toml::Table], worker: &str, name: &str, raw_args:
             }
             let is_worker = |n: &str| super::session_verbs::env_path(n).exists();
             if matches!(tool, "session" | "ask") {
-                let others = other_workers_named(worker, "", &args, &is_worker);
-                let named = s("worker");
-                if !others.is_empty() {
-                    return scope_refusal(worker, &others);
+                // These tools name a worker by definition, so a name with no worker behind it
+                // is refused rather than dropped: dropping it skipped the reach check.
+                let named = other_workers_named(worker, "", &args, &|_: &str| true);
+                if let Some(n) = named.iter().find(|n| !is_worker(n)) {
+                    return Plan::Refuse { code: "converse_tool_bad_args", why: format!("no worker named {n}") };
                 }
-                if !named.is_empty() && named.split('@').next() != Some(worker) {
-                    return scope_refusal(worker, &[named]);
+                let refused = unreachable(&named, reach);
+                if !refused.is_empty() {
+                    return reach_refusal(worker, &refused);
                 }
             }
             if tool == "call" {
-                let others = other_workers_named(worker, &s("path"), args.get("body").unwrap_or(&Value::Null), &is_worker);
-                if !others.is_empty() {
-                    return scope_refusal(worker, &others);
+                let refused = unreachable(&other_workers_named(worker, &s("path"), args.get("body").unwrap_or(&Value::Null), &is_worker), reach);
+                if !refused.is_empty() {
+                    return reach_refusal(worker, &refused);
                 }
                 let method = s("method").to_uppercase();
                 let path = s("path");
@@ -800,16 +820,39 @@ mod tests {
         assert_eq!(other_workers_named("w1", "/api/sessions", &Value::Null, &workers), none, "the list names nobody");
     }
 
+    /// Owner, 2026-12-11 4:05pm (MSG-141697): Converse carries the worker's
+    /// reach, decided by the send path's check. A worker it may message is
+    /// reachable; one it may not is refused with that check's reason.
     #[test]
-    fn ask_and_session_reach_only_this_worker() {
-        // No env files in the test home: an unregistered name is still refused
-        // when it is named as the tool's `worker`.
-        let p = plan(&registry(), "w1", "amux_ask", &json!({"worker": "other-lane", "text": "hi"}));
-        assert!(matches!(p, Plan::Refuse { code: "converse_scope_refused", .. }), "{p:?}");
-        let p = plan(&registry(), "w1", "amux_session", &json!({"worker": "w1"}));
+    fn converse_reaches_the_workers_the_worker_may_message() {
+        let d = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(d.path());
+        std::fs::create_dir_all(super::super::session_verbs::sessions_dir()).unwrap();
+        for w in ["w1", "peer-in-group", "outsider"] {
+            std::fs::write(super::super::session_verbs::env_path(w), "CC_DIR=/tmp\n").unwrap();
+        }
+        let reach = |o: &str| (o == "outsider").then(|| "worker group boundary refused: w1 -> outsider".to_string());
+        let p = plan_with(&registry(), "w1", "amux_ask", &json!({"worker": "peer-in-group", "text": "hi"}), &reach);
+        assert!(matches!(p, Plan::Mcp { .. }), "a worker in reach: {p:?}");
+        let p = plan_with(&registry(), "w1", "amux_ask", &json!({"worker": "outsider", "text": "hi"}), &reach);
+        match p {
+            Plan::Refuse { code, why } => {
+                assert_eq!(code, "converse_reach_refused");
+                assert!(why.contains("worker group boundary"), "the send path's own reason: {why}");
+            }
+            other => panic!("an unreachable worker is refused: {other:?}"),
+        }
+        let p = plan_with(&registry(), "w1", "amux_call", &json!({"method": "POST", "path": "/api/sessions/outsider/send", "body": {"text": "x"}}), &reach);
+        assert!(matches!(p, Plan::Refuse { code: "converse_reach_refused", .. }), "{p:?}");
+        let p = plan_with(&registry(), "w1", "amux_call", &json!({"method": "POST", "path": "/api/sessions/peer-in-group/send", "body": {"text": "x"}}), &reach);
         assert!(matches!(p, Plan::Mcp { .. }), "{p:?}");
-        let p = plan(&registry(), "w1", "amux_session", &json!({"worker": "w1@chat"}));
-        assert!(matches!(p, Plan::Mcp { .. }), "{p:?}");
+        let p = plan_with(&registry(), "w1", "amux_session", &json!({"worker": "w1@chat"}), &reach);
+        assert!(matches!(p, Plan::Mcp { .. }), "its own chat is itself: {p:?}");
+        // A name with no worker behind it is refused, never passed on unchecked.
+        for tool in ["amux_ask", "amux_session"] {
+            let p = plan_with(&registry(), "w1", tool, &json!({"worker": "deleted-or-misspelled", "text": "hi"}), &|_: &str| None);
+            assert_eq!(p, Plan::Refuse { code: "converse_tool_bad_args", why: "no worker named deleted-or-misspelled".into() }, "{tool}");
+        }
     }
 
     #[test]

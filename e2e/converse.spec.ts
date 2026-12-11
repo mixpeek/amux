@@ -638,10 +638,29 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     await expect(refusedRow.locator('time')).toHaveText(/\d{1,2}:\d{2}:\d{2}/);
     await expect(log.locator('.vx-log-refused', { hasText: 'converse_tool_unknown' })).toHaveCount(1);
 
-    // ── one worker only (owner, 2026-12-11 7:58) ─────────────────────────
-    const scoped = await call('call_other', 'amux_session', { worker: 'some-other-worker' });
-    expect(scoped.refused, scoped.output).toBe(true);
-    expect(scoped.code).toBe('converse_scope_refused');
+    // ── the worker's reach (owner, 2026-12-11 4:05pm, MSG-141697) ────────
+    // Converse reaches what the worker may message, by the send path's own
+    // check: a peer in its group yes, a worker outside its groups no.
+    const R = Math.random().toString(36).slice(2, 7);
+    const uiTok = await page.evaluate(() => (window as any)._AMUX_UI_TOKEN as string);
+    const grp = `e2e-reach-${R}`;
+    expect((await request.patch(`/api/sessions/${encodeURIComponent(worker)}/config`, { headers: auth, data: { tags: [grp] } })).status()).toBeLessThan(300);
+    const peer = `vx-peer-${R}`, outsider = `vx-out-${R}`;
+    expect((await request.post('/api/sessions', { headers: auth, data: { name: peer, dir: '/tmp', start: false, tags: [grp] } })).status()).toBe(201);
+    expect((await request.post('/api/sessions', { headers: auth, data: { name: outsider, dir: '/tmp', start: false, tags: [`e2e-elsewhere-${R}`] } })).status()).toBe(201);
+    const out = await call('call_out', 'amux_session', { worker: outsider });
+    expect(out.refused, out.output).toBe(true);
+    expect(out.code).toBe('converse_reach_refused');
+    expect(out.output).toContain('worker group boundary');
+    const inReach = await call('call_peer', 'amux_session', { worker: peer });
+    expect(inReach.code, 'a worker in its group is in reach: ' + inReach.output).not.toBe('converse_reach_refused');
+    expect(inReach.refused).toBeFalsy();
+    // The fixtures live in this test's throwaway home; deleted here when the
+    // checks pass, discarded with the home when they do not.
+    await safeCleanup('delete reach peer', () => request.post(`/api/sessions/${encodeURIComponent(peer)}/delete`,
+      { headers: { ...auth, 'X-Amux-UI-Token': uiTok }, data: {} }));
+    await safeCleanup('delete reach outsider', () => request.post(`/api/sessions/${encodeURIComponent(outsider)}/delete`,
+      { headers: { ...auth, 'X-Amux-UI-Token': uiTok }, data: {} }));
 
     // ── several channels at once, logged as they happen (same ask) ───────
     // The model starts two calls in one reply: each is in the log the moment
@@ -692,11 +711,11 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
       return full.ended_at ? 'final' : 'mid';
     }, { timeout: 15_000 }).toBe('final');
     const ids = full.tool_calls.map((t: any) => t.call_id);
-    expect(ids.slice(0, 5), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown', 'call_other']);
-    expect(ids.slice(5).sort(), 'the two parallel calls').toEqual(['call_cards', 'call_term']);
+    expect(ids.slice(0, 6), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown', 'call_out', 'call_peer']);
+    expect(ids.slice(6).sort(), 'the two parallel calls').toEqual(['call_cards', 'call_term']);
     expect(full.tool_calls[1].result.status).toBe(200);
     expect(JSON.stringify(full.tool_calls[1].result)).toContain(worker);
-    expect(full.usage.tool_calls).toBe(7);
+    expect(full.usage.tool_calls).toBe(8);
     // The record keeps both: the transcript, and the log as `events`.
     expect(full.turns.every((t: any) => t.role !== 'system')).toBe(true);
     expect(full.turns.some((t: any) => t.text.includes('File a card for the converse test'))).toBe(true);
