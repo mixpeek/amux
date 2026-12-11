@@ -1,5 +1,83 @@
 [
   {
+    "hash": "e2248802438a869764612d45d733f176b5e5627b",
+    "short": "e2248802",
+    "title": "See which model every worker runs before you delegate",
+    "date": "2026-12-11",
+    "type": "feat",
+    "tags": [
+      "cli",
+      "workers",
+      "delegation"
+    ],
+    "description": "amux workers now lists each worker's name, status, provider and the model it is running right now, live workers first. Filter by any word, such as amux workers opus, to find a worker on a stronger model for a review or a cheaper one for bulk work. Workers use the same list, so they can hand a task to the right peer on their own."
+  },
+  {
+    "hash": "7f7cafe6005c9afb5e2c75e251421d8d848f76f2",
+    "short": "7f7cafe6",
+    "title": "Talk to a worker by voice, and it acts as that worker",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "voice",
+      "ios",
+      "workers"
+    ],
+    "description": "The Converse tab now holds a full-duplex voice conversation that acts as the worker it speaks for: it can ask the worker's chat companion, send to its terminal when you say so, and use amux's own tools under that worker's permissions. On iPhone the call is a native call, so it keeps going with the phone locked. Anything that needs your approval, such as a held email or a payment, still waits for you."
+  },
+  {
+    "hash": "4f77b4bf7bc5c7cc6395afcf1de75fe138c602fb",
+    "short": "4f77b4bf",
+    "title": "Record your screen from the Mac, a browser or your iPhone",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "recording",
+      "mac",
+      "ios"
+    ],
+    "description": "The Record tab now records a window, a dragged region or the whole screen, with the full audio of a call, on the Mac app, desktop browsers and iOS. Recordings are saved to your recordings folder, where any worker can open them, for example to write up a meeting or a bug report."
+  },
+  {
+    "hash": "bf5aeb6ea20c6d3949c5cead3b57fcdf65ee4309",
+    "short": "bf5aeb6e",
+    "title": "Pin a passage or a file to a worker",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "workers",
+      "context",
+      "api"
+    ],
+    "description": "Highlight text in a worker's terminal and press Pin to save it to that worker, or pin files to a worker over the API. The worker's pinned list shows the passages and files beside its pinned messages, so the reference material for a job stays with the worker doing it."
+  },
+  {
+    "hash": "8b0c760bb6751119d8bb4a45211ffc76673f3d8b",
+    "short": "8b0c760b",
+    "title": "Type # to attach a file you opened recently",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "composer",
+      "files",
+      "ux"
+    ],
+    "description": "Typing # in a worker's message box now lists the files you opened recently in amux, with the ones opened in that worker first. Keep typing to filter by name, then pick one to attach its path to the message. Markdown headings are left alone."
+  },
+  {
+    "hash": "fda090ad86666c2fb0ba0178e07c01f4a6b8e70b",
+    "short": "fda090ad",
+    "title": "Schedules stop waking a worker for every event",
+    "date": "2026-12-10",
+    "type": "feat",
+    "tags": [
+      "scheduler",
+      "cost",
+      "automation"
+    ],
+    "description": "When a worker's own watcher fires a schedule again inside its cooldown, amux now folds those runs into one run at the end of the window, which reads everything that piled up. Creating or editing a schedule also tells you which scheduling practices it breaks, such as a frequent model schedule with no check that skips idle runs. Fewer wasted turns means lower model spend."
+  },
+  {
     "hash": "186005a8148ffc4160d3ddfd4c14d34069d22261",
     "short": "186005a8",
     "title": "Approve a CRM sequence once, and it all goes out",
