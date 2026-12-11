@@ -2900,6 +2900,51 @@ except Exception:
 PY
 }
 
+# REQUESTS FOLLOW A HANDOFF (owner, 2026-12-11, MSG-140892). An orchestrator
+# that forwards an owner request to another worker records where it went, in
+# ~/.amux/requests-routed.json: {"<id>": [{"to", "by", "at"}]}. `amux requests`
+# then closes it from the receiving worker's commit and shows the chain.
+# Recorded by `amux requests route MSG-<id> <worker>`, and by `amux send` when
+# the text names an owner request this worker received (MSG-<id>); a request
+# someone else received is not routed by naming it.
+_record_request_routes() {
+  local to="$1" text="$2" check="${3:-received}"
+  local AMUX_API="${AMUX_API:-$(cmd_url)}"
+  TO="$to" TEXT="$text" CHECK="$check" ME="${AMUX_SESSION:-owner}" API="$AMUX_API" \
+  ROUTES="${AMUX_HOME:-$HOME/.amux}/requests-routed.json" python3 - <<'PY'
+import json, os, re, subprocess, sys, tempfile, time
+to, text, check, me, api, path = (os.environ[k] for k in ("TO", "TEXT", "CHECK", "ME", "API", "ROUTES"))
+ids = sorted(set(re.findall(r"MSG-(\d+)", text)))
+if not ids or not to:
+    sys.exit(0)
+try:
+    data = json.load(open(path))
+except (OSError, ValueError):
+    data = {}
+done = []
+for mid in ids:
+    if check == "received":
+        out = subprocess.run(["curl", "-sk", "--max-time", "10", api + "/api/history/" + mid], capture_output=True, text=True).stdout
+        try:
+            h = json.loads(out)
+        except ValueError:
+            continue
+        if not isinstance(h, dict) or h.get("sender") != "owner" or h.get("session") != me:
+            continue
+    hops = data.setdefault(mid, [])
+    if any(x.get("to") == to for x in hops):
+        continue
+    hops.append({"to": to, "by": me, "at": int(time.time())})
+    done.append("MSG-" + mid)
+if done:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+    print("routed %s to %s (verdict=request_routed): it closes when %s lands a commit citing it" % (", ".join(done), to, to), file=sys.stderr)
+PY
+}
+
 _send_via_api() {
   local name="$1" text="$2" nb="${3:-}"
   _warn_second_person_resend "$name" "$text"
@@ -2952,7 +2997,7 @@ PYEOF
     # answering — so it is the moment to reconcile anything sent unstamped
     # while it was down (AMUX-2670). Best-effort: never let reconciliation
     # affect the result of the send the user actually asked for.
-    [[ $rc -eq 0 ]] && { _flush_unstamped_ledger || true; return 0; }
+    [[ $rc -eq 0 ]] && { _record_request_routes "$name" "$text" || true; _flush_unstamped_ledger || true; return 0; }
     [[ $rc -eq 2 ]] && return 1   # server understood and refused — do NOT fall back
     [[ $rc -eq 4 ]] && return 1   # held but unconfirmed: said so; never resend
   fi
@@ -3043,7 +3088,7 @@ print(
 )
 PYEOF
       # Same reconciliation point as the first attempt: the server answered.
-      [[ $rc -eq 0 ]] && { _flush_unstamped_ledger || true; return 0; }
+      [[ $rc -eq 0 ]] && { _record_request_routes "$name" "$text" || true; _flush_unstamped_ledger || true; return 0; }
       [[ $rc -eq 2 ]] && return 1
       [[ $rc -eq 4 ]] && return 1
       if [[ $rc -eq 3 ]]; then
@@ -11454,6 +11499,12 @@ print(("linked MSG-%s to %s: %s" % (mid, sha, reason)) if sha else ("closed MSG-
 PY
     return $?
   fi
+  if [[ "${1:-}" == "route" ]]; then
+    local id="${2:-}" to="${3:-}"
+    [[ "$id" =~ ^(MSG-)?[0-9]+$ && -n "$to" ]] || die "usage: amux requests route MSG-<id> <worker>"
+    _record_request_routes "$to" "MSG-${id#MSG-}" any
+    return $?
+  fi
   if [[ "${1:-}" == "reply" ]]; then
     local id="${2:-}"
     [[ "$id" =~ ^(MSG-)?[0-9]+$ ]] || die "usage: amux requests reply MSG-<id>"
@@ -11480,6 +11531,8 @@ if not d.get("ended"): print("(turn still open)")'
 Usage: amux requests [<worker>...|--all] [--days N] [--open] [--json]
        amux requests close [--sha <commit>] MSG-<id> <reason>
        amux requests reply MSG-<id>    what the worker answered, from its transcript
+       amux requests route MSG-<id> <worker>   record that you handed it to <worker>
+                                       (amux send records it when the text names the request)
 
 The owner's requests to a worker (default: $AMUX_SESSION) and where each one
 stands: open, on main, live (in the running build), or closed.
@@ -11691,9 +11744,28 @@ seen_stranded, strays = {}, []
 by_session = {}
 for h in owner_hist:
     by_session.setdefault(h.get("session"), []).append(h)
+# HANDOFFS (owner, 2026-12-11, MSG-140892): requests an orchestrator routed on
+# (`amux requests route`, or `amux send` naming them). A routed request lands
+# from the receiving worker's commit, shows on the receiver's list too, and
+# carries its chain: owner -> receiver -> routed-to worker(s) -> sha.
+try:
+    routed = json.load(open(os.path.join(os.path.dirname(closed_path), "requests-routed.json")))
+except (OSError, ValueError):
+    routed = {}
+def repo_of(sess):
+    if not sess:
+        return ""
+    cand = [str(c) for c in (sess.get("worktree"), sess.get("dir")) if c and os.path.isdir(str(c))]
+    r = cand[0] if cand else ""
+    if r:
+        r = subprocess.run(["git", "-C", r, "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() or r
+    return r
 for w in workers:
     s = sessions.get(w)
     hist = by_session.get(w, []) if owner_hist else get("/api/history?session=%s&limit=2000" % w)
+    if hist is not None:
+        routed_in = [mid for mid, hops in routed.items() if any(x.get("to") == w for x in hops)]
+        hist = list(hist) + [history_row(mid) for mid in routed_in]
     if s is None or hist is None:
         unmeasured.append(w)
         continue
@@ -11707,24 +11779,37 @@ for w in workers:
     lm = landed(repo)
     sm = stranded(repo)
     for h in hist:
-        if h.get("session") != w or h.get("sender") != "owner" or h.get("kind") != "human":
+        hops = routed.get(str(h.get("id")), [])
+        arrived = h.get("session") != w and any(x.get("to") == w for x in hops)
+        if (h.get("session") != w and not arrived) or h.get("sender") != "owner" or h.get("kind") != "human":
             continue
-        if now - h["ts"] > days * 86400000:
+        if arrived and h.get("session") in workers:
+            continue  # listed once, under the worker that received it
+        if now - h.get("ts", 0) > days * 86400000:
             continue
         text = (h.get("text") or "").strip()
         if len(text) < 4 or ACK.match(text):
             dropped += 1
             continue
         mid = str(h["id"])
+        row_repo = repo
         sha = lm.get(mid) or (closed.get(mid) or {}).get("sha")
+        if not sha:
+            # Routed on: the worker it went to lands it, in its own repo.
+            for hop in hops:
+                rt = repo_of(sessions.get(hop.get("to")))
+                got = landed(rt).get(mid) if rt else None
+                if got:
+                    sha, row_repo = got, rt
+                    break
         if sha:
-            ok = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", sha, "origin/main"], capture_output=True).returncode == 0
+            ok = subprocess.run(["git", "-C", row_repo, "merge-base", "--is-ancestor", sha, "origin/main"], capture_output=True).returncode == 0
             if not ok:
                 sha = None  # a linked sha that is not on origin/main lands nothing
         if mid in closed and not sha:
             st, ev = "closed", closed[mid]["reason"]
         elif sha:
-            lv = live(repo, sha)
+            lv = live(row_repo, sha)
             # A repo this server never deploys cannot become "live": its landed
             # work is finished, not held (AF-1058: amux-gtm read 10 "not live").
             # Decided by the repo, not by live() being None: an unreachable
@@ -11732,7 +11817,7 @@ for w in workers:
             if lv is not None:
                 st = "live" if lv else "on-main"
             else:
-                st = "on-main" if os.path.isdir(os.path.join(repo, "crates", "amux-server")) else "landed"
+                st = "on-main" if os.path.isdir(os.path.join(row_repo, "crates", "amux-server")) else "landed"
             ev = sha[:9]
         elif ("MSG-" + mid) in answered_for(w):
             # The server's rule, not a second copy of it (AF-1059): a question
@@ -11746,8 +11831,14 @@ for w in workers:
             st, ev = "stranded", sm[mid]["stray"][0][0][:9]
             seen_stranded[mid] = True
         rows.append({"worker": w, "id": "MSG-" + mid, "age_h": round((now - h["ts"]) / 3600000, 1),
-                     "status": st, "evidence": ev, "repo": repo, "isolated": bool(s.get("isolated")),
+                     "status": st, "evidence": ev, "repo": row_repo, "isolated": bool(s.get("isolated")),
                      "text": re.sub(r"\s+", " ", text)[:200]})
+        if hops:
+            rows[-1]["routed_to"] = [x.get("to") for x in hops]
+            rows[-1]["chain"] = " -> ".join(["owner", h.get("session") or "?"] + [x.get("to") or "?" for x in hops]
+                                            + ([sha[:9]] if sha else []))
+            if arrived:
+                rows[-1]["routed_from"] = h.get("session")
         if st == "stranded":
             rows[-1]["where"] = sm[mid]["stray"][0][1]
     # Older than the window: still listed, because nothing else will show it.
@@ -11871,6 +11962,8 @@ for r in sorted(rows, key=lambda r: (order[r["status"]], r["worker"], -r["age_h"
                                               "" if answered else r["evidence"][:10], r["text"][:90]))
     if answered:  # the reply is the disposition, too long for the sha column
         print("%59s %s" % ("", r["evidence"][:120]))
+    if r.get("chain"):
+        print("%59s chain: %s" % ("", r["chain"][:110]))
     if r.get("task"):
         print("%59s closed during task: %s" % ("", r["task"][:80]))
     if r.get("e2e"):
