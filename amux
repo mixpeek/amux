@@ -7942,6 +7942,70 @@ cmd_computer() {
 # to the server's existing configurable helper-model seam. The server never
 # receives a filesystem path it can open, which matters for remote/Tailscale
 # callers: a label cannot become a read primitive on the host.
+# amux workers [TEXT] [--all] [--json]
+# The fleet as a delegation roster: each worker's status, the provider and
+# model it is running now, and what it does. Owner, 12-11: "make it so workers
+# are aware of the models each worker does which helps with delegation".
+# The model is the live one the server reports (active_model: the worker's own
+# report or its transcript), else the configured one; "?" when neither is known.
+# TEXT keeps rows whose name, model or description contain it.
+cmd_workers() {
+  local AMUX_API="${AMUX_API:-$(cmd_url)}" all=0 json=0 q="" arg
+  while [[ $# -gt 0 ]]; do
+    arg="$1"; shift
+    case "$arg" in
+      --all) all=1 ;;
+      --json) json=1 ;;
+      -h|--help) echo "amux workers [TEXT] [--all] [--json]   each worker's status, provider/model and description"; return 0 ;;
+      -*) die "amux workers: unknown option '$arg'" ;;
+      *) q="$arg" ;;
+    esac
+  done
+  # The list is megabytes at fleet size: it goes through stdin, never argv or env.
+  _curl -sk --max-time 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/sessions" \
+    | ALL="$all" JSON="$json" Q="$q" ME="${AMUX_SESSION:-}" python3 -c "$(cat <<'PY'
+import json, os, sys
+try:
+    rows = json.load(sys.stdin)
+    assert isinstance(rows, list)
+except Exception:
+    sys.stderr.write("amux workers: the server did not return a worker list\n")
+    raise SystemExit(1)
+q = os.environ["Q"].lower()
+out = []
+for s in rows:
+    if s.get("archived") and os.environ["ALL"] != "1":
+        continue
+    model = s.get("active_model") or s.get("model") or ""
+    r = {
+        "name": s.get("name", ""),
+        "status": s.get("status", ""),
+        "provider": s.get("provider", ""),
+        "model": model,
+        "model_source": (s.get("model_source") or "") if s.get("active_model") else ("configured" if model else ""),
+        "type": s.get("worker_type", ""),
+        "isolated": bool(s.get("isolated")),
+        "desc": " ".join(str(s.get("desc") or "").split()),
+    }
+    if q and q not in (r["name"] + " " + r["model"] + " " + r["provider"] + " " + r["desc"]).lower():
+        continue
+    out.append(r)
+out.sort(key=lambda r: (r["status"] not in ("active", "working"), r["name"]))
+if os.environ["JSON"] == "1":
+    print(json.dumps(out, indent=1))
+    raise SystemExit(0)
+known = sum(1 for r in out if r["model"])
+for r in out:
+    flag = " (isolated: no peer sends)" if r["isolated"] else ""
+    me = " (you)" if r["name"] == os.environ["ME"] else ""
+    prov = f'{r["provider"]}/{r["model"] or "?"}'
+    print(f'{r["name"]:<28} {r["status"]:<9} {prov:<34} {r["desc"][:90]}{me}{flag}')
+sys.stderr.write(f"amux workers: {len(out)} workers listed, model known for {known} "
+                 f"(live model from the worker's report or transcript; configured otherwise)\n")
+PY
+)"
+}
+
 _delegate_read_body() {
   QUESTION="${QUESTION:-}" python3 - "$@" <<'PY'
 import json, os, pathlib, sys
@@ -8180,6 +8244,7 @@ ${BOLD}Coordination:${RESET}
 
 ${BOLD}Info:${RESET}
   amux ls                        List all workers with status and previews
+  amux workers [TEXT] [--json]   Every worker's status, provider/model and role: who to delegate to
   amux info <name>               Show worker config details
   amux defaults [show|edit|reset] Manage global default flags
   amux whoami                    Live worker identity vs inherited env (mismatch warns)
@@ -17539,6 +17604,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     cdp)              shift; cmd_cdp "$@" ;;
     computer|cu)     shift; cmd_computer "$@" ;;
     delegate)        shift; cmd_delegate "$@" ;;
+    workers|who)     shift; cmd_workers "$@" ;;
     delegate-job|dj) shift; cmd_delegate_job "$@" ;;
     get)              shift; cmd_get "$@" ;;
     crm)              shift; cmd_crm "$@" ;;
