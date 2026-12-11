@@ -6623,15 +6623,26 @@ pub fn detect_disk(now: f64, home: &std::path::Path) -> (Vec<Finding>, Vec<Suppr
         signature,
         title,
         evidence,
-        recheck: "df -h /System/Volumes/Data; tmutil listlocalsnapshots /; \
-                  curl -sk $AMUX_URL/api/debug/storage"
-            .into(),
+        recheck: disk_recheck_command(),
         owner: None,
         count: 1,
         last_ts: now,
         parked_until: None,
     });
     (out, suppressed)
+}
+
+/// The disk card's re-check command, platform-correct (AMUX-444). The macOS
+/// form (`/System/Volumes/Data`, `tmutil`) cannot run on Linux, so a worker
+/// told to "run this first" got command-not-found instead of a re-check.
+fn disk_recheck_command() -> String {
+    if cfg!(target_os = "macos") {
+        "df -h /System/Volumes/Data; tmutil listlocalsnapshots / | wc -l; \
+         curl -sk $AMUX_URL/api/debug/storage"
+            .into()
+    } else {
+        "df -h /; curl -sk $AMUX_URL/api/debug/storage".into()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -10109,6 +10120,19 @@ fn parse_ts(s: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    /// AMUX-444: the disk card's re-check must be runnable on the host OS.
+    #[test]
+    fn disk_recheck_command_matches_the_host_platform() {
+        let cmd = disk_recheck_command();
+        assert!(cmd.contains("/api/debug/storage"));
+        if cfg!(target_os = "macos") {
+            assert!(cmd.contains("tmutil"));
+        } else {
+            assert!(cmd.starts_with("df -h /;"), "{cmd}");
+            assert!(!cmd.contains("tmutil") && !cmd.contains("/System/Volumes"), "{cmd}");
+        }
+    }
+
     /// A finding naming a worker with no board is filed where it can be read
     /// (gs12 review: MG-2063/2092/2123 sat on an isolated worker's board).
     #[test]
