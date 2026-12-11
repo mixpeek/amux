@@ -9321,6 +9321,48 @@ function sessionConfiguredModel(s) {
   return flagValue((s && s.flags) || '', '--model') || (s && s.active_model) || (s && s.model) || providerDefaultModel(provider);
 }
 
+// A MODEL OR PROVIDER CHANGE SHOWS ONLY ONCE IT TOOK EFFECT (owner, 12-11).
+// The server records each change as `model_change` {model, provider, state,
+// why} and settles it against what the worker is seen running. While it is
+// not applied, the card names what is pending and why, rather than showing
+// the new model as if it were running.
+const _MODEL_CHANGE_TEXT = {
+  turn_end: 'when this turn ends',
+  next_start: 'at next start',
+  failed: 'did not apply',
+  refused: 'refused',
+};
+function _modelChangePending(s) {
+  const c = s && s.model_change;
+  if (!c || !_MODEL_CHANGE_TEXT[c.state]) return null;
+  // A settled refusal or failure is news for ten minutes, then the badge goes.
+  if ((c.state === 'refused' || c.state === 'failed') && c.at && (Date.now() / 1000 - c.at) > 600) return null;
+  return c;
+}
+function _modelChangeBadge(s) {
+  const c = _modelChangePending(s);
+  if (!c) return '';
+  const target = (c.provider && c.provider !== sessionProvider(s) ? providerLabel(c.provider) + ' ' : '') + (c.model || '');
+  const bad = c.state === 'failed' || c.state === 'refused';
+  return '<span class="badge model-change' + (bad ? ' model-change-bad' : '') + '" data-state="' + esc(c.state) + '" title="' + esc(c.why || '') + '">'
+    + (bad ? '' : '&rarr; ') + esc(target) + ' &middot; ' + esc(_MODEL_CHANGE_TEXT[c.state]) + '</span>';
+}
+// What the server said about a model/provider change, in one toast.
+async function _modelChangeToast(session, r) {
+  if (!r || _isLocallyQueued(r)) return;
+  let d = {};
+  try { d = await r.clone().json(); } catch (e) { d = {}; }
+  const c = d.change || {};
+  // A provider change names the provider (land review F2); a model change the model.
+  const what = d.provider ? providerLabel(d.provider) + (d.model ? ' (' + d.model + ')' : '') : (d.model || 'the new setting');
+  if (c.state === 'applied') showToast(session + ' is now on ' + what + (c.why ? ' (' + c.why + ')' : ''));
+  else if (c.state === 'turn_end') showToast(session + ' is mid-turn: it switches to ' + what + ' when this turn ends');
+  else if (c.state === 'next_start') showToast(session + ' is not running: it starts on ' + what);
+  else if (c.state === 'refused' || c.state === 'failed') showToast(session + ': ' + (c.why || d.error || 'the change did not apply'));
+  else if (!r.ok) showToast(session + ': ' + (d.error || ('the change was not saved (' + r.status + ')')));
+  else if (d.message) showToast(session + ': ' + d.message);
+}
+
 function providerYoloFlag(provider) {
   if (provider === 'codex' || provider === 'ollama') return '--dangerously-bypass-approvals-and-sandbox';
   // muse spells it like gemini, NOT like codex: `--yolo` (it also accepts
@@ -10756,7 +10798,8 @@ function _renderSessionCard(s) {
       ${s.ephemeral ? `<span class="badge ephemeral" title="Ephemeral fan-out worker${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}">eph${s.ephemeral_parent ? ' of ' + esc(s.ephemeral_parent) : ''}</span>` : ''}
       ${effort ? `<span class="badge effort" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Reasoning effort — click to change">${esc(effort)}</span>` : ''}
       ${(s.tags||[]).map(g => `<span class="grp-chip" title="Filter by group ${esc(g)}" onclick="event.stopPropagation();toggleTagFilter('${escJs(g)}')">${esc(g)}</span>`).join('')}
-      ${model ? `<span class="badge model card-model-inline" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Change model">${esc(model)}</span>` : ''}
+      ${model ? `<span class="badge model card-model-inline" onclick="event.stopPropagation();editField('${s.name}','model','${esc(model)}','${esc(provider)}')" title="Change model">${esc(_modelChangePending(s) && s.active_model ? s.active_model : model)}</span>` : ''}
+      ${_modelChangeBadge(s)}
     </div>` : ''}
     ${!s.running ? `<div style="padding:var(--space-1-5) 0 var(--space-0-5);" onclick="event.stopPropagation()">
       <button class="btn primary" style="width:100%;" onclick="doStart('${s.name}')">&#x25B6; Start</button>
@@ -15199,15 +15242,17 @@ async function submitEdit() {
   } else if (field === 'model') {
     const payload = { model: val };
     if (_effortVal !== null) payload.effort = _effortVal;  // Claude only
-    await apiCall(API + '/api/sessions/' + session + '/config', {
+    const r = await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
       body: JSON.stringify(payload)
     });
+    await _modelChangeToast(session, r);
   } else if (field === 'provider') {
-    await apiCall(API + '/api/sessions/' + session + '/config', {
+    const r = await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ provider: val })
     });
+    await _modelChangeToast(session, r);
   } else if (field === 'effort') {
     await apiCall(API + '/api/sessions/' + session + '/config', {
       method: 'PATCH', headers: {'Content-Type':'application/json'},

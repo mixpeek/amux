@@ -4592,16 +4592,20 @@ use crate::config::amux_home;
 /// python_fleet_sessions, once in board linkage) — 226 filesystem reads
 /// per request collapsed to ~113.
 fn load_meta(name: &str) -> serde_json::Value {
-    fn meta_cache() -> &'static std::sync::Mutex<(f64, BTreeMap<String, serde_json::Value>)> {
-        static CACHE: std::sync::OnceLock<
-            std::sync::Mutex<(f64, BTreeMap<String, serde_json::Value>)>,
-        > = std::sync::OnceLock::new();
-        CACHE.get_or_init(|| std::sync::Mutex::new((0.0, BTreeMap::new())))
+    // Also keyed on the meta write generation: a list built right after a
+    // write (a model change recorded, then the dashboard refetching within
+    // 2 s) read the pre-write meta from this cache, so the card showed no
+    // pending change (land gate, model-change.spec.ts).
+    type MetaCache = (f64, u64, BTreeMap<String, serde_json::Value>);
+    fn meta_cache() -> &'static std::sync::Mutex<MetaCache> {
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<MetaCache>> = std::sync::OnceLock::new();
+        CACHE.get_or_init(|| std::sync::Mutex::new((0.0, 0, BTreeMap::new())))
     }
     let now = chrono::Utc::now().timestamp() as f64;
+    let generation = crate::api::session_verbs::meta_generation();
     if let Ok(c) = meta_cache().lock() {
-        if now - c.0 < 2.0 {
-            if let Some(v) = c.1.get(name) {
+        if now - c.0 < 2.0 && c.1 == generation {
+            if let Some(v) = c.2.get(name) {
                 return v.clone();
             }
         }
@@ -4614,13 +4618,45 @@ fn load_meta(name: &str) -> serde_json::Value {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(serde_json::Value::Null);
     if let Ok(mut c) = meta_cache().lock() {
-        if now - c.0 >= 2.0 {
-            c.1.clear();
+        if now - c.0 >= 2.0 || c.1 != generation {
+            c.2.clear();
             c.0 = now;
+            c.1 = generation;
         }
-        c.1.insert(name.to_string(), val.clone());
+        c.2.insert(name.to_string(), val.clone());
     }
     val
+}
+
+/// Whether a running model is the one asked for. The picker sends aliases
+/// (`opus`, `sonnet`) while workers report full ids (`claude-opus-5-5`): a
+/// bare alias matches a full id that has it as one dash-separated part. A full
+/// id matches only itself, or itself plus a date suffix (`-20251001`) or a
+/// context tag (`[1m]`): `gpt-4o` is not `gpt-4o-mini` (land review F1).
+pub(crate) fn model_matches(active: &str, want: &str) -> bool {
+    let norm = |s: &str| s.trim().to_ascii_lowercase().split('[').next().unwrap_or("").to_string();
+    let (a, w) = (norm(active), norm(want));
+    if a.is_empty() || w.is_empty() {
+        return false;
+    }
+    if a == w {
+        return true;
+    }
+    let dated = |long: &str, short: &str| {
+        long.strip_prefix(short).and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|d| d.len() >= 6 && d.chars().all(|c| c.is_ascii_digit()))
+    };
+    if dated(&a, &w) || dated(&w, &a) {
+        return true;
+    }
+    let alias = |x: &str| !x.contains('-') && !x.contains('/');
+    (alias(&w) && a.split('-').any(|p| p == w)) || (alias(&a) && w.split('-').any(|p| p == a))
+}
+
+/// True once per (worker, request): a sweep runs every poll, the log line once.
+fn model_change_first_sight(name: &str, at: i64) -> bool {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, i64)>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default).lock().map(|mut s| s.insert((name.to_string(), at))).unwrap_or(false)
 }
 
 fn confirmed_active_model(meta: &serde_json::Value, provider: &str) -> String {
@@ -7140,6 +7176,11 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
                 env.get("CC_BACKEND").map(String::as_str),
             ),
         }));
+        // Set apart from the literal above: that macro is at its recursion limit.
+        if let Some(row) = out.last_mut() {
+            row["model_confirmed_at"] = if confirmed_model.is_empty() { serde_json::Value::Null } else { meta["active_model_confirmed_at"].clone() };
+            row["model_change"] = meta[crate::api::session_verbs::MODEL_CHANGE_KEY].clone();
+        }
         // The worker's Claude Code /goal, measured or why not (the same
         // goal_status record the goal keeper reads). Set after the literal:
         // the json! above is at the macro recursion limit.
@@ -7903,7 +7944,11 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                     // stays empty unless the harness itself said otherwise,
                     // which is the whole point of preferring the report
                     // endpoint over a scraper.
-                    if report_current {
+                    // A switch confirmed AFTER this report is newer than it:
+                    // the report still names the model the worker was on.
+                    let older_than_switch = v["model_source"] == "confirmed-switch"
+                        && (ts as i64) < v["model_confirmed_at"].as_i64().unwrap_or(0);
+                    if report_current && !older_than_switch {
                         if let Some(m) = rep["model"].as_str().filter(|m| !m.is_empty()) {
                             v["active_model"] = json!(m);
                             v["model_source"] = json!("self-report");
@@ -7967,6 +8012,47 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                 v["tokens"] = json!({"input": t, "output": 0, "total": t});
                 v["tokens_source"] = json!("transcript");
             }
+        }
+    }
+
+    // WHERE A REQUESTED MODEL/PROVIDER CHANGE STANDS (owner, 12-11). The
+    // PATCH recorded `model_change`; here it meets what the worker is seen
+    // running. Seen on it: applied. Still waiting past the turn-end hold, or
+    // started since without it: failed, logged once as
+    // verdict=model_change_not_applied so a sweep catches it.
+    for v in out.iter_mut() {
+        let Some(name) = v["name"].as_str().map(str::to_string) else { continue };
+        let Some(ch) = v["model_change"].as_object().cloned() else { continue };
+        let st = ch.get("state").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let want = ch.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let at = ch.get("at").and_then(|x| x.as_i64()).unwrap_or(0);
+        let age = signals.now as i64 - at;
+        if st == "applied" || st == "refused" || st == "failed" {
+            // Settled. Kept on the row for a while so the UI can confirm it.
+            if age > 600 && st == "applied" {
+                v["model_change"] = serde_json::Value::Null;
+            }
+            continue;
+        }
+        let active = v["active_model"].as_str().unwrap_or("").to_string();
+        let started = signals.started.get(&name).copied().unwrap_or(0.0) as i64;
+        let (new_state, why) = if !active.is_empty() && model_matches(&active, &want) {
+            ("applied", format!("seen running {active}"))
+        } else if st == "turn_end" && age > 35 * 60 {
+            ("failed", format!("still not on {want} {} minutes after the request", age / 60))
+        } else if st == "next_start" && started > at && !active.is_empty() && age > 120 {
+            ("failed", format!("started since the request but runs {active}, not {want}"))
+        } else {
+            continue;
+        };
+        if let Some(o) = v["model_change"].as_object_mut() {
+            o.insert("state".into(), json!(new_state));
+            o.insert("why".into(), json!(why));
+        }
+        if new_state == "failed" && model_change_first_sight(&name, at) {
+            tracing::warn!(session = %name, model = %want, why = %why, measured = true, n_considered = 1,
+                verdict = "model_change_not_applied",
+                "a requested model/provider change did not take effect");
         }
     }
 
@@ -8381,6 +8467,21 @@ pub(crate) fn api_retry_in(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod status_authority_tests {
+    /// The picker's alias and the worker's reported id are the same model
+    /// (owner, 12-11: a change shows only once it took effect).
+    #[test]
+    fn a_requested_alias_matches_the_full_id_the_worker_reports() {
+        assert!(super::model_matches("claude-opus-5-5", "opus"));
+        assert!(super::model_matches("claude-opus-5-5", "claude-opus-5-5[1m]"));
+        assert!(super::model_matches("gpt-6-luna", "gpt-6-luna"));
+        assert!(!super::model_matches("claude-sonnet-5-5", "opus"));
+        assert!(!super::model_matches("", "opus"), "an unknown running model is not a match");
+        assert!(!super::model_matches("gpt-4o-mini", "gpt-4o"), "a longer id is another model (land review F1)");
+        assert!(super::model_matches("claude-haiku-4-5-20251001", "claude-haiku-4-5"), "a date suffix is the same model");
+        assert!(!super::model_matches("claude-opus-4-8", "claude-opus-5-5"));
+        assert!(super::model_change_first_sight("w-mc", 1) && !super::model_change_first_sight("w-mc", 1), "logged once per request");
+    }
+
     use super::*;
 
     /// Every rule `derive_status_explain` can stamp must have an authority

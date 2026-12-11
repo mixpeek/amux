@@ -778,6 +778,8 @@
   @media (max-width: 600px) { .sched-modal-foot .btn { min-height: 44px; } }
   .badge.auto-continue { background: color-mix(in srgb, color-mix(in srgb, var(--accent) 93%, var(--card)) 20%, transparent); color: color-mix(in srgb, var(--accent) 93%, var(--card)); }
   .badge.model { background: color-mix(in srgb, var(--cyan) 20%, transparent); color: var(--cyan); }
+  .badge.model-change { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow); white-space: nowrap; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .badge.model-change-bad { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red); }
   .badge.effort { background: color-mix(in srgb, color-mix(in srgb, var(--purple) 81%, var(--on-solid)) 18%, transparent); color: color-mix(in srgb, var(--purple) 81%, var(--on-solid)); cursor: pointer; }
   .badge.provider { cursor: pointer; }
   .badge.claude { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }

@@ -1315,6 +1315,12 @@ pub(crate) fn load_meta(name: &str) -> Map<String, Value> {
 /// claim set older than this process's last meta write.
 static META_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// How many meta writes this process has made: a cache of meta reads keys on
+/// it so a write is never hidden by the cache (sessions_legacy::load_meta).
+pub(crate) fn meta_generation() -> u64 {
+    META_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn save_meta(name: &str, meta: &Map<String, Value>) {
     write_meta(name, meta);
     // After the write, so a claim set built mid-write is never kept.
@@ -21355,6 +21361,35 @@ fn write_swap_config(
 /// A model/provider switch is the one moment the harness has direct evidence
 /// that a configured model became the running model. Keep that fact separate
 /// from provider self-reports, which may belong to the previous process life.
+/// The model or provider change the owner asked for, and where it stands
+/// (owner, 12-11: a change "is either delayed or doesn't happen at all";
+/// the UI shows it only once it took effect, or says why not). Kept in the
+/// worker's meta as `model_change` and published on /api/sessions:
+///
+/// - `applied`    the running agent is on it (or it restarted onto it)
+/// - `turn_end`   the worker is mid-turn; delivered when the turn ends
+/// - `next_start` the worker is not running; it starts on the new value
+/// - `refused`    the agent refused the id; nothing changed
+/// - `failed`     it did not take (`why` says how); logged as
+///   verdict=model_change_not_applied
+pub(crate) const MODEL_CHANGE_KEY: &str = "model_change";
+
+pub(crate) fn record_model_change(name: &str, provider: &str, model: &str, state: &str, why: &str) {
+    let mut meta = load_meta(name);
+    meta.insert(MODEL_CHANGE_KEY.into(), json!({
+        "model": model, "provider": provider, "state": state, "why": why, "at": now_i64(),
+    }));
+    save_meta(name, &meta);
+    if state == "failed" {
+        tracing::warn!(session = name, provider, model, why, measured = true, n_considered = 1,
+            verdict = "model_change_not_applied",
+            "a requested model/provider change did not take effect");
+    } else {
+        tracing::info!(session = name, provider, model, state, measured = true, n_considered = 1,
+            verdict = "model_change_recorded", "a model/provider change was recorded");
+    }
+}
+
 fn set_confirmed_active_model(name: &str, provider: &str, model: Option<&str>) {
     let mut meta = load_meta(name);
     if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
@@ -37375,7 +37410,20 @@ async fn deliver_hot_config(state: &AppState, name: &str, cmd: &str, ack: &str) 
                     tracing::info!(session = %n, cmd = %c, measured = true, n_considered = 1,
                         verdict = "hot_config_held_to_turn_end", "a mid-turn config switch was delivered at the turn boundary");
                     let before = tmux_capture(&n, 40).await;
-                    let _ = deliver_hot_config_now(&st, &n, &c, &a, before).await;
+                    let outcome = deliver_hot_config_now(&st, &n, &c, &a, before).await;
+                    // The change was reported as "applies when the turn ends";
+                    // say whether it did, so the card and a sweep can tell.
+                    if let Some(model) = c.strip_prefix("/model ") {
+                        match outcome {
+                            HotOutcome::Applied => {
+                                set_confirmed_active_model(&n, "claude", Some(model));
+                                record_model_change(&n, "claude", model, "applied", "delivered when the turn ended");
+                            }
+                            HotOutcome::Failed(why) => record_model_change(&n, "claude", model, "failed",
+                                &format!("delivered when the turn ended, but {why}")),
+                            HotOutcome::Queued => {}
+                        }
+                    }
                     return;
                 }
             }
@@ -37383,6 +37431,10 @@ async fn deliver_hot_config(state: &AppState, name: &str, cmd: &str, ack: &str) 
                 verdict = "hot_config_turn_never_ended", "the turn did not end in 30 min; delivering the switch anyway");
             let _ = send_text(&st, &n, &c, true, SendOrigin::Automation).await;
             spawn_switch_confirm_watcher(&n);
+            if let Some(model) = c.strip_prefix("/model ") {
+                record_model_change(&n, "claude", model, "failed",
+                    "the turn did not end in 30 minutes; the switch was sent anyway and is unconfirmed");
+            }
         });
         return HotOutcome::Queued;
     }
@@ -38019,14 +38071,29 @@ async fn config_patch_with_liveness(
         } else if !was_running {
             set_confirmed_active_model(name, &provider_val, None);
         }
+        let (change_state, change_why) = if restarted {
+            ("applied", "restarted on the new provider".to_string())
+        } else if !was_running {
+            ("next_start", "the worker is not running; it starts on this provider".to_string())
+        } else {
+            ("failed", "the config was saved but the worker did not restart onto the new provider".to_string())
+        };
+        record_model_change(name, &provider_val, &default_model, change_state, &change_why);
         let suffix = if restarted {
             " (session restarted)"
+        } else if was_running {
+            " (saved, but the worker did not restart: it is still on the old provider)"
         } else {
             ""
         };
-        let body = json!({"ok": true, "message": format!("provider set to {}{suffix}", provider_label(&provider_val))});
+        let body = json!({"ok": restarted || !was_running, "applied": restarted,
+            "provider": provider_val, "model": default_model,
+            "message": format!("provider set to {}{suffix}", provider_label(&provider_val)),
+            "change": {"state": change_state, "why": change_why}});
         return if restarted {
             j200_slow_ok(body, "worker-restart")
+        } else if was_running {
+            jresp(StatusCode::SERVICE_UNAVAILABLE, body)
         } else {
             j200(body)
         };
@@ -38169,6 +38236,11 @@ async fn config_patch_with_liveness(
                                 );
                             }
                             set_confirmed_active_model(name, &current_provider, Some(&model_val));
+                            if live {
+                                record_model_change(name, &current_provider, &model_val, "applied", "switched on the live session");
+                            } else {
+                                record_model_change(name, &current_provider, &model_val, "next_start", "no live session yet; the next one uses it");
+                            }
                             return jresp(StatusCode::OK, json!({
                                 "ok": true, "applied": true,
                                 "mode": if live { "hot" } else { "next_session" },
@@ -38182,6 +38254,8 @@ async fn config_patch_with_liveness(
                                 verdict = "opencode_model_switch_failed",
                                 "the live opencode session refused the model switch; the durable config still changed"
                             );
+                            record_model_change(name, &current_provider, &model_val, "next_start",
+                                &format!("the live session refused the switch ({e}); the next session uses it"));
                             return jresp(StatusCode::UNPROCESSABLE_ENTITY, json!({
                                 "ok": false, "applied": false, "mode": "next_session", "live": false,
                                 "model": model_val,
@@ -38202,6 +38276,20 @@ async fn config_patch_with_liveness(
             "model swap",
         )
         .await;
+        let shown_model = if model_val.is_empty() { default_model_for_provider(&current_provider) } else { model_val.clone() };
+        let (change_state, change_why) = if rep.rejected {
+            ("refused", format!("the agent refused it: {}", rep.hot_error.clone().unwrap_or_default()))
+        } else if rep.applied {
+            ("applied", rep.note.trim().trim_matches(|c| c == '(' || c == ')').to_string())
+        } else {
+            match rep.mode {
+                SwapMode::Hot => ("turn_end", "the worker is mid-turn; it switches when the turn ends".to_string()),
+                SwapMode::EnvOnly => ("next_start", "the worker is not running; it starts on this model".to_string()),
+                SwapMode::Restart => ("failed", format!("the restart did not happen{}",
+                    rep.hot_error.as_deref().map(|e| format!(" (live switch: {e})")).unwrap_or_default())),
+            }
+        };
+        record_model_change(name, &current_provider, &shown_model, change_state, &change_why);
         if rep.rejected {
             // Nothing changed in the running agent; the durable half must not
             // claim otherwise, or the next start comes up on a model that does
@@ -38233,6 +38321,7 @@ async fn config_patch_with_liveness(
             "mode": rep.mode.tag(),
             "model": model_val,
             "message": format!("model set to {model_val}{}", rep.note),
+            "change": {"state": change_state, "why": change_why},
         });
         // The RESTART here is legitimate: the model is a launch argument for
         // this provider, so it genuinely changed. The effort riding along in the
