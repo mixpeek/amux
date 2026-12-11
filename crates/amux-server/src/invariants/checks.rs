@@ -1254,6 +1254,10 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("crm_touches", "approved_at", false),
     ("crm_touches", "done_at", false),
     ("crm_touches", "due_announced_at", false),
+    // 0198 (AMUX-557): api/crm_seq_approval.rs writes now_secs(), epoch seconds.
+    ("crm_sequences", "approved_at", false),
+    ("crm_sequences", "paused_at", false),
+    ("crm_touches", "window_opened_at", false),
     // 0175: api/outbound.rs writes now_f64() as i64, epoch seconds.
     ("outbound_requests", "created_at", false),
     ("outbound_requests", "decided_at", false),
@@ -6062,11 +6066,42 @@ pub fn frustration_cards_are_reachable(
     local_prefixes: &BTreeSet<String>,
     source: &str,
 ) -> Vec<InvariantResult> {
+    frustration_cards_are_reachable_bounded(
+        rows,
+        cardless_lines,
+        local_prefixes,
+        &std::collections::BTreeMap::new(),
+        source,
+    )
+}
+
+/// The numeric part of a card id (`AMUX-4685` -> 4685).
+fn card_number(id: &str) -> Option<u64> {
+    id.rsplit_once('-').and_then(|(_, n)| n.parse().ok())
+}
+
+/// AMUX-441. Same check, plus `local_max`: the highest number this board has
+/// ever minted per prefix. An id whose prefix we mint but whose number is
+/// ABOVE that maximum was never a card here, so it cannot be a dangling handle
+/// on this board: it came from another install that shares the prefix (the
+/// shared ledger cites 26 such ids). It is context, like a foreign prefix.
+/// A prefix missing from `local_max` keeps the old rule.
+pub fn frustration_cards_are_reachable_bounded(
+    rows: &[LedgerRow],
+    cardless_lines: &[(usize, String)],
+    local_prefixes: &BTreeSet<String>,
+    local_max: &std::collections::BTreeMap<String, u64>,
+    source: &str,
+) -> Vec<InvariantResult> {
     const ID: &str = "frustrations.cards_are_reachable";
     let mut dangling: Vec<&LedgerRow> = Vec::new();
     let mut foreign: Vec<&LedgerRow> = Vec::new();
     for r in rows.iter().filter(|r| r.card_status.is_none()) {
-        if local_prefixes.contains(card_prefix(&r.card)) {
+        let beyond = match (local_max.get(card_prefix(&r.card)), card_number(&r.card)) {
+            (Some(max), Some(n)) => n > *max,
+            _ => false,
+        };
+        if local_prefixes.contains(card_prefix(&r.card)) && !beyond {
             dangling.push(r);
         } else {
             foreign.push(r);
@@ -6562,6 +6597,23 @@ mod negative_controls {
         // every ordinary failure carries a "0 sit behind an ARCHIVED card ()"
         // clause and the signal is diluted on the rows that fire most often.
         assert!(!r3[0].observed.contains("ARCHIVED"), "{}", r3[0].observed);
+    }
+
+    /// AMUX-441: a local prefix with a number above anything this board ever
+    /// minted is another install's id, context rather than a dangling handle.
+    #[test]
+    fn a_local_prefix_id_beyond_the_boards_maximum_is_context() {
+        let local: BTreeSet<String> = ["AMUX"].iter().map(|s| s.to_string()).collect();
+        let max: std::collections::BTreeMap<String, u64> =
+            [("AMUX".to_string(), 600u64)].into_iter().collect();
+        let other = vec![lrow(2983, "AMUX-4685", "open", None)];
+        let r = frustration_cards_are_reachable_bounded(&other, &[], &local, &max, "worktree");
+        assert_eq!(r[0].status, Status::Pass, "{:?}", r[0].observed);
+        assert_eq!(r[0].evidence["foreign_prefix"].as_array().map(Vec::len), Some(1));
+        // At or below the maximum and absent: still a dangling handle.
+        let gone = vec![lrow(10, "AMUX-40", "fixed", None)];
+        let r = frustration_cards_are_reachable_bounded(&gone, &[], &local, &max, "worktree");
+        assert_eq!(r[0].status, Status::Fail);
     }
 
     /// AF-191, in the shape amux's hand classification produced: an id whose
