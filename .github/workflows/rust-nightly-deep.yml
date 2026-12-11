@@ -288,10 +288,13 @@ jobs:
           PID=$(boot); for _ in $(seq 1 60); do curl -sk --max-time 2 https://localhost:18955/health >/dev/null 2>&1 && break; sleep 0.5; done; kill $PID || true; sleep 1
           sqlite3 $WORK/amux.db "INSERT INTO issues (id,title,desc,status,creator,created,updated,log) VALUES ('MIG-1','t','d','todo','x',1,1,'\`09:00\` created');"
           sqlite3 $WORK/amux.db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" > $WORK/before.txt
-          BEFORE_ROWS=$(sqlite3 $WORK/amux.db "SELECT COUNT(*) FROM issues;")
+          # Count the seeded row, not the table: the server's own detectors file
+          # cards at boot (disk, system jobs), so a whole-table count moves with the
+          # runner's disk and load and fails a re-open that lost nothing.
+          BEFORE_ROWS=$(sqlite3 $WORK/amux.db "SELECT COUNT(*) FROM issues WHERE id='MIG-1';")
           PID=$(boot); for _ in $(seq 1 60); do curl -sk --max-time 2 https://localhost:18955/health >/dev/null 2>&1 && break; sleep 0.5; done; kill $PID || true; sleep 1
           sqlite3 $WORK/amux.db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" > $WORK/after.txt
-          AFTER_ROWS=$(sqlite3 $WORK/amux.db "SELECT COUNT(*) FROM issues;")
+          AFTER_ROWS=$(sqlite3 $WORK/amux.db "SELECT COUNT(*) FROM issues WHERE id='MIG-1';")
           diff $WORK/before.txt $WORK/after.txt || { echo "FAIL: re-opening changed the table set (migrations must be additive only)"; exit 1; }
           [ "$BEFORE_ROWS" = "$AFTER_ROWS" ] || { echo "FAIL: issues row count changed $BEFORE_ROWS -> $AFTER_ROWS across a re-open"; exit 1; }
           # And the derived index must survive the round trip rather than
