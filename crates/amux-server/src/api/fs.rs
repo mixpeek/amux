@@ -2239,11 +2239,42 @@ fn retry_eintr<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<
     f()
 }
 
-pub async fn ls(
-    State(state): State<AppState>,
-    method: Method,
-    RawQuery(q): RawQuery,
-) -> Response {
+/// How long `/api/ls` waits for the folder read before answering anyway.
+///
+/// A read of a folder macOS guards (a network drive, Documents, Desktop) waits
+/// inside `opendir` until the owner answers the privacy prompt ON THE MAC. The
+/// owner often browses from another computer, where that prompt cannot be
+/// seen. Measured 2026-12-11: a Files click on the OrbStack network share at
+/// 13:48 held its request, and a tokio worker, for over three hours, and macOS
+/// raised the prompt a second time when sandboxd restarted at 16:39. A listing
+/// that is not back in this long answers 503 and says why.
+const LS_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Folders whose read outlived `LS_READ_TIMEOUT` and has not returned yet.
+/// A repeat click on one answers at once instead of parking another blocking
+/// thread in the same syscall. Only a read that already timed out is listed:
+/// two ordinary listings of one folder in flight together both run.
+static LS_PENDING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+> = std::sync::LazyLock::new(Default::default);
+
+const LS_PENDING_ERROR: &str = "This folder is waiting for permission on the Mac. macOS asks \
+    before anything opens a network drive or a protected folder; answer the prompt on the \
+    Mac's screen, then open the folder again.";
+
+fn ls_pending_body(p: &Path, waited_s: u64) -> Value {
+    tracing::warn!(
+        path = %p.display(),
+        waited_s,
+        verdict = "ls_read_blocked",
+        measured = true,
+        "ls: the folder read did not return; it is blocked inside one syscall, most likely \
+         on a macOS privacy prompt on the Mac's screen"
+    );
+    json!({"error": LS_PENDING_ERROR, "pending": true, "path": pystr(p)})
+}
+
+pub async fn ls(State(state): State<AppState>, method: Method, RawQuery(q): RawQuery) -> Response {
     if method != Method::GET {
         return not_found().await;
     }
@@ -2258,18 +2289,69 @@ pub async fn ls(
     if !is_path_allowed(&p) {
         return j(403, json!({"error": "access denied"}));
     }
-    if !p.is_dir() {
-        return j(400, json!({"error": "not a directory"}));
+    let opened = opened_in_dir(&state, &pystr(&p));
+    let dir = p.clone();
+    let work = move || ls_read_dir(&dir, show_hidden, include_titles, &opened);
+    let (status, body) = ls_bounded(p, LS_READ_TIMEOUT, work).await;
+    j(status, body)
+}
+
+/// Run the listing on a blocking thread and stop WAITING after `timeout`.
+/// The read itself cannot be interrupted mid-syscall; it finishes (or stays
+/// parked) on the blocking pool, and its folder stays in `LS_PENDING` until it
+/// does, so repeat clicks answer at once.
+async fn ls_bounded(
+    p: PathBuf,
+    timeout: std::time::Duration,
+    work: impl FnOnce() -> (u16, Value) + Send + 'static,
+) -> (u16, Value) {
+    let pending = || LS_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if pending().contains(&p) {
+        return (503, ls_pending_body(&p, 0));
     }
-    let rd = match retry_eintr(|| std::fs::read_dir(&p)) {
+    // `done` and the set change under the same lock, so a read that returns
+    // just as the wait expires never leaves its folder listed as blocked.
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (dir, finished) = (p.clone(), done.clone());
+    let read = crate::db::interactions::spawn_blocking(move || {
+        let out = work();
+        let mut set = LS_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        set.remove(&dir);
+        out
+    });
+    match tokio::time::timeout(timeout, read).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(join_err)) => (500, json!({"error": join_err.to_string()})),
+        Err(_elapsed) => {
+            let mut set = pending();
+            if !done.load(std::sync::atomic::Ordering::SeqCst) {
+                set.insert(p.clone());
+            }
+            drop(set);
+            (503, ls_pending_body(&p, timeout.as_secs()))
+        }
+    }
+}
+
+/// The blocking half of `/api/ls`: every filesystem call the listing makes.
+fn ls_read_dir(
+    p: &Path,
+    show_hidden: bool,
+    include_titles: bool,
+    opened: &std::collections::HashMap<String, f64>,
+) -> (u16, Value) {
+    if !p.is_dir() {
+        return (400, json!({"error": "not a directory"}));
+    }
+    let rd = match retry_eintr(|| std::fs::read_dir(p)) {
         Ok(rd) => rd,
         // Python: PermissionError on iterdir → 403.
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return j(403, json!({"error": "permission denied"}))
+            return (403, json!({"error": "permission denied"}))
         }
-        Err(e) => return j(500, json!({"error": e.to_string()})),
+        Err(e) => return (500, json!({"error": e.to_string()})),
     };
-    let opened = opened_in_dir(&state, &pystr(&p));
     let mut items: Vec<(bool, String, String, std::fs::Metadata)> = rd
         .flatten()
         .filter_map(|e| {
@@ -2306,9 +2388,9 @@ pub async fn ls(
         })
         .collect();
     let parent = p.parent().filter(|par| *par != p).map(pystr);
-    j(
+    (
         200,
-        json!({"path": pystr(&p), "parent": parent, "entries": entries}),
+        json!({"path": pystr(p), "parent": parent, "entries": entries}),
     )
 }
 
@@ -3333,6 +3415,83 @@ async fn delete_path(req: Request) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    /// A folder read that waits on a macOS privacy prompt nobody can see
+    /// (the owner browsing from another computer) answered after 3 hours
+    /// (2026-12-11). The listing now answers within its timeout, a repeat
+    /// click answers at once without a second blocked read, and the folder
+    /// lists normally once the read returns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_listing_blocked_on_a_privacy_prompt_answers_instead_of_hanging() {
+        use serde_json::json;
+        use std::time::Duration;
+        // Two ordinary listings of one folder in flight together both run.
+        let busy = std::path::PathBuf::from("/nonexistent/ls-bounded-busy");
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(150));
+            (200, json!({}))
+        };
+        let (a, b) = tokio::join!(
+            super::ls_bounded(busy.clone(), Duration::from_secs(5), slow),
+            super::ls_bounded(busy.clone(), Duration::from_secs(5), slow)
+        );
+        assert_eq!((a.0, b.0), (200, 200), "a listing still in progress is not a blocked one");
+
+        let dir = std::path::PathBuf::from("/nonexistent/ls-bounded-test");
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let started = std::time::Instant::now();
+        // Held until `release` is sent or dropped; a panic below drops it, so
+        // a failing run never leaves the read parked.
+        let first = super::ls_bounded(dir.clone(), Duration::from_millis(200), move || {
+            held.recv().ok();
+            (200, json!({"entries": []}))
+        });
+        let (status, body) = tokio::time::timeout(Duration::from_secs(3), first)
+            .await
+            .expect("the listing must answer while its read is still blocked");
+        assert_eq!(status, 503, "{body}");
+        assert_eq!(body["pending"], true);
+        assert!(body["error"]
+            .as_str()
+            .unwrap()
+            .contains("permission on the Mac"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+
+        let second = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ran = second.clone();
+        let (status, _) = super::ls_bounded(dir.clone(), Duration::from_secs(5), move || {
+            ran.store(true, std::sync::atomic::Ordering::SeqCst);
+            (200, json!({}))
+        })
+        .await;
+        assert_eq!(
+            status, 503,
+            "a repeat click while the read is stuck answers at once"
+        );
+        assert!(
+            !second.load(std::sync::atomic::Ordering::SeqCst),
+            "no second blocked read"
+        );
+
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let (status, _) =
+                super::ls_bounded(dir.clone(), Duration::from_secs(5), || (200, json!({}))).await;
+            if status == 200 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the folder never left pending"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 
     #[test]
     fn a_sensitive_path_is_refused_however_macos_spells_it() {
