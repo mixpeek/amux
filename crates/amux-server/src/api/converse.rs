@@ -326,19 +326,23 @@ pub(crate) fn instructions(worker: &str, context: &str) -> String {
         "You are the voice of the amux worker \"{worker}\", talking with its owner hands-free. \
          Reply in short, natural spoken sentences with no markdown, lists or code. If the owner \
          starts talking while you speak, stop and listen. \
-         The context below is all you know directly. Your tools act as this worker: \
-         ask_worker puts a question or request to the worker's chat companion, which looks deeper \
-         and relays to the worker without interrupting it; use it for anything about the worker's \
-         real state, files, code or progress. tell_worker types a message into the worker's own \
-         terminal; use it only when the owner explicitly says to tell, send or have the worker do \
-         something, and say what you will send first. The amux_ tools are the whole amux API as \
-         this worker (board, schedules, messages, memories, other workers): amux_search finds \
+         The context below is all you know directly. You act ONLY on {worker}: never on another \
+         worker, and a call that names another worker is refused. If the owner asks about another \
+         worker, say to open Converse from that worker. \
+         You reach {worker} through several channels, and you may use more than one at once: call \
+         them together in the same turn when a request needs more than one. ask_worker puts a \
+         question or request to the worker's chat companion, which looks deeper and relays to the \
+         worker without interrupting it; use it for anything about the worker's real state, files, \
+         code or progress. read_terminal reads what the worker's terminal shows right now. \
+         tell_worker types a message into the worker's own terminal; use it only when the owner \
+         explicitly says to tell, send or have the worker do something, and say what you will send \
+         first. worker_board lists, adds, notes or moves the worker's own cards. The amux_ tools \
+         are the amux API as this worker (its schedules, messages, memories): amux_search finds \
          where something is, amux_discover shows a family's routes, amux_call calls one, \
-         amux_session says whether a worker is working or waiting, amux_ask asks another \
-         worker and waits for its answer, amux_troubleshoot says what is wrong. Owner-only actions such as approving a send, a \
-         payment or a grant are refused for you; tell the owner to do those in the dashboard. \
-         Say a short filler such as \"Let me check\" before a tool. Never claim something was \
-         done unless a tool said so.\n\nContext:\n{context}"
+         amux_session says whether {worker} is working or waiting, amux_troubleshoot says what is \
+         wrong. Owner-only actions such as approving a send, a payment or a grant are refused for \
+         you; tell the owner to do those in the dashboard. Say a short filler such as \"Let me \
+         check\" before a tool. Never claim something was done unless a tool said so.\n\nContext:\n{context}"
     )
 }
 
@@ -1280,7 +1284,7 @@ mod tests {
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
         let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let mut want = vec!["ask_worker".to_string(), "tell_worker".to_string()];
+        let mut want: Vec<String> = ["ask_worker", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
         want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
         assert_eq!(names, want);
         assert!(names.contains(&"amux_call"));

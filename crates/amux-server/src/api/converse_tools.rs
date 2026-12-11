@@ -102,6 +102,31 @@ pub(crate) fn voice_tools() -> Vec<Value> {
                 "required": ["text"],
             },
         }),
+        json!({
+            "type": "function",
+            "name": "read_terminal",
+            "description": "Read the last lines of the worker's own terminal: what it is doing or showing right now. Reading only; nothing is typed.",
+            "parameters": {
+                "type": "object",
+                "properties": {"lines": {"type": "number", "description": "How many lines, 20 to 400 (default 120)."}},
+            },
+        }),
+        json!({
+            "type": "function",
+            "name": "worker_board",
+            "description": "The worker's own board: list its cards, add one, add a note to one, or move one to another status.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "add", "note", "move"]},
+                    "title": {"type": "string", "description": "add: the card's title"},
+                    "id": {"type": "string", "description": "note, move: the card id"},
+                    "text": {"type": "string", "description": "note: the text to append"},
+                    "status": {"type": "string", "description": "add, move: todo, doing, done, backlog"},
+                },
+                "required": ["action"],
+            },
+        }),
     ];
     if let Some(defs) = super::discover::tool_defs().as_array() {
         for d in defs {
@@ -132,6 +157,79 @@ pub(crate) enum Plan {
     Ask { request: String },
     /// The worker's terminal, as the owner.
     Tell { text: String },
+    /// The worker's terminal, read only.
+    Peek { lines: u32 },
+    /// The worker's own board, as the worker. `method`/`path`/`body` is the
+    /// request; `card` is the card it must belong to the worker (note, move).
+    Board { method: String, path: String, body: Option<Value>, card: Option<String> },
+}
+
+/// The worker names a request addresses, other than `worker` itself (its
+/// `@chat` companion is the worker). Converse acts on ONE worker (owner,
+/// 2026-12-11: "Converse may act only on the worker it was opened from, never
+/// another worker"), so any of these refuses the call. `is_worker` says
+/// whether a name is a registered worker, so an email address or a free-text
+/// `to` is not mistaken for one.
+pub(crate) fn other_workers_named(worker: &str, path: &str, body: &Value, is_worker: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let base = |n: &str| n.split('@').next().unwrap_or("").to_string();
+    let mut names: Vec<String> = Vec::new();
+    let (p, q) = path.split_once('?').unwrap_or((path, ""));
+    let segs: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    for (i, seg) in segs.iter().enumerate() {
+        if i > 0 && segs[i - 1] != "api" && matches!(segs[i - 1], "sessions" | "converse" | "workers" | "worker") {
+            names.push(urldecode(seg));
+        }
+    }
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if matches!(k, "session" | "worker" | "name" | "to" | "target" | "assignee" | "sessions") {
+                names.extend(urldecode(v).split(',').map(str::to_string));
+            }
+        }
+    }
+    if let Some(o) = body.as_object() {
+        for k in ["session", "worker", "to", "target", "assignee", "name", "sessions", "workers"] {
+            match o.get(k) {
+                Some(Value::String(v)) => names.push(v.clone()),
+                Some(Value::Array(a)) => names.extend(a.iter().filter_map(|x| x.as_str().map(str::to_string))),
+                _ => {}
+            }
+        }
+    }
+    let mut out: Vec<String> = names
+        .into_iter()
+        .map(|n| base(n.trim()))
+        .filter(|n| !n.is_empty() && n != worker && n != "me" && is_worker(n))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn urldecode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) {
+                    Ok(v) => { out.push(v); i += 3; }
+                    Err(_) => { out.push(b'%'); i += 1; }
+                }
+            }
+            b'+' => { out.push(b' '); i += 1; }
+            c => { out.push(c); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn scope_refusal(worker: &str, others: &[String]) -> Plan {
+    Plan::Refuse {
+        code: "converse_scope_refused",
+        why: format!("this conversation acts only on {worker}; {} is another worker. Open Converse from that worker to act on it.", others.join(", ")),
+    }
 }
 
 /// The model sends `arguments` as a JSON string; a client may pass an object.
@@ -209,6 +307,46 @@ pub(crate) fn plan(registry: &[toml::Table], worker: &str, name: &str, raw_args:
             let t = s("text");
             if t.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker needs the text to send".into() } } else { Plan::Tell { text: t } }
         }
+        "read_terminal" => {
+            let n = args.get("lines").and_then(Value::as_f64).unwrap_or(120.0).clamp(20.0, 400.0) as u32;
+            Plan::Peek { lines: n }
+        }
+        "worker_board" => {
+            let enc = super::converse::urlencode(worker);
+            let status = s("status");
+            match s("action").as_str() {
+                "list" => Plan::Board { method: "GET".into(), path: format!("/api/board?session={enc}"), body: None, card: None },
+                "add" => {
+                    let title = s("title");
+                    if title.is_empty() {
+                        return Plan::Refuse { code: "converse_tool_bad_args", why: "worker_board add needs a title".into() };
+                    }
+                    let st = if status.is_empty() { "todo".to_string() } else { status };
+                    Plan::Board { method: "POST".into(), path: "/api/board".into(), body: Some(json!({"title": title, "session": worker, "status": st})), card: None }
+                }
+                a @ ("note" | "move") => {
+                    let id = s("id");
+                    let ok_id = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                    if !ok_id {
+                        return Plan::Refuse { code: "converse_tool_bad_args", why: format!("worker_board {a} needs the card id") };
+                    }
+                    let body = if a == "note" {
+                        let t = s("text");
+                        if t.is_empty() {
+                            return Plan::Refuse { code: "converse_tool_bad_args", why: "worker_board note needs the text".into() };
+                        }
+                        json!({"desc_append": t})
+                    } else {
+                        if status.is_empty() {
+                            return Plan::Refuse { code: "converse_tool_bad_args", why: "worker_board move needs a status".into() };
+                        }
+                        json!({"status": status})
+                    };
+                    Plan::Board { method: "PATCH".into(), path: format!("/api/board/{id}"), body: Some(body), card: Some(id) }
+                }
+                other => Plan::Refuse { code: "converse_tool_bad_args", why: format!("worker_board has no action {other:?}: list, add, note or move") },
+            }
+        }
         _ => {
             let Some(tool) = name.strip_prefix("amux_") else {
                 return Plan::Refuse { code: "converse_tool_unknown", why: format!("no tool {name}") };
@@ -217,7 +355,22 @@ pub(crate) fn plan(registry: &[toml::Table], worker: &str, name: &str, raw_args:
             if !known.iter().any(|k| k == tool) {
                 return Plan::Refuse { code: "converse_tool_unknown", why: format!("no tool {name}") };
             }
+            let is_worker = |n: &str| super::session_verbs::env_path(n).exists();
+            if matches!(tool, "session" | "ask") {
+                let others = other_workers_named(worker, "", &args, &is_worker);
+                let named = s("worker");
+                if !others.is_empty() {
+                    return scope_refusal(worker, &others);
+                }
+                if !named.is_empty() && named.split('@').next() != Some(worker) {
+                    return scope_refusal(worker, &[named]);
+                }
+            }
             if tool == "call" {
+                let others = other_workers_named(worker, &s("path"), args.get("body").unwrap_or(&Value::Null), &is_worker);
+                if !others.is_empty() {
+                    return scope_refusal(worker, &others);
+                }
                 let method = s("method").to_uppercase();
                 let path = s("path");
                 if let Some(why) = super::discover::call_refusal(&method, &path) {
@@ -410,6 +563,51 @@ pub(crate) async fn tool_route(
             let (ok, status, r) = ask_companion(&state, &ident, &worker, &request).await;
             (ok, false, String::new(), status, r)
         }
+        Plan::Peek { lines } => {
+            let ident = caller_ident(&state, &headers, &uri, &worker);
+            let enc = super::converse::urlencode(&worker);
+            let (status, r) = super::discover::local(&ident, "GET", &format!("/api/sessions/{enc}/peek?lines={lines}"), None).await;
+            let ok = (200..300).contains(&status);
+            let text = r["history"].as_str().filter(|h| !h.trim().is_empty()).or_else(|| r["output"].as_str()).unwrap_or("").to_string();
+            let tail: Vec<&str> = text.lines().collect();
+            let tail = tail[tail.len().saturating_sub(lines as usize)..].join("\n");
+            (ok, false, r["code"].as_str().unwrap_or("").to_string(), status,
+             if ok { json!({"terminal": tail, "lines": lines}) } else { json!({"status": status, "body": r}) })
+        }
+        Plan::Board { .. } if member => (false, true, "converse_tool_member_refused".into(), 0,
+            json!({"error": "acting as the worker is the owner's; a member can ask or tell the worker", "code": "converse_tool_member_refused"})),
+        Plan::Board { method, path, body, card } => {
+            let token = super::worker_identity::mint_run(&crate::config::amux_home(), &worker);
+            let ident = worker_ident(&worker, token.as_ref().map(|t| t.value.as_str()));
+            // A note or a move touches only this worker's own card.
+            let owner_of = match card.as_deref() {
+                Some(id) => {
+                    let (st, c) = super::discover::local(&ident, "GET", &format!("/api/board/{id}"), None).await;
+                    Some((st, c["session"].as_str().unwrap_or("").to_string()))
+                }
+                None => None,
+            };
+            let out = match owner_of {
+                Some((st, _)) if !(200..300).contains(&st) => (false, false, "card_not_found".to_string(), st,
+                    json!({"error": format!("no card {}", card.clone().unwrap_or_default()), "status": st})),
+                Some((_, owner)) if owner != worker => (false, true, "converse_scope_refused".to_string(), 0,
+                    json!({"error": format!("card {} is {owner}'s; this conversation acts only on {worker}'s board", card.clone().unwrap_or_default()),
+                           "code": "converse_scope_refused"})),
+                _ => {
+                    let (status, r) = super::discover::local(&ident, &method, &path, body).await;
+                    let ok = (200..300).contains(&status);
+                    let r = if method == "GET" && ok {
+                        // The model hears a short list, not the full rows.
+                        let cards: Vec<Value> = r.as_array().map(|a| a.iter().filter(|c| !c["archived"].as_bool().unwrap_or(false))
+                            .map(|c| json!({"id": c["id"], "title": c["title"], "status": c["status"]})).collect()).unwrap_or_default();
+                        json!({"cards": cards})
+                    } else { r };
+                    (ok, false, r["code"].as_str().unwrap_or("").to_string(), status, r)
+                }
+            };
+            drop(token);
+            out
+        }
         Plan::Tell { text } => {
             let ident = caller_ident(&state, &headers, &uri, &worker);
             let (status, r) = super::discover::local(&ident, "POST", &format!("/api/sessions/{worker}/send"), Some(json!({"text": text}))).await;
@@ -438,7 +636,7 @@ pub(crate) async fn tool_route(
     Json(json!({
         "ok": ok, "refused": refused, "code": code, "status": status, "tool": name, "call_id": call_id,
         "output": output, "truncated": truncated, "full_chars": full_chars, "ms": ms,
-        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker") { "owner".to_string() } else { worker.clone() },
+        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker" | "read_terminal") { "owner".to_string() } else { worker.clone() },
         "via": format!("{}{worker}", super::mcp_lineage::CONVERSE_PREFIX),
     }))
     .into_response()
@@ -457,8 +655,8 @@ mod tests {
         let tools = voice_tools();
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         let mcp: Vec<String> = super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())).collect();
-        assert_eq!(&names[..2], ["ask_worker", "tell_worker"]);
-        assert_eq!(names[2..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
+        assert_eq!(&names[..4], ["ask_worker", "tell_worker", "read_terminal", "worker_board"]);
+        assert_eq!(names[4..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
         for t in &tools {
             assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
         }
@@ -583,5 +781,49 @@ mod tests {
     fn descriptions_are_compacted_to_two_sentences() {
         assert_eq!(compact("One. Two. Three."), "One. Two.");
         assert!(compact(&"word ".repeat(200)).chars().count() <= DESC_MAX_CHARS);
+    }
+
+    /// Owner, 12-11: "Converse may act only on the worker it was opened from,
+    /// never another worker". Every way a call can name a worker is checked.
+    #[test]
+    fn a_call_that_names_another_worker_is_refused() {
+        let workers = |n: &str| matches!(n, "w1" | "w2" | "w3");
+        let none: Vec<String> = Vec::new();
+        assert_eq!(other_workers_named("w1", "/api/sessions/w2/send", &json!({"text": "hi"}), &workers), vec!["w2"]);
+        assert_eq!(other_workers_named("w1", "/api/sessions/w2%40chat/peek", &Value::Null, &workers), vec!["w2"]);
+        assert_eq!(other_workers_named("w1", "/api/board?session=w3", &Value::Null, &workers), vec!["w3"]);
+        assert_eq!(other_workers_named("w1", "/api/board", &json!({"title": "x", "session": "w2"}), &workers), vec!["w2"]);
+        assert_eq!(other_workers_named("w1", "/api/messages", &json!({"to": ["w2", "w3"]}), &workers), vec!["w2", "w3"]);
+        assert_eq!(other_workers_named("w1", "/api/sessions/w1/send", &Value::Null, &workers), none, "its own name is fine");
+        assert_eq!(other_workers_named("w1", "/api/sessions/w1%40chat/send", &Value::Null, &workers), none, "so is its chat companion");
+        assert_eq!(other_workers_named("w1", "/api/email/send", &json!({"to": "x@example.com"}), &workers), none, "a non-worker `to` is not a worker");
+        assert_eq!(other_workers_named("w1", "/api/sessions", &Value::Null, &workers), none, "the list names nobody");
+    }
+
+    #[test]
+    fn ask_and_session_reach_only_this_worker() {
+        // No env files in the test home: an unregistered name is still refused
+        // when it is named as the tool's `worker`.
+        let p = plan(&registry(), "w1", "amux_ask", &json!({"worker": "other-lane", "text": "hi"}));
+        assert!(matches!(p, Plan::Refuse { code: "converse_scope_refused", .. }), "{p:?}");
+        let p = plan(&registry(), "w1", "amux_session", &json!({"worker": "w1"}));
+        assert!(matches!(p, Plan::Mcp { .. }), "{p:?}");
+        let p = plan(&registry(), "w1", "amux_session", &json!({"worker": "w1@chat"}));
+        assert!(matches!(p, Plan::Mcp { .. }), "{p:?}");
+    }
+
+    #[test]
+    fn the_board_and_terminal_tools_plan_onto_this_workers_own_channels() {
+        let p = plan(&registry(), "w1", "worker_board", &json!({"action": "list"}));
+        assert_eq!(p, Plan::Board { method: "GET".into(), path: "/api/board?session=w1".into(), body: None, card: None });
+        let p = plan(&registry(), "w1", "worker_board", &json!({"action": "add", "title": "Ship it"}));
+        assert_eq!(p, Plan::Board { method: "POST".into(), path: "/api/board".into(),
+            body: Some(json!({"title": "Ship it", "session": "w1", "status": "todo"})), card: None });
+        let p = plan(&registry(), "w1", "worker_board", &json!({"action": "note", "id": "AMUX-1", "text": "n"}));
+        assert_eq!(p, Plan::Board { method: "PATCH".into(), path: "/api/board/AMUX-1".into(), body: Some(json!({"desc_append": "n"})), card: Some("AMUX-1".into()) });
+        assert!(matches!(plan(&registry(), "w1", "worker_board", &json!({"action": "note", "id": "../x", "text": "n"})), Plan::Refuse { .. }));
+        assert!(matches!(plan(&registry(), "w1", "worker_board", &json!({"action": "move", "id": "A-1"})), Plan::Refuse { .. }));
+        assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({"lines": 5})), Plan::Peek { lines: 20 });
+        assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({})), Plan::Peek { lines: 120 });
     }
 }

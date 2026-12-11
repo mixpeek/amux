@@ -82603,7 +82603,7 @@ async function _vxStart() {
   const want = (document.getElementById('vx-engine') || {}).value || 'browser';
   _vx = { active: true, worker, id, startedAt: Date.now(), turns: [], muted: false, speaking: false, speakingText: '',
           interim: '', consumed: 0, resultsLen: 0, chunks: [], saved: false, queue: [], qBusy: false,
-          state: 'Starting...', engine: want, workerVoiceRecorded: false, rtCalls: new Set(), rtTurns: {}, rtUserT: {}, events: [],
+          state: 'Starting...', engine: want, workerVoiceRecorded: false, rtCalls: new Set(), rtOpen: new Set(), rtCallEv: {}, rtTurns: {}, rtUserT: {}, events: [],
           usage: { audio_in_ms: 0, audio_out_ms: 0, input_audio_tokens: 0, output_audio_tokens: 0,
                    input_text_tokens: 0, output_text_tokens: 0, cached_tokens: 0, responses: 0, tool_calls: 0 } };
   _vxPaintLive();
@@ -82688,13 +82688,46 @@ function _vxEvent(kind, text, extra) {
   _vxPaintLog();
   return ev;
 }
+// THE LOG IS LIVE (owner, 12-11: "verbose and updating in real time while
+// Converse works; each step shows as it happens, not after the turn"). A step
+// that takes time is logged when it STARTS, marked pending, and updated in
+// place as it streams and when it ends; a one-second tick keeps its elapsed
+// time moving while anything is pending.
+function _vxEventStart(kind, text, extra) {
+  const ev = _vxEvent(kind, text, Object.assign({ pending: true }, extra || {}));
+  _vxLogTick();
+  return ev;
+}
+function _vxEventUpdate(ev, patch) {
+  if (!ev) return;
+  Object.assign(ev, patch || {});
+  if (patch && 'pending' in patch && !patch.pending) ev.ms = _vxT() - (ev.t_ms || 0);
+  _vxPaintLogSoon();
+}
+function _vxPaintLogSoon() {
+  if (_vx.logRaf) return;
+  _vx.logRaf = requestAnimationFrame(() => { _vx.logRaf = 0; _vxPaintLog(); });
+}
+function _vxLogTick() {
+  if (_vx.logTick) return;
+  _vx.logTick = setInterval(() => {
+    if (!_vx.active || !(_vx.events || []).some(e => e.pending)) { clearInterval(_vx.logTick); _vx.logTick = 0; }
+    _vxPaintLog();
+  }, 1000);
+}
 function _vxLogRows(events, startedAt) {
   const rows = (events || []).map(e => {
+    // A replayed record has no live clock: a step still pending when it was
+    // saved reads as unfinished, not as running.
+    if (e.pending && !(_vx && _vx.active)) e = Object.assign({}, e, { pending: false, text: e.text + ' (unfinished)' });
     const at = new Date((startedAt || 0) + (e.t_ms || 0));
     return '<div class="vx-log-row vx-log-' + esc(e.kind || 'note') + '"><time datetime="' + esc(at.toISOString()) + '" title="' + esc(at.toLocaleString()) + '">'
       + esc(at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })) + '</time>'
       + '<span class="vx-log-kind">' + esc(e.kind || 'note') + '</span>'
-      + '<span class="vx-log-text">' + esc(e.text || '') + (e.detail ? '<span class="vx-log-detail">' + esc(e.detail) + '</span>' : '') + '</span></div>';
+      + '<span class="vx-log-text">' + esc(e.text || '')
+      + (e.pending ? ' <span class="vx-log-run">running ' + Math.max(0, Math.round(((_vx && _vx.active ? _vxT() : e.t_ms) - (e.t_ms || 0)) / 1000)) + 's</span>'
+        : e.ms !== undefined ? ' <span class="vx-log-ms">' + (e.ms < 1000 ? e.ms + ' ms' : (e.ms / 1000).toFixed(1) + ' s') + '</span>' : '')
+      + (e.detail ? '<span class="vx-log-detail">' + esc(e.detail) + '</span>' : '') + '</span></div>';
   }).join('');
   return rows || '<div class="vx-hint">Nothing has happened yet: tool calls, sends, refusals, reconnects and errors show here.</div>';
 }
@@ -83243,12 +83276,14 @@ function _vxRtEvent(m) {
       if (_vx.speaking && _vx.remoteEl) { _vx.remoteEl.muted = true; _vx.bargeIns = (_vx.bargeIns || 0) + 1; }
       _vx.userSpeechAt = now;
       if (m.item_id) _vx.rtUserT[m.item_id] = _vxT();
+      _vx.hearEv = _vxEventStart('hear', _vx.speaking ? 'You spoke over the reply: it stopped to listen' : 'Hearing you');
       _vxSetState('Listening...');
       break;
     case 'input_audio_buffer.speech_stopped':
       if (_vx.userSpeechAt) u.audio_in_ms += now - _vx.userSpeechAt;
       _vx.userSpeechAt = 0;
       _vx.rtUtterEnd = now;
+      _vxEventUpdate(_vx.hearEv, { pending: false, text: 'Heard you; transcribing' });
       _vxSetState('Thinking...');
       break;
     case 'conversation.item.input_audio_transcription.completed': {
@@ -83256,9 +83291,28 @@ function _vxRtEvent(m) {
       if (text) {
         _vx.turns.push({ role: 'user', text, t_ms: _vx.rtUserT[m.item_id] !== undefined ? _vx.rtUserT[m.item_id] : _vxT() });
         _vx.turns.sort((a, b) => (a.t_ms || 0) - (b.t_ms || 0));
+        _vxEvent('heard', 'You said', { detail: text });
         _vxPaintLive();
         _vxSave();
       }
+      break;
+    }
+    case 'response.created':
+      _vx.replyEv = _vxEventStart('model', 'Working out a reply');
+      break;
+    case 'response.output_item.added': {
+      // The model has started a tool call: log it now, before its arguments
+      // finish, and stream them into the same row.
+      const it = m.item || {};
+      if (it.type === 'function_call' && it.call_id && !_vx.rtCallEv[it.call_id]) {
+        _vx.rtOpen.add(it.call_id);
+        _vx.rtCallEv[it.call_id] = _vxEventStart('tool', 'Calling ' + (it.name || 'a tool'), { tool: it.name || '', call_id: it.call_id, detail: '' });
+      }
+      break;
+    }
+    case 'response.function_call_arguments.delta': {
+      const ev = _vx.rtCallEv[m.call_id];
+      if (ev) _vxEventUpdate(ev, { detail: ((ev.detail || '') + (m.delta || '')).slice(-2000) });
       break;
     }
     case 'output_audio_buffer.started':
@@ -83272,6 +83326,7 @@ function _vxRtEvent(m) {
         const open = Object.values(_vx.rtTurns).filter(t => t.first_audio_ms === undefined && t.t_ms >= _vxT() - 15000).pop();
         if (open) open.first_audio_ms = ms; else _vx.rtLatency = ms;
       }
+      _vxEvent('speak', 'Speaking');
       _vxSetState('Speaking...');
       break;
     case 'output_audio_buffer.stopped':
@@ -83309,6 +83364,10 @@ function _vxRtEvent(m) {
       u.output_audio_tokens += outD.audio_tokens || 0;
       u.output_text_tokens += outD.text_tokens || 0;
       (r.output || []).forEach(o => { if (o.type === 'function_call') _vxRtTool(o.call_id, o.name, o.arguments); });
+      const calls = (r.output || []).filter(o => o.type === 'function_call').length;
+      _vxEventUpdate(_vx.replyEv, { pending: false, kind: r.status === 'cancelled' ? 'cut' : 'model',
+        text: r.status === 'cancelled' ? 'Reply cut off' : calls ? 'Reply needs ' + calls + ' tool call' + (calls > 1 ? 's, running together' : '') : 'Reply finished' });
+      _vx.replyEv = null;
       break;
     }
     case 'error':
@@ -83319,24 +83378,44 @@ function _vxRtEvent(m) {
 }
 // The model's one tool. The request goes to the worker's chat companion, never
 // to the worker's terminal, and the chat's answer goes back to the model.
+// SEVERAL CHANNELS AT ONCE (owner, 12-11): one reply can call ask_worker,
+// read_terminal and worker_board together. Each call runs as soon as it is
+// known and hands its output back on its own; the model is asked to go on only
+// once the LAST open call of the batch has answered, so parallel calls make one
+// follow-up reply, not one per call.
+function _vxRtCallRow(callId, kind, text, extra) {
+  const ev = _vx.rtCallEv[callId];
+  if (ev) { _vxEventUpdate(ev, Object.assign({ kind, text }, extra || {})); return ev; }
+  return (_vx.rtCallEv[callId] = _vxEventStart(kind, text, extra));
+}
+function _vxRtOutput(callId, output) {
+  _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } });
+  _vx.rtOpen.delete(callId);
+  if (_vx.rtOpen.size === 0) _vxRtSend({ type: 'response.create' });
+  else _vxEvent('model', 'Waiting for ' + _vx.rtOpen.size + ' more tool call' + (_vx.rtOpen.size > 1 ? 's' : '') + ' before replying');
+}
 async function _vxRtTool(callId, name, args) {
   if (!callId || _vx.rtCalls.has(callId)) return;
   _vx.rtCalls.add(callId);
+  _vx.rtOpen.add(callId);
   if (name !== 'ask_worker') return _vxRtServerTool(callId, name, args);
   let request = '';
   try { request = String(JSON.parse(args || '{}').request || ''); } catch (e) {}
   if (name !== 'ask_worker') request = request || String(args || '');
   _vx.usage.tool_calls += 1;
   const worker = _vx.worker;
-  _vxEvent('tool', 'ask_worker: asked ' + worker + "'s chat", { tool: 'ask_worker', call_id: callId, detail: request });
+  const row = _vxRtCallRow(callId, 'tool', 'ask_worker: asking ' + worker + "'s chat", { tool: 'ask_worker', call_id: callId, detail: request, pending: true });
   _vxSetState('Asking ' + worker + '...');
   _vxPaintLive();
-  const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)');
+  // The chat's answer streams into the same row as it is written.
+  const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)',
+    (sofar) => _vxEventUpdate(row, { text: 'ask_worker: ' + worker + "'s chat is answering", detail: String(sofar || '').slice(-2000) }));
   if (!_vx.active) return;
+  // The start row stays (the log keeps the call AND its outcome); it stops
+  // running, and the outcome is its own row.
+  _vxEventUpdate(row, { pending: false, text: 'ask_worker: asked ' + worker + "'s chat", detail: request });
   _vxEvent(res.text ? 'result' : 'error', worker + "'s chat " + (res.text ? 'answered' : 'did not answer'), { tool: 'ask_worker', call_id: callId, ok: !!res.text, detail: (res.text || res.error || '(nothing)').slice(0, 2000) });
-  _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId,
-    output: JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }) } });
-  _vxRtSend({ type: 'response.create' });
+  _vxRtOutput(callId, JSON.stringify(res.text ? { reply: res.text.slice(0, 8000) } : { error: res.error || 'no answer' }));
   _vxPaintLive();
   _vxSave();
 }
@@ -83349,8 +83428,8 @@ async function _vxRtServerTool(callId, name, args) {
   const worker = _vx.worker, id = _vx.id;
   _vx.usage.tool_calls += 1;
   let label = name;
-  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = 'tell ' + worker + ': ' + (a.text || ''); else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
-  _vxEvent(name === 'tell_worker' ? 'send' : 'tool', name === 'tell_worker' ? label : name + ': ' + label, { tool: name, call_id: callId, detail: String(args || '{}').slice(0, 2000) });
+  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = 'tell ' + worker + ': ' + (a.text || ''); else if (name === 'worker_board') label = 'board ' + (a.action || '') + (a.id ? ' ' + a.id : '') + (a.title ? ': ' + a.title : ''); else if (name === 'read_terminal') label = 'read ' + worker + "'s terminal"; else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
+  const row = _vxRtCallRow(callId, name === 'tell_worker' ? 'send' : 'tool', (name === 'tell_worker' ? label : name + ': ' + label), { tool: name, call_id: callId, detail: String(args || '{}').slice(0, 2000), pending: true });
   _vxSetState(name === 'tell_worker' ? 'Telling ' + worker + '...' : 'Working...');
   _vxPaintLive();
   let d = {};
@@ -83366,10 +83445,10 @@ async function _vxRtServerTool(callId, name, args) {
   if (!d.ok) _vxTrack('converse_tool_failed', { tool: name, code: d.code || '', refused: !!d.refused });
   if (_vx.id !== id || !_vx.active) return;
   const out = typeof d.output === 'string' ? d.output : JSON.stringify(d.output || {});
+  _vxEventUpdate(row, { pending: false });
   _vxEvent(d.refused ? 'refused' : d.ok ? 'result' : 'error', (d.refused ? 'Refused ' : d.ok ? 'Done ' : 'Failed ') + label + (d.code ? ' (' + d.code + ')' : ''),
     { tool: name, call_id: callId, ok: !!d.ok, code: d.code || '', detail: out.slice(0, 2000) });
-  _vxRtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output: out } });
-  _vxRtSend({ type: 'response.create' });
+  _vxRtOutput(callId, out);
   _vxPaintLive();
   _vxSave();
 }

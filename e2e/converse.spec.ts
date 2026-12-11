@@ -637,6 +637,43 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     await expect(refusedRow).toBeVisible();
     await expect(refusedRow.locator('time')).toHaveText(/\d{1,2}:\d{2}:\d{2}/);
     await expect(log.locator('.vx-log-refused', { hasText: 'converse_tool_unknown' })).toHaveCount(1);
+
+    // ── one worker only (owner, 2026-12-11 7:58) ─────────────────────────
+    const scoped = await call('call_other', 'amux_session', { worker: 'some-other-worker' });
+    expect(scoped.refused, scoped.output).toBe(true);
+    expect(scoped.code).toBe('converse_scope_refused');
+
+    // ── several channels at once, logged as they happen (same ask) ───────
+    // The model starts two calls in one reply: each is in the log the moment
+    // it starts, before its arguments are done; both run; and the model is
+    // asked to go on once, after the last answer.
+    const sentBefore = (await page.evaluate(() => (window as any).__dcSent as any[])).length;
+    await rt({ type: 'response.created', response: { id: 'r_par' } });
+    await expect(log.locator('.vx-log-row', { hasText: 'Working out a reply' }).last()).toBeVisible();
+    await rt({ type: 'response.output_item.added', item: { type: 'function_call', call_id: 'call_term', name: 'read_terminal' } });
+    await rt({ type: 'response.output_item.added', item: { type: 'function_call', call_id: 'call_cards', name: 'worker_board' } });
+    await rt({ type: 'response.function_call_arguments.delta', call_id: 'call_cards', delta: '{"action":' });
+    const cardsRow = log.locator('.vx-log-row', { hasText: 'Calling worker_board' });
+    await expect(cardsRow, 'a call is logged when it starts').toHaveCount(1);
+    await expect(cardsRow.locator('.vx-log-run'), 'and shows as running').toBeVisible();
+    await expect(cardsRow.locator('.vx-log-detail'), 'its arguments stream in').toContainText('"action":');
+    const both = ['call_term', 'call_cards'].map(id => page.waitForResponse(r => r.url().includes(`/api/converse/${worker}/tool`)
+      && (r.request().postData() || '').includes(id), { timeout: 30_000 }));
+    await rt({ type: 'response.done', response: { status: 'completed', output: [
+      { type: 'function_call', call_id: 'call_term', name: 'read_terminal', arguments: '{"lines":40}' },
+      { type: 'function_call', call_id: 'call_cards', name: 'worker_board', arguments: '{"action":"list"}' },
+    ] } });
+    const [term, cards] = await Promise.all(both.map(async p => (await p).json()));
+    expect([term.tool, cards.tool]).toEqual(['read_terminal', 'worker_board']);
+    expect(cards.as, 'the board is used as the worker').toBe(worker);
+    await expect.poll(async () => (await outputs()).filter(o => ['call_term', 'call_cards'].includes(o.item.call_id)).length, { timeout: 10_000 }).toBe(2);
+    const after = (await page.evaluate(() => (window as any).__dcSent as any[])).slice(sentBefore)
+      .map(e => e.type === 'conversation.item.create' ? 'output' : e.type);
+    expect(after.filter(t => t === 'response.create'), 'one follow-up reply for two calls: ' + after.join(',')).toHaveLength(1);
+    expect(after[after.length - 1], 'asked only after the last output').toBe('response.create');
+    await expect(log.locator('.vx-log-row', { hasText: 'running together' })).toHaveCount(1);
+    await expect(log.locator('.vx-log-row', { hasText: 'worker_board: board list' })).toHaveCount(1);
+    await expect(log.locator('.vx-log-run'), 'every finished step stops running').toHaveCount(0);
     const transcriptText = await page.locator('#vx-live').evaluate(el => el.textContent || '');
     expect(transcriptText, 'no tool call in the transcript').not.toContain('/api/board');
     expect(transcriptText, 'no refusal in the transcript').not.toContain('Refused');
@@ -654,10 +691,12 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
       full = await (await request.get(`${conv}/${rec.id}`, { headers: auth })).json();
       return full.ended_at ? 'final' : 'mid';
     }, { timeout: 15_000 }).toBe('final');
-    expect(full.tool_calls.map((t: any) => t.call_id), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown']);
+    const ids = full.tool_calls.map((t: any) => t.call_id);
+    expect(ids.slice(0, 5), `record ${full.id} keys ${Object.keys(full).join(',')}`).toEqual(['call_board', 'call_list', 'call_approve', 'call_unknown', 'call_other']);
+    expect(ids.slice(5).sort(), 'the two parallel calls').toEqual(['call_cards', 'call_term']);
     expect(full.tool_calls[1].result.status).toBe(200);
     expect(JSON.stringify(full.tool_calls[1].result)).toContain(worker);
-    expect(full.usage.tool_calls).toBe(4);
+    expect(full.usage.tool_calls).toBe(7);
     // The record keeps both: the transcript, and the log as `events`.
     expect(full.turns.every((t: any) => t.role !== 'system')).toBe(true);
     expect(full.turns.some((t: any) => t.text.includes('File a card for the converse test'))).toBe(true);

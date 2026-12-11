@@ -7146,6 +7146,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxRtOutput": {
+      "kind": "command._vxRtOutput",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxRtReconnect": {
       "kind": "command._vxRtReconnect",
       "feedback_required": true,

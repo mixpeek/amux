@@ -9560,6 +9560,13 @@ button.cv-sec:hover { color:var(--text); }
 .vx-log-kind { font-size:var(--fs-xs); text-transform:uppercase; letter-spacing:.03em; color:var(--accent); white-space:nowrap; }
 .vx-log-refused .vx-log-kind, .vx-log-error .vx-log-kind { color:var(--red); }
 .vx-log-reconnect .vx-log-kind { color:var(--yellow); }
+.vx-log-hear .vx-log-kind, .vx-log-heard .vx-log-kind, .vx-log-speak .vx-log-kind, .vx-log-model .vx-log-kind { color:var(--dim); }
+.vx-log-cut .vx-log-kind { color:var(--yellow); }
+.vx-log-run { color:var(--accent); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.vx-log-run::before { content:''; display:inline-block; width:.5em; height:.5em; margin-right:.3em; border-radius:50%; background:var(--accent); animation:vx-log-pulse 1s ease-in-out infinite; vertical-align:middle; }
+.vx-log-ms { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; font-size:var(--fs-xs); }
+@keyframes vx-log-pulse { 50% { opacity:.25; } }
+@media (prefers-reduced-motion: reduce) { .vx-log-run::before { animation:none; } }
 .vx-log-text { min-width:0; word-break:break-word; }
 .vx-log-detail { display:block; color:var(--dim); font-family:var(--font-mono); font-size:var(--fs-xs); white-space:pre-wrap; max-height:6em; overflow:hidden; }
 .vx-plog { max-height:none; border:none; padding:0; background:transparent; }

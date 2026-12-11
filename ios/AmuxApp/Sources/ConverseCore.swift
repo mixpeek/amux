@@ -71,6 +71,10 @@ final class ConverseCore {
 
     let startedAt: Date
     private var seenCalls = Set<String>()
+    /// Tool calls the model is still waiting on. Parallel calls (owner, 12-11:
+    /// several channels of the worker at once) each hand back their output,
+    /// and the model is asked to go on once, after the last one.
+    private(set) var openCalls = Set<String>()
     private var responseActive = false
     /// The assistant audio item currently being heard, and whether audio is
     /// still queued or playing for it.
@@ -196,6 +200,7 @@ final class ConverseCore {
     private func toolCall(_ callId: String?, _ name: String?, _ args: String?, at t: Int) -> [ConverseAction] {
         guard let callId, !callId.isEmpty, let name, !name.isEmpty, !seenCalls.contains(callId) else { return [] }
         seenCalls.insert(callId)
+        openCalls.insert(callId)
         toolCalls += 1
         turns.append(ConverseTurn(role: "system", text: "Tool \(name): \(args ?? "{}")", tMs: t))
         setState("Thinking")
@@ -206,7 +211,8 @@ final class ConverseCore {
     func toolResult(callId: String, name: String, output: String, now tMs: Int? = nil) -> [ConverseAction] {
         let t = tMs ?? elapsedMs
         turns.append(ConverseTurn(role: "system", text: "\(name) answered: " + String(output.prefix(600)), tMs: t))
-        return [
+        openCalls.remove(callId)
+        var out: [ConverseAction] = [
             .send([
                 "type": "conversation.item.create",
                 "item": [
@@ -215,9 +221,10 @@ final class ConverseCore {
                     "output": output,
                 ] as [String: AnyHashable],
             ]),
-            .send(["type": "response.create"]),
-            .save,
         ]
+        if openCalls.isEmpty { out.append(.send(["type": "response.create"])) }
+        out.append(.save)
+        return out
     }
 
     /// A mic chunk to send, or nothing while muted.

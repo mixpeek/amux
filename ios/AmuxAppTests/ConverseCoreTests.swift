@@ -80,6 +80,22 @@ final class ConverseCoreTests: XCTestCase {
         XCTAssertTrue(out.contains(.save))
     }
 
+    /// Owner, 12-11: several channels at once. Two calls in one reply hand
+    /// back two outputs, and the model is asked to go on only after the last.
+    func testParallelCallsAskForOneReplyAfterTheLastResult() {
+        let c = ConverseCore()
+        _ = c.handle(["type": "response.done", "response": ["output": [
+            ["type": "function_call", "call_id": "p1", "name": "ask_worker", "arguments": "{}"],
+            ["type": "function_call", "call_id": "p2", "name": "worker_board", "arguments": "{\"action\":\"list\"}"],
+        ]]])
+        XCTAssertEqual(c.openCalls, ["p1", "p2"])
+        let first = sends(c.toolResult(callId: "p2", name: "worker_board", output: "{}"))
+        XCTAssertEqual(first.map { $0["type"] as? String }, ["conversation.item.create"], "one call still open: no reply yet")
+        let last = sends(c.toolResult(callId: "p1", name: "ask_worker", output: "{}"))
+        XCTAssertEqual(last.map { $0["type"] as? String }, ["conversation.item.create", "response.create"])
+        XCTAssertTrue(c.openCalls.isEmpty)
+    }
+
     func testTranscriptsBecomeOrderedTurns() {
         let c = ConverseCore()
         _ = c.handle(["type": "input_audio_buffer.speech_started", "item_id": "u1"], now: 100)
