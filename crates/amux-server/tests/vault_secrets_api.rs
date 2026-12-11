@@ -202,13 +202,39 @@ async fn vault_secrets_lifecycle_authz_precedence_and_no_leaks() {
     let (_, b, _, _) = call(&app, "GET", "/api/vault/secrets/audit?key=NOPE", None, true, None).await;
     assert_eq!(b["entries"], json!([]));
 
+    // AF-1801: a worker proven by its own minted token may store a secret in
+    // its own scope; naming the worker without the token is not proof.
+    let minted = |token: Option<&str>| {
+        let mut b = Request::builder().method("POST").uri("/api/vault/secrets")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("x-amux-session", "w4");
+        if let Some(t) = token {
+            b = b.header("x-amux-worker-token", t);
+        }
+        b.body(Body::from(json!({"key": "MINTED_TOKEN", "value": "minted-canary-af1801"}).to_string())).unwrap()
+    };
+    let res = app.clone().oneshot(minted(None)).await.unwrap();
+    assert_eq!(res.status().as_u16(), 403, "a worker header without its token must be refused");
+    std::fs::write(home.join("sessions/w4.env"), "").unwrap();
+    let token = amux_server::api::worker_identity::mint(&home, "w4").expect("token minted");
+    let res = app.clone().oneshot(minted(Some("not-the-token"))).await.unwrap();
+    assert_eq!(res.status().as_u16(), 403, "a wrong token must be refused");
+    let res = app.clone().oneshot(minted(Some(&token))).await.unwrap();
+    assert_eq!(res.status().as_u16(), 201, "the worker's own token admits its own scope");
+    let raw = String::from_utf8_lossy(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).into_owned();
+    assert!(!raw.contains("minted-canary-af1801"), "the reply never carries the value: {raw}");
+    let (_, b, _, _) = call(&app, "GET", "/api/vault/secrets", None, true, None).await;
+    let it = b["items"].as_array().unwrap().iter().find(|i| i["key"] == "MINTED_TOKEN").cloned().expect("listed for the owner");
+    assert_eq!((it["scope"].as_str(), it["target"].as_str()), (Some("worker"), Some("w4")));
+
     // The canary sweep: tracing output, audit file, store, ledger.
     let log = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
     assert!(log.contains("vault_secret_revealed") && log.contains("vault_secret_rotated"),
         "the verdicts must be in the log, or this sweep proves nothing");
     let audit = std::fs::read_to_string(home.join("logs/vault-audit.jsonl")).unwrap();
     let store = std::fs::read_to_string(home.join("vault/secrets.json")).unwrap();
-    for v in [CANARY_GLOBAL, CANARY_GROUP, CANARY_WORKER, CANARY_ROTATED] {
+    for v in [CANARY_GLOBAL, CANARY_GROUP, CANARY_WORKER, CANARY_ROTATED, "minted-canary-af1801"] {
         assert!(!log.contains(v), "a value reached the server log");
         assert!(!audit.contains(v), "a value reached the audit file");
         assert!(!store.contains(v), "a value is in the store as plaintext");

@@ -46,7 +46,10 @@
 //! Only the owner: no worker origin, not an invited member, and on a host
 //! with an auth token the owner bearer itself (the dashboard sends it). A
 //! worker origin is refused on every write and sees only the metadata of
-//! items that apply to it. Exactly one endpoint returns a value: `reveal`,
+//! items that apply to it, with one exception (AF-1801): a worker that proves
+//! itself with its minted token may add a secret to its OWN worker scope, for
+//! a key nobody else has set for it, and rotate only what it added
+//! (`worker_create`). Exactly one endpoint returns a value: `reveal`,
 //! owner only, one item per call, audited, `Cache-Control: no-store`, and
 //! the dashboard masks it again after `REVEAL_REMASK_S`.
 //!
@@ -1124,6 +1127,13 @@ fn create_item(home: &Path, key: &str, scope: &Scope, value: &str, by: &str, not
 fn create_item_of_kind(home: &Path, key: &str, scope: &Scope, value: &str, by: &str, note: &str, source: Option<&str>, kind: &str) -> Result<Value, (StatusCode, Value)> {
     let _g = store_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut items = load(home).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e})))?;
+    push_item(home, &mut items, key, scope, value, by, note, source, kind)
+}
+
+/// Add one item to `items` and save, for a caller that already holds
+/// store_lock and loaded `items` under it.
+#[allow(clippy::too_many_arguments)]
+fn push_item(home: &Path, items: &mut Vec<Value>, key: &str, scope: &Scope, value: &str, by: &str, note: &str, source: Option<&str>, kind: &str) -> Result<Value, (StatusCode, Value)> {
     if let Some(dup) = items.iter().find(|i| i["key"] == key && item_scope(i).as_ref() == Some(scope)) {
         return Err((StatusCode::CONFLICT, json!({"error": "this key already has a value at this scope; edit or rotate it instead",
             "id": dup["id"]})));
@@ -1138,7 +1148,7 @@ fn create_item_of_kind(home: &Path, key: &str, scope: &Scope, value: &str, by: &
         "nonce": nonce, "ct": ct, "key_fp": fingerprint(&master), "created": now, "updated": now,
         "version": 1, "by": by, "note": note, "source": source, "kind": kind});
     items.push(item.clone());
-    save(home, &items).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e})))?;
+    save(home, items).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e})))?;
     Ok(item)
 }
 
@@ -1156,8 +1166,162 @@ fn parse_body_scope(home: &Path, body: &Value, default_kind: &str, default_targe
     Ok(scope)
 }
 
+/// Why a worker's own create was refused, for the 403/409 and the audit.
+fn worker_refused(home: &Path, w: &str, code: StatusCode, verdict: &'static str, key: &str, body: Value) -> Response {
+    tracing::warn!(session = w, key, measured = true, n_considered = 1, verdict,
+        "vault: a worker's own secret was refused (AF-1801)");
+    audit(home, json!({"ts": now_f64(), "event": "secret_write_refused", "action": "worker_create",
+        "by": format!("worker:{w}"), "key": key, "why": verdict}));
+    err(code, body)
+}
+
+/// A worker stores a secret it minted or received (AF-1801; Ethan 2026-12-11:
+/// a worker that mints a token or resets a password had nowhere safe to put
+/// it). Bounded so that no worker can change what another lane, or the
+/// owner, set:
+///
+/// - **Proven, not asserted.** The request carries the worker's minted
+///   `X-Amux-Worker-Token` for the lane it names (the amux CLI sends it).
+///   A header alone is refused: that is how one lane could re-point another
+///   lane's credentials, which is why every worker write was refused before.
+/// - **Its own worker scope only.** Group and global stay the owner's.
+/// - **Never shadows or replaces the owner.** A key the owner (or anyone else)
+///   set at any scope that reaches this worker is refused, because a worker
+///   scope wins over group and global and would silently replace it.
+/// - **Rotates only what it wrote.** `replace: true` re-seals the worker's
+///   own item; owner items stay owner-only to change or delete.
+/// - **Write-only.** No value comes back; reveal is still owner-only. The
+///   worker receives the value the way every vault value arrives, in its
+///   environment at its next start.
+fn worker_create(home: &Path, verified: bool, w: &str, body: &Value) -> Response {
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if !verified {
+        return worker_refused(home, w, StatusCode::FORBIDDEN, "vault_worker_create_unverified", &key, json!({
+            "error": format!("this request names worker '{w}' without that worker's token"),
+            "how": "run `amux vault add` from inside the worker: the CLI sends its AMUX_WORKER_TOKEN. \
+                    A worker started before tokens were minted gets one at its next restart."}));
+    }
+    if let Err(e) = valid_key(&key) {
+        return err(StatusCode::BAD_REQUEST, json!({"error": e, "field": "key"}));
+    }
+    let scope = match Scope::parse(body["scope"].as_str().unwrap_or("worker"), body["target"].as_str().unwrap_or(w)) {
+        Ok(s) => s,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({"error": e})),
+    };
+    let own = Scope::Worker(w.to_string());
+    if scope != own {
+        return worker_refused(home, w, StatusCode::FORBIDDEN, "vault_worker_scope_refused", &key, json!({
+            "error": "a worker stores secrets only in its own worker scope",
+            "asked": {"scope": scope.kind(), "target": scope.target()},
+            "how": "omit scope (it defaults to your own); a group or global secret is the owner's to add"}));
+    }
+    let value = match body_value(body) {
+        Ok(v) => v,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({"error": e, "field": "value"})),
+    };
+    let note = match body_note(body).unwrap_or(Ok(String::new())) {
+        Ok(n) => n,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({"error": e, "field": "description"})),
+    };
+    let kind = match body_kind(body).unwrap_or(Ok("secret")) {
+        Ok(k) => k,
+        Err(e) => return err(StatusCode::BAD_REQUEST, json!({"error": e, "field": "kind"})),
+    };
+    let replace = body["replace"].as_bool() == Some(true);
+    let by = format!("worker:{w}");
+    let groups = worker_groups(home, w);
+    // Under ONE hold of the store lock: is the key already set for this
+    // worker, and by whom, and the write itself. A create after releasing it
+    // could land beside an owner item written in between and shadow it.
+    enum Stored { Added(Value), Rotated(Value, u64) }
+    let stored = {
+        let _g = store_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let mut items = match load(home) {
+            Ok(i) => i,
+            Err(e) => return store_unreadable(e),
+        };
+        let reaching = items.iter().position(|it| {
+            it["key"] == key.as_str() && item_scope(it).is_some_and(|s| applies(&s, w, &groups))
+        });
+        match reaching {
+            None => match push_item(home, &mut items, &key, &own, &value, &by, &note, None, kind) {
+                Ok(item) => Stored::Added(item),
+                Err((code, v)) => return err(code, v),
+            },
+            Some(pos) if item_scope(&items[pos]).as_ref() == Some(&own) && items[pos]["by"] == by.as_str() => {
+                if !replace {
+                    return worker_refused(home, w, StatusCode::CONFLICT, "vault_worker_key_exists", &key, json!({
+                        "error": format!("you already stored {key}"), "id": items[pos]["id"],
+                        "how": "send it again with replace (amux vault add --replace) to rotate it"}));
+                }
+                let master = match master_key(home, true) {
+                    Ok(Some(m)) => m,
+                    Ok(None) => { let (c, v) = key_unavailable("missing"); return err(c, v); }
+                    Err(e) => { let (c, v) = key_unavailable(&e); return err(c, v); }
+                };
+                if let Err(e) = reseal(&mut items, pos, &master, &key, &own, &value) {
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e}));
+                }
+                let version = item_version(&items[pos]) + 1;
+                let now = now_f64();
+                let it = &mut items[pos];
+                it["version"] = json!(version);
+                it["updated"] = json!(now);
+                it["rotated"] = json!(now);
+                if !note.is_empty() {
+                    it["note"] = json!(note);
+                }
+                let view = public_view(it);
+                if let Err(e) = save(home, &items) {
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e}));
+                }
+                Stored::Rotated(view, version)
+            }
+            Some(pos) => {
+                let s = item_scope(&items[pos]);
+                return worker_refused(home, w, StatusCode::CONFLICT, "vault_worker_would_shadow", &key, json!({
+                    "error": format!("{key} is already set for you by {}; a worker cannot replace or shadow it",
+                        items[pos]["by"].as_str().unwrap_or("the owner")),
+                    "scope": s.as_ref().map(Scope::kind), "target": s.as_ref().map(|s| s.target().to_string()),
+                    "how": "store it under another key, or ask the owner to change that item"}));
+            }
+        }
+    };
+    let item = match stored {
+        Stored::Added(item) => item,
+        Stored::Rotated(view, version) => {
+            audit(home, json!({"ts": now_f64(), "event": "secret_replaced", "item": view["id"], "key": key,
+                "scope": "worker", "target": w, "version": version, "by": by}));
+            tracing::info!(session = w, key = %key, version, measured = true, n_considered = 1,
+                verdict = "vault_worker_secret_rotated", "vault: a worker rotated its own secret (no value logged) (AF-1801)");
+            return Json(json!({"ok": true, "item": view,
+                "applies": "you receive the new value at your next start"})).into_response();
+        }
+    };
+    audit(home, json!({"ts": now_f64(), "event": "secret_added", "item": item["id"], "key": key,
+        "scope": "worker", "target": w, "version": 1, "by": by, "kind": kind}));
+    tracing::info!(session = w, key = %key, kind, measured = true, n_considered = 1,
+        verdict = "vault_worker_secret_added", "vault: a worker stored its own secret (no value logged) (AF-1801)");
+    (StatusCode::CREATED, Json(json!({"ok": true, "item": public_view(&item),
+        "applies": "you receive it in your environment at your next start; nobody but the owner can read it back"})))
+        .into_response()
+}
+
 async fn create(State(state): State<super::AppState>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let home = amux_home();
+    // AF-1801: a worker (not an admin worker, which manages everything) may
+    // store a secret in its own scope; see `worker_create` for the bounds.
+    // A signed-in member's session is stamped member:<email>, which reads as a
+    // worker name here; members keep owner_only's handling.
+    let lane = super::session_verbs::admin_origin(&headers, "vault_secrets").is_none()
+        && admin_member(&headers).is_none()
+        && !super::org::is_verified_local_member(&headers);
+    if lane {
+        if let Some(w) = worker_origin(&headers) {
+            let verified = super::loopback_trust::worker_token_valid(&headers);
+            return worker_create(&home, verified, &w, &body);
+        }
+    }
     if let Err(r) = owner_only(&state, &headers, &uri, &home, "create") {
         return *r;
     }
@@ -1838,6 +2002,56 @@ mod tests {
         assert!(audit.contains("secrets_delivered") && audit.contains("API_TOKEN"));
         assert!(audit.contains("\"path\":\"shell_schedule\""), "the path is named");
         assert!(!audit.contains("tok-123") && !audit.contains("tok-global"), "no value in the audit");
+    }
+
+    /// AF-1801: what a worker may store, and every way it is held back.
+    #[tokio::test]
+    async fn a_worker_stores_only_its_own_new_secret_and_never_reads_or_shadows() {
+        let h = home();
+        std::env::set_var("AMUX_VAULT_KEYSTORE", "file");
+        std::fs::write(h.path().join("sessions/w1.env"), "CC_TAGS=\"ops\"\n").unwrap();
+        std::fs::write(h.path().join("sessions/w2.env"), "").unwrap();
+        create_item(h.path(), "OWNER_KEY", &Scope::Group("ops".into()), "owner-v", "owner", "", None).unwrap();
+        let code = |r: Response| r.status();
+
+        // Unproven: the header alone is refused.
+        assert_eq!(code(worker_create(h.path(), false, "w1", &json!({"key": "MINTED", "value": "v1"}))),
+            StatusCode::FORBIDDEN, "no token");
+        // Proven, own scope by default: created, and no value comes back.
+        let r = worker_create(h.path(), true, "w1", &json!({"key": "MINTED", "value": "minted-v1"}));
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let got = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&got).contains("minted-v1"), "the reply never carries the value");
+        // Another worker's scope, group or global: refused.
+        for (scope, target) in [("worker", "w2"), ("group", "ops"), ("global", "")] {
+            let r = worker_create(h.path(), true, "w1",
+                &json!({"key": "OTHER", "value": "x", "scope": scope, "target": target}));
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{scope}:{target}");
+        }
+        // A key the owner set for this worker (here via its group): refused.
+        assert_eq!(code(worker_create(h.path(), true, "w1", &json!({"key": "OWNER_KEY", "value": "mine"}))),
+            StatusCode::CONFLICT, "would shadow the owner's value");
+        // Its own key again: refused unless it asks to rotate; then version 2.
+        assert_eq!(code(worker_create(h.path(), true, "w1", &json!({"key": "MINTED", "value": "minted-v2"}))),
+            StatusCode::CONFLICT);
+        assert_eq!(code(worker_create(h.path(), true, "w1",
+            &json!({"key": "MINTED", "value": "minted-v2", "replace": true}))), StatusCode::OK);
+        // An owner item at the worker's own scope is not the worker's to rotate.
+        create_item(h.path(), "PINNED", &Scope::Worker("w1".into()), "owner-pinned", "owner", "", None).unwrap();
+        assert_eq!(code(worker_create(h.path(), true, "w1",
+            &json!({"key": "PINNED", "value": "x", "replace": true}))), StatusCode::CONFLICT);
+
+        let got = deliver(h.path(), "w1", DeliveryPath::Launch).unwrap();
+        let v: std::collections::BTreeMap<_, _> = got.values.into_iter().collect();
+        assert_eq!(v.get("MINTED").map(String::as_str), Some("minted-v2"), "the worker receives its own value at start");
+        assert_eq!(v.get("OWNER_KEY").map(String::as_str), Some("owner-v"), "the owner's value still wins");
+        assert_eq!(v.get("PINNED").map(String::as_str), Some("owner-pinned"));
+        assert!(!deliver(h.path(), "w2", DeliveryPath::Launch).unwrap().values.iter().any(|(k, _)| k == "MINTED"),
+            "another worker never receives it");
+        let audit = std::fs::read_to_string(h.path().join("logs/vault-audit.jsonl")).unwrap();
+        assert!(audit.contains("\"by\":\"worker:w1\"") && audit.contains("secret_added") && audit.contains("secret_replaced"));
+        assert!(audit.contains("vault_worker_would_shadow") && audit.contains("vault_worker_create_unverified"));
+        assert!(!audit.contains("minted-v1") && !audit.contains("minted-v2"), "no value in the audit");
     }
 
     #[test]

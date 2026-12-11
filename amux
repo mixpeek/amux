@@ -8445,6 +8445,8 @@ ${BOLD}Apps links (apps and files, managed in the Apps tab):${RESET}
 ${BOLD}Boundaries and resources:${RESET}
   amux boundaries [--json]       The worker boundaries (boundaries.toml), their guard, 24h firings
   amux resources [--worker W]    Machine capacity and pressure, and what this worker uses
+  amux vault add KEY [--file F] [--replace]  Store a token you minted in your own vault scope (value on stdin; write-only)
+  amux vault ls                  Keys (never values) of the vault items that reach this worker
   amux directive W --stdin [--from S] [--url U]  Interrupt W with an instruction it must answer (S must be in W's AMUX_DIRECTIVE_SENDERS)
   amux directive ack DIR-<id> "<what stopped, what still runs, first action>"
   amux directive ls [W] [--open]
@@ -8681,6 +8683,91 @@ elif covered:
     print('Isolated workers: covered by the guard (%d workers)' % (d.get('isolated') or {}).get('n_workers', 0))
 PY
 )"
+}
+
+# AF-1801. A worker that mints or receives a token (an API key, a password it
+# just reset) stores it in the vault, in its own worker scope. The value comes
+# from stdin or --file and reaches the server through a pipe: never argv, never
+# a log line. The server checks the worker's AMUX_WORKER_TOKEN (sent by _curl),
+# refuses any scope but the worker's own and any key the owner already set for
+# it, and never sends a value back. The worker receives it at its next start.
+cmd_vault() {
+  local sub="${1:-help}"; shift || true
+  local usage="Usage: amux vault add <KEY> [--file PATH] [--note TEXT] [--replace] [--kind secret|password]   (value on stdin)
+       amux vault ls"
+  case "$sub" in
+    add|set)
+      local key="" file="" note="" replace=0 kind=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --file) file="${2:-}"; shift ;;
+          --note|--description) note="${2:-}"; shift ;;
+          --replace) replace=1 ;;
+          --kind) kind="${2:-}"; shift ;;
+          --value|--value=*) die "amux vault add: a value is never taken as an argument (it would sit in argv and shell history); pipe it on stdin or pass --file" ;;
+          -*) die "$usage" ;;
+          *) [[ -z "$key" ]] || die "$usage"; key="$1" ;;
+        esac
+        shift
+      done
+      [[ -n "$key" ]] || die "$usage"
+      if [[ -n "$file" ]]; then
+        [[ -r "$file" ]] || die "amux vault add: cannot read $file"
+      elif [[ -t 0 ]]; then
+        die "amux vault add: pipe the value on stdin (printf %s \"\$TOKEN\" | amux vault add $key) or pass --file"
+      fi
+      local resp
+      resp=$(
+        { if [[ -n "$file" ]]; then cat -- "$file"; else cat; fi; } \
+        | python3 -c '
+import json, sys
+key, note, replace, kind = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+v = sys.stdin.read()
+if v.endswith("\n"):
+    v = v[:-1]  # the newline echo or a file adds, not part of the value
+if not v:
+    sys.exit("amux vault add: the value is empty")
+b = {"key": key, "value": v}
+if note: b["note"] = note
+if replace: b["replace"] = True
+if kind: b["kind"] = kind
+sys.stdout.write(json.dumps(b))' "$key" "$note" "$replace" "$kind" \
+        | _curl -sk -m 30 -X POST -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" \
+            --data-binary @- "$AMUX_API/api/vault/secrets"
+      ) || die "server unreachable"
+      printf '%s' "$resp" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read() or "{}")
+except ValueError:
+    sys.exit("amux vault add: server returned no JSON (restarting?) -- retry in a moment")
+if not d.get("ok"):
+    msg = "amux vault add: " + str(d.get("error") or d)
+    if d.get("how"):
+        msg += "\n  " + str(d["how"])
+    sys.exit(msg)
+it = d.get("item") or {}
+print("stored %s (%s %s, version %s, %s)" % (it.get("key"), it.get("scope"), it.get("target") or "",
+      it.get("version", 1), it.get("id")))
+print("  " + str(d.get("applies") or ""))'
+      ;;
+    ls|list)
+      _curl -sk -m 30 -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/vault/secrets" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read() or "{}")
+except ValueError:
+    sys.exit("amux vault ls: server returned no JSON")
+if d.get("error"):
+    sys.exit("amux vault ls: " + str(d["error"]))
+for it in d.get("items") or []:
+    print("%-32s %-7s %-20s v%-3s %s" % (it.get("key"), it.get("scope"), it.get("target") or "-",
+          it.get("version", 1), it.get("by") or ""))
+print("%d item(s); values are never shown here" % len(d.get("items") or []), file=sys.stderr)'
+      ;;
+    help|-h|--help) echo "$usage" ;;
+    *) die "$usage" ;;
+  esac
 }
 
 cmd_order() {
@@ -17797,6 +17884,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     calls)            shift; cmd_calls "$@" ;;
     map)              shift; cmd_map "$@" ;;
     order)            shift; cmd_order "$@" ;;
+    vault)            shift; cmd_vault "$@" ;;
     resources|res)   shift; cmd_resources "$@" ;;
     boundaries)       shift; cmd_boundaries "$@" ;;
     tunnel|t)         shift; cmd_tunnel "$@" ;;
