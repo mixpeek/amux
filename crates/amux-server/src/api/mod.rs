@@ -42,6 +42,7 @@ pub mod schedule_authority;
 pub mod schedule_trigger;
 pub mod connector_scope;
 pub mod email_scope;
+pub mod email_welcome;
 pub mod human_proof;
 pub mod loopback_trust;
 pub mod contract_fresh;

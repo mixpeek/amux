@@ -736,6 +736,8 @@ pub async fn send(
         }
     }
 
+    // Set when the signup-welcome rule let this send through (email_welcome.rs).
+    let mut welcome_to: Option<String> = None;
     // EXTERNAL-SEND APPROVAL GATE (AMUX-3510) — before the etiquette guards:
     // a worker-originated send reaching any non-internal recipient is frozen
     // for a human, not sent. See email_approval.rs for the incident and the
@@ -767,6 +769,32 @@ pub async fn send(
         // A CRM touch the owner already approved, sent as approved (crm_email.rs).
         if bypass.is_none() && !externals.is_empty() {
             bypass = crate::api::crm_email::approved_touch_release(ctx.crm_store.as_ref(), &crm_touch, &externals, &message);
+        }
+        // The signup-welcome rule (email_welcome.rs): an owner-set, capped,
+        // one-per-recipient exception, asked for by name in the body.
+        if bypass.is_none() && !externals.is_empty() && body_str(&body, "rule") == crate::api::email_welcome::RULE {
+            match crate::api::email_welcome::check(&home, &lane, &from_acct, &to, &externals, chrono::Utc::now().timestamp()) {
+                Ok(recipient) => {
+                    // Still checked like a held draft would be: dead links
+                    // and an earlier send to the same person refuse it.
+                    let links = crate::api::email_links::check(&message).await;
+                    if let Some(refused) = dead_links_refusal(&ctx, &lane, "send", &to, &subject, &links) {
+                        return refused;
+                    }
+                    let prior = crate::api::email_prior::check(&home, &lane, &externals, &subject);
+                    if let Some(refused) = crate::api::email_prior::refusal(&prior, &lane, "send", &subject, &body_str(&body, "resend_reason")) {
+                        email_log(ctx.client.home(), json!({"endpoint": "send", "blocked": "already_sent",
+                            "from": from_acct, "to": to, "subject": subject, "session": lane, "rule": crate::api::email_welcome::RULE}));
+                        return err(StatusCode::CONFLICT, refused);
+                    }
+                    tracing::info!(session = %lane, to = %recipient, measured = true, n_considered = 1,
+                        verdict = "email_welcome_rule_applied", "[email] a signup welcome sends under the owner's rule");
+                    bypass = Some(format!("rule {}", crate::api::email_welcome::RULE));
+                    welcome_to = Some(recipient);
+                }
+                Err(why) => tracing::warn!(session = %lane, to = %to, why = %why, measured = true, n_considered = 1,
+                    verdict = "email_welcome_rule_not_applied", "[email] a send asked for the signup-welcome rule and is held instead"),
+            }
         }
         if let Some(rule) = &bypass {
             crate::api::email_scope::record_bypass(Some(&state), &home, &lane, rule, "send", &externals).await;
@@ -956,6 +984,9 @@ pub async fn send(
             Err(e) => email_err(&e),
             Ok(res) => {
                 crate::api::crm_email::sent(ctx.crm_store.as_ref(), &crm_touch, "send", &res, None, &from_acct).await;
+                if let Some(r) = welcome_to.as_deref() {
+                    crate::api::email_welcome::record(ctx.client.home(), &hdr_worker(&headers).unwrap_or_default(), r, chrono::Utc::now().timestamp());
+                }
                 email_log(
                     ctx.client.home(),
                     json!({
@@ -971,6 +1002,7 @@ pub async fn send(
                         "id": res.get("id").cloned().unwrap_or(Value::Null),
                         "thread_id": res.get("thread_id").cloned().unwrap_or(Value::Null),
                         "session": hdr_worker(&headers),
+                        "rule": welcome_to.as_ref().map(|_| crate::api::email_welcome::RULE),
                     }),
                 );
                 Json(json!({
@@ -980,6 +1012,8 @@ pub async fn send(
                     "via": "gmail",
                     "id": res.get("id").cloned().unwrap_or(Value::Null),
                     "thread_id": res.get("thread_id").cloned().unwrap_or(Value::Null),
+                    "message_id": res.get("message_id").or_else(|| res.get("id")).cloned().unwrap_or(Value::Null),
+                    "rule": welcome_to.as_ref().map(|_| crate::api::email_welcome::RULE),
                     "signature_included": res.get("signature_included").cloned().unwrap_or(Value::Null),
                 }))
                 .into_response()
@@ -3902,6 +3936,45 @@ mod tests {
     // HOLD the send, next to the paths that must still flow — a
     // gate-everything bug and a gate-nothing bug look identical if only one
     // side is tested.
+
+    /// The signup-welcome rule (email_welcome.rs), through the real route:
+    /// switched on and asked for, one welcome goes out with its rule; the
+    /// same person again, a send without the rule, and a worker without the
+    /// switch are all held with the usual approval_required.
+    #[tokio::test]
+    async fn a_signup_welcome_sends_under_the_rule_once_and_everything_else_is_held() {
+        if std::env::var(crate::api::email_welcome::ON_KEY).is_ok() {
+            return; // the process env would decide; nothing to assert
+        }
+        let home = temp_home();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions").join("ops.env"),
+            format!("AMUX_EMAIL_WELCOME_AUTO=1\nAMUX_EMAIL_WELCOME_FROM={ACCT}\n")).unwrap();
+        let http = MockHttp::new(vec![
+            ("GET", "/messages?q=", 200, json!({ "messages": [] })),
+            ("GET", "/settings/sendAs", 200, json!({ "sendAs": [] })),
+            ("POST", "/messages/send", 200, json!({ "id": "w1", "threadId": "t1" })),
+        ]);
+        let (app, _d, _r) = app_with(http.clone(), home.path());
+        let welcome = |to: &str, rule: bool| {
+            let mut b = json!({ "to": to, "subject": "Welcome to Mixpeek", "body": "Glad you signed up.", "from": ACCT });
+            if rule { b["rule"] = json!("signup_welcome"); }
+            b
+        };
+        let (st, res) = send_req(&app, "POST", "/api/email/send", Some(welcome("new.user@acme.io", true)), &[("x-amux-session", "ops")]).await;
+        assert_eq!(st, StatusCode::OK, "{res}");
+        assert_eq!((res["delivered"].clone(), res["rule"].clone()), (json!(true), json!("signup_welcome")), "{res}");
+        assert!(res["message_id"].is_string(), "{res}");
+        let (st, res) = send_req(&app, "POST", "/api/email/send", Some(welcome("new.user@acme.io", true)), &[("x-amux-session", "ops")]).await;
+        // Not sent again: the welcome ledger refuses the rule, and the held
+        // path's duplicate guard answers before any new approval is filed.
+        assert_ne!(st, StatusCode::OK, "one welcome per person: {res}");
+        assert!(matches!(res["code"].as_str(), Some("email_already_sent" | "approval_required")), "{res}");
+        let (st, res) = send_req(&app, "POST", "/api/email/send", Some(welcome("other@acme.io", false)), &[("x-amux-session", "ops")]).await;
+        assert_eq!((st, res["code"].clone()), (StatusCode::FORBIDDEN, json!("approval_required")), "no rule asked: {res}");
+        let (st, res) = send_req(&app, "POST", "/api/email/send", Some(welcome("third@acme.io", true)), &[("x-amux-session", "someone-else")]).await;
+        assert_eq!((st, res["code"].clone()), (StatusCode::FORBIDDEN, json!("approval_required")), "switch off for this worker: {res}");
+    }
 
     #[tokio::test]
     async fn a_worker_external_send_is_frozen_not_sent() {
