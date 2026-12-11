@@ -881,6 +881,21 @@ pub enum Decision {
 }
 
 /// The minimum gap between two continuations of one worker, by anyone.
+/// A worker's goal, and its transcript tail only when it has one.
+fn goal_and_tail(path: &std::path::Path) -> (Option<Goal>, Vec<serde_json::Value>) {
+    let goal = cached_goal(path).ok().flatten();
+    let records = if goal.is_some() { crate::api::session_verbs::iter_jsonl_tail(path, 6_000_000) } else { Vec::new() };
+    TAILS_PARSED.fetch_add(goal.is_some() as u64, std::sync::atomic::Ordering::Relaxed);
+    TAILS_SKIPPED.fetch_add(goal.is_none() as u64, std::sync::atomic::Ordering::Relaxed);
+    (goal, records)
+}
+
+/// Transcript tails the keeper parsed (a worker with a goal) and skipped (no
+/// goal), since start: GET /api/debug/goal-keeper's cost line, and the tick's
+/// `goal_keeper_tails` log.
+pub static TAILS_PARSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static TAILS_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn interval_s() -> f64 {
     env_f64("AMUX_GOAL_CONTINUE_INTERVAL_S", 600.0)
 }
@@ -1174,9 +1189,13 @@ async fn tick(app: crate::api::AppState) {
         }
         let Some(path) = crate::api::session_verbs::session_jsonl_path(&name) else { continue };
         let n2 = name.clone();
+        // The goal first, from the incremental cache; the transcript tail is
+        // parsed only for a worker that has one. Parsing 6 MB of every idle
+        // worker's JSONL each tick, goal or not, was the server's largest CPU
+        // cost (Mac cpu RCA 20261211-021148: 1382 of ~4000 samples, server at
+        // 286-309%, about 60 idle workers and almost none with a goal).
         let (records, footer, goal) = tokio::task::spawn_blocking(move || {
-            let records = crate::api::session_verbs::iter_jsonl_tail(&path, 6_000_000);
-            let goal = cached_goal(&path).ok().flatten();
+            let (goal, records) = goal_and_tail(&path);
             let footer = footer_goal_active(&n2).unwrap_or(false);
             (records, footer, goal)
         })
@@ -1325,7 +1344,10 @@ async fn tick(app: crate::api::AppState) {
     if let Ok(map) = state().lock() {
         save_state(&state_path(), &map);
     }
-    tracing::debug!(target: "amux::goal_keeper", measured = true, n_considered = considered, "goal keeper tick");
+    tracing::debug!(target: "amux::goal_keeper", measured = true, n_considered = considered,
+        tails_parsed = TAILS_PARSED.load(std::sync::atomic::Ordering::Relaxed),
+        tails_skipped = TAILS_SKIPPED.load(std::sync::atomic::Ordering::Relaxed),
+        verdict = "goal_keeper_tails", "goal keeper tick (transcript tails parsed only for workers with a goal)");
 }
 
 /// The Messages `origin` of a goal-keeper continue.
@@ -1436,6 +1458,19 @@ mod loop_tests {
 
 #[cfg(test)]
 mod tests {
+    // Mac cpu RCA 20261211-021148: a worker with no goal costs no tail parse.
+    #[test]
+    fn a_worker_without_a_goal_is_not_parsed() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("t.jsonl");
+        std::fs::write(&p, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n".repeat(50)).unwrap();
+        let before = TAILS_SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
+        let (goal, records) = goal_and_tail(&p);
+        assert!(goal.is_none());
+        assert!(records.is_empty(), "no goal, no parse");
+        assert!(TAILS_SKIPPED.load(std::sync::atomic::Ordering::Relaxed) > before);
+    }
+
     /// mixpeek-dev 2026-10-31 21:43-22:01Z: tubescience-parity's turn had
     /// ended with one background shell open, its checker at 4/10, and the
     /// keeper skipped it for 18 min as not idle.
