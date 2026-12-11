@@ -35,7 +35,7 @@ test('back returns to the previous tab, and the button shows only when there is 
   await go(page, 'scheduler');
   await expect(back).toBeVisible();
   // It takes no row of its own: it sits in the header row beside the brand.
-  const [b, h] = await Promise.all([back.boundingBox(), page.locator('#brand-header').boundingBox()]);
+  const [b, h] = await Promise.all([back.boundingBox(), page.locator('#brand-header:visible, #cmdk-btn:visible').first().boundingBox()]);
   expect(Math.abs((b!.y + b!.height / 2) - (h!.y + h!.height / 2))).toBeLessThan(12);
   await back.click();
   await expect.poll(() => view(page)).toBe('board');

@@ -10780,7 +10780,9 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
    the top like Spotlight so the list grows downward as you type. */
 .modal-overlay.cmdk-overlay { align-items: flex-start; padding-top: max(12vh, env(safe-area-inset-top)); }
 .modal-overlay .modal.cmdk { max-width: 640px; max-height: min(70dvh, 560px); overflow: hidden; }
-.cmdk-input.input { margin: var(--space-3); width: calc(100% - 24px); min-height: 44px; font-size: var(--fs-2xl); box-sizing: border-box; }
+.cmdk-inrow { display: flex; align-items: center; gap: var(--space-1-5); margin: var(--space-3); flex-shrink: 0; }
+.cmdk-input.input { flex: 1; min-width: 0; width: auto; margin: 0; min-height: 44px; font-size: var(--fs-2xl); box-sizing: border-box; }
+.cmdk-mic, .cmdk-grab { display: none; }
 .cmdk-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-1-5) var(--space-1-5); }
 .cmdk-row { display: flex; align-items: center; gap: var(--space-2-5); padding: var(--space-2) var(--space-2-5); border-radius: var(--radius-control); cursor: pointer; min-height: 44px; box-sizing: border-box; }
 .cmdk-row.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
@@ -10799,8 +10801,31 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .cmdk-row.cmdk-meta .cmdk-title { font-weight: 500; color: var(--accent); }
 .cmdk-snippet { font-style: italic; }
 @media (max-width: 600px) { .cmdk-kind { flex-basis: 60px; } .cmdk-foot .cmdk-hidden-toggle { min-height: 44px; } }
-.header-search-btn { min-width: 44px; min-height: 44px; }
-.header-search-btn[hidden] { display: none; }
+.header-search-btn { min-width: 44px; min-height: 44px; display: none; }
+/* Cmd+K on a phone (owner, 2026-12-11): the top bar's 🔍 shows at 600px and
+   under (it stays hidden on desktop, where Cmd-K opens it: owner 2026-10-20),
+   and the palette is a full-screen sheet: grab bar on top, results stacking up
+   from the bottom, the search box and mic last, just above the keyboard
+   (_cmdkFitKeyboard sizes the sheet to the visual viewport). */
+@media (max-width: 600px) {
+  .header-row .header-search-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; height: 44px; padding: var(--space-1); box-sizing: border-box; }
+  .header-row #brand-header { display: none !important; }
+  .modal-overlay.cmdk-overlay { align-items: stretch; padding: 0; height: 100dvh; }
+  .modal-overlay .modal.cmdk { max-width: none; width: 100%; max-height: none; height: 100%; border-radius: 0; display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  /* The shared dialog viewport caps every dialog 40px short of the screen
+     (!important); this one is a full-screen sheet on purpose. */
+  .amux-dialog-viewport.cmdk-overlay > .modal.cmdk { max-height: none !important; }
+  .cmdk-grab { display: flex; justify-content: center; padding: var(--space-2) 0; flex-shrink: 0; touch-action: none; }
+  .cmdk-grab span { width: 40px; height: 5px; border-radius: var(--radius-sm); background: var(--border); }
+  .cmdk-grab { order: 0; }
+  .cmdk-list { order: 1; display: flex; flex-direction: column; }
+  .cmdk-list > :first-child { margin-top: auto; }
+  .cmdk-foot { order: 2; }
+  .cmdk-inrow { order: 3; margin: var(--space-2); }
+  .cmdk-mic { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; flex-shrink: 0; }
+  .cmdk-input.input { font-size: var(--fs-lg); }
+}
 
 /* Worker groups editor (the edit modal's multiselect): a phone needs a real
    target to remove a group, not a 10px x. */

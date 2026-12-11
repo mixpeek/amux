@@ -13357,7 +13357,7 @@ function _scrollToFirstRateLimited() {
 
 // AF-731: document overflow alone misses a button clipped by its flex parent.
 // Measure the actual visible control bounds, including clipping ancestors.
-const _headerControlIds = ['brand-header','conn-status','notif-btn','rate-limit-pill','needs-input-pill','active-btn','add-btn','settings-btn','interaction-feedback'];
+const _headerControlIds = ['brand-header','cmdk-btn','conn-status','notif-btn','rate-limit-pill','needs-input-pill','active-btn','add-btn','settings-btn','interaction-feedback'];
 function _headerLayoutCheck() {
   const clipped = _headerControlIds.filter(id => {
     const el = id==='interaction-feedback' ? document.querySelector('#interaction-feedback > summary') : document.getElementById(id);
@@ -86282,6 +86282,9 @@ function _cmdkActions() {
     { title: 'Clipboard history', sub: 'What you copied on this Mac; copy any of it again', run: () => openClipboardHistory() },
     { title: 'Settings', sub: 'Dashboard settings', run: () => toggleSettings() },
     { title: 'Toggle light / dark mode', sub: 'Theme', run: () => toggleTheme() },
+    // Last, so the index-based ids above keep their recent/frequent history.
+    // On a phone the top bar's "a" (About) is the 🔍 now (2026-12-11).
+    { title: 'About amux', sub: 'Version and token stats', run: () => openAbout() },
   ].map((a, i) => ({ kind: 'action', id: 'action-' + i, body: a.sub, ...a }));
 }
 
@@ -86761,12 +86764,18 @@ function openCmdk() {
     ov = document.createElement('div');
     ov.id = 'cmdk-overlay';
     ov.className = 'modal-overlay cmdk-overlay';
+    // On a phone the same markup is a full-screen sheet (app.css, max-width
+    // 600px): a grab bar on top, results stacking up from the bottom, and the
+    // search box last, just above the keyboard, with a mic beside it.
     ov.innerHTML = '<div class="modal cmdk" role="dialog" aria-label="Search amux">'
-      + '<input id="cmdk-input" class="input cmdk-input" type="search" autocomplete="off" spellcheck="false" placeholder="Search workers, groups, cards, tabs, actions…" aria-controls="cmdk-list">'
+      + '<div class="cmdk-grab" aria-hidden="true"><span></span></div>'
+      + '<div class="cmdk-inrow"><input id="cmdk-input" class="input cmdk-input" type="search" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Search workers, groups, cards, tabs, actions…" aria-controls="cmdk-list">'
+      + '<button type="button" id="cmdk-mic" class="btn cmdk-mic" onclick="event.preventDefault();_cvDictate(\'cmdk-input\')" aria-label="Dictate a search" title="Dictate a search">&#x1F3A4;</button></div>'
       + '<div id="cmdk-list" class="cmdk-list" role="listbox"></div>'
       + '<div id="cmdk-foot" class="cmdk-foot"></div></div>';
     ov.addEventListener('mousedown', e => { if (e.target === ov) closeCmdk(); });
     document.body.appendChild(ov);
+    _cmdkSwipeToClose(ov.querySelector('.modal.cmdk'));
     const inp = ov.querySelector('#cmdk-input');
     inp.addEventListener('input', () => { _cmdk.q = inp.value; _cmdk.sel = 0; _cmdk.moved = false; _cmdk.more = false; _cmdkRender(); _cmdkQueryServer(); });
     inp.addEventListener('keydown', e => {
@@ -86782,6 +86791,7 @@ function openCmdk() {
   _cmdk.moved = false; _cmdk.more = false; _cmdk.selKey = '';
   _cmdkAskOpen();
   _cmdkRender();
+  _cmdkFitKeyboard(true);
   inp.focus();
   _cmdkLoadLists().then(() => { if (ov.classList.contains('active')) _cmdkRender(); });
   _navLoad().then(() => { if (ov.classList.contains('active')) _cmdkRender(); });
@@ -86790,8 +86800,102 @@ function openCmdk() {
 function closeCmdk() {
   const ov = document.getElementById('cmdk-overlay');
   if (ov) ov.classList.remove('active');
+  _cmdkFitKeyboard(false);
   clearTimeout(_cmdk.timer); _cmdk.seq++;
 }
+
+// ── Cmd+K on a phone (owner, 2026-12-11) ──
+// Three ways in where a phone has no Cmd+K: the 🔍 in the top bar (shown at
+// 600px and under), pulling down on the top bar from any screen, and holding
+// the + button. The sheet closes on a swipe down. `/?search=1` (the manifest's
+// "Search amux" shortcut) opens it at launch.
+const _CMDK_PULL_PX = 56, _CMDK_SWIPE_PX = 90, _CMDK_HOLD_MS = 450;
+function _cmdkPhone() { return window.matchMedia('(max-width: 600px)').matches; }
+
+function _cmdkOpenFrom(how) {
+  amuxTrack('cmdk_open_mobile', { how });
+  openCmdk();
+}
+
+// The sheet's bottom edge follows the keyboard: iOS lays the keyboard over the
+// page, so the visual viewport is what is left above it.
+function _cmdkFitKeyboard(on) {
+  const ov = document.getElementById('cmdk-overlay');
+  const vv = window.visualViewport;
+  if (!ov || !vv) return;
+  if (!_cmdk.fit) _cmdk.fit = () => {
+    if (!_cmdkPhone()) { ov.style.height = ''; ov.style.top = ''; return; }
+    ov.style.height = vv.height + 'px';
+    ov.style.top = vv.offsetTop + 'px';
+  };
+  if (on) { vv.addEventListener('resize', _cmdk.fit); vv.addEventListener('scroll', _cmdk.fit); _cmdk.fit(); }
+  else { vv.removeEventListener('resize', _cmdk.fit); vv.removeEventListener('scroll', _cmdk.fit); ov.style.height = ''; ov.style.top = ''; }
+}
+
+// A downward swipe closes the sheet. One that starts in the results only
+// counts when they are scrolled to their top, so scrolling them still works.
+function _cmdkSwipeToClose(sheet) {
+  let y0 = null, x0 = 0;
+  sheet.addEventListener('touchstart', e => {
+    const list = document.getElementById('cmdk-list');
+    if (!_cmdkPhone() || e.touches.length !== 1) { y0 = null; return; }
+    if (list && list.contains(e.target) && list.scrollTop > 0) { y0 = null; return; }
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
+  }, { passive: true });
+  sheet.addEventListener('touchend', e => {
+    if (y0 === null) return;
+    const t = e.changedTouches[0], dy = t.clientY - y0, dx = Math.abs(t.clientX - x0);
+    y0 = null;
+    if (dy > _CMDK_SWIPE_PX && dx < dy / 2) { amuxTrack('cmdk_close_swipe', {}); closeCmdk(); }
+  }, { passive: true });
+}
+
+function _cmdkMobileWire() {
+  const bar = document.querySelector('.header-row');
+  if (bar && !bar._cmdkPull) {
+    bar._cmdkPull = true;
+    let y0 = null, x0 = 0;
+    bar.addEventListener('touchstart', e => {
+      y0 = (_cmdkPhone() && e.touches.length === 1) ? e.touches[0].clientY : null;
+      if (y0 !== null) x0 = e.touches[0].clientX;
+    }, { passive: true });
+    bar.addEventListener('touchend', e => {
+      if (y0 === null) return;
+      const t = e.changedTouches[0], dy = t.clientY - y0, dx = Math.abs(t.clientX - x0);
+      y0 = null;
+      if (dy > _CMDK_PULL_PX && dx < dy / 2) _cmdkOpenFrom('pull');
+    }, { passive: true });
+  }
+  const add = document.getElementById('add-btn');
+  if (add && !add._cmdkHold) {
+    add._cmdkHold = true;
+    let timer = 0;
+    const cancel = () => { clearTimeout(timer); timer = 0; };
+    add.addEventListener('pointerdown', () => {
+      cancel();
+      add._cmdkHeld = false;
+      timer = setTimeout(() => {
+        timer = 0; add._cmdkHeld = true; _cmdkOpenFrom('hold-plus');
+        // The sheet covers +, so the hold's own click may land on it instead
+        // and never clear this; a later tap must open the + menu (review F1).
+        setTimeout(() => { add._cmdkHeld = false; }, 600);
+      }, _CMDK_HOLD_MS);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => add.addEventListener(ev, cancel));
+    // The click that ends a hold must not also open the + menu.
+    add.addEventListener('click', e => { if (add._cmdkHeld) { add._cmdkHeld = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    add.addEventListener('contextmenu', e => { if (_cmdkPhone()) e.preventDefault(); });
+  }
+  if (new URLSearchParams(location.search).get('search') === '1') {
+    // Only the flag: any other parameter (an embed, a deep link) stays.
+    const q = new URLSearchParams(location.search); q.delete('search');
+    try { history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+    catch (e) { console.warn('[cmdk] could not clear ?search=1 from the address; a reload reopens search', e); }
+    _cmdkOpenFrom('shortcut');
+  }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _cmdkMobileWire);
+else setTimeout(_cmdkMobileWire, 0);
 
 function _cmdkOpenSchedule(id, tries) {
   if ((schedules || []).some(x => x.id === id && !x.deleted)) { openSchedDetail(id); return; }

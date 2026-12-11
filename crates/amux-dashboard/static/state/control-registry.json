@@ -1074,8 +1074,20 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_cmdkMobileWire": {
+      "kind": "command._cmdkMobileWire",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_cmdkOpen": {
       "kind": "command._cmdkOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_cmdkOpenFrom": {
+      "kind": "command._cmdkOpenFrom",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -16,14 +16,16 @@ test('loaded fleet header controls stay visible and operable at phone widths',as
     expect(await page.locator('#brand-name-header').evaluate(e=>getComputedStyle(e,'::after').content)).toBe('"a"');
     expect(await page.locator('#conn-status').evaluate(e=>getComputedStyle(e).fontSize)).toBe('0px');
     await expect.poll(()=>page.evaluate(()=>(window as any)._headerLayoutCheck())).toEqual([]);
-    for(const id of ['brand-header','conn-status','notif-btn','rate-limit-pill','add-btn','settings-btn']){
+    // The brand's slot holds the search button on phones (2026-12-11): same 44px target, same count.
+    await expect(page.locator('#brand-header')).toBeHidden();
+    for(const id of ['cmdk-btn','conn-status','notif-btn','rate-limit-pill','add-btn','settings-btn']){
       const box=await page.locator('#'+id).boundingBox();
       expect(box).not.toBeNull();expect(box!.width).toBeGreaterThanOrEqual(44);expect(box!.height).toBeGreaterThanOrEqual(44);
       expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(width);
       expect(await page.locator('#'+id).evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
     }
     expect(await page.locator('.header-row').evaluate(e=>e.getBoundingClientRect().height)).toBeLessThanOrEqual(57);
-    const tops=await page.locator('#brand-header,#conn-status,#notif-btn,#rate-limit-pill,#add-btn,#settings-btn').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
+    const tops=await page.locator('#cmdk-btn,#conn-status,#notif-btn,#rate-limit-pill,#add-btn,#settings-btn').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
     expect(Math.max(...tops)-Math.min(...tops)).toBeLessThanOrEqual(1);
     await page.locator('#settings-btn').click();await expect(page.locator('#settings-menu')).toBeVisible();
     expect(await page.locator('#settings-menu').evaluate(e=>e.getBoundingClientRect().top)).toBeGreaterThanOrEqual((await page.locator('#settings-btn').boundingBox())!.y+44);

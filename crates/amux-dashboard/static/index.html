@@ -248,6 +248,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div class="header-row">
   <div class="header-brand" style="display:flex;gap:var(--space-2);align-items:center;">
     <button id="nav-back-btn" class="nav-back-btn" type="button" aria-label="Back" title="Back" hidden>&#x2039;</button>
+    <!-- Hidden on desktop (Ethan, 2026-10-20: "hide the magnifying glass at the top"), where Cmd-K opens search; shown on phones (Ethan, 2026-12-11), which have no Cmd-K, in the slot the brand "a" (About) held there: the phone bar was full. About stays in Settings and in search. app.css .header-search-btn. -->
+    <button class="btn header-search-btn" id="cmdk-btn" onclick="event.stopPropagation();_cmdkOpenFrom('button')" aria-label="Search amux (Cmd-K)" title="Search amux (⌘K)">&#x1F50D;</button>
     <h1 role="button" tabindex="0" aria-label="About amux" title="About amux" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openAbout()}" id="brand-header" style="margin:0;cursor:pointer;display:flex;align-items:center;gap:var(--space-1-5);" onclick="openAbout()"><span id="brand-icon-header"></span><span id="brand-name-header">amux</span></h1>
     <span role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_connPillClick()}" id="conn-status" class="conn-status online" title="Connection and sync status. Tap for pending changes or disconnection history" onclick="_connPillClick()"></span>
     <div style="position:relative;">
@@ -300,8 +302,6 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       </button>
       <div class="active-dropdown" id="active-dropdown"></div>
     </div>
-    <!-- Hidden (Ethan, 2026-10-20: "hide the magnifying glass at the top"); search stays one tap away in the + menu and on Cmd-K. -->
-    <button class="btn header-search-btn" id="cmdk-btn" hidden onclick="event.stopPropagation();openCmdk()" aria-label="Search amux (Cmd-K)" title="Search amux (⌘K)">&#x1F50D;</button>
     <div class="header-add-wrap">
       <button class="header-add-btn" id="add-btn" onclick="event.stopPropagation();toggleAddMenu()" aria-label="Create or connect" title="Create or connect">+</button>
       <div class="header-add-menu" id="add-menu">
@@ -311,7 +311,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnect()"><span class="mi">&#x1F517;</span> Connect tmux</div>
         <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnectIterm2()"><span class="mi">&#x1F5A5;</span> Connect iTerm2 pane</div>
         <div class="card-menu-sep"></div>
-        <div class="card-menu-item" id="add-menu-search" onclick="event.stopPropagation();closeAddMenu();openCmdk()"><span class="mi">&#x1F50D;</span> Search amux (&#x2318;K)</div>
+        <div class="card-menu-item" id="add-menu-search" onclick="event.stopPropagation();closeAddMenu();openCmdk()"><span class="mi">&#x1F50D;</span> Search amux (&#x2318;K, or hold +)</div>
         <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openBulkActions()"><span class="mi">&#x26A1;</span> Bulk actions</div>
       </div>
     </div>
