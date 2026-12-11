@@ -29978,6 +29978,23 @@ const _abEls = {
   speed: document.getElementById('ab-speed'),
   state: document.getElementById('ab-state'),
 };
+// THE BAR TAKES ITS OWN ROOM (owner, 2026-12-11 screenshot: the player sat
+// over the end of a worker's chat; "this should push everything above it so
+// that doesn't overlap"). It is fixed to the bottom edge, so while it shows it
+// publishes its height as --audio-bar-h, and the page, the peek overlay and
+// the dialogs that already leave room for the service-worker bar stop above
+// it (app.css). Watching the class and the size covers every show, hide,
+// wrap and rotation without each caller remembering to say so.
+function _abPublishHeight() {
+  const bar = _abEls.bar;
+  const h = bar && bar.classList.contains('visible') ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+  document.documentElement.style.setProperty('--audio-bar-h', h + 'px');
+  document.documentElement.classList.toggle('audio-bar-on', h > 0);
+}
+if (_abEls.bar) {
+  new MutationObserver(_abPublishHeight).observe(_abEls.bar, { attributes: true, attributeFilter: ['class'] });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(_abPublishHeight).observe(_abEls.bar);
+}
 
 // What the bar says. Never an hourglass with no words: every waiting state
 // names what it is waiting for.

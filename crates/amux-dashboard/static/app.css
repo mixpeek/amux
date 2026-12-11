@@ -178,7 +178,9 @@
     min-height: 100vh; min-height: 100dvh;
     width: 100%; overflow-x: clip;
     padding: var(--space-4); padding-top: max(var(--space-4), var(--chrome-tab-h, 0px), env(safe-area-inset-top));
-    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+    /* --audio-bar-h: the audio player's height while it shows (app.js
+       _abPublishHeight), so the page's end scrolls clear of it. */
+    padding-bottom: calc(max(var(--space-4), env(safe-area-inset-bottom)) + var(--audio-bar-h, 0px));
     -webkit-text-size-adjust: 100%;
   }
   h1 { font-size: var(--fs-5xl); font-weight: 700; margin-bottom: var(--space-4); }
@@ -923,7 +925,7 @@
 
   /* Peek overlay */
   .overlay {
-    position: fixed; top: max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: 0;
+    position: fixed; top: max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: var(--audio-bar-h, 0px);
     background: var(--bg);
     z-index: 100; flex-direction: column;
   }
@@ -1259,7 +1261,7 @@
 
   /* File preview overlay */
   .file-overlay {
-    display: none; position: fixed; top: max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--bg-inset) 92%, transparent);
+    display: none; position: fixed; top: max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: var(--audio-bar-h, 0px); background: color-mix(in srgb, var(--bg-inset) 92%, transparent);
     z-index: 200; flex-direction: column;
     padding: var(--space-3); padding-top: max(var(--space-3), env(safe-area-inset-top));
     padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
@@ -1526,7 +1528,7 @@
     .file-menu-btn { min-width: 40px; min-height: 40px; font-size: var(--fs-4xl); }
     .file-actions .file-view-tab { min-height: 44px; font-size: var(--fs-xl); padding: var(--space-2) var(--space-3-5); }
     /* A phone: the menu is a sheet from the bottom edge, in thumb reach (owner, 2026-10-31). */
-    .file-actions { position: fixed; top: auto; left: 0; right: 0; bottom: 0; max-width: none; min-width: 0; max-height: 70vh;
+    .file-actions { position: fixed; top: auto; left: 0; right: 0; bottom: var(--audio-bar-h, 0px); max-width: none; min-width: 0; max-height: 70vh;
       border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
       box-shadow: var(--shadow-md); z-index: 400; }
     #md-search-row { padding: var(--space-2) var(--space-1); }
@@ -2906,7 +2908,7 @@
      output box's top and height after content had already painted. That motion
      looked like streaming output was bouncing even when the DOM was stable. */
   #peek-overlay {
-    padding-bottom: 0 !important; bottom: var(--sw-fail-h, 0px) !important;
+    padding-bottom: 0 !important; bottom: calc(var(--sw-fail-h, 0px) + var(--audio-bar-h, 0px)) !important;
     transform: none;
     transition: opacity 0.12s;
   }
@@ -3898,7 +3900,7 @@
 
   /* Sync activity banner */
   .sync-banner {
-    position: fixed; bottom: 0; left: 0; right: 0; z-index: 450;
+    position: fixed; bottom: var(--audio-bar-h, 0px); left: 0; right: 0; z-index: 450;
     background: var(--card); border-top: 1px solid var(--accent);
     padding: var(--space-2-5) var(--space-4); font-size: var(--fs-md);
     transform: translateY(100%); transition: transform 0.2s;
@@ -4561,7 +4563,7 @@
   .chrome-tabs-bar.collapsed .chrome-tab-collapse::after { content: ''; position: absolute; inset: 0 -8px -10px; }
   .chrome-tabs-bar.collapsed .chrome-tab-collapse svg { transform: rotate(180deg); }
   .chrome-tabs-bar.collapsed .chrome-tab-collapse:hover { opacity: 1; height: 22px; color: var(--text); }
-  .chrome-tab-frames { position: fixed; top: var(--chrome-tab-h, 36px); left: 0; right: 0; bottom: 0; z-index: 999; display: none; }
+  .chrome-tab-frames { position: fixed; top: var(--chrome-tab-h, 36px); left: 0; right: 0; bottom: var(--audio-bar-h, 0px); z-index: 999; display: none; }
   .chrome-tab-frames.active { display: block; }
   .chrome-tab-frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: none; background: var(--bg); }
   .chrome-tab-frames iframe.hidden { display: none; }
@@ -5795,7 +5797,7 @@
        action row entirely. --sw-fail-h is published by the bar itself after it
        measures, and reset to 0px when dismissed; the fallback keeps this inert
        on every origin that installs its service worker normally. */
-    padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--sw-fail-h, 0px));
+    padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--sw-fail-h, 0px) + var(--audio-bar-h, 0px));
     display: flex; pointer-events: none;
     transition: background 0.25s;
   }
@@ -5810,14 +5812,14 @@
     border-radius: var(--radius-2xl); padding: var(--space-4); width: 100%; max-width: 400px;
     /* Same subtraction as the overlay padding: the box must shrink, not just
        shift, or a tall card still runs its sticky footer under the bar. */
-    max-height: calc(100dvh - var(--space-8) - var(--sw-fail-h, 0px)); overflow-y: auto;
+    max-height: calc(100dvh - var(--space-8) - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px)); overflow-y: auto;
   }
   @media (max-width: 600px) {
     .board-edit-overlay {
-      padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) calc(max(var(--space-2), env(safe-area-inset-bottom)) + var(--sw-fail-h, 0px)) max(var(--space-2), env(safe-area-inset-left));
+      padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-2), env(safe-area-inset-right)) calc(max(var(--space-2), env(safe-area-inset-bottom)) + var(--sw-fail-h, 0px) + var(--audio-bar-h, 0px)) max(var(--space-2), env(safe-area-inset-left));
     }
     .board-edit-box {
-      max-height: calc(var(--dialog-viewport-height, 100dvh) - 16px - var(--sw-fail-h, 0px));
+      max-height: calc(var(--dialog-viewport-height, 100dvh) - 16px - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px));
     }
   }
   .board-edit-box input, .board-edit-box textarea, .board-edit-box select {
@@ -5848,7 +5850,7 @@
 
   /* ═══ Grid Mode ═══ */
   #grid-view {
-    display: none; position: fixed; top: 56px; left: 0; right: 0; bottom: 0; z-index: 39;
+    display: none; position: fixed; top: 56px; left: 0; right: 0; bottom: var(--audio-bar-h, 0px); z-index: 39;
     background: color-mix(in srgb, var(--bg) 78%, var(--shade)); flex-direction: column;
   }
   #grid-view.active { display: flex; }
@@ -7138,7 +7140,7 @@
    dimmed backdrop. Touch targets grow to >=44px. Must fit a 375px screen. */
 @media (max-width: 600px) {
   .amux-dp-pop.sheet {
-    position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+    position: fixed; left: 0; right: 0; bottom: var(--audio-bar-h, 0px); top: auto;
     width: 100%; max-width: none;
     border-radius: var(--radius-3xl) var(--radius-3xl) 0 0; border-bottom: none;
     padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
@@ -7928,7 +7930,7 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
    bottom padding. Preserve that reservation when keyboard sizing overrides
    the board box's original max-height (AF-777). */
 .amux-dialog-viewport > .board-edit-box {
-  max-height: calc(var(--dialog-viewport-height, 100dvh) - 40px - var(--sw-fail-h, 0px)) !important;
+  max-height: calc(var(--dialog-viewport-height, 100dvh) - 40px - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px)) !important;
 }
 .orch-heading { display:flex; align-items:center; gap:var(--space-3); justify-content:space-between; }
 .orch-heading h3 { margin:0; }
@@ -9903,7 +9905,7 @@ button.cv-sec:hover { color:var(--text); }
 }
 /* Create / edit modal. */
 #sched-overlay .board-edit-box.sx-create { max-width:820px; width:100%; padding:0; display:flex; flex-direction:column; overflow:hidden;
-  height:min(780px, calc(var(--dialog-viewport-height, 100dvh) - 32px - var(--chrome-tab-h, 0px) - var(--sw-fail-h, 0px))); max-height:none; }
+  height:min(780px, calc(var(--dialog-viewport-height, 100dvh) - 32px - var(--chrome-tab-h, 0px) - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px))); max-height:none; }
 #sched-overlay.board-edit-overlay { padding-top:calc(var(--space-4) + var(--chrome-tab-h, 0px)); }
 .sx-create input[type="radio"], .sx-create input[type="checkbox"] { width:auto; margin:0; padding:0; accent-color:var(--accent); }
 .sx-create .input, .sx-create select { margin-bottom:0; }
@@ -9976,7 +9978,7 @@ button.cv-sec:hover { color:var(--text); }
 #sched-overlay .sched-modal-foot { position:static; padding:var(--space-3) var(--space-5); padding-bottom:max(var(--space-3), env(safe-area-inset-bottom)); }
 @media (max-width: 600px) {
   #sched-overlay.board-edit-overlay { padding:0; align-items:stretch; }
-  #sched-overlay .board-edit-box.sx-create { height:calc(var(--dialog-viewport-height, 100dvh) - var(--sw-fail-h, 0px)); max-width:none; border-radius:0; border:none;
+  #sched-overlay .board-edit-box.sx-create { height:calc(var(--dialog-viewport-height, 100dvh) - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px)); max-width:none; border-radius:0; border:none;
     padding-top:env(safe-area-inset-top); padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); }
   .sx-create-head { padding:var(--space-3) var(--space-2) var(--space-2-5) var(--space-4); }
   .sx-create-main { flex-direction:column; }
@@ -10024,14 +10026,14 @@ button.cv-sec:hover { color:var(--text); }
   .sx-row .sx-sel { display:flex; order:0; align-items:center; justify-content:center; min-width:44px; min-height:44px; margin:calc(-1 * var(--space-2)) 0; }
 }
 @media (max-width: 600px) {
-  #sched-overlay.board-edit-overlay { padding:0 0 var(--sw-fail-h, 0px) 0; }
+  #sched-overlay.board-edit-overlay { padding:0 0 calc(var(--sw-fail-h, 0px) + var(--audio-bar-h, 0px)) 0; }
   #sched-overlay .board-edit-box.sx-create { height:auto; align-self:stretch; }
 }
 /* Phones: the create form is a full-screen sheet. The shared dialog-viewport
    guard caps every box 40px short of the viewport (with !important); this one
    is meant to fill it, keeping the guard's keyboard-aware height. */
 @media (max-width: 600px) {
-  #sched-overlay.amux-dialog-viewport > .board-edit-box.sx-create { max-height: calc(var(--dialog-viewport-height, 100dvh) - var(--sw-fail-h, 0px)) !important; }
+  #sched-overlay.amux-dialog-viewport > .board-edit-box.sx-create { max-height: calc(var(--dialog-viewport-height, 100dvh) - var(--sw-fail-h, 0px) - var(--audio-bar-h, 0px)) !important; }
 }
 .vx-lat { color:var(--accent) !important; margin-left:var(--space-1-5) !important; }
 
@@ -10223,7 +10225,7 @@ html.draw-active { overflow:hidden; }
 #draw-host .excalidraw { --ui-font: inherit; }
 
 @media (max-width: 700px) {
-  .draw-lib { position:fixed; left:0; right:0; bottom:0; top:auto; width:auto; flex:none; max-height:72dvh; z-index:calc(var(--layer-dialog) - 2);
+  .draw-lib { position:fixed; left:0; right:0; bottom:var(--audio-bar-h, 0px); top:auto; width:auto; flex:none; max-height:72dvh; z-index:calc(var(--layer-dialog) - 2);
     border-right:none; border-top:1px solid var(--border); border-radius:var(--radius-3xl) var(--radius-3xl) 0 0; box-shadow:0 -10px 30px color-mix(in srgb, var(--shade) 30%, transparent);
     transform:translateY(105%); transition:transform 0.2s ease; padding-left:max(var(--space-3), env(safe-area-inset-left)); padding-right:max(var(--space-3), env(safe-area-inset-right)); }
   #draw-view.draw-lib-sheet .draw-lib { transform:none; }
@@ -11029,7 +11031,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .pub-app-frame { width:100%; height:100%; border:0; background:var(--on-solid); border-radius:var(--radius-lg); color-scheme:light; }
 /* A page on this amux opened from a link inside the app (app.js _ownPageOverlay): over the
    dashboard, with a close bar, because an app window has no browser Back. */
-.own-page-overlay { position:fixed; top:max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left:0; right:0; bottom:0;
+.own-page-overlay { position:fixed; top:max(var(--chrome-tab-h, 0px), env(safe-area-inset-top, 0px)); left:0; right:0; bottom:var(--audio-bar-h, 0px);
   z-index:250; display:flex; flex-direction:column; background:var(--bg);
   padding-bottom:env(safe-area-inset-bottom, 0px); box-sizing:border-box;
   zoom: calc(1 / var(--root-zoom, 1)); }
