@@ -20734,7 +20734,7 @@ function _chatReconnect() {
 // linkifier, click handler and cwd (the chat runs in its worker's peek
 // overlay), so a path behaves the same in both tabs.
 function _chatLinkify(html) {
-  return _linkifyPaths(html);
+  return _linkifyWorkerNames(_linkifyPaths(html));
 }
 
 // Markdown file links need the worker's cwd just like plain output paths.
@@ -23733,6 +23733,7 @@ let _peekModePainted = null;
 const PEEK_STEPS = {
   'ansi-to-html': { what: 'Escape the text as HTML; terminal colours become styled spans; URLs and terminal hyperlinks become links', fn: s => ansiToHtml(s) },
   'link-paths': { what: 'File and folder paths become links that open in the viewer, resolved against the worker folder', fn: s => _linkifyPaths(s) },
+  'link-workers': { what: 'Worker names become links that open that worker (@name always; a bare name when it has a -, _ or digit)', fn: s => _linkifyWorkerNames(s) },
   'tag-prompts': { what: 'Wrap each prompt as a navigable message labelled with who sent it (Human, Harness, a peer), for the filters and up/down keys. Prompt marker per provider: Claude ❯, Codex ›, Gemini >; the Codex composer (workspace/sandbox/model line) is recognised here', fn: s => highlightPrompts(s) },
   'tag-prompts-thin': { what: 'Thin mode: label each prompt with its sender, leaving the text exactly as the terminal drew it', fn: s => highlightPrompts(s, { thin: true }) },
   'collapse-tool-calls': { what: 'Claude Code: each tool call (⏺ Bash(…), ⏺ Read(…)) becomes a collapsed accordion; replies stay open', fn: s => _wrapToolCalls(s) },
@@ -23749,13 +23750,13 @@ const PEEK_STEPS = {
 // before this list existed). `composer` names how the live screen's input box
 // is found: 'claude' (❯ between rules, then the footer) or 'none' (the
 // provider's composer is recognised inside tag-prompts, or it has none).
-const _PEEK_FULL = ['ansi-to-html', 'link-paths', 'tag-prompts', 'collapse-tool-calls', 'fit-rules', 'scroll-box-blocks', 'hang-indent'];
+const _PEEK_FULL = ['ansi-to-html', 'link-paths', 'link-workers', 'tag-prompts', 'collapse-tool-calls', 'fit-rules', 'scroll-box-blocks', 'hang-indent'];
 const _PEEK_FULL_NO_CALLS = _PEEK_FULL.filter(id => id !== 'collapse-tool-calls');
 // Thin keeps tables in their own sideways scroller too (Ethan, 2026-10-11,
 // gtm-engine's 173-column "Inbound audit" table): the peek wraps any line wider
 // than the view, and a wrapped table breaks every border and cell mid-row.
 // Last, after prompt tagging, the same order as the full pipeline.
-const _PEEK_COMMON = { thin: ['ansi-to-html', 'link-paths', 'fit-rules', 'tag-prompts-thin', 'scroll-box-blocks'], 'thin-composer': ['ansi-to-html', 'link-paths', 'fit-rules'], footer: ['ansi-to-html'] };
+const _PEEK_COMMON = { thin: ['ansi-to-html', 'link-paths', 'link-workers', 'fit-rules', 'tag-prompts-thin', 'scroll-box-blocks'], 'thin-composer': ['ansi-to-html', 'link-paths', 'fit-rules'], footer: ['ansi-to-html'] };
 const PEEK_PIPELINES = {
   claude: Object.assign({ full: _PEEK_FULL, composer: 'claude' }, _PEEK_COMMON),
   codex: Object.assign({ full: _PEEK_FULL_NO_CALLS, composer: 'none' }, _PEEK_COMMON),
@@ -31274,47 +31275,44 @@ function _linkifyWorkerNames(html, extra) {
     const re = _wkNameRegex([...set].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)));
     if (!re) return html;
     re.lastIndex = 0;
-    if (!re.test(html)) return html;   // the common case: no name, no DOM work
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    const walk = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      if (!n.parentElement || !n.parentElement.closest('a, pre, button, textarea, .cv-mention')) texts.push(n);
-    }
+    if (!re.test(html)) return html;   // the common case: no name, nothing to do
+    // A string pass, not a DOM parse: the terminal view runs this on every
+    // frame of a long scrollback. Text between tags is checked; text inside
+    // a link, a code block, a button, a textarea or a person mention chip is
+    // not (a stack of open skip tags, spans counted so a chip's close is found).
+    const parts = String(html).split(/(<[^>]*>)/);
+    const skip = [];      // open skip elements: 'a', 'pre', 'button', 'textarea', or 'span'
+    const spans = [];     // per open span: true when it is a person chip
     let made = 0;
-    for (const t of texts) {
-      const s = t.nodeValue;
-      re.lastIndex = 0;
-      const frag = document.createDocumentFragment();
-      let at = 0, m;
-      while ((m = re.exec(s))) {
-        if (!m[1] && !/[-_\d]/.test(m[2])) continue;
-        if (m.index > at) frag.appendChild(document.createTextNode(s.slice(at, m.index)));
-        const a = document.createElement('a');
-        a.className = 'md-worker-link wk-name-link';
-        a.href = '#peek=' + encodeURIComponent(m[2]);
-        a.dataset.worker = m[2];
-        a.title = 'Open ' + m[2];
-        a.setAttribute('onclick', 'return _wkNameLinkClick(event,this)');
-        const dot = document.createElement('span');
-        dot.className = 'md-worker-dot';
-        dot.dataset.status = typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(m[2]) : 'none';
-        dot.setAttribute('aria-hidden', 'true');
-        a.append(dot, m[1] + m[2]);
-        frag.appendChild(a);
-        at = m.index + m[0].length;
-        made++;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p) continue;
+      if (p[0] === '<') {
+        const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(p);
+        if (!m) continue;
+        const tag = m[2].toLowerCase(), close = !!m[1];
+        if (tag === 'span') {
+          if (close) { if (spans.pop()) skip.pop(); }
+          else if (!/\/>$/.test(p)) { const chip = /\bclass="[^"]*\bcv-mention\b/.test(p); spans.push(chip); if (chip) skip.push('span'); }
+        } else if (tag === 'a' || tag === 'pre' || tag === 'button' || tag === 'textarea') {
+          if (close) { const at = skip.lastIndexOf(tag); if (at >= 0) skip.splice(at, 1); }
+          else skip.push(tag);
+        }
+        continue;
       }
-      if (!at) continue;
-      if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
-      t.replaceWith(frag);
+      if (skip.length) continue;
+      re.lastIndex = 0;
+      parts[i] = p.replace(re, (all, at, name) => {
+        if (!at && !/[-_\d]/.test(name)) return all;
+        made++;
+        return '<a class="md-worker-link wk-name-link" href="#peek=' + encodeURIComponent(name) + '" data-worker="' + esc(name)
+          + '" title="Open ' + esc(name) + '" onclick="return _wkNameLinkClick(event,this)">'
+          + '<span class="md-worker-dot" data-status="' + esc(typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(name) : 'none') + '" aria-hidden="true"></span>'
+          + at + esc(name) + '</a>';
+      });
     }
-    if (!made) return html;
-    const out = document.createElement('div');
-    out.appendChild(tpl.content);
-    return out.innerHTML;
-  } catch (e) { return html; }
+    return made ? parts.join('') : html;
+  } catch (e) { console.warn('worker-name links skipped', e); return html; }
 }
 // A plain click opens the worker; ⌘/Ctrl/middle click keeps the browser's own
 // new-tab behaviour (the href is the worker's #peek= deep link). The row or

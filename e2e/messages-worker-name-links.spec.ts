@@ -81,3 +81,47 @@ test('a worker name in a Messages-tab row is a link, and its click does not reac
   await expect.poll(() => page.evaluate(() => (window as any).__opened)).toEqual(['amux-trial-sync']);
   expect(await page.evaluate(() => (window as any).__picked), 'the row did not also insert the text').toEqual([]);
 });
+
+// The owner read a reply naming tv-qr-web-plans in a worker's own view and it
+// was not a link (2026-12-10): a worker's words reach people through its
+// terminal view and its Chat tab as much as through Messages.
+test('a worker name in a worker\'s terminal view is a link that opens that worker', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [
+    { name: 'wk-peek-a', running: true, status: 'idle', dir: '/tmp/wk-peek-a' }, ...SESSIONS] }));
+  await page.route(/\/api\/sessions\/wk-peek-a\/peek\?/, r => r.fulfill({ json: { name: 'wk-peek-a',
+    live: '⏺ Ready: tell amux-trial-sync, and see /tmp/amux-trial-sync/x\n', history: '' } }));
+  await page.route(/\/api\/sessions\/wk-peek-a\/subagents$/, r => r.fulfill({ json: { session: 'wk-peek-a', subagents: [] } }));
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => typeof (window as any).openPeek === 'function'
+    && (0, eval)('typeof sessions !== "undefined" && sessions.some(s => s.name === "amux-trial-sync")'));
+  await page.evaluate(() => (window as any).openPeek('wk-peek-a'));
+  const link = page.locator('#peek-body a.wk-name-link[data-worker="amux-trial-sync"]');
+  await expect(link, 'the name in the terminal text links, the one in the path does not').toHaveCount(1);
+  await page.evaluate(() => { (window as any).__opened = []; (window as any).openPeek = (n: string) => (window as any).__opened.push(n); });
+  await link.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__opened)).toEqual(['amux-trial-sync']);
+});
+
+test('a worker name in a Chat reply is a link that opens that worker', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: [
+    { name: 'wk-chat-a', provider: 'codex', chat_companion: true, running: false, dir: '/tmp/wk-chat-a' }, ...SESSIONS] }));
+  await page.goto('/?peekEmbed=wk-chat-a&peekTab=chat');
+  await expect(page.locator('#peek-overlay')).toBeVisible();
+  await page.waitForFunction(() => typeof (window as any)._chatRender === 'function'
+    && (0, eval)('typeof sessions !== "undefined" && sessions.some(s => s.name === "amux-trial-sync")'));
+  await page.evaluate(() => {
+    const w = window as any;
+    w._chatUnmount();
+    (0, eval)("_chat.name = 'wk-chat-a@chat'; _chat.streaming = null; _chat.messages = [{ role: 'assistant', text: 'Ask **amux-trial-sync** or @amux; amux stays a word.', ts: Date.now() / 1000 }]");
+    document.getElementById('peek-body')!.classList.add('peek-chat');
+    w._chatRender();
+    w.__opened = []; w.openPeek = (n: string) => w.__opened.push(n);
+  });
+  const bubble = page.locator('.chat-bubble').last();
+  await expect(bubble.locator('a.wk-name-link')).toHaveCount(2);
+  await expect(bubble.locator('a.wk-name-link[data-worker="amux"]')).toHaveText('@amux');
+  await bubble.locator('a.wk-name-link[data-worker="amux-trial-sync"]').click();
+  await expect.poll(() => page.evaluate(() => (window as any).__opened)).toEqual(['amux-trial-sync']);
+});

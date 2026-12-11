@@ -54,6 +54,7 @@ and is missing here, or if code names a step that is not registered.
 |---|---|
 | `ansi-to-html` | Escape the text as HTML; terminal colours become styled spans; URLs and terminal hyperlinks become links |
 | `link-paths` | File and folder paths become links that open in the viewer, resolved against the worker folder |
+| `link-workers` | Worker names become links that open that worker (`@name` always; a bare name when it has a `-`, `_` or digit) |
 | `tag-prompts` | Wrap each prompt as a navigable message labelled with its sender. Prompt marker per provider: Claude `❯`, Codex `›`, Gemini `>`. The Codex composer is recognised here |
 | `tag-prompts-thin` | Thin mode: label each prompt, leaving the text exactly as the terminal drew it |
 | `collapse-tool-calls` | Claude Code: each tool call (`⏺ Bash(…)`) becomes a collapsed accordion; replies stay open |
@@ -68,12 +69,12 @@ A provider without an entry uses `default`.
 
 | provider | `full` | input box (`composer`) |
 |---|---|---|
-| `claude` | ansi-to-html, link-paths, tag-prompts, collapse-tool-calls, fit-rules, scroll-box-blocks, hang-indent | `claude`: `❯` between two rules, then the `⏵`/shift+tab footer |
-| `codex` | ansi-to-html, link-paths, tag-prompts, fit-rules, scroll-box-blocks, hang-indent (no `⏺` tool calls) | `none`: recognised in tag-prompts |
+| `claude` | ansi-to-html, link-paths, link-workers, tag-prompts, collapse-tool-calls, fit-rules, scroll-box-blocks, hang-indent | `claude`: `❯` between two rules, then the `⏵`/shift+tab footer |
+| `codex` | ansi-to-html, link-paths, link-workers, tag-prompts, fit-rules, scroll-box-blocks, hang-indent (no `⏺` tool calls) | `none`: recognised in tag-prompts |
 | `gemini` | same as codex | `none` |
 | `default` | same as claude | `claude` |
 
-All providers share `thin` (ansi-to-html, link-paths, fit-rules,
+All providers share `thin` (ansi-to-html, link-paths, link-workers, fit-rules,
 tag-prompts-thin, scroll-box-blocks), `thin-composer` (ansi-to-html, link-paths, fit-rules) and
 `footer` (ansi-to-html).
 
