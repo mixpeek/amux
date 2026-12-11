@@ -31505,7 +31505,7 @@ async function _pmShowPins() {
       document.querySelectorAll('.pm-pin-unpin').forEach(el => el.onclick = async () => {
         await _pmPin(Number(el.dataset.id), false);
         el.closest('.pm-pin-row')?.remove();
-        if (!_pmPins.length) { resolve(null); _modalClose(false); }
+        if (!_pmPins.length && !_pmFilePins.length) { resolve(null); _modalClose(false); }
       });
     }, 0);
     showFormModal('Pinned', html, 'Close').then(() => resolve(null));
