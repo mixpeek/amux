@@ -1105,6 +1105,25 @@ fi
   # the build every core, so a quiet deploy is no slower. AMUX_DEPLOY_NICE
   # (default 10; 0 disables).
   DEPLOY_NICE="${AMUX_DEPLOY_NICE:-10}"
+  # A STRAINED MAC GETS A POLITE BUILD (Mac cpu RCA 20261211-111132).
+  # server.env sets AMUX_DEPLOY_NICE=0 so a quiet Mac deploys fast (bfc81b6d5),
+  # but that also ran every deploy at nice 0 on all 28 cores while load sat at
+  # 40-58 with swap nearly full: 12 builds that day, ~1.8 h, ~10.5 GB peak
+  # each, on top of every lane. When load per core is at the resource guard's
+  # strained mark (AMUX_DEPLOY_STRAINED_LOAD_PER_CORE, default 1.5) as the
+  # build starts, it runs at nice 10 on half the cores, and says so.
+  # BEGIN strained-yield (scripts/test-deploy-strained-yield.sh runs this block)
+  DEPLOY_STRAINED_AT="${AMUX_DEPLOY_STRAINED_LOAD_PER_CORE:-1.5}"
+  DEPLOY_LOAD1="${AMUX_TEST_LOAD1:-$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)}"
+  DEPLOY_CORES="${AMUX_TEST_CORES:-$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+  if awk -v l="${DEPLOY_LOAD1:-0}" -v c="${DEPLOY_CORES:-1}" -v t="${DEPLOY_STRAINED_AT:-1.5}" 'BEGIN{exit !(c>0 && t>0 && l/c >= t)}'; then
+    DEPLOY_NICE_WAS="$DEPLOY_NICE"; DEPLOY_JOBS_WAS="$DEPLOY_JOBS"
+    [ "${DEPLOY_NICE:-0}" -lt 10 ] 2>/dev/null && DEPLOY_NICE=10
+    HALF=$(( ${DEPLOY_CORES:-2} / 2 )); [ "$HALF" -lt 2 ] && HALF=2
+    [ "${DEPLOY_JOBS:-0}" -gt "$HALF" ] 2>/dev/null && DEPLOY_JOBS="$HALF"
+    echo "== deploy build on a strained host load1=$DEPLOY_LOAD1 cores=$DEPLOY_CORES threshold_per_core=$DEPLOY_STRAINED_AT nice $DEPLOY_NICE_WAS->$DEPLOY_NICE jobs $DEPLOY_JOBS_WAS->$DEPLOY_JOBS verdict=deploy_build_yielded_to_strained_host"
+  fi
+  # END strained-yield
   DEPLOY_T0=$(date +%s)
   echo "== deploy build settings incremental=1 jobs=$DEPLOY_JOBS nice=$DEPLOY_NICE load=$(/usr/sbin/sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
   # A HEARTBEAT WHILE CARGO RUNS (AMUX-6530). The build writes to $BUILD_OUT,

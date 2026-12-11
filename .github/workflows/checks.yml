@@ -119,6 +119,9 @@ jobs:
         run: bash scripts/test-land-ssh-keepalive.sh
       - name: amux box makes a private, expiring, narrowly granted machine and removes all of it
         run: bash scripts/test-amux-box.sh
+      # A strained Mac gets a polite deploy build (nice 10, half the cores).
+      - name: deploy build yields on a strained host
+        run: bash scripts/test-deploy-strained-yield.sh
       - name: Rust-input cache key (scripts/ci-rust-key.mjs)
         run: node --test tests/ci-rust-key.test.mjs
       # Browser methods: the backend ladder, agent selection, and the OpAgent
