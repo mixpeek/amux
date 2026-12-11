@@ -21,6 +21,15 @@ build the product, run go-to-market and support, and handle the owner's admin. a
 the owner and the workers meet. It shows the owner what every worker is doing, carries the
 owner's intent to them, and holds them to the owner's rules, from a desk or a phone.
 
+**Everything lives in one system, so anything can improve itself.** Messages, logs,
+conversations, steering, chat, the board, schedules, memories, files, email, the CRM, the
+browser and computer use all run through one amux server and one store, every action
+attributed to the person or worker who took it (owner, 2026-12-11). That is the product. A
+worker can read what any process did, measure it against a goal, change it and prove the change
+live, and a person can step in at any point with full context. So a self-improvement factory
+can be built for anything: a loop that learns, gated by boards, bound by policies and roles,
+worked by people and workers together, with a human in the loop only where judgment is needed.
+
 **amux builds closed loops.** The aim is a software factory, in the sense of Factory or
 Cognition: work runs from intent to a verified, live result, and what happens in production
 (failures, friction, the owner's feedback) flows back in as the next piece of work, with no human
@@ -31,6 +40,43 @@ frustration becomes a fix, a failed deploy rolls itself back.
 **amux gets better as models get better.** It gives the model context, tools and reach, and
 gets out of its way. A better model makes amux better. It never makes part of amux obsolete,
 and amux is never the ceiling on what the model can do.
+
+## What one system makes possible
+
+Each part below exists today in some form; **Direction** marks what is not built yet. Each one
+is built from the eight primitives (A1).
+
+- **One record.** Every message, send, turn, tool call, commit and browser or desktop action
+  is written where every other worker and the owner can read it: history, the email and
+  outbound logs, `amux audit`, the interaction ledger, the land receipts, the server log. A
+  worker learns from the same record a person reviews (A12).
+- **Gates and policies.** The board gates a card's status on evidence. The land gate decides
+  what reaches main. `boundaries.toml` refuses tool calls (payments, email, credentials,
+  resources). Approval holds stop every outbound message until the owner decides it, and the
+  owner's answers are remembered as standing approvals. Scoped environment (worker > group >
+  global) sets policy per worker without code. Groups decide who may message whom; the admin
+  group carries the owner's reach (A14).
+- **Multiplayer.** People and workers use the same primitives. The owner and invited members
+  act in Messages, channels and the dashboard; workers message within their groups, hand work
+  to each other, and unblock each other. A request handed from one to the next keeps its chain
+  to the commit that finished it (`amux requests`) (A15).
+- **A human in the loop, with everything in view.** A worker asks the owner one question, with
+  what unblocks it, and only on what is the owner's (A3). The owner answers from a desk, a
+  phone or by voice (Converse). Browser and desktop use runs off the owner's screen and logs
+  every step with its screenshot, so the owner can see exactly what a worker did and take over
+  (A16).
+- **Lineage and provenance.** A send carries its true origin, stamped by the server. A commit
+  carries the request it serves, the worker and the conversation that wrote it
+  (`Amux-Request`, `Amux-Session`, `Amux-Conversation`, `Amux-Trace`). A tool call made for a
+  person carries who it was made for (`converse:<worker>`). A reader can walk from a request
+  to the live commit and back (A13).
+- **Verification for every task.** Done needs evidence (`VERIFY.md`); verified needs the
+  change proven live; a land replays the change onto main and runs its tests, its e2e specs and
+  a review; every deploy wakes the author to check it in production (A17). **Direction:** the
+  rules that decide authority become one decision function per surface, modeled in Lean and
+  held to the code by differential tests, with user policies in a language whose meaning is
+  proven (`docs/design/formal-policy.md`). Then a rule can be as expressive as the owner needs,
+  because a check holds it.
 
 ## Invariants
 
@@ -114,6 +160,67 @@ The tmux server, the deploy pipeline, the land gate and the outbox are shared by
 worker. A change to one is tested against how it can fail the whole fleet, and ships with a
 way to turn it off. On 2026-10-29 a tmux control client passed every test and still crashed the
 tmux server holding every worker.
+
+### A12. One record
+
+Everything amux does, and everything a worker does through it, lands in amux's own record,
+attributed. Nothing goes around it: no direct SMTP or provider API for a send the email API
+carries, no unlogged browser or desktop drive, no side store. A path that bypasses the record
+is a defect even when it works.
+
+### A13. Every action has provenance
+
+For any action a reader can answer who took it, for whom, from which request, through which
+surface, and what it produced, and can walk from the request to the live result and back. The
+server stamps the origin; text inside a message cannot set it.
+
+### A14. A rule that matters is a check
+
+A rule that decides authority (who may send, spend, merge, message or act as whom) is decided
+by one function, the code cannot route around it, and a gate holds it that can fail. A rule that
+lives only in prose is a check not yet written. Policy that changes often lives in configuration:
+scoped environment, groups, standing approvals.
+
+### A15. People and workers are both first-class
+
+The owner, invited members and workers act through the same primitives. Roles and groups
+decide each one's reach, and every handoff between them (a message, a routed request, a card)
+is tracked to the result.
+
+### A16. A human joins the loop for judgment, with everything in view
+
+A worker brings the owner only the decisions that are the owner's to make, and the owner sees
+the full context when they do: the thread, the evidence, the screenshots. Automation on the owner's machine runs off
+the owner's screen and logs every step, so a person can watch, review or take over at any
+point.
+
+### A17. Every task is verified, at a named level
+
+A claim of done carries the evidence for it and names how far it got: inspected, tested,
+verified end to end, deployed, or verified live. A result nobody checked is reported as
+unchecked.
+
+## How a change keeps this
+
+Every change names the invariants it serves in its commit body (`Vision: A12, A17`). Each
+invariant is held by the checks below where one exists; a row with none is the next check to
+write (A14).
+
+| Invariant | Held by today |
+|---|---|
+| A1, A8 | the land review (`REVIEW.md`); `tests/dashboard_assets.rs` for names the dashboard defines twice |
+| A3 | `[owner]` paths in `scripts/review-tiers.txt`; owner-only routes; the approval holds |
+| A4, A17 | the board refuses done without evidence; deploy-wake asks the author to check prod |
+| A5 | `crates/amux-server/tests/diagnostic_contract.rs` |
+| A6 | the pre-commit fork refusal; the pre-push land receipt; the builder deploys only green main |
+| A10 | `scripts/check_rules_tree.py` |
+| A12 | `boundaries.toml` and its guard (email, payments, credentials); the outbound and email holds |
+| A13 | the server's origin stamp on sends; commit trailers written by the hooks |
+| A2, A7, A9, A11, A14, A15, A16 | none yet: held by review alone |
+
+**Direction:** the land review reads this file and flags a change that breaks an invariant,
+and the land precheck refuses a commit whose body names none. Both are changes to `[owner]`
+paths, so they wait for the owner's approval of the diff.
 
 ## Where it is going
 

@@ -1,7 +1,7 @@
 <!-- rules: parent=VISION.md owner=amux-vision enforces=all -->
 # amux
 
-**Read `VISION.md` first.** It holds what amux is for and the invariants A1-A11 every change
+**Read `VISION.md` first.** It holds what amux is for and the invariants every change
 keeps. Name the ones your change touches in its commit body and board card (`Vision: A2, A5`).
 This file says how to work here. Each folder's `CLAUDE.md` says what is true of that folder:
 `crates/amux-server`, `crates/amux-dashboard`, `desktop`, `scripts`, `e2e`, `cloud`.
