@@ -198,6 +198,59 @@ def claude(repo, prompt, schema, model):
     return d["structured_output"], cost, None
 
 
+# Lines a blocking finding may sit from a changed hunk and still count as the
+# change's own (a call site, the line above an edit).
+NEAR_CHANGE = 5
+
+
+def changed_ranges(repo, base, head):
+    """{path: [(first, last), ...]} of the lines `head` added or changed
+    against `base`, from `git diff -U0`. A pure deletion counts as the line
+    it left behind. None when the diff could not be read: demoting against
+    an empty map would wave every finding through (land review F1)."""
+    out, path = {}, None
+    r = subprocess.run(["git", "-C", repo, "diff", "-U0", "--no-color", base, head], capture_output=True, text=True)
+    if r.returncode != 0:
+        log("verdict=review_outside_diff_unmeasured base=%s head=%s rc=%d" % (base[:12], head[:12], r.returncode))
+        return None
+    for line in r.stdout.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@") and path:
+            m = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            if m:
+                start, n = int(m.group(1)), int(m.group(2) or 1)
+                out.setdefault(path, []).append((start, start + max(n, 1) - 1))
+    return out
+
+
+def near_change(ranges, f):
+    """True when finding `f` sits on or within NEAR_CHANGE lines of a hunk."""
+    try:
+        line = int(f["line"])
+    except (KeyError, TypeError, ValueError):
+        return True  # no usable line, or none at all: do not overrule the reviewer
+    return any(a - NEAR_CHANGE <= line <= b + NEAR_CHANGE for a, b in ranges.get(f.get("file", ""), []))
+
+
+def demote_outside_diff(ranges, cands):
+    """AF-1798: an important finding in code this change did not touch is
+    pre-existing, whatever the hunter labelled it. Measured 2026-12-11: PR
+    #535's land (2 commits, 6 files) was blocked on three findings about
+    _nativeConverseStatus in app.js, code its diff never touches. Such a
+    finding is still reported, and still opens, but it does not block.
+    Returns how many were demoted."""
+    if ranges is None:
+        return 0  # the diff could not be read: the reviewer's labels stand
+    n = 0
+    for c in cands:
+        if c.get("severity") == "important" and not near_change(ranges, c):
+            c["severity"] = "pre-existing"
+            c["demoted"] = "outside_diff"
+            n += 1
+    return n
+
+
 def hunt_prompt(focus, ctx):
     return (
         "You are reviewing a change to amux before it lands on main. Fresh context: you did not "
@@ -290,6 +343,7 @@ def run(repo, base, head, tier, key, model, rubric_ref):
     if out["errors"] and len(out["errors"]) == HUNTERS[tier]:
         out["measured"] = False
         return finish(st, out, head, t0)
+    out["outside_diff"] = demote_outside_diff(changed_ranges(repo, base, head), cands)
     base_id = len(st["findings"])
     for i, c in enumerate(cands):
         c["id"] = "F%d" % (base_id + i + 1)
@@ -349,9 +403,10 @@ def finish(st, out, head, t0):
         out["verdict"] = "review_capped"
     else:
         out["verdict"] = "review_pass"
-    log("verdict=%s key=%s round=%d mode=%s new=%d open=%d blocking=%d closed=%d cost_usd=%.2f secs=%.0f measured=%s"
+    log("verdict=%s key=%s round=%d mode=%s new=%d open=%d blocking=%d closed=%d outside_diff=%d cost_usd=%.2f secs=%.0f measured=%s"
         % (out["verdict"], st["key"], out["round"], out.get("mode"), len(out["new"]), len(open_),
-           len(out["blocking"]), len(out["closed"]), out["cost_usd"], out["secs"], str(out["measured"]).lower()))
+           len(out["blocking"]), len(out["closed"]), out.get("outside_diff", 0), out["cost_usd"], out["secs"],
+           str(out["measured"]).lower()))
     return out
 
 

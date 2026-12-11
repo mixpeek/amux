@@ -107,6 +107,8 @@ jobs:
         run: python3 scripts/test-ci-checks.py
       - name: the shared-checkout guard's own matrix
         run: python3 ./scripts/git-hooks/test_git_shared_guard.py
+      - name: a land-review finding outside the diff does not block (AF-1798)
+        run: python3 scripts/test_land_review_outside_diff.py
       # A public repo: no job a pull request can trigger may run on a self-hosted
       # runner (docs/design/cicd-two-minutes.md, Z9).
       - name: no self-hosted job is reachable from a pull request
