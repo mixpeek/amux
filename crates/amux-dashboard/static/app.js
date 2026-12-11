@@ -32716,10 +32716,12 @@ function _dictClosePopup(cancel) {
 }
 let _dictCancelled = false;
 
-// ONE TAKE PER CLIENT (owner, 2026-11-17: "There should also only be one
-// dictation running per amux client"). Each tab or pane is its own page with
-// its own recorder; starting a take here stops one running in any other page
-// of this browser or app, which inserts what it heard where it was started.
+// EVERY PAGE DICTATES (owner, 2026-12-11: "Both windows must be able to
+// dictate, each into its own composer"). Each tab, window or pane is its own
+// page with its own take, in a browser and in the Mac app (AF-1802). This
+// replaces the 2026-11-17 rule of one take per client, under which starting a
+// take here stopped one running in any other page. The channel still carries
+// the Mac app's answers to the page that holds the take, and 🌐 routing.
 const _dictBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('amux-dictation') : null;
 // Another page of this client recording a take in the Mac app: {tab, at}.
 let _dictElsewhere = null;
@@ -32739,13 +32741,9 @@ if (_dictBus) _dictBus.onmessage = e => {
   }
   // 🌐 the app gave another page while this one records: it ends this take.
   if (m.op === 'hotkey') { if (_dictNative && _dictRecording) window._hkNativeKey(m.combo, m.info, true); return; }
-  if (m.op !== 'start' || !_dictRecording) return;
-  _dictBeacon('dict_stopped_for_other_tab', {});
-  _dictStopRec();
 };
 async function _dictStartRec() {
   if (_dictRecording) return;
-  _dictTell({ op: 'start' });
   const nat = _dictNativeBridge();
   // Never wait on the settings read here: a take that started late let a quick
   // hold-and-release of the Globe key land before its start, so the take ran on.
@@ -32935,7 +32933,8 @@ function _dictNativeStart(bridge) {
 }
 function _dictNativeStop() {
   if (_dictNative) _dictNative.stopAt = Date.now();
-  window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'stop' });
+  // The take's id says WHICH take: two pages may each be recording (AF-1802).
+  window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'stop', take: _dictNative ? _dictNative.take : '' });
 }
 // The take this page held is over: stop watching it and tell the other pages.
 function _dictNativeEnd() {
@@ -32971,15 +32970,15 @@ function _dictTakeStuck(reason) {
   _dictBeacon('dict_take_stuck', { path: 'native', reason, ms, stopped: !!n.stopAt, other_tab_recording: _dictElsewhereLive() });
   _dictRecording = false; _dictCancelled = true;
   document.getElementById('dict-rec-btn')?.classList.remove('recording');
-  if (!n.stopAt) { try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel' }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); } }
+  if (!n.stopAt) { try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel', take: n.take }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); } }
   _dictPillSays(n.stopAt ? 'Dictation stopped: the Mac app never sent the text. Try again.' : 'Dictation stopped: the Mac app stopped answering. Try again.', 4000);
 }
 // A page closed mid-take no longer records: the others stop passing 🌐 to it.
 window.addEventListener('pagehide', () => { if (_dictNative) _dictTell({ op: 'native_take', on: false }); });
 function _dictNativeCancel() {
-  _dictNativeEnd(); _dictRecording = false; _dictCancelled = true;
+  const n = _dictNativeEnd(); _dictRecording = false; _dictCancelled = true;
   document.getElementById('dict-rec-btn')?.classList.remove('recording');
-  try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel' }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
+  try { window.webkit.messageHandlers.amuxDictation.postMessage({ op: 'cancel', take: n ? n.take : '' }); } catch (e) { console.warn('dictation: cancel did not reach the app', e); }
   _dictStatus('Cancelled');
 }
 // The pill says what went wrong, then closes.
@@ -33027,9 +33026,9 @@ window._dictNativeEvent = function (ev, relayed) {
     return;
   }
   if (ev.type === 'busy') {
-    // The app runs one take at a time; another tab or pane holds it.
+    // The app runs one take per page, and this page already has one running.
     _dictBeacon('dict_native_busy', {});
-    _dictPillSays('Dictation is already running in another tab', 2500);
+    _dictPillSays('Dictation is already running here', 2500);
     return;
   }
   _dictBeacon('dict_native_error', { error: String(ev.why || '').slice(0, 160) });

@@ -152,10 +152,10 @@ test('a take the app keeps answering about is not ended by the watchdog', async 
 });
 
 // The phone PWA has no 🌐 and no app bridge: each tab records its own take
-// with MediaRecorder, so there is no shared recognizer to answer the wrong tab.
-// Two tabs tapping dictate: the second take stops the first, which ends
-// normally (dict_stopped_for_other_tab), and neither is left recording.
-test('two tabs tapping dictate in a browser leave one take running, none stuck', async ({ page, context }) => {
+// with MediaRecorder. Two tabs tapping dictate each keep their own take
+// (owner, 2026-12-11: "Both windows must be able to dictate, each into its
+// own composer", AF-1802), and each closes its own without touching the other.
+test('two tabs tapping dictate in a browser each keep their own take, none stuck', async ({ page, context }) => {
   await micStub(page);
   await route(page);
   await settle2(page);
@@ -167,10 +167,14 @@ test('two tabs tapping dictate in a browser leave one take running, none stuck',
   await expect.poll(() => recording(page)).toBe(true);
   await other.evaluate(() => (window as any)._dictOpenPopup());
   await expect.poll(() => recording(other)).toBe(true);
-  await expect.poll(() => recording(page)).toBe(false);
-  await expect.poll(() => verdicts(page)).toContain('dict_stopped_for_other_tab');
+  await page.waitForTimeout(500);
+  expect(await recording(page)).toBe(true);   // the first tab's take was not stopped
+  expect(await verdicts(page)).not.toContain('dict_stopped_for_other_tab');
   await other.evaluate(() => (window as any)._dictClosePopup(true));
   await expect.poll(() => recording(other)).toBe(false);
+  expect(await recording(page)).toBe(true);
+  await page.evaluate(() => (window as any)._dictClosePopup(true));
+  await expect.poll(() => recording(page)).toBe(false);
   await other.close();
 });
 

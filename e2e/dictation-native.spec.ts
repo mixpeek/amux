@@ -175,13 +175,15 @@ test('a start the app refuses as busy clears the pill and says why', async ({ pa
   await box(page, '', 0);
   await page.evaluate(() => (window as any)._hkNativeKey('Globe Globe', {}));
   await app(page, { type: 'busy' });
-  await expect(page.locator('#dict-popup-status')).toHaveText('Dictation is already running in another tab');
+  await expect(page.locator('#dict-popup-status')).toHaveText('Dictation is already running here');
   expect(await page.evaluate(() => (globalThis as any).eval('_dictRecording'))).toBe(false);
 });
 
-// Owner, 2026-11-17: "There should also only be one dictation running per amux
-// client." Two pages of one browser: starting in the second stops the first.
-test('starting a take in another tab stops the take running here', async ({ page, context }) => {
+// Owner, 2026-12-11: "Both windows must be able to dictate, each into its own
+// composer" (AF-1802; it replaces 2026-11-17's one take per client). Two pages
+// of one app: the second starts its own take and the first keeps recording;
+// each stop and cancel names its own take, so neither ends the other's.
+test('two pages each dictate at once, and each stop names its own take', async ({ page, context }) => {
   await settle(page);
   await box(page, 'x', 1);
   await page.evaluate(() => (window as any)._hkNativeKey('Globe Globe', {}));
@@ -190,7 +192,15 @@ test('starting a take in another tab stops the take running here', async ({ page
   await settle(other);
   await box(other, 'y', 1);
   await other.evaluate(() => (window as any)._hkNativeKey('Globe Globe', {}));
-  await expect.poll(() => asked(page)).toEqual(['start', 'stop']);
   expect(await asked(other)).toEqual(['start']);
+  await page.waitForTimeout(300);
+  expect(await asked(page)).toEqual(['start']);   // the first take was not stopped
+  const takeOf = (p: Page) => p.evaluate(() => (window as any)._asked.filter((m: any) => m.op === 'start')[0].take);
+  const [a, b] = [await takeOf(page), await takeOf(other)];
+  expect(a).not.toEqual(b);
+  expect(await other.evaluate(() => (window as any)._hkNativeKey('Globe', {}))).toBe('stopped');
+  const stops = await other.evaluate(() => (window as any)._asked.filter((m: any) => m.op === 'stop'));
+  expect(stops.map((m: any) => m.take)).toEqual([b]);
+  expect(await page.evaluate(() => (globalThis as any).eval('_dictRecording'))).toBe(true);
   await other.close();
 });
