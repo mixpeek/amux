@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>amux brand library (proposal)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+<style>
+/* ---------- Tokens: the whole system. A theme may override only the first block. ---------- */
+:root, [data-theme="dark"] {
+  /* themeable */
+  --bg: #212121;
+  --surface: #323232;
+  --raised: #3A3A3A;
+  --accent: #14FFEC;
+  --on-accent: #212121;
+  /* fixed by amux */
+  --fg: #EEEEEE;
+  --fg-dim: #A0A0A0;
+  --line: #3F3F3F;
+  --line-strong: #707070;
+  --ok: #4ADE80;
+  --warn: #FBBF24;
+  --err: #F87171;
+  --info: #93C5FD;
+  --terminal: #171717;
+  --shadow: 0 8px 28px rgba(0,0,0,.45);
+}
+[data-theme="light"] {
+  --bg: #FAFAFA;
+  --surface: #FFFFFF;
+  --raised: #F1F1F1;
+  --accent: #0D7377;
+  --on-accent: #FFFFFF;
+  --fg: #212121;
+  --fg-dim: #5A5A5A;
+  --line: #DCDCDC;
+  --line-strong: #8A8A8A;
+  --ok: #15803D;
+  --warn: #B45309;
+  --err: #B91C1C;
+  --info: #1D4ED8;
+  --terminal: #212121;
+  --shadow: 0 8px 28px rgba(0,0,0,.12);
+}
+:root {
+  --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+code, .mono { font-family: var(--mono); font-size: .875em; }
+a { color: var(--accent); }
+
+/* ---------- Page chrome ---------- */
+header.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s5); padding-top: max(var(--s3), env(safe-area-inset-top)); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.wordmark { display: inline-flex; align-items: baseline; gap: 2px; font: 600 22px/1 var(--sans); letter-spacing: -.02em; color: var(--fg); text-decoration: none; }
+.wordmark .dot { width: .34em; height: .34em; border-radius: 50%; background: var(--accent); display: inline-block; margin-left: 2px; transform: translateY(-.02em); }
+.top nav { display: flex; gap: 2px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+.top nav a { color: var(--fg-dim); text-decoration: none; font-size: 14px; font-weight: 500; padding: 6px 10px; border-radius: var(--r-sm); white-space: nowrap; }
+.top nav a:hover { color: var(--fg); background: var(--surface); }
+main { max-width: 1120px; margin: 0 auto; padding: var(--s6) var(--s5) 96px; }
+section { padding: var(--s6) 0; border-top: 1px solid var(--line); }
+section:first-of-type { border-top: 0; padding-top: var(--s4); }
+h1 { font: 700 48px/1.1 var(--sans); letter-spacing: -.025em; margin: 0 0 var(--s4); }
+h2 { font: 600 28px/1.2 var(--sans); letter-spacing: -.015em; margin: 0 0 var(--s2); }
+h3 { font: 600 17px/1.3 var(--sans); margin: var(--s5) 0 var(--s2); }
+.lede { font-size: 19px; color: var(--fg-dim); max-width: 720px; margin: 0; }
+.sub { color: var(--fg-dim); max-width: 720px; margin: 0 0 var(--s5); }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: var(--s3); }
+.grid { display: grid; gap: var(--s4); }
+.g2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.g3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.g4 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); }
+.muted { color: var(--fg-dim); }
+.small { font-size: 14px; }
+.tiny { font-size: 12px; }
+
+/* ---------- Components ---------- */
+.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: transparent; color: var(--fg); font: 500 15px/1 var(--sans); cursor: pointer; transition: background .15s, border-color .15s; }
+.btn:hover { background: var(--raised); }
+.btn:focus-visible, .input:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--fg)); }
+.btn.danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
+.btn.ghost { border-color: transparent; color: var(--fg-dim); }
+.btn[disabled] { opacity: .45; cursor: not-allowed; }
+.btn svg, .ic svg { width: 20px; height: 20px; }
+.input { min-height: 40px; width: 100%; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); font: 400 15px/1 var(--sans); }
+.input::placeholder { color: var(--fg-dim); }
+.input.invalid { border-color: var(--err); }
+.field label { display: block; font: 500 13px/1 var(--sans); margin-bottom: 6px; }
+.field .help { font-size: 13px; color: var(--fg-dim); margin-top: 6px; }
+.field .help.err { color: var(--err); }
+.status { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px; font: 500 13px/1 var(--sans); border: 1px solid currentColor; }
+.status svg { width: 16px; height: 16px; stroke-width: 1.75; }
+.st-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.st-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.st-err { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
+.st-live { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.st-idle { color: var(--fg-dim); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--raised); color: var(--fg); font: 500 13px/1 var(--sans); border: 1px solid var(--line); }
+.chip.on { border-color: var(--accent); color: var(--accent); }
+.spin { animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .cursor { animation: none !important; } }
+
+/* swatches */
+.sw { border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.sw .chipc { height: 84px; display: flex; align-items: flex-end; padding: 10px; font: 500 12px/1 var(--mono); }
+.sw .meta { padding: 10px 12px; }
+.sw .meta b { display: block; font-weight: 600; font-size: 14px; }
+.sw .meta span { font: 400 12px/1.5 var(--mono); color: var(--fg-dim); }
+.pill-src { display: flex; height: 56px; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); }
+.pill-src div { flex: 1; display: flex; align-items: flex-end; padding: 6px 8px; font: 500 11px/1 var(--mono); }
+.ratio { display: flex; height: 28px; border-radius: var(--r-sm); overflow: hidden; border: 1px solid var(--line); }
+
+/* type specimens */
+.spec { display: grid; grid-template-columns: 180px 1fr; gap: var(--s4); align-items: baseline; padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
+.spec .lab { font: 400 12px/1.4 var(--mono); color: var(--fg-dim); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font: 500 12px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--fg-dim); padding: 10px 12px; border-bottom: 1px solid var(--line); }
+td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* icons */
+.iconwall { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.iconwall div { background: var(--surface); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 6px 12px; font: 400 11px/1.2 var(--mono); color: var(--fg-dim); text-align: center; }
+.iconwall svg { width: 24px; height: 24px; color: var(--fg); }
+.sizes { display: flex; align-items: end; gap: var(--s5); }
+.sizes div { display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 12px/1 var(--mono); color: var(--fg-dim); }
+
+/* product patterns */
+.worker { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
+.worker .head { display: flex; align-items: center; gap: 10px; }
+.avatar { width: 36px; height: 36px; border-radius: 10px; background: var(--raised); display: grid; place-items: center; color: var(--fg-dim); flex: none; }
+.avatar svg { width: 20px; height: 20px; }
+.worker .name { font: 600 16px/1.2 var(--sans); }
+.worker .grp { font: 400 12px/1.2 var(--mono); color: var(--fg-dim); }
+.worker .head .status { margin-left: auto; }
+.term { background: var(--terminal); color: #E6E6E6; border-radius: var(--r-sm); padding: 10px 12px; font: 400 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow: hidden; max-height: 116px; }
+.term .p { color: #14FFEC; }
+.term .d { color: #9A9A9A; }
+.worker .foot { display: flex; gap: var(--s2); align-items: center; }
+.worker .foot .input { flex: 1; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: var(--s3); overflow-x: auto; }
+.col { background: color-mix(in srgb, var(--surface) 55%, var(--bg)); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); min-height: 260px; }
+.col h4 { margin: 0 0 var(--s3); display: flex; align-items: center; gap: 8px; font: 600 13px/1 var(--sans); }
+.col h4 .n { font: 500 12px/1 var(--mono); color: var(--fg-dim); }
+.tcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; margin-bottom: var(--s2); font-size: 14px; line-height: 1.4; }
+.tcard .id { font: 500 11px/1 var(--mono); color: var(--fg-dim); display: flex; justify-content: space-between; margin-bottom: 6px; }
+.tcard .ask { margin-top: 8px; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 9%, transparent); border-left: 2px solid var(--warn); font-size: 13px; }
+.dialog-demo { position: relative; border-radius: var(--r-lg); border: 1px dashed var(--line-strong); padding: var(--s6) var(--s4); display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 70%, #000 30%); }
+.modal { width: min(440px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: var(--s5); }
+.modal h3 { margin: 0 0 var(--s2); }
+.modal .actions { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s5); }
+
+/* hero preview */
+.hero { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 56px 40px; background:
+   radial-gradient(800px 300px at 85% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%), var(--bg); }
+.hero h1 { font-size: 52px; max-width: 760px; }
+.hero .cta { display: flex; gap: var(--s3); margin-top: var(--s5); flex-wrap: wrap; }
+.install { display: inline-flex; align-items: center; gap: 10px; margin-top: var(--s5); padding: 10px 14px; border-radius: var(--r-sm); background: var(--terminal); color: #E6E6E6; font: 400 14px/1 var(--mono); }
+.install .p { color: #14FFEC; }
+.cursor { display: inline-block; width: .55em; height: 1.05em; background: var(--accent); vertical-align: -0.15em; margin-left: 4px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* phone */
+.phones { display: flex; gap: var(--s6); flex-wrap: wrap; align-items: flex-start; }
+.phone { width: 375px; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 36px; padding: 14px; background: var(--bg); }
+.phone .screen { border-radius: 24px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.phone .bar { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.phone .bar .wordmark { font-size: 18px; }
+.phone .tabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.phone .tabs span { font: 500 13px/1 var(--sans); padding: 8px 10px; border-radius: 999px; color: var(--fg-dim); white-space: nowrap; }
+.phone .tabs span.on { background: var(--raised); color: var(--fg); }
+.phone .list { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.prow { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); min-height: 60px; }
+.prow .t { flex: 1; min-width: 0; }
+.prow .t b { display: block; font-size: 15px; font-weight: 600; }
+.prow .t span { font-size: 13px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.phone .compose { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+.phone .compose .btn { width: 44px; min-height: 44px; padding: 0; }
+.phone .compose .input { min-height: 44px; }
+
+/* rules */
+.do, .dont { border-radius: var(--r-md); padding: var(--s4); border: 1px solid var(--line); background: var(--surface); }
+.do h4, .dont h4 { margin: 0 0 var(--s2); display: flex; gap: 8px; align-items: center; font: 600 14px/1 var(--sans); }
+.do h4 { color: var(--ok); } .dont h4 { color: var(--err); }
+.do ul, .dont ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.do li, .dont li { margin: 4px 0; }
+.theme-split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+.tokbox { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); background: var(--surface); }
+.tokbox h4 { margin: 0 0 var(--s3); font: 600 14px/1 var(--sans); display: flex; align-items: center; gap: 8px; }
+.tok { display: flex; align-items: center; gap: 10px; padding: 6px 0; font: 400 13px/1 var(--mono); }
+.tok i { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+.preview-themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s3); }
+.mini { border-radius: var(--r-md); border: 1px solid var(--line); padding: 12px; font-size: 13px; }
+.mini .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.mini .b { padding: 6px 10px; border-radius: 6px; font-weight: 600; font-size: 12px; }
+
+.theme-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; flex: none; }
+.theme-toggle button { border: 0; background: transparent; color: var(--fg-dim); height: 32px; min-width: 40px; padding: 0 12px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font: 500 13px/1 var(--sans); }
+.theme-toggle button.on { background: var(--raised); color: var(--fg); }
+.theme-toggle svg { width: 16px; height: 16px; }
+
+@media (max-width: 600px) {
+  main { padding: var(--s5) var(--s4) 80px; }
+  h1, .hero h1 { font-size: 34px; }
+  h2 { font-size: 24px; }
+  .hero { padding: 32px 20px; }
+  .spec { grid-template-columns: 1fr; gap: 4px; }
+  .theme-split { grid-template-columns: 1fr; }
+  .board { grid-template-columns: repeat(4, 240px); }
+  header.top { padding-left: var(--s4); padding-right: var(--s4); }
+  .theme-toggle button span { display: none; }
+  .btn { min-height: 44px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="wordmark" href="#top">amux<span class="dot"></span></a>
+  <nav>
+    <a href="#principles">Principles</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a>
+    <a href="#components">Components</a><a href="#patterns">Patterns</a><a href="#themes">Themes</a><a href="#phone">Phone</a><a href="#homepage">Homepage</a>
+  </nav>
+  <div class="theme-toggle" role="group" aria-label="Theme">
+    <button data-set="dark" class="on" aria-label="Dark"><i data-lucide="moon"></i><span>Dark</span></button>
+    <button data-set="light" aria-label="Light"><i data-lucide="sun"></i><span>Light</span></button>
+  </div>
+</header>
+
+<main id="top">
+<section>
+  <div class="eyebrow">Proposal · December 2026</div>
+  <h1>amux brand library</h1>
+  <p class="lede">One system for amux.io and the amux app: graphite neutrals, one teal signal, IBM Plex, and Lucide icons. Built for a control room that runs a team of agents all day and gets checked from a phone.</p>
+  <div class="grid g4" style="margin-top:var(--s5)">
+    <div class="card"><b>Palette</b><div class="small muted">Graphite + teal, from Color Hunt <a href="https://colorhunt.co/palette/2121213232320d737714ffec">#212121 #323232 #0d7377 #14ffec</a></div></div>
+    <div class="card"><b>Type</b><div class="small muted">IBM Plex Sans and IBM Plex Mono, one family</div></div>
+    <div class="card"><b>Icons</b><div class="small muted">Lucide, 1.5px stroke, current color</div></div>
+    <div class="card"><b>Themes</b><div class="small muted">Users change ground and accent; amux keeps text and status</div></div>
+  </div>
+</section>
+
+<section id="principles">
+  <h2>Principles</h2>
+  <p class="sub">Every choice below comes from these. When a new screen needs a decision, start here.</p>
+  <div class="grid g2">
+    <div class="card"><h3 style="margin-top:0">The work is the color</h3><p class="small muted" style="margin:0">Most of the screen is quiet graphite. What the agents are doing, and what needs a person, is what stands out.</p></div>
+    <div class="card"><h3 style="margin-top:0">One signal</h3><p class="small muted" style="margin:0">Teal marks the next action and things that are live. It never means a status, so it never competes with Done, Needs you or Failed.</p></div>
+    <div class="card"><h3 style="margin-top:0">Status has a word and a shape</h3><p class="small muted" style="margin:0">Green, amber and red always come with a label and their own icon, so they read in any theme and for colour-blind people.</p></div>
+    <div class="card"><h3 style="margin-top:0">Readable by operators</h3><p class="small muted" style="margin:0">amux runs accounting firms and property managers as well as engineering teams. Text is set in a sans; mono is kept for code, commands, IDs and numbers.</p></div>
+  </div>
+</section>
+
+<section id="color">
+  <h2>Color</h2>
+  <p class="sub">Source palette and the tokens built from it. A product surface names the token, never the hex.</p>
+  <div class="pill-src" aria-label="Source palette">
+    <div style="background:#212121;color:#EEE">#212121</div><div style="background:#323232;color:#EEE">#323232</div>
+    <div style="background:#0D7377;color:#FFF">#0D7377</div><div style="background:#14FFEC;color:#212121">#14FFEC</div>
+  </div>
+  <h3>Rough proportions on a screen</h3>
+  <div class="ratio"><div style="flex:70;background:var(--bg)"></div><div style="flex:18;background:var(--surface)"></div><div style="flex:8;background:var(--fg)"></div><div style="flex:3;background:var(--accent)"></div><div style="flex:1;background:var(--warn)"></div></div>
+  <p class="tiny muted">Ground 70 · surface 18 · text 8 · accent 3 · status 1</p>
+
+  <h3>Core tokens <span class="muted small" id="modeName">(dark)</span></h3>
+  <div class="grid g4" id="swatches"></div>
+
+  <h3>Status</h3>
+  <div class="grid g4" id="statusSw"></div>
+
+  <h3>Contrast, measured</h3>
+  <table>
+    <tr><th>Pair</th><th>Dark</th><th>Light</th><th>Need</th></tr>
+    <tr><td>Text on ground</td><td class="num">13.9 : 1</td><td class="num">15.4 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>Dim text on ground</td><td class="num">6.2 : 1</td><td class="num">6.6 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>Dim text on surface</td><td class="num">4.9 : 1</td><td class="num">6.9 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>Accent on ground</td><td class="num">12.7 : 1</td><td class="num">5.4 : 1</td><td class="num">3.0</td></tr>
+    <tr><td>Text on accent fill</td><td class="num">12.7 : 1</td><td class="num">5.6 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>OK · Warn · Error on ground</td><td class="num">9.2 · 9.6 · 5.8</td><td class="num">4.8 · 4.8 · 6.2</td><td class="num">4.5</td></tr>
+    <tr><td>Input border on ground</td><td class="num">3.3 : 1</td><td class="num">3.3 : 1</td><td class="num">3.0</td></tr>
+  </table>
+
+  <h3>Rules</h3>
+  <div class="grid g2">
+    <div class="do"><h4><i data-lucide="circle-check"></i>Do</h4><ul>
+      <li>One filled accent button per view. Everything else is outlined.</li>
+      <li>Use accent for live things: the running worker, the selected tab, focus rings.</li>
+      <li>Make a lighter or darker shade by mixing two tokens.</li>
+      <li>Keep terminals dark in both themes.</li></ul></div>
+    <div class="dont"><h4><i data-lucide="octagon-x"></i>Don't</h4><ul>
+      <li>Use accent to mean success, or green to mean "click here".</li>
+      <li>Show status by color alone.</li>
+      <li>Add a new hex in a component.</li>
+      <li>Put teal text on a light background below 18px; use the deep teal token.</li></ul></div>
+  </div>
+</section>
+
+<section id="type">
+  <h2>Type</h2>
+  <p class="sub">IBM Plex Sans for everything people read. IBM Plex Mono for what people copy or compare. Both are free under the SIL Open Font License and were drawn as one family, so they sit together on a line.</p>
+  <div class="spec"><div class="lab">Display · Sans 700 · 48–56</div><div style="font:700 48px/1.1 var(--sans);letter-spacing:-.025em">Run your agent team from one place</div></div>
+  <div class="spec"><div class="lab">H2 · Sans 600 · 28</div><div style="font:600 28px/1.2 var(--sans);letter-spacing:-.015em">Everything your workers did today</div></div>
+  <div class="spec"><div class="lab">H3 · Sans 600 · 17</div><div style="font:600 17px/1.3 var(--sans)">bsp-violations · property operations</div></div>
+  <div class="spec"><div class="lab">Body · Sans 400 · 16 / 1.6</div><div style="max-width:640px">Workers claim cards from one board, so two never take the same task. When one needs a decision, it asks in one sentence and waits.</div></div>
+  <div class="spec"><div class="lab">Label · Sans 500 · 13–14</div><div style="font:500 14px/1.4 var(--sans)">Schedule · Every weekday at 07:00</div></div>
+  <div class="spec"><div class="lab">Code · Mono 400 · 13–14</div><div><code>amux board done BV-2 --evidence-stdin</code></div></div>
+  <div class="spec"><div class="lab">Numbers · Mono 500 · tabular</div><div class="mono" style="font-size:22px;font-weight:500;font-variant-numeric:tabular-nums">22/22 · 1,571 passed · 07:00:00</div></div>
+  <div class="spec"><div class="lab">IDs and time</div><div class="mono">AMUX-4843 · MSG-138784 · 2026-12-12 09:41</div></div>
+  <h3>Glyphs that must stay distinct</h3>
+  <div class="card mono" style="font-size:28px;letter-spacing:.04em">0O 1lI rn m {} [] =&gt; !==</div>
+</section>
+
+<section id="icons">
+  <h2>Icons</h2>
+  <p class="sub">Lucide, one set everywhere. Stroke 1.5px at 20–24px, 1.75px at 16px. Icons draw in the text color, so any theme recolors them.</p>
+  <h3>Status: a shape for each state</h3>
+  <div class="grid g4">
+    <div class="card"><span class="status st-live"><i data-lucide="loader" class="spin"></i>Working</span><div class="tiny muted" style="margin-top:8px">loader · accent · turns</div></div>
+    <div class="card"><span class="status st-warn"><i data-lucide="circle-alert"></i>Needs you</span><div class="tiny muted" style="margin-top:8px">circle-alert · warn</div></div>
+    <div class="card"><span class="status st-ok"><i data-lucide="circle-check"></i>Done</span><div class="tiny muted" style="margin-top:8px">circle-check · ok</div></div>
+    <div class="card"><span class="status st-err"><i data-lucide="octagon-x"></i>Failed</span><div class="tiny muted" style="margin-top:8px">octagon-x · error</div></div>
+    <div class="card"><span class="status st-idle"><i data-lucide="circle-dashed"></i>Idle</span><div class="tiny muted" style="margin-top:8px">circle-dashed · dim</div></div>
+    <div class="card"><span class="status st-ok"><i data-lucide="shield-check"></i>Verified</span><div class="tiny muted" style="margin-top:8px">shield-check · ok</div></div>
+  </div>
+  <h3>The amux vocabulary</h3>
+  <div class="iconwall" id="iconwall"></div>
+  <h3>Sizes</h3>
+  <div class="sizes card">
+    <div><i data-lucide="bot" style="width:16px;height:16px" stroke-width="1.75"></i>16 · inline</div>
+    <div><i data-lucide="bot" style="width:20px;height:20px"></i>20 · buttons, lists</div>
+    <div><i data-lucide="bot" style="width:24px;height:24px"></i>24 · navigation</div>
+    <div><i data-lucide="bot" style="width:32px;height:32px" stroke-width="1.25"></i>32 · empty states</div>
+  </div>
+  <div class="grid g2" style="margin-top:var(--s4)">
+    <div class="do"><h4><i data-lucide="circle-check"></i>Do</h4><ul><li>Pair an icon with a word unless it is close, search, menu or settings.</li><li>Give every icon-only button an aria-label and a 44×44 tap area on phones.</li></ul></div>
+    <div class="dont"><h4><i data-lucide="octagon-x"></i>Don't</h4><ul><li>Use emoji in the interface.</li><li>Mix filled and stroked icons, or icons from another set.</li></ul></div>
+  </div>
+</section>
+
+<section id="components">
+  <h2>Components</h2>
+  <p class="sub">Shapes: 6px on buttons and inputs, 10px on cards, 14px on large panels, 12px on dialogs, pills for chips. Lines separate surfaces; shadows only for things that float.</p>
+  <h3>Buttons</h3>
+  <div class="card" style="display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center">
+    <button class="btn primary"><i data-lucide="play"></i>Start worker</button>
+    <button class="btn"><i data-lucide="calendar-clock"></i>Schedule</button>
+    <button class="btn ghost">Cancel</button>
+    <button class="btn danger"><i data-lucide="square"></i>Stop</button>
+    <button class="btn" disabled>Disabled</button>
+    <button class="btn" aria-label="Settings" style="width:40px;padding:0"><i data-lucide="settings"></i></button>
+  </div>
+  <h3>Inputs</h3>
+  <div class="grid g3">
+    <div class="field"><label for="f1">Worker name</label><input id="f1" class="input" placeholder="bsp-violations"><div class="help">Lowercase, numbers and hyphens.</div></div>
+    <div class="field"><label for="f2">Schedule</label><input id="f2" class="input" value="every weekday at 07:00"></div>
+    <div class="field"><label for="f3">Group</label><input id="f3" class="input invalid" value="Property Ops!"><div class="help err">Use lowercase letters, numbers and hyphens.</div></div>
+  </div>
+  <h3>Chips</h3>
+  <div class="card" style="display:flex;gap:var(--s2);flex-wrap:wrap">
+    <span class="chip on"><i data-lucide="users" style="width:16px;height:16px"></i>All workers</span>
+    <span class="chip">customers</span><span class="chip">property-ops</span><span class="chip">gtm</span><span class="chip"><i data-lucide="plus" style="width:16px;height:16px"></i>Group</span>
+  </div>
+  <h3>Dialog</h3>
+  <div class="dialog-demo">
+    <div class="modal" role="dialog" aria-labelledby="dlg-t">
+      <h3 id="dlg-t">Make this app public?</h3>
+      <p class="small muted" style="margin:0">Anyone with the link can open <b style="color:var(--fg)">Super photo capture</b> without signing in, until you turn it off.</p>
+      <div class="actions"><button class="btn ghost">Cancel</button><button class="btn primary">Approve</button></div>
+    </div>
+  </div>
+</section>
+
+<section id="patterns">
+  <h2>Product patterns</h2>
+  <p class="sub">The two screens people look at most: a worker and the board.</p>
+  <div class="grid g2">
+    <div class="worker">
+      <div class="head"><div class="avatar"><i data-lucide="bot"></i></div><div><div class="name">bsp-violations</div><div class="grp">property-ops · claude-sonnet</div></div><span class="status st-live"><i data-lucide="loader" class="spin"></i>Working</span></div>
+      <div class="term"><span class="p">❯</span> python3 build.py
+<span class="d">report reports/violations-2026-12-10.xlsx</span>
+verdict=bsp_build_ok answer_key=22/22 open_violations=200
+<span class="p">❯</span> Writing the weekly summary for the regional manager…</div>
+      <div class="foot"><input class="input" placeholder="Message bsp-violations" aria-label="Message"><button class="btn primary" aria-label="Send" style="width:40px;padding:0"><i data-lucide="send"></i></button></div>
+    </div>
+    <div class="worker">
+      <div class="head"><div class="avatar"><i data-lucide="camera"></i></div><div><div class="name">bsp-super-desk</div><div class="grp">property-ops · claude-sonnet</div></div><span class="status st-warn"><i data-lucide="circle-alert"></i>Needs you</span></div>
+      <div class="card" style="background:var(--raised);padding:12px"><div class="small"><b>Close BSD-2 as prepared, or hold it until real supers are loaded?</b></div><div class="tiny muted" style="margin-top:4px">30 photo asks are on the call sheets with links.</div>
+      <div style="display:flex;gap:8px;margin-top:10px"><button class="btn primary">Close as prepared</button><button class="btn">Hold</button></div></div>
+      <div class="foot tiny muted"><i data-lucide="clock" style="width:16px;height:16px"></i>Waiting 12 min</div>
+    </div>
+  </div>
+  <h3>Board</h3>
+  <div class="board">
+    <div class="col"><h4><i data-lucide="circle-dashed" style="width:16px;height:16px"></i>To do <span class="n">3</span></h4>
+      <div class="tcard"><div class="id"><span>BV-1</span><span>bsp-violations</span></div>Class C within 14 days of certify-by, no open ticket</div>
+      <div class="tcard"><div class="id"><span>BV-4</span><span>bsp-violations</span></div>Swap the sample for the live HPD feed</div></div>
+    <div class="col"><h4 style="color:var(--accent)"><i data-lucide="loader" class="spin" style="width:16px;height:16px"></i>Doing <span class="n">1</span></h4>
+      <div class="tcard" style="border-color:color-mix(in srgb,var(--accent) 45%,var(--line))"><div class="id"><span>BV-7</span><span>bsp-violations</span></div>Weekly exception triage</div></div>
+    <div class="col"><h4 style="color:var(--warn)"><i data-lucide="circle-alert" style="width:16px;height:16px"></i>Needs you <span class="n">1</span></h4>
+      <div class="tcard"><div class="id"><span>BSD-2</span><span>bsp-super-desk</span></div>Certified with no photo on file: 30 violations<div class="ask">Close as prepared, or hold until real supers are loaded?</div></div></div>
+    <div class="col"><h4 style="color:var(--ok)"><i data-lucide="circle-check" style="width:16px;height:16px"></i>Done <span class="n">5</span></h4>
+      <div class="tcard"><div class="id"><span>BSD-3</span><span>bsp-super-desk</span></div>Publish the supers' photo page</div>
+      <div class="tcard"><div class="id"><span>BSD-6</span><span>bsp-super-desk</span></div>Flag tickets citing non-open violations</div></div>
+  </div>
+</section>
+
+<section id="themes">
+  <h2>Themes people upload</h2>
+  <p class="sub">A user theme sets the ground and the accent. amux keeps text, lines and status, so no theme can hide "Failed" or make text unreadable. Uploads are checked against the contrast table and refused with the failing pair named.</p>
+  <div class="theme-split">
+    <div class="tokbox"><h4><i data-lucide="palette"></i>A theme may set</h4>
+      <div class="tok"><i style="background:var(--bg)"></i>--bg</div><div class="tok"><i style="background:var(--surface)"></i>--surface</div>
+      <div class="tok"><i style="background:var(--raised)"></i>--raised</div><div class="tok"><i style="background:var(--accent)"></i>--accent</div>
+      <div class="tok"><i style="background:var(--on-accent)"></i>--on-accent (checked)</div></div>
+    <div class="tokbox"><h4><i data-lucide="lock"></i>amux keeps</h4>
+      <div class="tok"><i style="background:var(--fg)"></i>--fg, --fg-dim (picked for the ground)</div><div class="tok"><i style="background:var(--line)"></i>--line, --line-strong</div>
+      <div class="tok"><i style="background:var(--ok)"></i>--ok</div><div class="tok"><i style="background:var(--warn)"></i>--warn</div><div class="tok"><i style="background:var(--err)"></i>--err</div></div>
+  </div>
+  <h3>Example themes from the same rules</h3>
+  <div class="preview-themes">
+    <div class="mini" style="background:#212121;color:#EEE;border-color:#3F3F3F"><b>Graphite</b> · default<div class="row"><span class="b" style="background:#14FFEC;color:#212121">Start</span><span style="color:#4ADE80">● Done</span><span style="color:#FBBF24">● Needs you</span></div></div>
+    <div class="mini" style="background:#071B2B;color:#EEE;border-color:#16364A"><b>Harbor</b><div class="row"><span class="b" style="background:#B9E4E8;color:#071B2B">Start</span><span style="color:#4ADE80">● Done</span><span style="color:#FBBF24">● Needs you</span></div></div>
+    <div class="mini" style="background:#1A120B;color:#EEE;border-color:#3C2A21"><b>Espresso</b><div class="row"><span class="b" style="background:#D5CEA3;color:#1A120B">Start</span><span style="color:#4ADE80">● Done</span><span style="color:#FBBF24">● Needs you</span></div></div>
+    <div class="mini" style="background:#FAFAFA;color:#212121;border-color:#DCDCDC"><b>Graphite light</b><div class="row"><span class="b" style="background:#0D7377;color:#FFF">Start</span><span style="color:#15803D">● Done</span><span style="color:#B45309">● Needs you</span></div></div>
+  </div>
+</section>
+
+<section id="phone">
+  <h2>On a phone</h2>
+  <p class="sub">One row of controls above the content and one below. Every control is at least 44×44.</p>
+  <div class="phones">
+    <div class="phone"><div class="screen">
+      <div class="bar"><span class="wordmark">amux<span class="dot"></span></span><span style="flex:1"></span><button class="btn ghost" aria-label="Search" style="width:44px;padding:0"><i data-lucide="search"></i></button></div>
+      <div class="tabs"><span class="on">Workers</span><span>Board</span><span>Messages</span><span>Schedules</span><span>Apps</span></div>
+      <div class="list">
+        <div class="prow"><div class="avatar"><i data-lucide="bot"></i></div><div class="t"><b>bsp-violations</b><span>Writing the weekly summary…</span></div><span class="status st-live" aria-label="Working"><i data-lucide="loader" class="spin"></i></span></div>
+        <div class="prow"><div class="avatar"><i data-lucide="camera"></i></div><div class="t"><b>bsp-super-desk</b><span>Close BSD-2 as prepared?</span></div><span class="status st-warn" aria-label="Needs you"><i data-lucide="circle-alert"></i></span></div>
+        <div class="prow"><div class="avatar"><i data-lucide="layout-dashboard"></i></div><div class="t"><b>page-bsp-violations</b><span>Answered: 9 Class C to certify</span></div><span class="status st-ok" aria-label="Done"><i data-lucide="circle-check"></i></span></div>
+        <div class="prow"><div class="avatar"><i data-lucide="mail"></i></div><div class="t"><b>gtm</b><span>Idle since 08:12</span></div><span class="status st-idle" aria-label="Idle"><i data-lucide="circle-dashed"></i></span></div>
+      </div>
+      <div class="compose"><input class="input" placeholder="Message a worker" aria-label="Message"><button class="btn primary" aria-label="Send"><i data-lucide="send"></i></button></div>
+    </div></div>
+  </div>
+</section>
+
+<section id="homepage">
+  <h2>Homepage</h2>
+  <p class="sub">The same tokens, type and icons. The hero carries the one accent glow on the page.</p>
+  <div class="hero">
+    <div class="eyebrow">Self-hosted · runs on your machine</div>
+    <h1>Run a team of AI agents from one place<span class="cursor" aria-hidden="true"></span></h1>
+    <p class="lede">Workers take tasks from one board, ask when they need you, and keep a record of everything they did. Steer them from your desk or your phone.</p>
+    <div class="cta"><a class="btn primary" href="#"><i data-lucide="rocket"></i>Get started</a><a class="btn" href="#"><i data-lucide="play"></i>Watch a demo</a></div>
+    <div class="install"><span class="p">$</span>curl -fsSL https://amux.io/install.sh | bash<i data-lucide="copy" style="width:16px;height:16px;color:#9A9A9A"></i></div>
+  </div>
+  <div class="grid g3" style="margin-top:var(--s4)">
+    <div class="card"><i data-lucide="square-kanban" style="color:var(--accent)"></i><h3 style="margin-top:8px">One board</h3><p class="small muted" style="margin:0">Two workers never take the same task.</p></div>
+    <div class="card"><i data-lucide="hand" style="color:var(--accent)"></i><h3 style="margin-top:8px">Asks before it acts</h3><p class="small muted" style="margin:0">Money, outside messages and deletions wait for a person.</p></div>
+    <div class="card"><i data-lucide="scroll-text" style="color:var(--accent)"></i><h3 style="margin-top:8px">A full record</h3><p class="small muted" style="margin:0">Every action is attributed and kept.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Logo direction</h2>
+  <p class="sub">The wordmark is amux in Plex Sans 600, always lowercase, with the accent dot. The dot is the signal: it takes the theme's accent and stays still. The app icon keeps its own drawing on a graphite tile.</p>
+  <div class="grid g3">
+    <div class="card" style="display:grid;place-items:center;height:140px;background:#212121"><span class="wordmark" style="font-size:40px;color:#EEE">amux<span class="dot" style="background:#14FFEC"></span></span></div>
+    <div class="card" style="display:grid;place-items:center;height:140px;background:#FAFAFA"><span class="wordmark" style="font-size:40px;color:#212121">amux<span class="dot" style="background:#0D7377"></span></span></div>
+    <div class="card" style="display:grid;place-items:center;height:140px"><div style="width:72px;height:72px;border-radius:18px;background:#212121;display:grid;place-items:center;border:1px solid #3F3F3F"><span style="font:600 30px/1 var(--sans);color:#EEE;letter-spacing:-.02em">a<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#14FFEC;margin-left:2px"></span></span></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+const T = {
+  dark: { core: [['Ground','--bg','#212121'],['Surface','--surface','#323232'],['Raised','--raised','#3A3A3A'],['Line','--line','#3F3F3F'],['Text','--fg','#EEEEEE'],['Text dim','--fg-dim','#A0A0A0'],['Accent','--accent','#14FFEC'],['Terminal','--terminal','#171717']],
+          status: [['OK · Done','--ok','#4ADE80'],['Warn · Needs you','--warn','#FBBF24'],['Error · Failed','--err','#F87171'],['Info','--info','#93C5FD']] },
+  light: { core: [['Ground','--bg','#FAFAFA'],['Surface','--surface','#FFFFFF'],['Raised','--raised','#F1F1F1'],['Line','--line','#DCDCDC'],['Text','--fg','#212121'],['Text dim','--fg-dim','#5A5A5A'],['Accent','--accent','#0D7377'],['Terminal','--terminal','#212121']],
+          status: [['OK · Done','--ok','#15803D'],['Warn · Needs you','--warn','#B45309'],['Error · Failed','--err','#B91C1C'],['Info','--info','#1D4ED8']] }
+};
+function lum(h){ const c=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4); return .2126*c[0]+.7152*c[1]+.0722*c[2]; }
+const ink = h => lum(h) > .35 ? '#212121' : '#EEEEEE';
+function sw(list){ return list.map(([n,t,h]) => `<div class="sw"><div class="chipc" style="background:${h};color:${ink(h)}">${h}</div><div class="meta"><b>${n}</b><span>${t}</span></div></div>`).join(''); }
+function paint(mode){
+  document.documentElement.dataset.theme = mode;
+  document.querySelectorAll('.theme-toggle button').forEach(b => b.classList.toggle('on', b.dataset.set === mode));
+  document.getElementById('swatches').innerHTML = sw(T[mode].core);
+  document.getElementById('statusSw').innerHTML = sw(T[mode].status);
+  document.getElementById('modeName').textContent = '(' + mode + ')';
+}
+document.querySelectorAll('.theme-toggle button').forEach(b => b.onclick = () => { paint(b.dataset.set); history.replaceState(null, '', '#theme=' + b.dataset.set); });
+const ICONS = [['bot','Worker'],['users','Group'],['square-kanban','Board'],['calendar-clock','Schedule'],['folder','Files'],['message-square','Messages'],['brain','Memory'],['sliders-horizontal','Environment'],
+  ['terminal','Terminal'],['git-branch','Branch'],['git-pull-request','Pull request'],['app-window','App'],['globe','Public link'],['shield-check','Verified'],['key-round','Credential'],['lock','Locked'],
+  ['hand','Approval'],['circle-alert','Needs you'],['scroll-text','Audit log'],['activity','Activity'],['gauge','Usage'],['plug','Connector'],['mail','Email'],['send','Send'],
+  ['play','Start'],['square','Stop'],['rotate-ccw','Restart'],['search','Search'],['settings','Settings'],['plus','New'],['copy','Copy'],['external-link','Open']];
+document.getElementById('iconwall').innerHTML = ICONS.map(([i,l]) => `<div><i data-lucide="${i}"></i>${l}<br><span style="opacity:.7">${i}</span></div>`).join('');
+paint(location.hash.includes('theme=light') ? 'light' : (matchMedia('(prefers-color-scheme: light)').matches && !location.hash ? 'light' : 'dark'));
+lucide.createIcons({ attrs: { 'stroke-width': 1.5 } });
+</script>
+</body>
+</html>
