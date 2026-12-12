@@ -792,14 +792,28 @@ pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
     caller_of_pid(pid)
 }
 
-/// The parent pid and short command name of `pid`, from `ps`.
+/// The parent pid and a short name for `pid`, from `ps`: the command's base
+/// name, and for an interpreter the script it runs (`bash amuxhelper-poll.sh`),
+/// since a chain of bare `bash` names nothing (12-12: the 5-minute whole-board
+/// reader read `curl<bash`).
 fn parent_and_comm(pid: u32) -> Option<(u32, String)> {
-    let args = ["-o".to_string(), "ppid=,comm=".into(), "-p".into(), pid.to_string()];
+    let args = ["-o".to_string(), "ppid=,args=".into(), "-p".into(), pid.to_string()];
     let out = ["/bin/ps", "/usr/bin/ps", "ps"].iter().find_map(|b| std::process::Command::new(b).args(&args).output().ok())?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let (ppid, comm) = text.trim().split_once(char::is_whitespace)?;
-    let comm = comm.trim().rsplit('/').next().unwrap_or("").to_string();
-    Some((ppid.trim().parse().ok()?, comm))
+    let (ppid, rest) = text.trim().split_once(char::is_whitespace)?;
+    Some((ppid.trim().parse().ok()?, short_command(rest)))
+}
+
+/// `/bin/bash /x/scripts/poll.sh --flag` -> `bash poll.sh`; `/usr/bin/curl -sk ...` -> `curl`.
+fn short_command(args: &str) -> String {
+    let mut words = args.split_whitespace();
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let Some(first) = words.next().map(base) else { return String::new() };
+    let interpreter = matches!(first.trim_start_matches('-'), "bash" | "sh" | "zsh" | "dash" | "python" | "python3" | "node" | "ruby" | "perl");
+    match words.find(|w| !w.starts_with('-')).filter(|_| interpreter) {
+        Some(script) => format!("{} {}", first.trim_start_matches('-'), base(script)),
+        None => first.trim_start_matches('-').to_string(),
+    }
 }
 
 /// How far up the parents a lookup walks for an AMUX_SESSION.
@@ -9626,6 +9640,16 @@ mod caller_infer_tests {
         assert_eq!(got.worker.as_deref(), Some("af1790-worker"));
         assert_eq!(got.pid, Some(child.id()));
         assert!(got.lineage.as_deref().is_some_and(|l| l.to_lowercase().starts_with("python")), "{got:?}");
+    }
+
+    #[test]
+    fn an_interpreter_is_named_with_its_script() {
+        assert_eq!(short_command("/bin/bash /Users/x/Dev/amux/scripts/amuxhelper-poll.sh"), "bash amuxhelper-poll.sh");
+        assert_eq!(short_command("bash -c echo hi"), "bash echo");
+        assert_eq!(short_command("/usr/bin/curl -sk https://localhost:8824/api/board"), "curl");
+        assert_eq!(short_command("-zsh"), "zsh");
+        assert_eq!(short_command("/opt/homebrew/bin/python3 -u /tmp/probe.py x"), "python3 probe.py");
+        assert_eq!(short_command(""), "");
     }
 
     /// A script that runs its client with a scrubbed environment: the client
