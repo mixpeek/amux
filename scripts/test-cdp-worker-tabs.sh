@@ -60,7 +60,12 @@ cat > "$TMP/srv.mjs" <<'JS'
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 const page = readFileSync(process.argv[2], 'utf8');
+let asked = 0;
 const srv = http.createServer((req, res) => {
+  // amux's outbound hold (cdp.mjs asks it before eval and type): these pages
+  // are not a messaging site, so it lets every write through, and counts them.
+  if (req.method === 'POST' && req.url === '/api/outbound/check') { asked++; res.writeHead(200, {'content-type': 'application/json'}); return res.end('{"ok":true}'); }
+  if (req.url === '/asked') { res.writeHead(200); return res.end(String(asked)); }
   if (req.url === '/img') return setTimeout(() => { res.writeHead(200, {'content-type': 'image/gif'}); res.end(); }, 1500);
   if (req.url === '/hang') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(`<img src="http://127.0.0.1:${srv.address().port}/never">`); }
   if (req.url === '/never') return; // accepted, never answered
@@ -73,8 +78,13 @@ WEB_PID=$!
 # The cleanup trap set above also stops this server (it reads WEB_PID).
 for _ in $(seq 1 50); do [ -s "$TMP/web.port" ] && break; sleep 0.1; done
 WEB="http://127.0.0.1:$(head -1 "$TMP/web.port")/"
+# cdp.mjs finds amux with `amux url`, which on a Mac with amux installed is the
+# live server. A stand-in amux on PATH sends it to this server instead, the
+# same on every machine and in CI.
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\n[ "$1" = url ] && echo "%s"\n' "${WEB%/}" > "$TMP/bin/amux"; chmod +x "$TMP/bin/amux"
 
-cdp() { XDG_RUNTIME_DIR="$TMP/run" CDP_PORT="$PORT" CDP_NO_RELAY=1 AMUX_URL=http://127.0.0.1:9 AMUX_SESSION="$1" node skills/chrome-cdp/scripts/cdp.mjs "${@:2}"; }
+cdp() { PATH="$TMP/bin:$PATH" XDG_RUNTIME_DIR="$TMP/run" CDP_PORT="$PORT" CDP_NO_RELAY=1 AMUX_URL="${WEB%/}" AMUX_SESSION="$1" node skills/chrome-cdp/scripts/cdp.mjs "${@:2}"; }
 check() { if [ "$2" = 0 ]; then PASS=$((PASS+1)); echo "  ok    $1"; else FAIL=$((FAIL+1)); echo "  FAIL  $1  ($3)"; fi; }
 
 out=$(cdp w1 open "$WEB" 2>"$TMP/err1") || true; t1=$(echo "$out" | awk '{print $4}')
@@ -98,6 +108,7 @@ grep -q "verdict=cdp_tabs_closed worker=w1 closed=3" "$TMP/err3" && r=0 || r=1; 
 cdp w2 eval "$t3" '1' >/dev/null 2>&1 && r=0 || r=1; check "another worker's tab stays open" $r "w2 tab closed"
 gone=$(cdp w1 eval "$t1" '1' 2>&1) || true
 echo "$gone" | grep -q "is not open in Chrome any more" && r=0 || r=1; check "a closed tab is named as gone" $r "$gone"
+asked=$(curl -s "${WEB}asked"); [ "${asked:-0}" -gt 0 ] && r=0 || r=1; check "the writes asked this test's outbound hold, not a live amux" $r "asked=$asked"
 
 echo "cdp worker tabs: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
