@@ -7012,3 +7012,14 @@ CARD: AF-1826
 SYMPTOM: com.amux.amuxhelper-poll ran /Users/ethan/Dev/amux/scripts/amuxhelper-poll.sh, a shared checkout 1891 commits behind main, every 5 minutes. That copy pulled /api/board?all=1&slim=0; origin/main's has asked ?session=amuxhelper&status=todo since 5f2fa607b (11-02). com.amux.tmux-watchdog ran a stale tmux-watchdog.sh too. Found only by a ps probe of every whole-board caller (MSG-140265); no instrument compared what launchd runs with main.
 COST: about 280 whole-board reads (~73 GB) a day for six weeks, a fix that never deployed, and a day of board-load measuring that blamed unnamed callers.
 FIX: the owner approved reloading both jobs (12-12 12:43); they run ~/.amux/activation-source, the builder's copy of main, and amuxhelper's first tick read only its own cards. Invariant host.launchd_jobs_run_main fails for any com.amux.* job whose program differs from origin/main while its checkout has been behind main for over an hour.
+
+## A one-off schedule waited behind recurring runs, and a hand-run one fired again
+AREA: scheduler
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-12
+SESSION: mixpeek-meta-worker
+CARD: AF-1822
+SYMPTOM: SCHED-4212 (once 10:05Z) and SCHED-4241 (once 13:30Z, the owner's 8:30 AM report) did not fire at their time. Log: 13:30:26Z schedule_waiting_for_slot SCHED-4241 "all 4 shell slots are running" (12 ids listed: critical runs, which pass the cap, were counted against it). 292 slot waits in one log generation. Run by hand at 13:32:47Z, SCHED-4241 stayed due and fired again at 13:35:32Z, posting the report twice (posts 10945, 10946).
+COST: the owner's report 2 min late only because a worker checked by hand, then posted twice; a one-off nobody watches does not run.
+FIX: ONE_OFF_RESERVE (2) slots past the cap that only a once schedule may take; critical runs no longer count against the cap; a wait past 5 min logs schedule_overdue; a once schedule run by hand is consumed (enabled=0, "one-shot: run by hand at ..."), a shell one when it starts and a prompt one when delivered. Tests in runtime_jobs::scheduler; removing the reserve or the consume reds them by name.

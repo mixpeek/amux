@@ -2721,6 +2721,11 @@ pub async fn run_now(
         .store
         .write_async(move |conn| {
             record_run(conn, &sid, &o_rec, &src)?;
+            // A one-off delivered by hand is done (consume_once_on_manual_run);
+            // a refused one stays due, so its time still gets it out.
+            if matches!(o_rec, RunOutcome::Delivered { .. } | RunOutcome::Queued { .. }) {
+                scheduler::consume_once_on_manual_run(conn, &sid, chrono::Utc::now().timestamp())?;
+            }
             let events = vec![
                 ev(&sid, MutationKind::Updated),
                 PendingEvent {
