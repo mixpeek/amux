@@ -4139,6 +4139,52 @@ pub fn host_memory_not_critical(
 /// when the process exits or shrinks instead of waiting out the absent-entity
 /// hour. A worker is never a hog here: shedding a worker's load is the
 /// resources boundary's job. Unknown until a footprint sample exists.
+/// One program a `com.amux.*` launchd job runs, compared with origin/main.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LaunchdProgram {
+    pub job: String,
+    pub path: String,
+    /// `matches`, `stale` (differs, and its checkout has been behind main for
+    /// over an hour), `catching_up` (differs, checkout behind for under an
+    /// hour), `outside_repo` or `unreadable`.
+    pub verdict: String,
+    pub behind_s: Option<i64>,
+}
+
+/// AF-1826: a launchd job runs a script from a checkout, and a checkout that
+/// is not origin/main runs old code forever. Measured 12-12:
+/// com.amux.amuxhelper-poll ran the shared checkout's amuxhelper-poll.sh (1891
+/// commits behind), which pulled the whole board every 5 minutes, ~73 GB a day,
+/// six weeks after main's copy stopped (5f2fa607b).
+pub fn host_launchd_jobs_run_main(programs: Option<&[LaunchdProgram]>) -> Vec<InvariantResult> {
+    const ID: &str = "host.launchd_jobs_run_main";
+    let Some(programs) = programs else {
+        return vec![InvariantResult::unknown(ID, "no LaunchAgents directory on this host")
+            .evidence(json!({"measured": false, "n_considered": 0, "why_unmeasured": "no ~/Library/LaunchAgents"}))];
+    };
+    let stale: Vec<&LaunchdProgram> = programs.iter().filter(|p| p.verdict == "stale").collect();
+    if stale.is_empty() {
+        return vec![InvariantResult::pass(ID)
+            .evidence(json!({"measured": true, "n_considered": programs.len(), "programs": programs}))];
+    }
+    stale
+        .iter()
+        .map(|p| {
+            InvariantResult::fail(
+                ID,
+                "every com.amux.* launchd job runs the bytes on origin/main",
+                format!(
+                    "{} runs {}, which differs from origin/main and whose checkout has been behind main for {} min; \
+                     point the job at ~/.amux/activation-source (the builder keeps it on main)",
+                    p.job, p.path, p.behind_s.unwrap_or(0) / 60
+                ),
+            )
+            .entity(format!("{} {}", p.job, p.path))
+            .evidence(json!({"measured": true, "n_considered": programs.len(), "program": p}))
+        })
+        .collect()
+}
+
 pub fn host_no_process_hoards_memory(m: Option<&crate::runtime_jobs::host_guard::MemoryHolders>) -> Vec<InvariantResult> {
     const ID: &str = "host.no_process_hoards_memory";
     let Some(m) = m else {
@@ -6421,6 +6467,20 @@ pub fn frustration_retired_entries_stay_retired(
 #[cfg(test)]
 mod negative_controls {
     use super::*;
+
+    /// AF-1826: com.amux.amuxhelper-poll ran a 6-week-old copy of its script.
+    #[test]
+    fn a_launchd_job_on_a_stale_checkout_fails_and_one_catching_up_does_not() {
+        let p = |job: &str, verdict: &str, behind: Option<i64>| LaunchdProgram {
+            job: job.into(), path: format!("/x/{job}.sh"), verdict: verdict.into(), behind_s: behind };
+        let r = host_launchd_jobs_run_main(Some(&[p("com.amux.a", "matches", None), p("com.amux.b", "catching_up", Some(300))]));
+        assert_eq!((r.len(), r[0].status), (1, Status::Pass), "{r:?}");
+        let r = host_launchd_jobs_run_main(Some(&[p("com.amux.a", "matches", None), p("com.amux.amuxhelper-poll", "stale", Some(3_600_000))]));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].status, Status::Fail);
+        assert!(r[0].observed.contains("com.amux.amuxhelper-poll") && r[0].observed.contains("activation-source"), "{}", r[0].observed);
+        assert_eq!(host_launchd_jobs_run_main(None)[0].status, Status::Unknown);
+    }
     use crate::invariants::Status;
 
     // -- AF-191: the frustrations ledger vs the board -----------------------

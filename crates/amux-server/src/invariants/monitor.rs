@@ -918,6 +918,9 @@ pub async fn evaluate_all(state: &AppState) -> Vec<InvariantResult> {
         crate::runtime_jobs::host_guard::current().as_ref().and_then(|p| p.memory.as_ref()),
     ));
 
+    // AF-1826: a launchd job running a script from a checkout behind main.
+    out.extend(checks::host_launchd_jobs_run_main(launchd_programs().as_deref()));
+
     tm.mark(&out, "10. host memory + kernel-panic tripwire");
     // -- 9. fire-alarm reachability: can the owner-alert channel reach a human?
     // (AMUX-3203). Both channels read healthy-enabled while neither had a
@@ -3118,6 +3121,64 @@ fn host_memory_check() -> Vec<InvariantResult> {
 /// AMUX-3397. Filename + mtime only — most artifacts in this directory are
 /// root-owned and unreadable to the server user, but the LISTING is enough
 /// for the tripwire, and the fail text routes a human to the file.
+/// What each `com.amux.*` launchd job runs, compared with origin/main (AF-1826).
+/// None when the host has no LaunchAgents directory.
+fn launchd_programs() -> Option<Vec<checks::LaunchdProgram>> {
+    let home = std::env::var_os("HOME")?;
+    let dir = std::path::Path::new(&home).join("Library/LaunchAgents");
+    let entries = std::fs::read_dir(&dir).ok()?;
+    let git = |dir: &std::path::Path, args: &[&str]| -> Option<Vec<u8>> {
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+        o.status.success().then_some(o.stdout)
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("com.amux.") && name.ends_with(".plist")) {
+            continue;
+        }
+        let job = name.trim_end_matches(".plist").to_string();
+        let Some(json) = std::process::Command::new("/usr/bin/plutil")
+            .args(["-convert", "json", "-o", "-"]).arg(e.path()).output().ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        else {
+            out.push(checks::LaunchdProgram { job, path: String::new(), verdict: "unreadable".into(), behind_s: None });
+            continue;
+        };
+        let args: Vec<String> = json["ProgramArguments"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .or_else(|| json["Program"].as_str().map(|p| vec![p.to_string()])).unwrap_or_default();
+        for path in args.into_iter().filter(|a| a.starts_with('/') && std::path::Path::new(a).is_file()) {
+            let p = std::path::Path::new(&path);
+            let parent = p.parent().unwrap_or(p);
+            let Some(top) = git(parent, &["rev-parse", "--show-toplevel"]).map(|o| String::from_utf8_lossy(&o).trim().to_string()) else {
+                out.push(checks::LaunchdProgram { job: job.clone(), path, verdict: "outside_repo".into(), behind_s: None });
+                continue;
+            };
+            let top = std::path::Path::new(&top);
+            let rel = p.strip_prefix(top).map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
+            let on_main = git(top, &["show", &format!("origin/main:{rel}")]);
+            let here = std::fs::read(p).ok();
+            let verdict;
+            let mut behind_s = None;
+            if on_main.is_none() || here.is_none() {
+                verdict = "unreadable";
+            } else if on_main == here {
+                verdict = "matches";
+            } else {
+                // How long the checkout has been behind: now minus the time of
+                // the oldest origin/main commit its HEAD lacks.
+                let oldest = git(top, &["log", "--reverse", "--format=%ct", "HEAD..origin/main"])
+                    .and_then(|o| String::from_utf8_lossy(&o).lines().next().and_then(|l| l.trim().parse::<i64>().ok()));
+                behind_s = oldest.map(|t| chrono::Utc::now().timestamp() - t);
+                verdict = if behind_s.is_some_and(|s| s > 3600) { "stale" } else { "catching_up" };
+            }
+            out.push(checks::LaunchdProgram { job: job.clone(), path, verdict: verdict.into(), behind_s });
+        }
+    }
+    Some(out)
+}
+
 fn kernel_panic_check() -> Vec<InvariantResult> {
     let window_s = std::env::var("AMUX_PANIC_FRESH_S")
         .ok()
