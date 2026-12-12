@@ -765,22 +765,45 @@ pub(crate) fn skip_touch(conn: &rusqlite::Connection, touch: &str) -> rusqlite::
 }
 
 /// After a touch is done: plan its sequence's next step, or finish the enrollment.
-/// A next step that waits for an accept is not planned until the connect is
-/// accepted ([`on_accepted`]); the enrollment stays active meanwhile.
+/// A step that waits for an accept the connect before it has not had is held
+/// back alone: it is planned when the accept is recorded ([`on_accepted`]), and
+/// the steps after it go on, due by their own `day` from this touch.
+/// gtm-campaigns, 2026-12-12: holding everything after it meant nobody who had
+/// not accepted ever got the sequence's emails (SEQ-29, SEQ-34: 1 accept of 28
+/// connects). A step already planned (a DM planned on an accept) is passed over,
+/// so it is never planned twice. When only held steps are left, the enrollment
+/// stays active for the accept.
 pub(crate) fn advance(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Result<Option<String>> {
-    let row: Option<(String, String, i64, String, bool)> = conn
-        .query_row("SELECT sequence, contact_id, step, assignee, accepted_at IS NOT NULL FROM crm_touches WHERE id=?1", [touch],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+    let row: Option<(String, String, i64, String)> = conn
+        .query_row("SELECT sequence, contact_id, step, assignee FROM crm_touches WHERE id=?1", [touch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .ok();
-    let Some((seq, contact, step, assignee, accepted)) = row else { return Ok(None) };
+    let Some((seq, contact, step, assignee)) = row else { return Ok(None) };
     if seq.is_empty() || contact.is_empty() || !enrolled(conn, &seq, &contact) {
         return Ok(None);
     }
-    let n = step as usize + 1;
-    if !accepted && steps_of(conn, &seq).and_then(|(s, _)| s.get(n - 1).cloned()).is_some_and(|s| waits_for_accept(&s)) {
-        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, touch = %touch, step = n, measured = true, n_considered = 1,
-            verdict = "crm_sequence_waiting_for_accept", "the next step waits for this connect to be accepted; it is planned when the accept is recorded");
-        return Ok(None);
+    let steps = steps_of(conn, &seq).map(|(s, _)| s).unwrap_or_default();
+    let mut n = step as usize + 1;
+    let mut held: Option<usize> = None;
+    while n <= steps.len() {
+        if planned_step(conn, &seq, &contact, n) {
+            n += 1;
+        } else if waits_for_accept(&steps[n - 1]) && !connect_accepted(conn, &seq, &contact, n - 1) {
+            held.get_or_insert(n);
+            n += 1;
+        } else {
+            break;
+        }
+    }
+    if let Some(h) = held {
+        let past = n <= steps.len();
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, touch = %touch, step = h, next = n, measured = true, n_considered = 1,
+            verdict = "crm_sequence_waiting_for_accept",
+            "step {h} waits for its connect to be accepted and is planned when the accept is recorded; {}",
+            if past { "the steps after it go on" } else { "no other step is left, so the enrollment stays active for the accept" });
+        if !past {
+            return Ok(None);
+        }
     }
     let next = plan_next(conn, &seq, &contact, n, &assignee)?;
     if let Some(id) = &next {
@@ -800,17 +823,16 @@ pub(crate) fn on_accepted(conn: &rusqlite::Connection, touch: &str) -> rusqlite:
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .ok();
     let Some((seq, contact, step, assignee, status)) = row else { return Ok(None) };
-    if seq.is_empty() || contact.is_empty() || status != "done" || !enrolled(conn, &seq, &contact) {
+    // A finished enrollment still takes its held DM: the steps after it went on
+    // without it (advance) and may all be done before the person accepts.
+    if seq.is_empty() || contact.is_empty() || status != "done" || !(enrolled(conn, &seq, &contact) || finished(conn, &seq, &contact)) {
         return Ok(None);
     }
     let n = step as usize + 1;
     if !steps_of(conn, &seq).and_then(|(s, _)| s.get(n - 1).cloned()).is_some_and(|s| waits_for_accept(&s)) {
         return Ok(None);
     }
-    let planned: bool = conn
-        .query_row("SELECT 1 FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step=?3 AND deleted IS NULL", rusqlite::params![&seq, &contact, n as i64], |_| Ok(true))
-        .unwrap_or(false);
-    if planned {
+    if planned_step(conn, &seq, &contact, n) {
         return Ok(None);
     }
     let next = plan_next(conn, &seq, &contact, n, &assignee)?;
@@ -819,6 +841,25 @@ pub(crate) fn on_accepted(conn: &rusqlite::Connection, touch: &str) -> rusqlite:
             verdict = "crm_sequence_advanced_on_accept", "a connect was accepted and the step waiting for it is planned");
     }
     Ok(next)
+}
+
+fn finished(conn: &rusqlite::Connection, seq: &str, contact: &str) -> bool {
+    conn.query_row("SELECT status='finished' FROM crm_enrollments WHERE sequence_id=?1 AND contact_id=?2", [seq, contact], |r| r.get(0))
+        .unwrap_or(false)
+}
+
+/// Step `n` (1-based) already has a touch for this person.
+fn planned_step(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize) -> bool {
+    conn.query_row("SELECT 1 FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step=?3 AND deleted IS NULL",
+        rusqlite::params![seq, contact, n as i64], |_| Ok(true))
+        .unwrap_or(false)
+}
+
+/// The connect at step `n` (1-based) was accepted.
+fn connect_accepted(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize) -> bool {
+    conn.query_row("SELECT 1 FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND step=?3 AND deleted IS NULL AND accepted_at IS NOT NULL",
+        rusqlite::params![seq, contact, n as i64], |_| Ok(true))
+        .unwrap_or(false)
 }
 
 fn enrolled(conn: &rusqlite::Connection, seq: &str, contact: &str) -> bool {
@@ -1937,6 +1978,60 @@ mod tests {
 
     // Owner, 2026-11-30 (via mixpeek-ops-server): connect every RB2B visitor with
     // a note, and DM only the ones who accept. A day count fired the DM either way.
+    #[tokio::test]
+    async fn a_held_dm_holds_back_only_itself_and_later_steps_go_on() {
+        // gtm-campaigns, 2026-12-12: a DM waiting on an accept held back every
+        // step after it, so nobody who had not accepted got the emails.
+        let (app, _state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "ops")];
+        let (st, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "connect then email", "steps": [
+            {"day": 0, "channel": "linkedin", "action": "connect", "template": "Hi {first_name}."},
+            {"day": 1, "channel": "linkedin", "action": "dm", "after": "accepted", "template": "Thanks for connecting."},
+            {"day": 3, "channel": "email", "action": "email", "template": "Subject: hi\n\nHi {first_name}."}]}))).await;
+        assert_eq!(st, StatusCode::CREATED, "{s}");
+        let seq = s["id"].as_str().unwrap().to_string();
+        let person = |name: &str, slug: &str| json!({"name": name, "linkedin": format!("linkedin.com/in/{slug}"), "email": format!("{slug}@example.test")});
+        let touches = |c: String| { let app = app.clone(); async move {
+            let (_, t) = call(&app, "GET", &format!("/touches?contact_id={c}"), &[("x-amux-session", "ops")], None).await;
+            t.as_array().unwrap().clone() } };
+        let step_of = |t: &[Value], n: i64| t.iter().find(|x| x["step"].as_i64() == Some(n)).cloned();
+
+        // Not accepted: the DM is held, the email is planned, due 3 days from the connect.
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(person("Ann Held", "ann-held"))).await;
+        let ann = p["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [ann]}))).await;
+        let connect = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{connect}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{connect}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let t = touches(ann.clone()).await;
+        assert!(step_of(&t, 2).is_none(), "the DM waits for the accept: {t:?}");
+        let email = step_of(&t, 3).expect("the email after the held DM is planned");
+        let in3 = (chrono::Local::now() + chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
+        assert_eq!(email["due_date"].as_str(), Some(in3.as_str()), "{email}");
+
+        // The accept then plans the DM, and finishing the DM plans no second email.
+        let (_, a) = call(&app, "POST", &format!("/touches/{connect}/accepted"), &w, None).await;
+        let dm = a["planned"].as_str().expect("the held DM is planned on the accept").to_string();
+        call(&app, "POST", &format!("/touches/{dm}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{dm}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let t = touches(ann.clone()).await;
+        assert_eq!(t.iter().filter(|x| x["step"].as_i64() == Some(3)).count(), 1, "one email, never two: {t:?}");
+
+        // An accept after the rest is done still gets the DM.
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(person("Bo Late", "bo-late"))).await;
+        let bo = p["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [bo]}))).await;
+        let c2 = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{c2}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{c2}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let em = step_of(&touches(bo.clone()).await, 3).unwrap()["id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{em}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{em}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let (_, a) = call(&app, "POST", &format!("/touches/{c2}/accepted"), &w, None).await;
+        assert!(a["planned"].as_str().is_some(), "a late accept plans the held DM: {a}");
+    }
+
     #[tokio::test]
     async fn a_dm_step_after_accepted_waits_for_the_connect_to_be_accepted() {
         let (app, state, _) = app_with_people().await;
