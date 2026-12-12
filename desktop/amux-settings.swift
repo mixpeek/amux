@@ -527,7 +527,17 @@ extension AppDelegate {
 // fallback when there is no server, it cannot be reached, or it predates the mode.
 final class SettingsWindowController: NSWindowController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     weak var app: AppDelegate?
-    let webView: WKWebView
+    /// The page on show.
+    private(set) var webView: WKWebView
+    /// The server's Settings loading out of sight (owner, 2026-12-12: "its slow
+    /// to open and buggy to open"). The window opens at once on the app's own
+    /// page, and this takes its place the moment it is ready, so Settings never
+    /// shows an empty window while the whole dashboard loads (over 30 s on a
+    /// loaded Mac). Logs: verdict=settings_window_swapped ms=.
+    private var loading: WKWebView?
+    private var loadingServer: URL?
+    private var loadingSince = Date()
+    private let container = NSView()
     /// The server whose Settings this window shows; nil while it shows the app's own page.
     private(set) var server: URL?
     /// The app's own page even with a server (a test of its buttons).
@@ -535,23 +545,27 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
 
     init(app: AppDelegate) {
         self.app = app
-        let cfg = WKWebViewConfiguration()
-        // The dashboard windows' store: the same sign-in.
-        cfg.websiteDataStore = .default()
-        cfg.applicationNameForUserAgent = "Amux-Desktop/2.0"
-        webView = WKWebView(frame: .zero, configuration: cfg)
-        QuietTestCopy.keepRendering(webView)
+        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Settings"
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 480, height: 420)
-        w.contentView = webView
+        w.backgroundColor = .windowBackgroundColor
+        w.contentView = container
         w.center()
         w.setFrameAutosaveName("amuxSettings")
         super.init(window: w)
+        webView = makeWebView()
+        show(webView)
+    }
 
+    private func makeWebView() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        // The dashboard windows' store: the same sign-in.
+        cfg.websiteDataStore = .default()
+        cfg.applicationNameForUserAgent = "Amux-Desktop/2.0"
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxSettings")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxNotifyPrefs")
         // The page's zoom row (app.js _zoomShare): + and − (amuxZoom) and Reset
@@ -560,9 +574,42 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         // it, and only the Settings window itself changed (2026-12-09).
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoom")
         cfg.userContentController.add(WeakScriptHandler(self), name: "amuxZoomAll")
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-        webView.setValue(false, forKey: "drawsBackground")
+        let v = WKWebView(frame: container.bounds, configuration: cfg)
+        QuietTestCopy.keepRendering(v)
+        v.autoresizingMask = [.width, .height]
+        v.navigationDelegate = self
+        v.uiDelegate = self
+        v.setValue(false, forKey: "drawsBackground")
+        return v
+    }
+
+    /// `v` fills the window, on top.
+    private func show(_ v: WKWebView) {
+        v.frame = container.bounds
+        if v.superview !== container { container.addSubview(v) }
+        else { container.addSubview(v, positioned: .above, relativeTo: nil) }
+    }
+
+    /// The server's page loaded and answered as Settings: it takes the window.
+    private func swapIn(_ v: WKWebView) {
+        let old = webView
+        webView = v
+        server = loadingServer
+        loading = nil
+        show(v)
+        if old !== v { old.navigationDelegate = nil; old.uiDelegate = nil; old.removeFromSuperview() }
+        dlog("verdict=settings_window_swapped ms=\(Int(Date().timeIntervalSince(loadingSince) * 1000))")
+    }
+
+    private func dropLoading(_ why: String) {
+        guard let v = loading else { return }
+        loading = nil
+        loadingServer = nil
+        v.navigationDelegate = nil
+        v.uiDelegate = nil
+        v.removeFromSuperview()
+        dlog("verdict=settings_window_shown source=app reason=\(why)")
+        runAfterLoad()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -584,6 +631,24 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     /// Run once the page has loaded (a test click must not land on the page a reload is replacing).
     var afterLoad: [() -> Void] = []
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === loading {
+            webView.evaluateJavaScript("typeof _settingsWindowMode === 'function' && _settingsWindowMode()") { [weak self] r, _ in
+                guard let self = self, webView === self.loading else { return }
+                if (r as? Bool) == true {
+                    self.swapIn(webView)
+                    dlog("verdict=settings_window_shown source=server")
+                    self.app?.tellMacSettings(webView)
+                    self.app?.tellNotifications(webView)
+                    self.app?.settingsZoomSync(webView)
+                    self.runAfterLoad()
+                } else {
+                    self.dropLoading("server_has_no_settings_window")
+                }
+            }
+            return
+        }
+        // The app's own page, shown while the server's loads: test hooks wait for the server's.
+        if loading != nil { return }
         if server != nil {
             // An older server's dashboard has no Settings-only mode: it would
             // show a whole second amux here.
@@ -610,22 +675,24 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        loadFailed(error)
+        loadFailed(error, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        loadFailed(error)
+        loadFailed(error, in: webView)
     }
 
     /// A load another load replaced (-999) or our own cancel of a link out
     /// (WebKit 102) is not a failure: the page that replaced it reports itself.
-    private func loadFailed(_ error: Error) {
+    private func loadFailed(_ error: Error, in v: WKWebView) {
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        if v === loading { dropLoading("load_failed error=\(e.code)"); return }
         if server != nil { fallBack("load_failed error=\(e.code)") }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === loading { dropLoading("process_gone"); return }
         dlog("verdict=settings_window_process_gone")
         server = nil
         reload()
@@ -651,10 +718,23 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
                 runAfterLoad()
                 return
             }
-            server = base
-            webView.load(URLRequest(url: url))
+            // Already loading this server's page: it swaps in when ready.
+            if loading != nil, loadingServer == base { return }
+            // Open at once on the app's own page; the server's loads beneath it.
+            if server == nil, webView.url == nil || !(webView.url.map(isSettingsPage) ?? false) {
+                webView.loadHTMLString(settingsHTML(app), baseURL: nil)
+            }
+            loading?.removeFromSuperview()
+            let v = makeWebView()
+            loading = v
+            loadingServer = base
+            loadingSince = Date()
+            container.addSubview(v, positioned: .below, relativeTo: webView)
+            v.load(URLRequest(url: url))
+            dlog("verdict=settings_window_loading_server")
             return
         }
+        if let v = loading { loading = nil; loadingServer = nil; v.navigationDelegate = nil; v.removeFromSuperview() }
         server = nil
         webView.loadHTMLString(settingsHTML(app), baseURL: nil)
     }

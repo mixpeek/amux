@@ -14,7 +14,7 @@ app's config, and the page must redraw from the app's answer. A workspace saved
 there must be in the config and listed. The amux, View and Dock menus no longer
 carry their own copies of these switches.
 """
-import json, os, signal, socket, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import json, os, re, signal, socket, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "Amux.app")
@@ -120,6 +120,11 @@ try:
     while time.time() < end and "verdict=settings_window_shown" not in log():
         time.sleep(0.3)
     check("amux > Settings… is a menu item", "verdict=test_menu_chosen title=Settings… found=1" in log(), log()[-400:])
+    # It opens at once on the app's own page while the server's loads beneath,
+    # then the server's takes its place (owner, 2026-12-12: "slow to open and buggy").
+    check("it opens at once while the server's Settings loads out of sight", "verdict=settings_window_loading_server" in log(), log()[-400:])
+    sw_ms = re.findall(r"verdict=settings_window_swapped ms=(\d+)", log())
+    check(f"the server's Settings took its place ({sw_ms[-1] if sw_ms else '?'} ms)", bool(sw_ms), log()[-400:])
     check("it opens the Settings window on the server's Settings", "verdict=settings_window_open server=1" in log()
           and "verdict=settings_window_shown source=server" in log(), log()[-600:])
     st = state()
