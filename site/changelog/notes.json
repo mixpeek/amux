@@ -1,5 +1,83 @@
 [
   {
+    "hash": "9bb92b92c4c4aa2a9228d4bda35675dd58c2d912",
+    "short": "9bb92b92",
+    "title": "A worker's name is a link to that worker",
+    "date": "2026-12-12",
+    "type": "feat",
+    "tags": [
+      "messages",
+      "workers",
+      "ux"
+    ],
+    "description": "When one worker mentions another in Messages, Chat or the terminal view, the name now opens that worker, with its status dot and hover card. Contributed on GitHub by a community member."
+  },
+  {
+    "hash": "d5cdefa888f892a49c7b1570c2c2e0ba3719051e",
+    "short": "d5cdefa8",
+    "title": "Search everything from your phone",
+    "date": "2026-12-11",
+    "type": "feat",
+    "tags": [
+      "mobile",
+      "search",
+      "ux"
+    ],
+    "description": "Cmd+K now has a phone version. Tap the search icon in the top bar, pull down on the top bar from any screen, or hold the + button, and a full-screen search opens with the box at the bottom where your thumb is. A Search amux shortcut on the home-screen icon opens it directly."
+  },
+  {
+    "hash": "d3df2c967276e93a7222629d628aff18cf0ec1b5",
+    "short": "d3df2c96",
+    "title": "Outbound shows what a person already got, on every channel",
+    "date": "2026-12-11",
+    "type": "feat",
+    "tags": [
+      "outbound",
+      "crm",
+      "approvals"
+    ],
+    "description": "A held message now sits beside every recent send to the same person, across email, LinkedIn and the other channels, so you can see a repeat before you approve it. A repeat goes out only if you choose Send anyway, and an approved message reads as sent once it is delivered."
+  },
+  {
+    "hash": "6cb56ecc729cb3fb6035ef23c7eec40166a4f028",
+    "short": "6cb56ecc",
+    "title": "Agents' browsers and apps stay out of your way",
+    "date": "2026-12-11",
+    "type": "fix",
+    "tags": [
+      "browser",
+      "computer-use",
+      "mac"
+    ],
+    "description": "A worker's browser now runs headless or in a minimized background window, so it never opens in front of what you are doing, and a Mac app a worker opens hands your front app back. Each run says which desktop it used, for example headless or your screen in the background."
+  },
+  {
+    "hash": "5c50ee4aacaa3d627267cdd792cb79576796a6b2",
+    "short": "5c50ee4a",
+    "title": "Dictate in every amux window at once",
+    "date": "2026-12-11",
+    "type": "fix",
+    "tags": [
+      "dictation",
+      "voice",
+      "mac"
+    ],
+    "description": "With two or more amux windows or tabs open, each one now dictates into its own message box, at the same time or one after another. Before, only one window could dictate and the others got stuck."
+  },
+  {
+    "hash": "f81ac066f5b58ed223f33526e95cf9c19a6cb38d",
+    "short": "f81ac066",
+    "title": "Converse shows a live log of the conversation",
+    "date": "2026-12-11",
+    "type": "feat",
+    "tags": [
+      "voice",
+      "converse",
+      "workers"
+    ],
+    "description": "Every step of a voice conversation now appears as it starts: what you said, what was heard, each tool the worker calls with its arguments, and how the reply ended, with a running timer. A conversation stays with one worker and can follow several of its channels at once."
+  },
+  {
     "hash": "e2248802438a869764612d45d733f176b5e5627b",
     "short": "e2248802",
     "title": "See which model every worker runs before you delegate",
