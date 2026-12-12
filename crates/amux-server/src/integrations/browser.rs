@@ -4627,6 +4627,15 @@ pub fn port_for_session(session: &str) -> Option<u16> {
     None
 }
 
+/// The browser `session` started or joined, and nothing else: no fallback to
+/// the only running browser. A card fill drives this (AF-1831): on 12-12 a
+/// session with no browser of its own reached another session's live Stripe
+/// checkout through that fallback, five seconds after that session's submit.
+pub fn owned_port_for_session(session: &str) -> Option<u16> {
+    let g = RUNNING.lock().expect("browser registry poisoned");
+    latest_started_by(&g, session).map(|r| r.cdp_port).or_else(|| joined_port(&g, session).map(|(p, _)| p))
+}
+
 /// The PROFILE of the browser `port_for_session` would pick, by the same two
 /// rules, so the profile-scope check (AMUX-5307) judges exactly the browser a
 /// driver verb is about to drive.
@@ -4693,6 +4702,21 @@ mod multi_browser_tests {
     /// profile's Console page). Pid is set against the expected answer so a
     /// pid-only tie-break cannot pass, and both insertion orders are tried
     /// so HashMap order cannot pass it either.
+    /// AF-1831: a card fill must never reach a browser it did not start or
+    /// join. The general lookup's single-browser fallback hands a session with
+    /// none the only running one; the owned lookup does not.
+    #[test]
+    fn the_owned_lookup_never_falls_back_to_another_sessions_browser() {
+        let _reg = TEST_REGISTRY.blocking_lock();
+        test_clear_running();
+        test_seed_running_port("default", "funnel", 77, 9201);
+        assert_eq!(port_for_session("videos"), Some(9201), "the general lookup still shares the only browser");
+        assert_eq!(owned_port_for_session("videos"), None, "an order run must not use the funnel's browser");
+        assert_eq!(owned_port_for_session("funnel"), Some(9201));
+        assert_eq!(owned_port_for_session(""), None);
+        test_clear_running();
+    }
+
     #[test]
     fn a_lane_with_two_browsers_drives_the_one_it_started_last() {
         let _reg = TEST_REGISTRY.blocking_lock();

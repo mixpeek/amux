@@ -8851,9 +8851,31 @@ print(json.dumps(d))' 2>/dev/null) || die "amux order: bad --amount (must be a n
     if [[ "$submitted" == "yes" && -n "$form_errors" ]]; then
       # AF-1617: run 29 printed "order submitted" while Stripe refused the form.
       echo "amux order: submit was clicked, but the payment form shows: $form_errors (verdict=order_submit_rejected)" >&2
+      # AF-1831: the form's visible fields (names and labels, never values),
+      # so a refusal says which field was left empty or invalid.
+      echo "$result" | python3 -c '
+import json,sys
+s=json.load(sys.stdin).get("submit") or {}
+if s.get("link_unticked"): print("  (the Link save-my-information box was unticked before submit)")
+for f in s.get("fields") or []:
+  flags=[k for k in ("empty","invalid") if f.get(k)]
+  print("  field %s%s%s" % (f.get("name") or "?", " \"%s\"" % f["label"] if f.get("label") else "", " [" + ", ".join(flags) + "]" if flags else ""))
+' >&2 2>/dev/null || true
       return 1
     elif [[ "$submitted" == "yes" ]]; then
-      echo "order submitted"
+      # AF-1831: a click is not a payment. "order submitted" only when the page
+      # confirmed it; a server without the outcome check says so.
+      local outcome after
+      outcome=$(echo "$result" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("submit") or {}).get("outcome") or "")' 2>/dev/null || true)
+      after=$(echo "$result" | python3 -c 'import json,sys; s=json.load(sys.stdin).get("submit") or {}; print(s.get("url_after") or ""); print(s.get("heading") or "")' 2>/dev/null | paste -sd' ' - || true)
+      case "$outcome" in
+        confirmed) echo "order submitted and confirmed by the page ($after)" ;;
+        unconfirmed)
+          echo "amux order: submit was clicked, but the page showed no confirmation and no error within 45s; treat it as NOT paid until the merchant shows it. Page: $after (verdict=order_submit_unconfirmed)" >&2
+          return 1 ;;
+        "") echo "order submitted (this server does not check the page after submit; confirm with the merchant)" ;;
+        *) echo "amux order: submit ended as '$outcome'. Page: $after (verdict=order_submit_$outcome)" >&2; return 1 ;;
+      esac
     elif [[ -n "$auto_submit" ]]; then
       # AF-1617: this used to end on `[[ ... ]] && echo`, so a fill whose submit
       # did not happen returned 1 with no word about why.

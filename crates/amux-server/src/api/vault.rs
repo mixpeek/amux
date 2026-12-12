@@ -821,6 +821,23 @@ pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
       b => !b.disabled && /^\s*(subscribe|pay\b|place order|complete|confirm|start trial|submit)/i.test(b.innerText || b.textContent || ''));
   if (!btn) return { submitted: false, reason: "no submit button found in the payment frame" };
   if (btn.disabled) return { submitted: false, reason: "the payment frame's submit button is disabled" };
+  // The form's visible fields by name and label, with whether each is empty
+  // or marked invalid. Never a value (AF-1831: which field is left unfilled).
+  const fields = () => [...document.querySelectorAll('input, select, textarea')]
+    .filter(e => e.type !== 'hidden' && e.offsetParent !== null)
+    .map(e => ({ name: e.name || e.id || e.autocomplete || e.type,
+      label: (e.getAttribute('aria-label') || e.placeholder || (e.labels && e.labels[0] ? (e.labels[0].innerText || '') : '')).trim().slice(0, 80),
+      empty: e.type === 'checkbox' ? !e.checked : !e.value, invalid: e.getAttribute('aria-invalid') === 'true' }))
+    .slice(0, 30);
+  // Link's "save my information for faster checkout" opt-in asks for a phone
+  // number once ticked, which no stored item carries (AF-1831, MF-5243: a
+  // refusal on "Your phone number is incomplete" with no phone requested).
+  // Untick it before submitting; a purchase never needs it.
+  const link = [...document.querySelectorAll('input[type="checkbox"]')].find(c =>
+    /faster checkout|save my info/i.test(((c.labels && c.labels[0]) || c.closest('label') || c.parentElement || {}).innerText || '')
+    || /stripepass/i.test(c.id || c.name || ''));
+  let link_unticked = false;
+  if (link && link.checked) { link.click(); link_unticked = true; await new Promise(r => setTimeout(r, 400)); }
   btn.click();
   // What the form says after the click: a refused field or a decline shows
   // as an alert or a field error inside this frame (AF-1617, run 29 read
@@ -829,8 +846,88 @@ pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
     .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t))].slice(0, 6);
   let errors = [];
   for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 500)); errors = seen(); if (errors.length) break; }
-  return { submitted: true, errors };
+  return { submitted: true, errors, link_unticked, fields: errors.length ? fields() : [] };
 })()"#;
+
+/// What the page says after a submit (AF-1831): its address, any refusal shown
+/// as an alert or field error, and whether a heading reads as a confirmation.
+pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
+  const txt = e => (e.innerText || e.textContent || '').trim();
+  const errors = [...new Set([...document.querySelectorAll('[role="alert"], .p-FieldError, .p-Error, .FieldError, .Error')]
+    .map(txt).filter(t => t && t.length < 300))].slice(0, 6);
+  const heading = [...document.querySelectorAll('h1, h2, [role="status"]')].map(txt).filter(t => t).join(' | ').slice(0, 300);
+  const success = /thank|success|confirmed|you('| a)re subscribed|payment (complete|received|successful)|order (received|complete)/i.test(heading);
+  // The form's visible fields by name and label, with whether each is empty
+  // or marked invalid. Never a value (AF-1831: which field is left unfilled).
+  const fields = () => [...document.querySelectorAll('input, select, textarea')]
+    .filter(e => e.type !== 'hidden' && e.offsetParent !== null)
+    .map(e => ({ name: e.name || e.id || e.autocomplete || e.type,
+      label: (e.getAttribute('aria-label') || e.placeholder || (e.labels && e.labels[0] ? (e.labels[0].innerText || '') : '')).trim().slice(0, 80),
+      empty: e.type === 'checkbox' ? !e.checked : !e.value, invalid: e.getAttribute('aria-invalid') === 'true' }))
+    .slice(0, 30);
+  return { url: location.href, errors, heading, success, fields: errors.length ? fields() : [] };
+})()"#;
+
+/// The page an address names, without its query or fragment: Stripe adds a
+/// fragment as its form changes, which is not the page moving on.
+fn page_of(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+/// How a submit ended, read from the page and its payment frames (AF-1831).
+/// 12-12 20:39Z a Stripe Subscribe click showed no error in its first 6 s and
+/// `amux order` printed "order submitted"; the checkout never completed. A
+/// submit now counts only when the page confirms it: it moves to another page
+/// or shows a confirmation heading. A refusal is `rejected`, and neither
+/// within `wait` is `unconfirmed`, which the caller reports as a failure.
+async fn order_outcome(
+    cdp: &mut crate::integrations::browser::CdpClient,
+    before: &str,
+    allowed: &[String],
+    wait: std::time::Duration,
+) -> Value {
+    let deadline = std::time::Instant::now() + wait;
+    let (mut last, mut polls) = (json!({}), 0usize);
+    loop {
+        polls += 1;
+        // A fresh connection each poll: a navigation ends the old one.
+        let mut fresh = cdp.reopen().await.ok();
+        let c = fresh.as_mut().unwrap_or(&mut *cdp);
+        if let Ok(v) = c.eval(ORDER_OUTCOME_JS, 10).await {
+            last = v;
+        }
+        let mut errors: Vec<String> = last["errors"].as_array().into_iter().flatten()
+            .filter_map(|e| e.as_str().map(str::to_string)).collect();
+        let mut fields: Vec<Value> = last["fields"].as_array().cloned().unwrap_or_default();
+        if let Ok(frames) = c.attach_frames(std::time::Duration::from_millis(400)).await {
+            for (sid, url) in &frames {
+                if payment_frame_host(url, allowed).is_none() { continue; }
+                if let Ok(v) = c.eval_in(sid, ORDER_OUTCOME_JS, 5).await {
+                    fields.extend(v["fields"].as_array().cloned().unwrap_or_default());
+                    errors.extend(v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)));
+                }
+            }
+        }
+        errors.sort();
+        errors.dedup();
+        let now = last["url"].as_str().unwrap_or("").to_string();
+        let moved = !now.is_empty() && !before.is_empty() && page_of(&now) != page_of(before);
+        let outcome = if moved || last["success"].as_bool() == Some(true) {
+            Some("confirmed")
+        } else if !errors.is_empty() {
+            Some("rejected")
+        } else if std::time::Instant::now() >= deadline {
+            Some("unconfirmed")
+        } else {
+            None
+        };
+        if let Some(o) = outcome {
+            return json!({"outcome": o, "url_after": now, "heading": last["heading"],
+                "page_errors": errors, "fields": if o == "rejected" { json!(fields) } else { json!([]) }, "polls": polls});
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
 
 /// Click the submit button inside the first payment-provider frame that has
 /// one (AF-1617). Returns the answer (None when no payment frame answered) and
@@ -1266,6 +1363,15 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
             json!({"error": "merchant and purpose are required"}),
         );
     }
+    // AF-1831: a url that is not a web address is refused before any spend.
+    // On 12-12 a caller passed a log line as its url; the navigation to it
+    // went nowhere and the run filled whatever page the browser already held.
+    if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+        tracing::warn!(session = %session, merchant = %merchant, measured = true, n_considered = 1,
+            verdict = "order_url_not_web", "complete-order refused: url is not an http(s) address");
+        return err(StatusCode::BAD_REQUEST, json!({"ok": false,
+            "error": "url must be an http(s) address of the checkout or product page"}));
+    }
     let items = load_items(&home);
     let item = if item_name.is_empty() {
         items
@@ -1300,13 +1406,23 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
     let cdp_result = if !url.is_empty() {
         checkout_with_url(&home, &session, &url, &profile, quantity).await
     } else {
-        // Legacy path: connect to existing browser session
+        // Legacy path: this session's own browser only (AF-1831), never the
+        // only running browser, which can be another session's checkout.
+        if crate::integrations::browser::owned_port_for_session(&session).is_none() {
+            tracing::warn!(session = %session, measured = true, n_considered = 1,
+                verdict = "order_no_own_browser", "complete-order: session has no browser of its own");
+            Err(format!(
+                "session '{session}' has no browser of its own: pass a 'url' to let the harness \
+                 drive one, or start a browser for this session and navigate to the checkout page first"
+            ))
+        } else {
         match super::browser::connect_session(&session, None).await {
             Ok((_page, cdp)) => Ok(cdp),
             Err(_) => Err(format!(
                 "no browser page for session '{session}': pass a 'url' to let the harness \
                  drive the browser, or navigate to the checkout page first"
             )),
+        }
         }
     };
 
@@ -1410,10 +1526,28 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                 }
                 found.or(top)
             };
-            let r = r.unwrap_or_else(|| json!({"submitted": false, "reason": "the submit step did not run"}));
+            let mut r = r.unwrap_or_else(|| json!({"submitted": false, "reason": "the submit step did not run"}));
+            let refused_at_click = r["errors"].as_array().is_some_and(|e| !e.is_empty());
+            if r["submitted"].as_bool() == Some(true) && !refused_at_click {
+                let before = fill_result.as_ref().ok().and_then(|f| f["url"].as_str()).unwrap_or("").to_string();
+                let o = order_outcome(&mut cdp, &before, &payment_frame_hosts(), std::time::Duration::from_secs(45)).await;
+                if o["outcome"] == "rejected" {
+                    r["errors"] = o["page_errors"].clone();
+                    r["fields"] = o["fields"].clone();
+                }
+                tracing::info!(item = %id, session = %session, outcome = %o["outcome"], url_after = %o["url_after"],
+                    heading = %o["heading"], page_errors = %o["page_errors"], measured = true, n_considered = o["polls"].as_u64().unwrap_or(0),
+                    verdict = "order_submit_outcome", "what the page showed after the submit (values not logged)");
+                r["outcome"] = o["outcome"].clone();
+                r["url_after"] = o["url_after"].clone();
+                r["heading"] = o["heading"].clone();
+            } else if r["submitted"].as_bool() == Some(true) {
+                r["outcome"] = json!("rejected");
+            }
             tracing::info!(item = %id, session = %session, submitted = r["submitted"].as_bool().unwrap_or(false),
                 place = %r["where"].as_str().unwrap_or("-"), reason = %r["reason"].as_str().unwrap_or(""),
                 form_errors = %r["errors"], frames = %r["frames"],
+                link_unticked = %r["link_unticked"], fields = %r["fields"],
                 measured = true, n_considered = tried, verdict = "order_submit",
                 "order auto-submit (values not logged)");
             Some(r)
@@ -1482,11 +1616,24 @@ async fn checkout_with_url(
 ) -> Result<crate::integrations::browser::CdpClient, String> {
     use crate::integrations::browser as chrome;
 
-    // Start a browser on this profile if one isn't already running
-    if chrome::port_for_session(session).is_none() {
-        chrome::start(home, profile, url, session, session, true)
-            .await
-            .map_err(|e| format!("failed to start browser: {e}"))?;
+    // Start (or join) a browser for THIS session unless it has one. The plain
+    // lookup also answers with the only running browser, which on 12-12 was
+    // another session's live Stripe checkout (AF-1831).
+    if chrome::owned_port_for_session(session).is_none() {
+        // A profile another session runs is JOINED in a tab of this session's
+        // own: start() would displace that browser, ending its checkout.
+        chrome::adopt_if_orphaned(home).await;
+        if let Some((running, owner, ..)) = chrome::running_snapshot_for(profile) {
+            chrome::join_running(session, &running, "about:blank")
+                .await
+                .map_err(|e| format!("failed to join the running '{running}' browser: {e:?}"))?;
+            tracing::info!(session, profile = %running, owner = %owner, measured = true, n_considered = 1,
+                verdict = "order_browser_joined", "complete-order joined a running browser in its own tab");
+        } else {
+            chrome::start(home, profile, url, session, session, true)
+                .await
+                .map_err(|e| format!("failed to start browser: {e}"))?;
+        }
     }
 
     // Connect to the browser
@@ -1548,6 +1695,25 @@ pub fn routes() -> Router<super::AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AF-1831: Stripe rewrites its fragment as the form changes; only a new
+    /// page counts as the checkout moving on.
+    #[test]
+    fn a_fragment_or_query_change_is_the_same_page() {
+        let co = "https://pay.mixpeek.com/g/pay/cs_live_1#abc";
+        assert_eq!(page_of(co), page_of("https://pay.mixpeek.com/g/pay/cs_live_1#xyz"));
+        assert_eq!(page_of(co), page_of("https://pay.mixpeek.com/g/pay/cs_live_1?x=1"));
+        assert_ne!(page_of(co), page_of("https://mixpeek.com/billing/success"));
+    }
+
+    /// AF-1831: a url that is not a web address is refused before any item is
+    /// looked up or any spend reserved (12-12: a log line was passed as url).
+    #[tokio::test]
+    async fn a_url_that_is_not_a_web_address_is_refused() {
+        let r = complete_order(HeaderMap::new(), Json(json!({"amount_usd": 5.0, "merchant": "M",
+            "purpose": "p", "session": "s", "url": "[amux] saved logins to profile 'x' (7/7 cookies)"}))).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
 
     #[test]
     fn payment_frames_are_only_the_providers() {
