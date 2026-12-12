@@ -196,3 +196,39 @@ test('the payment-frame submit reports what the form shows after the click', asy
     await browser.close();
   }
 });
+
+// PIPO's cashier (Dreamina/CapCut, 2026-12-12): the card fields mount only after
+// the "Credit / debit card" radio is chosen, the expiry is one "MM/YY" input and
+// the name and ZIP inputs are named only by their placeholders; the city is a
+// select. `amux order` filled number and cvc and left the rest empty.
+const PIPO_FORM = `<form>
+  <label><input type="radio" name="method" value="pipo_card"> Credit / debit card</label>
+  <label><input type="radio" name="method" value="wallet"> Wallet</label>
+  <div id="fields"></div>
+</form>
+<script>
+  document.querySelector('input[value="pipo_card"]').closest('label').addEventListener('click', () => setTimeout(() => {
+    document.getElementById('fields').innerHTML =
+      '<input name="cardNo" autocomplete="cc-number">' +
+      '<input class="exp" placeholder="MM/YY">' +
+      '<input name="cvv">' +
+      '<input class="holder" placeholder="Full name">' +
+      '<input class="zip" placeholder="Enter ZIP code">' +
+      '<select class="city" id="city"><option value="">Select city</option><option>Albany</option><option>Testville</option></select>';
+  }, 50));
+</script>`;
+
+test('a PIPO-style checkout: the slash card label opens the fields, and MM/YY, placeholder-only name and ZIP, and a city select fill', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(PIPO_FORM);
+    const r = await page.evaluate(script(VALUES));
+    assert.equal(r.revealed, 'card');
+    for (const k of ['number', 'exp', 'cvc', 'name', 'zip', 'city']) assert.ok(r.filled.includes(k), `${k} not filled: ${JSON.stringify(r)}`);
+    const got = await page.evaluate(() => ({
+      exp: document.querySelector('.exp').value, name: document.querySelector('.holder').value,
+      zip: document.querySelector('.zip').value, city: document.querySelector('.city').selectedOptions[0].text }));
+    assert.deepEqual(got, { exp: '03/29', name: 'Test Buyer', zip: '10001', city: 'Testville' });
+  } finally { await browser.close(); }
+});

@@ -29,19 +29,23 @@
     return out;
   };
   const INP = ['input'], SEL = ['select'], ANY = ['input', 'select'];
+  // A field named only by its placeholder (PIPO's cashier, 2026-12-12: "MM/YY",
+  // "Full name", "Enter ZIP code"). Tried after every name, id and autocomplete
+  // selector, so a field those find never loses to one only a placeholder names.
+  const ph = (frags) => frags.map(f => 'input[placeholder*="' + f + '" i]');
   const F = {
     number: ['[autocomplete="cc-number"]'].concat(by(INP, ['cardnumber', 'card_number', 'card-number', 'ccnumber', 'cc-number', 'cc_number'])),
-    exp: ['[autocomplete="cc-exp"]', 'input[name*="expiry" i]:not([name*="month" i]):not([name*="year" i])', 'input[id*="expiry" i]:not([id*="month" i]):not([id*="year" i])', 'input[name="exp" i]', 'input[id="exp" i]'],
+    exp: ['[autocomplete="cc-exp"]', 'input[name*="expiry" i]:not([name*="month" i]):not([name*="year" i])', 'input[id*="expiry" i]:not([id*="month" i]):not([id*="year" i])', 'input[name="exp" i]', 'input[id="exp" i]'].concat(ph(['MM/YY', 'MM / YY', 'MM/YYYY'])),
     exp_month: ['[autocomplete="cc-exp-month"]'].concat(by(ANY, ['exp_month', 'exp-month', 'expiration-month', 'expiration_month', 'expmonth', 'cc-month', 'card-month']), by(SEL, ['month'])),
     exp_year: ['[autocomplete="cc-exp-year"]'].concat(by(ANY, ['exp_year', 'exp-year', 'expiration-year', 'expiration_year', 'expyear', 'cc-year', 'card-year']), by(SEL, ['year'])),
     cvc: ['[autocomplete="cc-csc"]'].concat(by(INP, ['cvc', 'cvv', 'csc', 'security-code', 'securitycode', 'security_code'])),
-    name: ['[autocomplete="cc-name"]'].concat(by(INP, ['cardholder', 'nameoncard', 'name-on-card', 'name_on_card', 'card_name', 'card-name', 'name-card', 'name_card', 'cc-name'])),
+    name: ['[autocomplete="cc-name"]'].concat(by(INP, ['cardholder', 'nameoncard', 'name-on-card', 'name_on_card', 'card_name', 'card-name', 'name-card', 'name_card', 'cc-name']), ph(['name on card', 'cardholder', 'full name'])),
     // `~=` matches one token of the attribute, so Stripe's "billing
     // address-line1" counts as well as a plain "address-line1" (AF-1617).
     address: ['[autocomplete~="address-line1"]', '[autocomplete~="street-address"]'].concat(by(INP, ['address1', 'address-1', 'address_1', 'address-one', 'address_one', 'line1', 'street'])),
-    city: ['[autocomplete~="address-level2"]'].concat(by(INP, ['city', 'locality'])),
+    city: ['[autocomplete~="address-level2"]'].concat(by(INP, ['city', 'locality']), by(SEL, ['city', 'locality']), ph(['city'])),
     state: ['[autocomplete~="address-level1"]'].concat(by(SEL, ['state', 'region', 'province', 'administrativearea']), by(INP, ['state', 'region', 'province', 'administrativearea'])),
-    zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode'])),
+    zip: ['[autocomplete~="postal-code"]'].concat(by(INP, ['zip', 'postal', 'postcode']), ph(['zip', 'postal code', 'postcode'])),
     country: ['[autocomplete~="country"]', '[autocomplete~="country-name"]'].concat(by(SEL, ['country'])),
     email: ['[autocomplete="email"]', 'input[type="email"]'],
   };
@@ -127,7 +131,7 @@
   // lists the card brands, so it matches only by its value.
   let revealed = null;
   if (v.number != null && v.number !== '' && !pick(F.number)) {
-    const CARD_TEXT = /^\s*((credit|debit)( or (credit|debit))? )?card\s*$/i;
+    const CARD_TEXT = /^\s*((credit|debit)(\s*(or|\/|&|and)\s*(credit|debit))? )?card\s*$/i;
     const opener = [...document.querySelectorAll('input[type="radio"][value="card" i], [role="tab"][data-value="card" i], [role="radio"][data-value="card" i], [role="button"][data-value="card" i]')].find(el => !el.disabled)
       || [...document.querySelectorAll('[role="tab"], [role="radio"], label, button[aria-expanded="false"], button[aria-controls]')]
         .find(el => visible(el) && CARD_TEXT.test(el.innerText || el.textContent || ''));
