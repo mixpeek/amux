@@ -1399,7 +1399,9 @@ mod tests {
             a["id"].as_str().unwrap().to_string() } };
         let (small, rival, signed) = (acct("Small Co", json!([])).await, acct("Rival", json!(["competitor"])).await, acct("Signed", json!([])).await);
         let person = |name: &'static str, account: String| { let app = app.clone(); async move {
-            let (_, p) = call(&app, "POST", "/contacts", &OWNER, Some(json!({"name": name, "email": format!("{}@small.io", name.to_lowercase()), "account_id": account}))).await;
+            let (_, p) = call(&app, "POST", "/contacts", &OWNER, Some(json!({"name": name, "email": format!("{}@small.io", name.to_lowercase()), "account_id": account,
+                // A LinkedIn DM is approved only with a profile to send it to (AF-1701).
+                "linkedin": format!("https://www.linkedin.com/in/{}-small", name.to_lowercase())}))).await;
             p["id"].as_str().unwrap().to_string() } };
         let (a, b, r, c) = (person("Ann", small.clone()).await, person("Bea", small.clone()).await, person("Rex", rival).await, person("Cal", signed.clone()).await);
         call(&app, "POST", "/deals", &OWNER, Some(json!({"title": "Signed", "account_id": signed, "stage": "won", "amount": 1, "mrr_usd": 1, "close_date": "2026-11-01"}))).await;
