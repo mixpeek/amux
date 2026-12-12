@@ -37,3 +37,82 @@ terminal or chat until the owner asks; confirm each exchange appears in the
 Converse log.
 
 Status: open.
+
+## 3. Without a board, an internal ledger
+
+Set by the owner, 2026-12-12 (17:49, and restated the same evening).
+
+- An isolated worker, or a worker whose board is off, cannot track issues as
+  board cards. Until such workers get a board path, Converse issues are tracked
+  in this file, and Converse uses worker-scoped APIs where they exist.
+- Prefer amux primitives (files, schedules, messages, memories) over anything new.
+
+How to verify: an isolated worker can record and read a Converse issue with no
+board call, and the record is a file in the repo.
+
+Status: in use (this file).
+
+## 4. Every worker capability, as chat has
+
+Set by the owner, 2026-12-12.
+
+- Converse can use any worker-scoped capability chat can: peek, dictation,
+  schedules, the terminal, tasks and the like.
+- Converse can make every tool call the worker can make.
+
+How to verify: from Converse, peek a worker, start a dictation, create and
+list a schedule, send to the terminal on request, and read the worker's tasks;
+each succeeds and is logged.
+
+Status: open.
+
+## 5. The live output comes first
+
+Set by the owner, 2026-12-12.
+
+- The Converse screen gives most of its space to the real-time output of what
+  Converse is capturing and sending.
+- That output is rich and streams fast.
+- The toggle between transcript and log stays.
+
+How to verify: during a Converse run the live output updates as speech and
+actions happen, with no visible lag, on a 375 px phone and a desktop.
+
+Status: open.
+
+## 6. Search and history
+
+Set by the owner, 2026-12-12.
+
+- Search across everything Converse has captured and sent.
+- Previous runs, listed by date, for each worker.
+
+How to verify: a phrase from a past run is found by search, and that run opens
+from the worker's history by its date.
+
+Status: open.
+
+## 7. A global Converse page
+
+Set by the owner, 2026-12-12.
+
+- One page lists every Converse run across all workers.
+
+How to verify: runs from two workers both appear on the page, newest first,
+and each opens.
+
+Status: open.
+
+## 8. A robust peek
+
+Set by the owner, 2026-12-12.
+
+- Converse can view a worker's peek.
+- The peek API returns everything peek shows, the same way over HTTP, MCP and
+  any other surface, and its answer is easy to follow.
+
+How to verify: the same peek read over HTTP and over MCP returns the same
+content, and the response says how much it holds (lines, whether it is the
+current screen only).
+
+Status: open.
