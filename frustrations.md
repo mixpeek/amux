@@ -6990,3 +6990,14 @@ CARD: AF-1768
 SYMPTOM: a tmux schedule's prompt ("MF-4470: read ref-check cargo run <id> ... Green: land <sha> ... Red: read the failure") was captured as MSG-139443 (type schedule, origin [SCHED-3886] ...), decomposed, and intake chose action=update on the card it named. board_lifecycle::apply set the title to the prompt's, replaced the ~10 KB desc (old text only in one log line) and cleared acceptance_criteria with no log at all. MF-4922 lost a criterion a peer had just amended.
 COST: two cards' records (MF-4470, MF-4922) overwritten; restored by hand from the log and memory, the cleared criterion from the peer.
 FIX: apply reads the message's type and origin through conversations::history_author. Only a person's own message to the lane owning the card supersedes, and it first logs the prior title, criteria and desc in full (verdict=intake_update_superseded). A schedule, peer worker, harness, MCP or unknown origin appends "Request MSG-<id>: ..." to desc and adds criteria deduped, title untouched (verdict=intake_update_appended). Tests in board_lifecycle cover schedule, peer, harness and owner; mutating the origin check reds them.
+
+## The scheduling practices taught a field the schedules API refused
+AREA: scheduler
+SEVERITY: costs-time
+STATUS: fixed
+DATE: 2026-12-12
+SESSION: amux-frustrations
+CARD: AF-1820
+SYMPTOM: ~/.claude/CLAUDE.md's scheduling practice 1 and the server's own practice_notes told every lane to gate a frequent tmux schedule with a `when_check`. POST /api/schedules refused that field with 422 unknown field: the body field is `when`, stored in the when_check column. Reported by mixpeek-meta-worker (SCHED-4243 needed a second try with `when`).
+COST: every lane following the practice got a 422 on its first try, from the same response that told it to add the field.
+FIX: b150cd135: when_check is a serde alias of when, and the practice note says to set `when` (api::schedules 37 passed, including a create with when_check read back as when). ~/.claude/CLAUDE.md now names `when`.
