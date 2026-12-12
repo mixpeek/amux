@@ -96,6 +96,20 @@ grep -q 'AMUX_CLEANUP_LANE_TMP=0' "$ROOT/scripts/test-mac-cleanup-tick.sh" && ec
 # 2026-10-14: an unbounded find over a lane's 23 build checkouts ran the whole
 # tick past the scheduler's 600s kill, six ticks in a row. A `find` stub that is
 # slow for chosen entries stands in for a huge tree under load.
+# macOS checks every newly written executable the first time it runs, and on
+# this host that check took 0.5-60s under load (measured 12-12, a two-line sh
+# script). The cells below time their stubs against 1-10s budgets, so a stub's
+# first exec landing inside a cell failed it on main for a reason the tick never
+# saw. warm runs each stub once, untimed, as soon as it is written, and says so
+# when the check was slow.
+warm() {
+  local f t0 dt
+  for f in "$@"; do
+    t0=$SECONDS; perl -e 'alarm shift; exec @ARGV' 180 "$f" --amux-warm </dev/null >/dev/null 2>&1 || true
+    dt=$(( SECONDS - t0 )); [ "$dt" -ge 2 ] && echo "note: macOS first-exec check held $(basename "$f") for ${dt}s before it ran (verdict=test_stub_first_exec_slow)"
+  done
+  return 0
+}
 STUB="$T/stub"; mkdir -p "$STUB"
 cat > "$STUB/find" <<'SH'
 #!/bin/bash
@@ -103,7 +117,7 @@ cat > "$STUB/find" <<'SH'
 case "$*" in *SLOW*) sleep "${SLOW_FIND_S:-5}" </dev/null >/dev/null 2>&1 ;; esac
 exec /usr/bin/find "$@"
 SH
-chmod +x "$STUB/find"
+chmod +x "$STUB/find"; warm "$STUB/find"
 R6="$T/root6"; mkdir -p "$R6/lane/aSLOW" "$R6/lane/bold"; touch -t 202609300000 "$R6/lane/aSLOW" "$R6/lane/bold"
 out6="$(PATH="$STUB:$PATH" LANE_TMP_ROOT="$R6" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=1 bash -c ". '$F'; reap_lane_tmp 0")"
 [ -d "$R6/lane/aSLOW" ] && echo "ok   an entry whose idle walk runs past the walk limit is kept" || { echo "FAIL a slow-walk entry was removed"; fail=1; }
@@ -128,11 +142,14 @@ R7b="$T/root7b"; ST7b="$T/state7b"; mkdir -p "$R7b/lane/dSLOW/x"; head -c 200000
 touch -t 202609300000 "$R7b/lane/dSLOW/x/big" "$R7b/lane/dSLOW/x" "$R7b/lane/dSLOW"
 # The timing is the step floor's, so a stub lsof keeps the full open-file scan
 # (about 1s on a busy Mac) out of it.
-printf '#!/bin/sh\nprintf "p1\\nn/\\n"\n' > "$T/fast-lsof"; chmod +x "$T/fast-lsof"
+printf '#!/bin/sh\nprintf "p1\\nn/\\n"\n' > "$T/fast-lsof"; chmod +x "$T/fast-lsof"; warm "$T/fast-lsof"
 s7b=$SECONDS
 out7b="$(LSOF_BIN="$T/fast-lsof" PATH="$STUB:$PATH" SLOW_FIND_S=4 STATE_DIR="$ST7b" LANE_TMP_ROOT="$R7b" LANE_TMP_IDLE_MIN=1440 LANE_TMP_WALK_S=10 LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=5 bash -c ". '$F'; reap_lane_tmp 0")"
 e7b=$(( SECONDS - s7b ))
-[ "$e7b" -le 6 ] && echo "ok   past its budget, the entry in progress gets one step floor in all, not one per step (${e7b}s)" || { echo "FAIL step floor: ${e7b}s for one slow entry; $(printf '%s' "$out7b" | tail -1 | cut -c1-200)"; fail=1; }
+# Under 10s, which is two 5s floors: one floor per step would take at least
+# that long. The old bound of 6s left 1s for a loaded host and failed a
+# pre-push at 7s on 12-12 (load ~30) with the code working.
+[ "$e7b" -lt 10 ] && echo "ok   past its budget, the entry in progress gets one step floor in all, not one per step (${e7b}s)" || { echo "FAIL step floor: ${e7b}s for one slow entry; $(printf '%s' "$out7b" | tail -1 | cut -c1-200)"; fail=1; }
 # backend, 2026-11-03: hand labels beside big embeddings were removed with only
 # a count logged. Each removal names its path, size and floor, in the output
 # and in a ledger; a .amux-keep file at an entry's top keeps the entry.
@@ -237,7 +254,7 @@ o11d="$(tick11 env LANE_TMP_HOLD_H=0)"
 # an 8s share and the worktrees arm after it was skipped in three ticks. Setup
 # now spends the same budget: a slow lsof waits one step floor and reaps
 # nothing, and held entries past their hold wait once the budget is spent.
-printf '#!/bin/sh\nexec sleep 20\n' > "$T/slow-lsof"; chmod +x "$T/slow-lsof"
+printf '#!/bin/sh\n[ "$1" = --amux-warm ] && exit 0\nexec sleep 20\n' > "$T/slow-lsof"; chmod +x "$T/slow-lsof"; warm "$T/slow-lsof"
 s12=$SECONDS
 o12="$(tick11 env LSOF_BIN="$T/slow-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
 e12=$(( SECONDS - s12 ))
@@ -253,7 +270,7 @@ o12c="$(tick11 env LSOF_BIN="$T/fast-lsof")"
 # One delete is bounded too: on 12-08 08:43Z six held trees took the arm to
 # 275s of 47s. An rm that hangs is cut at the step floor and the entry waits.
 RMSTUB="$T/rmstub"; mkdir -p "$RMSTUB"
-printf '#!/bin/sh\ncase "$*" in *SLOWRM*) exec sleep 20 ;; esac\nexec /bin/rm "$@"\n' > "$RMSTUB/rm"; chmod +x "$RMSTUB/rm"
+printf '#!/bin/sh\ncase "$*" in *SLOWRM*) exec sleep 20 ;; esac\nexec /bin/rm "$@"\n' > "$RMSTUB/rm"; chmod +x "$RMSTUB/rm"; warm "$RMSTUB/rm"
 mkdir -p "$R11/.held/pre/SLOWRM.1000/x"
 s13=$SECONDS
 o13="$(tick11 env PATH="$RMSTUB:$PATH" LSOF_BIN="$T/fast-lsof" LANE_TMP_BUDGET_S=1 LANE_TMP_STEP_MIN_S=2)"
