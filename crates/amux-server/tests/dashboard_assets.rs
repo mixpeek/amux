@@ -1736,7 +1736,7 @@ fn reconnect_shows_the_sync_checklist() {
     );
     // The per-item checkmark states must still exist.
     assert!(
-        js.contains("i.status === 'done'") && js.contains("&#x2714;"),
+        js.contains("i.status === 'done' ? (_icon('check'))"),
         "the checklist must mark each item done with a checkmark as it syncs"
     );
 }
