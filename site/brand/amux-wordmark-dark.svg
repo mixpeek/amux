@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 80" width="260" height="80">
+  <!-- amux wordmark: the cursor block and the name in JetBrains Mono Bold. For use on a dark background. -->
+  <rect x="4" y="18" width="44" height="44" rx="8" fill="#13191F" stroke="#282F35" stroke-width="2"/>
+  <rect x="17" y="27" width="12" height="26" rx="1" fill="#F6B900"/>
+  <text x="64" y="54" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-weight="700" font-size="38" letter-spacing="-0.8" fill="#F4F2EA">amux</text>
+</svg>

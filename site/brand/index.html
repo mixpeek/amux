@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux Brand Guidelines: Logo, Colors, Type and Voice</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
+  <meta name="keywords" content="amux brand guidelines, amux logo, amux colors, amux brand assets, amux wordmark, amux style guide">
+  <link rel="canonical" href="https://amux.io/brand/">
+  <meta property="og:title" content="amux Brand Guidelines: Logo, Colors, Type and Voice">
+  <meta property="og:description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
+  <meta property="og:url" content="https://amux.io/brand/">
+  <meta property="og:image" content="https://amux.io/og/brand.jpg">
+  <meta property="og:image:alt" content="Brand guidelines">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Brand","item":"https://amux.io/brand/"}]}</script>
+  <style>
+    main.brand-main { max-width: 64rem; }
+    .brand-main section { margin-top: 3rem; scroll-margin-top: 5rem; }
+    .brand-main h3 { margin-top: 1.6rem; }
+    .bjump { display:flex; flex-wrap:nowrap; overflow-x:auto; gap:.45rem; margin:1.25rem 0 0; scrollbar-width:none; }
+    .bjump::-webkit-scrollbar { display:none; }
+    .bjump a { flex:0 0 auto; font-size:.85rem; padding:0 .85rem; min-height:44px; display:inline-flex; align-items:center; border:1px solid var(--border); border-radius:999px; color:var(--fg-dim); text-decoration:none; }
+    .bjump a:hover { color:var(--fg); border-color:var(--accent); }
+    .bgrid2 { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(18rem,1fr)); margin-top:1rem; }
+    .bcard { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1rem 1.1rem; margin:0; }
+    .bcard figcaption, .bcard p { font-size:.92rem; color:var(--fg-dim); margin:.8rem 0 0; line-height:1.55; }
+    .bcard ul { margin:.5rem 0 0; padding-left:1.1rem; color:var(--fg-dim); font-size:.92rem; }
+    .bstage { border-radius:10px; display:grid; place-items:center; padding:1.6rem; min-height:150px; }
+    .bstage + .bstage { margin-top:.6rem; }
+    .bstage img { max-width:100%; height:auto; }
+    .bstage-ink { background:#0B1015; border:1px solid #282F35; }
+    .bstage-paper { background:#F6F5F2; border:1px solid #C0BEB8; }
+    .bsizes { display:flex; align-items:flex-end; gap:1.5rem; padding:1.4rem; border-radius:10px; flex-wrap:wrap; }
+    .bsws { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr)); margin-top:.8rem; }
+    .bsw { border:1px solid var(--border); border-radius:12px; overflow:hidden; background:var(--surface); }
+    .bsw-chip { height:84px; display:flex; align-items:flex-end; padding:.55rem .75rem; font-family:var(--font-display); font-size:.85rem; font-weight:600; }
+    .bsw-meta { padding:.6rem .75rem .75rem; display:flex; flex-direction:column; gap:.15rem; font-size:.82rem; }
+    .bsw-meta b { font-family:var(--font-mono); font-size:.9rem; }
+    .bsw-meta code { font-size:.78rem; background:none; padding:0; color:var(--fg-dim); }
+    .bsw-meta span { color:var(--fg-mute); }
+    .bbar { display:flex; height:22px; border-radius:6px; overflow:hidden; border:1px solid var(--border); margin-top:1.2rem; }
+    .bnote { font-size:.88rem; color:var(--fg-mute); }
+    .btype-mono { font-family:"JetBrains Mono", ui-monospace, monospace; font-weight:700; font-size:2rem; letter-spacing:-.02em; }
+    .btype-sans { font-family:"Inter", ui-sans-serif, system-ui, sans-serif; font-weight:600; font-size:2rem; letter-spacing:-.01em; }
+    .btype-sample-mono { font-family:"JetBrains Mono", monospace !important; font-weight:700; font-size:1.15rem !important; color:var(--fg) !important; }
+    .btype-sample-sans { font-family:"Inter", sans-serif !important; font-size:1rem !important; color:var(--fg) !important; }
+    .bscale { margin-top:1rem; font-size:.9rem; }
+    .bdemo pre { margin:1rem 0; }
+    .bchip { display:inline-flex; align-items:center; min-height:30px; padding:0 .7rem; border-radius:999px; font-size:.8rem; font-weight:600; border:1px solid color-mix(in oklab, var(--ok) 55%, transparent); color:var(--ok); background:color-mix(in oklab, var(--ok) 12%, transparent); }
+    .bchip-warn { border-color:color-mix(in oklab, var(--warn) 55%, transparent); color:var(--warn); background:color-mix(in oklab, var(--warn) 12%, transparent); }
+    .bchip-err { border-color:color-mix(in oklab, var(--err) 55%, transparent); color:var(--err); background:color-mix(in oklab, var(--err) 12%, transparent); }
+    .bdont li::marker { content:"\2715  "; color:var(--err); }
+    .bdl li { margin:.35rem 0; }
+    @media (max-width:600px) { main.brand-main { padding-left:18px; padding-right:18px; } .bsws { grid-template-columns:1fr 1fr; } .bsw-chip { height:64px; } }
+  </style>
+  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <script src="/site.js?v=20261108"></script>
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/brand.jpg">
+  <meta name="twitter:title" content="amux Brand Guidelines: Logo, Colors, Type and Voice">
+  <meta name="twitter:description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+    </nav>
+  </header>
+  <main class="brand-main">
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&gt;</span> <span>Brand</span></div>
+    <h1>Brand guidelines</h1>
+    <p class="subtitle">The logo, colors, type, shapes and voice of amux. The website, the dashboard, the iPhone and Mac apps, emails and social posts all follow this page. When something here and something in the product disagree, this page wins and the product gets fixed.</p>
+
+    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
+
+    <section id="logo">
+      <h2>Logo</h2>
+      <p>amux has two marks. Use the <strong>app icon</strong> wherever amux appears as an app or an avatar, and the <strong>wordmark</strong> wherever the name is read, such as the site header and documents.</p>
+      <div class="bgrid2">
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/icon.svg" alt="The amux app icon" width="160" height="160"></div>
+          <figcaption><b>App icon.</b> An A drawn as two signal legs, teal and amber, joined by a crossbar with routing dots: many agents in, one place to run them. It always sits on its own Ink tile with rounded corners. Use the file as it is.</figcaption></figure>
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/amux-wordmark-dark.svg" alt="The amux wordmark on a dark background" width="260" height="80"></div><div class="bstage bstage-paper"><img src="/brand/amux-wordmark-light.svg" alt="The amux wordmark on a light background" width="260" height="80"></div>
+          <figcaption><b>Wordmark.</b> A cursor block followed by <code>amux</code> in JetBrains Mono Bold, tracking &minus;0.02em. The cursor takes the accent color. In the site header it blinks once a second; it stays still where motion is reduced and in print.</figcaption></figure>
+      </div>
+      <h3>Sizes and space</h3>
+      <div class="bsizes bstage-ink"><img src="/icon.svg" alt="" width="128" height="128"><img src="/icon.svg" alt="" width="64" height="64"><img src="/icon.svg" alt="" width="32" height="32"><img src="/icon.svg" alt="" width="16" height="16"></div>
+      <ul>
+        <li><strong>Clear space:</strong> keep a margin of at least a quarter of the icon's width on every side, and the height of the cursor block around the wordmark.</li>
+        <li><strong>Minimum size:</strong> the icon at 16 pixels (favicon) and the wordmark at 14 pixels of text.</li>
+        <li><strong>Backgrounds:</strong> the icon carries its own Ink tile, so it works on any background. The wordmark has a dark and a light version; use the one made for the background.</li>
+      </ul>
+      <h3>Do not</h3>
+      <ul class="bdont">
+        <li>Recolor the icon, swap its teal and amber, or put it on a colored tile.</li>
+        <li>Stretch, rotate, outline or add a shadow or glow beyond the one built in.</li>
+        <li>Set the wordmark in another font, in capitals, or without the cursor block.</li>
+        <li>Place either mark on a busy photo or a screenshot without a solid plate behind it.</li>
+      </ul>
+    </section>
+
+    <section id="name">
+      <h2>Name</h2>
+      <ul>
+        <li><strong>amux</strong> is always lowercase, also at the start of a sentence and in titles. Never AMUX or Amux.</li>
+        <li><strong>amux Cloud</strong> is the hosted product: lowercase amux, capital C. Plans are <strong>Solo</strong>, <strong>Team</strong> and <strong>Max</strong>.</li>
+        <li>Describe amux as <strong>self-hosted</strong> and <strong>source-available under MIT + Commons Clause</strong>. Do not call it open source.</li>
+        <li>One-line description: <em>amux is a self-hosted control plane for running an AI engineering team from one dashboard or your phone.</em></li>
+      </ul>
+    </section>
+
+    <section id="color">
+      <h2>Color</h2>
+      <p>The palette comes from the icon: a near-black Ink ground with two signals, amber and teal. Ink and Paper do most of the work. Amber is the one accent people act on. Teal stays a brand color for the mark and live moments, and never competes with amber as a button.</p>
+      <h3>Brand colors</h3>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#0B1015;color:#F4F2EA"><span>Ink</span></div><div class="bsw-meta"><b>#0B1015</b><code>--bg (dark)</code><span>The ground. Backgrounds, the app icon, dark surfaces.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FFB84D;color:#0B1015"><span>Signal Amber</span></div><div class="bsw-meta"><b>#FFB84D</b><code>logo amber</code><span>The mark&#x27;s right leg. Brand moments, never a body color.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#00F0D4;color:#0B1015"><span>Signal Teal</span></div><div class="bsw-meta"><b>#00F0D4</b><code>logo teal</code><span>The mark&#x27;s left leg. Live, connected, highlights.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F4F2EA;color:#0B1015"><span>Paper</span></div><div class="bsw-meta"><b>#F4F2EA</b><code>--fg (dark)</code><span>Text on Ink. The light theme&#x27;s warm white is its cousin.</span></div></div></div>
+      <div class="bbar" aria-label="Proportions: Ink 70 percent, Paper 20 percent, Amber 7 percent, Teal 3 percent"><span style="flex:70;background:#0B1015"></span><span style="flex:20;background:#F4F2EA"></span><span style="flex:7;background:#F6B900"></span><span style="flex:3;background:#00F0D4"></span></div>
+      <p class="bnote">Rough proportions on a screen: Ink 70, Paper 20, amber 7, teal 3.</p>
+
+      <h3>Interface tokens, dark (the default)</h3>
+      <p>These are the values in <code>/style.css</code> on the site, written there in OKLCH; the hex here is the same color. A product surface names the token, never the hex.</p>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#0B1015;color:#F4F2EA"><span>Background</span></div><div class="bsw-meta"><b>#0B1015</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#13191F;color:#F4F2EA"><span>Surface</span></div><div class="bsw-meta"><b>#13191F</b><code>--surface / --bg-2</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#1A2026;color:#F4F2EA"><span>Raised</span></div><div class="bsw-meta"><b>#1A2026</b><code>--surface-2 / --bg-3</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#282F35;color:#F4F2EA"><span>Border</span></div><div class="bsw-meta"><b>#282F35</b><code>--border / --line</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F4F2EA;color:#0B1015"><span>Text</span></div><div class="bsw-meta"><b>#F4F2EA</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#A7A49C;color:#0B1015"><span>Text dim</span></div><div class="bsw-meta"><b>#A7A49C</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F6B900;color:#0B1015"><span>Accent</span></div><div class="bsw-meta"><b>#F6B900</b><code>--accent</code><span>One primary action per view; links</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#68DB70;color:#0B1015"><span>OK</span></div><div class="bsw-meta"><b>#68DB70</b><code>--ok / --green</code><span>Working, done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FFA100;color:#0B1015"><span>Warn</span></div><div class="bsw-meta"><b>#FFA100</b><code>--warn</code><span>Needs attention</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FF6661;color:#0B1015"><span>Error</span></div><div class="bsw-meta"><b>#FF6661</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3FAFF3;color:#0B1015"><span>Info</span></div><div class="bsw-meta"><b>#3FAFF3</b><code>--blue</code><span>Neutral information</span></div></div></div>
+      <h3>Interface tokens, light</h3>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#F6F5F2;color:#0B1015"><span>Background</span></div><div class="bsw-meta"><b>#F6F5F2</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#E9E8E3;color:#0B1015"><span>Surface</span></div><div class="bsw-meta"><b>#E9E8E3</b><code>--surface / --bg-2</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#C0BEB8;color:#0B1015"><span>Border</span></div><div class="bsw-meta"><b>#C0BEB8</b><code>--border / --line</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0E1217;color:#F4F2EA"><span>Text</span></div><div class="bsw-meta"><b>#0E1217</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3D434A;color:#F4F2EA"><span>Text dim</span></div><div class="bsw-meta"><b>#3D434A</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#9A5600;color:#F4F2EA"><span>Accent</span></div><div class="bsw-meta"><b>#9A5600</b><code>--accent</code><span>Primary action, links</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#005100;color:#F4F2EA"><span>OK</span></div><div class="bsw-meta"><b>#005100</b><code>--ok / --green</code><span>Working, done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#A50007;color:#F4F2EA"><span>Error</span></div><div class="bsw-meta"><b>#A50007</b><code>--err / --red</code><span>Failed, refused</span></div></div></div>
+      <h3>Rules</h3>
+      <ul>
+        <li><strong>One amber action per view.</strong> A filled amber button is the next step. Everything else is a plain button with a border.</li>
+        <li><strong>Status needs words.</strong> Green, amber and red always come with a label (Working, Needs you, Failed); color alone is not enough.</li>
+        <li><strong>Contrast:</strong> body text at 4.5:1 or more against its background, large text and icons at 3:1. Text on an amber fill is Ink, never white.</li>
+        <li><strong>Terminals stay dark</strong> in the light theme.</li>
+        <li><strong>A lighter or darker shade is a mix of two tokens,</strong> never a new hex.</li>
+      </ul>
+    </section>
+
+    <section id="type">
+      <h2>Type</h2>
+      <div class="bgrid2">
+        <div class="bcard"><div class="btype-mono">JetBrains Mono</div><p><b>Display and code.</b> Headlines, the wordmark, numbers that matter, commands and code. Weights 500 to 700. It says: this is a tool for people who run things in a terminal.</p><p class="btype-sample-mono">Run an AI engineering team</p></div>
+        <div class="bcard"><div class="btype-sans">Inter</div><p><b>Body and interface.</b> Paragraphs, labels, buttons and forms. Weights 400 to 600, 16 pixels for body text, line height 1.6.</p><p class="btype-sample-sans">Agents claim tasks from one board, so two never take the same one.</p></div>
+      </div>
+      <table class="data-table bscale"><thead><tr><th>Role</th><th>Font</th><th>Size</th><th>Weight</th></tr></thead><tbody>
+        <tr><td>Page title (h1)</td><td>JetBrains Mono</td><td>40 to 56 px</td><td>700</td></tr>
+        <tr><td>Section (h2)</td><td>JetBrains Mono</td><td>24 to 28 px</td><td>700</td></tr>
+        <tr><td>Card title (h3)</td><td>JetBrains Mono</td><td>16 to 18 px</td><td>600</td></tr>
+        <tr><td>Body</td><td>Inter</td><td>16 px</td><td>400</td></tr>
+        <tr><td>Label, caption</td><td>Inter</td><td>13 to 14 px</td><td>500</td></tr>
+        <tr><td>Code, commands</td><td>JetBrains Mono</td><td>13 to 14 px</td><td>400</td></tr>
+      </tbody></table>
+      <p class="bnote">Both fonts are free (SIL Open Font License). Fallbacks: <code>ui-monospace, SFMono-Regular, Menlo, monospace</code> and <code>ui-sans-serif, system-ui, sans-serif</code>.</p>
+    </section>
+
+    <section id="shape">
+      <h2>Shape and space</h2>
+      <ul>
+        <li><strong>Corners:</strong> 6 pixels on the site's buttons and inputs, 8 to 12 on cards, 12 on dialogs, a full pill for chips. The app icon's tile is the iOS squircle.</li>
+        <li><strong>Spacing:</strong> a 2-pixel grid; most gaps are 8, 12, 16 or 24.</li>
+        <li><strong>Touch:</strong> every control is at least 44 by 44 pixels on a phone, and a phone view gets one row of controls above its content.</li>
+        <li><strong>Lines over shadows:</strong> separate surfaces with a 1-pixel border; keep shadows for things that float, like menus and dialogs.</li>
+        <li><strong>Motion:</strong> short and functional (150 to 200 ms). Respect reduced motion.</li>
+      </ul>
+    </section>
+
+    <section id="components">
+      <h2>Components</h2>
+      <p>Live, using the site's own classes, so they always match production.</p>
+      <div class="bcard bdemo">
+        <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;">
+          <a class="btn btn-primary" href="#components">Start amux Cloud</a>
+          <a class="btn" href="#components">View on GitHub</a>
+          <span class="bchip">Working</span><span class="bchip bchip-warn">Needs you</span><span class="bchip bchip-err">Failed</span>
+        </div>
+        <pre><code>curl -fsSL https://amux.io/install.sh | bash</code></pre>
+        <div class="cta-box" style="margin:0;"><p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, and you steer them from your phone. From $39/mo.</p></div>
+      </div>
+      <p class="bnote">The dashboard's component gallery is in the app at Settings &rarr; Style guide, and its rules are in <code>docs/ui-style-guide.md</code>.</p>
+    </section>
+
+    <section id="voice">
+      <h2>Voice</h2>
+      <p>amux sounds like a founder who builds the thing and uses it every day: plain, specific and short.</p>
+      <div class="bgrid2">
+        <div class="bcard"><b>Do</b><ul>
+          <li>Lead with the outcome: the work that gets done, overnight, from your phone.</li>
+          <li>Use numbers and names: $39/mo, 20 agents, Claude Code, Codex, Gemini CLI.</li>
+          <li>Say what a thing is, directly.</li>
+          <li>Write to one person, in the second person.</li>
+        </ul></div>
+        <div class="bcard"><b>Do not</b><ul>
+          <li>Use the em-dash. Use a period, comma, colon or parentheses.</li>
+          <li>Use the "it's not X, it's Y" contrast in any form.</li>
+          <li>Use filler words like delve, leverage, seamless, tapestry or game-changing.</li>
+          <li>Pad with lists of three for rhythm, or open with a scene-setting cliché.</li>
+        </ul></div>
+      </div>
+      <p class="bnote">Example: <em>"Your agents keep running when your laptop sleeps, and you steer them from your phone."</em></p>
+    </section>
+
+    <section id="status">
+      <h2>Where things stand</h2>
+      <p>Checked December 12, 2026. Anything marked to change follows this page next.</p>
+      <table class="data-table"><thead><tr><th>Surface</th><th>Status</th></tr></thead><tbody>
+        <tr><td>Website (amux.io)</td><td>Follows this page: Ink, Paper and the amber accent, JetBrains Mono and Inter, the cursor wordmark.</td></tr>
+        <tr><td>App icon (iPhone, Mac, PWA, favicon)</td><td>Follows this page.</td></tr>
+        <tr><td>Dashboard default theme, Amux Dark</td><td>To change: it uses a GitHub-style background (#0D1117) and a blue accent (#58A6FF). It should use Ink and the amber accent. The other built-in themes (GitHub, Dracula and more) are user choices and stay as they are.</td></tr>
+        <tr><td>Dashboard light theme, Amux Light</td><td>To change: it uses a blue accent (#0969DA). It should use the light amber accent (#9A5600) on the warm light background.</td></tr>
+        <tr><td>Dashboard and app text</td><td>To check: the dashboard's theme names write the product as "Amux"; the name is lowercase amux.</td></tr>
+      </tbody></table>
+    </section>
+
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <ul class="bdl">
+        <li><a href="/icon.svg" download>App icon, SVG</a></li>
+        <li><a href="/icon-512.png" download>App icon, PNG 512</a> and <a href="/icon-192.png" download>PNG 192</a></li>
+        <li><a href="/brand/amux-wordmark-dark.svg" download>Wordmark for dark backgrounds, SVG</a></li>
+        <li><a href="/brand/amux-wordmark-light.svg" download>Wordmark for light backgrounds, SVG</a></li>
+        <li><a href="/press/">Press kit</a>: boilerplate, screenshots and contact</li>
+      </ul>
+    </section>
+  </main>
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+<script>
+fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){
+  var s=d.stargazers_count;
+  var el=document.getElementById('gh-stars');if(el&&s)el.textContent='★ '+s;
+  var el2=document.getElementById('gh-stars-stat');if(el2&&s)el2.textContent=s.toLocaleString()+' stars';
+}).catch(function(){});
+</script>
+</body>
+</html>
