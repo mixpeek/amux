@@ -83,7 +83,13 @@ os.makedirs(os.path.join(rt, "crates", "srv", "tests"))
 for name, body in (("speech", "fn t() { let _ = \"/api/dictation/dict\"; }"), ("boards", "fn t() { board(); }"),
                    ("route_table", "fn t() {}"), ("raw_status_write_guard", "fn t() {}")):
     open(os.path.join(rt, "crates", "srv", "tests", name + ".rs"), "w").write(body)
+open(os.path.join(rt, "crates", "srv", "tests", "crm_api.rs"), "w").write("fn t() {}")
+open(os.path.join(rt, "crates", "srv", "tests", "rooms.rs"), "w").write("use amux_server::api::rt::Room;")
 pk = {"srv": "amux-server"}
+expr, _ = g.rust_filter(["crates/srv/src/api/crm.rs"], pk, rt)
+check("(package(=amux-server) & binary(=crm_api))" in expr, "a short module (crm.rs) runs the binary named after it: " + expr)
+expr, _ = g.rust_filter(["crates/srv/src/api/rt.rs"], pk, rt)
+check("(package(=amux-server) & binary(=rooms))" in expr, "and a binary naming a short module (rt) as a word")
 expr, _ = g.rust_filter(["crates/srv/src/api/dictation.rs"], pk, rt)
 sel = set(c for c in expr.split(" | "))
 check("(package(=amux-server) & binary(=speech))" in sel, "a binary naming the changed module runs: " + expr)

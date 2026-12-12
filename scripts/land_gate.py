@@ -474,8 +474,12 @@ def integration_binaries(tree, crate_dir, stems):
     tdir = os.path.join(tree, "crates", crate_dir or "", "tests")
     if not crate_dir or not os.path.isdir(tdir):
         return None
-    words = [w for w in stems if len(w) >= 4]
+    # Every module name counts, short ones too (land review: crm.rs, rt.rs and
+    # why.rs ran none of crm_api, rt_rooms, why_api), and a binary named
+    # after the module (crm_api, rt_rooms) always runs.
+    words = sorted(w for w in stems if w)
     pat = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(w) for w in words)) if words else None
+    named = re.compile(r"^(?:%s)(?:_|$)" % "|".join(re.escape(w) for w in words)) if words else None
     picked, total = [], 0
     for fn in sorted(os.listdir(tdir)):
         if not fn.endswith(".rs"):
@@ -487,12 +491,15 @@ def integration_binaries(tree, crate_dir, stems):
             continue
         if pat is None:
             continue
+        if named.search(name):
+            picked.append(name)
+            continue
         try:
             with open(os.path.join(tdir, fn), encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError:
             continue
-        if pat.search(text) or pat.search(name):
+        if pat.search(text) or named.search(name):
             picked.append(name)
     log("verdict=rust_integration_scoped crate=%s modules=%s ran=%d of=%d left_to_ci=%d" % (
         crate_dir, ",".join(sorted(stems)), len(picked), total, total - len(picked)))
