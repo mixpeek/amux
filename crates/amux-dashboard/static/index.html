@@ -171,7 +171,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- API key setup modal — shown on cloud when no user key is configured (dismissible) -->
 <div id="apikey-setup-modal" style="display:none;position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 75%, transparent);z-index:9999;align-items:center;justify-content:center;">
   <div style="background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 80%, var(--on-solid));border-radius:var(--radius-2xl);padding:var(--space-8);max-width:440px;width:90%;box-shadow:var(--shadow-xl);position:relative;color:var(--dim);">
-    <button onclick="document.getElementById('apikey-setup-modal').style.display='none'" style="position:absolute;top:12px;right:14px;background:none;border:none;color:var(--dim);font-size:var(--fs-4xl);cursor:pointer;padding:var(--space-1);" title="Close">&#x2715;</button>
+    <button onclick="document.getElementById('apikey-setup-modal').style.display='none'" style="position:absolute;top:12px;right:14px;background:none;border:none;color:var(--dim);font-size:var(--fs-4xl);cursor:pointer;padding:var(--space-1);" title="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <div style="font-size:var(--fs-5xl);font-weight:700;margin-bottom:var(--space-2);color:var(--on-solid);">Get started</div>
     <div style="font-size:var(--fs-lg);color:var(--dim);margin-bottom:var(--space-4);line-height:1.5;">
       Sign in with the plan you already pay for. Your sign-in stays on this server.
@@ -222,7 +222,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 <div id="org-invite-banner" style="display:none;background:color-mix(in srgb, var(--green) 54%, var(--shade));border-bottom:1px solid var(--green);color:color-mix(in srgb, var(--green) 15%, var(--on-solid));padding:var(--space-1-5) var(--space-4);font-size:var(--fs-md);z-index:90;position:relative;display:none;align-items:center;justify-content:center;gap:var(--space-2-5);">
   <span id="org-invite-banner-text"></span>
-  <button onclick="_dismissOrgBanner()" style="background:none;border:none;color:color-mix(in srgb, var(--green) 30%, var(--on-solid));cursor:pointer;font-size:var(--fs-2xl);line-height:1;opacity:0.7;padding:0 var(--space-0-5);" title="Dismiss">&#x2715;</button>
+  <button onclick="_dismissOrgBanner()" style="background:none;border:none;color:color-mix(in srgb, var(--green) 30%, var(--on-solid));cursor:pointer;font-size:var(--fs-2xl);line-height:1;opacity:0.7;padding:0 var(--space-0-5);" title="Dismiss"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
 </div>
 
 <!-- AMUX-3514: held external emails awaiting the human's per-message approval
@@ -305,14 +305,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="header-add-wrap">
       <button class="header-add-btn" id="add-btn" onclick="event.stopPropagation();toggleAddMenu()" aria-label="Create or connect" title="Create or connect">+</button>
       <div class="header-add-menu" id="add-menu">
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openOutcome()"><span class="mi">&#x2728;</span> Describe what you want</div>
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openCreate()"><span class="mi">&#x2795;</span> New worker</div>
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();_cvNewMessage()"><span class="mi">&#x270E;</span> New message</div>
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnect()"><span class="mi">&#x1F517;</span> Connect tmux</div>
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnectIterm2()"><span class="mi">&#x1F5A5;</span> Connect iTerm2 pane</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openOutcome()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></span> Describe what you want</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openCreate()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span> New worker</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();_cvNewMessage()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></span> New message</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnect()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span> Connect tmux</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openConnectIterm2()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></span> Connect iTerm2 pane</div>
         <div class="card-menu-sep"></div>
-        <div class="card-menu-item" id="add-menu-search" onclick="event.stopPropagation();closeAddMenu();openCmdk()"><span class="mi">&#x1F50D;</span> Search amux (&#x2318;K, or hold +)</div>
-        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openBulkActions()"><span class="mi">&#x26A1;</span> Bulk actions</div>
+        <div class="card-menu-item" id="add-menu-search" onclick="event.stopPropagation();closeAddMenu();openCmdk()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span> Search amux (&#x2318;K, or hold +)</div>
+        <div class="card-menu-item" onclick="event.stopPropagation();closeAddMenu();openBulkActions()"><span class="mi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span> Bulk actions</div>
       </div>
     </div>
     <div class="settings-wrap">
@@ -512,7 +512,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="settings-section">
           <div class="settings-section-label">Alerts</div>
           <div style="font-size:var(--fs-2xs);color:var(--dim);margin-bottom:var(--space-2);line-height:1.4;">Routine notifications use in-app amux Alerts. <b>Urgent alerts</b> are reserved for things that need your attention immediately — workers are told to use them sparingly.</div>
-          <div style="font-weight:600;font-size:var(--fs-md);margin-bottom:var(--space-1-5);">&#x1F6A8; Urgent alerts</div>
+          <div style="font-weight:600;font-size:var(--fs-md);margin-bottom:var(--space-1-5);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="M12 2v1"/><path d="m4.929 4.929.707.707"/><path d="M12 12v6"/></svg> Urgent alerts</div>
           <div class="settings-row" style="justify-content:space-between;align-items:center;">
             <span style="font-size:var(--fs-lg);">In-app push</span>
             <label class="theme-toggle"><input type="checkbox" id="alert-push-cb" onchange="saveAlertConfig()"><span class="theme-track"><span class="theme-thumb"></span></span></label>
@@ -551,8 +551,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div id="settings-connections-list" style="display:flex;flex-direction:column;gap:var(--space-1);"></div>
           <div id="add-conn-form" style="display:none;margin-top:var(--space-2);padding:var(--space-2);background:var(--card);border-radius:var(--radius-md);" onclick="event.stopPropagation()">
             <div style="display:flex;gap:var(--space-1);margin-bottom:var(--space-1-5);">
-              <button onclick="event.stopPropagation();_addConnPreset('Cloud','https://cloud.amux.io')" style="flex:1;background:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);font-size:var(--fs-2xs);color:var(--dim);cursor:pointer;">&#x2601; cloud.amux.io</button>
-              <button onclick="event.stopPropagation();_addConnPreset('Local','https://localhost:8824')" style="flex:1;background:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);font-size:var(--fs-2xs);color:var(--dim);cursor:pointer;">&#x1F4BB; localhost</button>
+              <button onclick="event.stopPropagation();_addConnPreset('Cloud','https://cloud.amux.io')" style="flex:1;background:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);font-size:var(--fs-2xs);color:var(--dim);cursor:pointer;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> cloud.amux.io</button>
+              <button onclick="event.stopPropagation();_addConnPreset('Local','https://localhost:8824')" style="flex:1;background:none;border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-1-5);font-size:var(--fs-2xs);color:var(--dim);cursor:pointer;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg> localhost</button>
             </div>
             <input id="add-conn-name" type="text" placeholder="Name (e.g. Cloud)" autocomplete="off"
               style="width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-1) var(--space-1-5);font-size:var(--fs-base);color:var(--text);margin-bottom:var(--space-1);outline:none;">
@@ -729,7 +729,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <div class="settings-section-label">Offline</div>
           <div id="offline-cache-info" style="font-size:var(--fs-base);color:var(--dim);margin-bottom:var(--space-1-5);line-height:1.5;"></div>
           <button onclick="_offlinePrefetch(true)" style="width:100%;padding:var(--space-1-5) var(--space-3);border-radius:var(--radius-lg);border:1px solid var(--border);background:var(--card);color:var(--text);font-size:var(--fs-md);font-weight:600;cursor:pointer;">
-            &#x2B07; Save all workers for offline
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Save all workers for offline
           </button>
           <div id="offline-sync-status" style="display:none;font-size:var(--fs-sm);color:var(--accent);margin-top:var(--space-1);"></div>
           <div id="offline-cache-settings"></div>
@@ -770,7 +770,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="settings-sep"></div>
         <div class="settings-section" style="text-align:center;display:flex;flex-direction:column;gap:var(--space-2);">
           <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openAbout();closeSettings()">About amux &amp; token stats</span>
-          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openDevtools();closeSettings()">&#x1F6E0; Developer tools</span>
+          <span style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;" onclick="openDevtools();closeSettings()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> Developer tools</span>
           <span id="logout-btn" style="font-size:var(--fs-xs);color:var(--dim);cursor:pointer;display:none;" onclick="window.location='/api/cloud-logout'">&#x2192; Sign out</span>
         </div>
       </div>
@@ -847,7 +847,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="search-wrap" id="search-wrap" style="flex:1;">
     <input class="search-input" id="search-input" type="text" placeholder="Search name, description, task..." aria-label="Search workers by name, description or active task" autocomplete="off" autocorrect="off"
       oninput="searchQuery=this.value;document.getElementById('search-wrap').classList.toggle('has-value',!!this.value);onSearchInput()">
-    <button class="search-clear" onclick="event.stopPropagation();clearSearch()">&#x2715;</button>
+    <button class="search-clear" onclick="event.stopPropagation();clearSearch()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <button id="filters-btn" class="tile-btn filters-btn" onclick="openFiltersModal()" title="Filters — logs search, provider, model" aria-label="Filters">
     <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
@@ -858,7 +858,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="tile-btn" id="tile-sort-btn" onclick="event.stopPropagation();toggleSortMenu()" title="Sort workers" style="font-size:var(--fs-xs);font-weight:700;">A&#x2193;</button>
       <div class="sort-menu" id="sort-menu" style="display:none;"></div>
     </div>
-    <button class="tile-btn" id="tile-expand-btn" onclick="toggleExpand()" title="Expand active workers — click again to collapse all">&#x26A1;</button>
+    <button class="tile-btn" id="tile-expand-btn" onclick="toggleExpand()" title="Expand active workers — click again to collapse all"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></button>
   </div>
 </div>
 <div id="active-filters" class="active-filters"></div>
@@ -867,7 +867,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="session-read-notice"></div>
 <div id="offline-banner" class="offline-banner">
   <div class="offline-banner-header">
-    <span id="offline-banner-title">&#x26A0; Offline</span>
+    <span id="offline-banner-title"><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg> Offline</span>
     <button class="sync-btn" onclick="forceRetry()">Retry now</button>
   </div>
   <div id="offline-ops" class="offline-queue-ops"></div>
@@ -894,7 +894,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="board-search-wrap" style="flex:1;">
       <button class="btn" id="bf-add" onclick="_bfOpenMenu(event)" title="Add a filter" style="flex:0 0 auto;min-height:44px;">+ Filter</button>
       <input id="board-search" class="search-input" type="text" placeholder="Search or filter: is:rotting, status:doing, -worker:none" autocapitalize="off" autocorrect="off" spellcheck="false" oninput="boardSearchQuery=this.value;_boardActiveView='';_bfSyncHash();renderBoard()">
-      <button class="search-clear" onclick="document.getElementById('board-search').value='';boardSearchQuery='';_boardActiveView='';_bfSyncHash();renderBoard()">&#x2715;</button>
+      <button class="search-clear" onclick="document.getElementById('board-search').value='';boardSearchQuery='';_boardActiveView='';_bfSyncHash();renderBoard()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <button class="btn primary board-new-btn" onclick="openBoardAdd('todo')"><span class="board-new-label">+ New issue</span><span class="board-new-icon">+</span></button>
     <div class="board-owner-toggle">
@@ -902,10 +902,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button id="bo-agent" class="bv-btn" onclick="setBoardOwner('agent')" title="Worker issues">Workers</button>
     </div>
     <div class="board-view-toggle">
-      <button id="bv-list" class="bv-btn" onclick="setBoardView('list')" title="Dense list grouped by status">&#x2630;</button>
+      <button id="bv-list" class="bv-btn" onclick="setBoardView('list')" title="Dense list grouped by status"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
         <button id="bv-session" class="bv-btn" onclick="setBoardView('worker')" title="Group by worker">&#x25A4;</button>
-      <button id="bv-status" class="bv-btn" onclick="setBoardView('status')" title="Group by status">&#x2630;</button>
-      <button id="bv-smart" class="bv-btn" onclick="setBoardView('smart')" title="Smart board: derived status from durable facts">&#x2728;</button>
+      <button id="bv-status" class="bv-btn" onclick="setBoardView('status')" title="Group by status"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
+      <button id="bv-smart" class="bv-btn" onclick="setBoardView('smart')" title="Smart board: derived status from durable facts"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></button>
     </div>
     <!-- Export the CURRENT view. Reuses .board-view-toggle so it inherits the
          group styling and the 44px mobile touch targets already tuned for it,
@@ -980,7 +980,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="search-wrap sx-search" id="sched-search-wrap">
       <input class="search-input" id="sched-search" type="text" placeholder="Search schedules..." autocomplete="off" aria-label="Search schedules by title, worker, command, cadence or id"
         oninput="schedSearchQuery=this.value;document.getElementById('sched-search-wrap').classList.toggle('has-value',!!this.value);renderScheduler()">
-      <button class="search-clear" aria-label="Clear search" onclick="document.getElementById('sched-search').value='';schedSearchQuery='';document.getElementById('sched-search-wrap').classList.remove('has-value');renderScheduler()">&#x2715;</button>
+      <button class="search-clear" aria-label="Clear search" onclick="document.getElementById('sched-search').value='';schedSearchQuery='';document.getElementById('sched-search-wrap').classList.remove('has-value');renderScheduler()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <select id="sched-f-worker" class="input sx-filter" aria-label="Filter by worker" onchange="_sxFilters.worker=this.value;renderScheduler()"><option value="">All workers</option></select>
     <select id="sched-f-type" class="input sx-filter" aria-label="Filter by type" onchange="_sxFilters.type=this.value;renderScheduler()">
@@ -1343,7 +1343,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </select>
     <div id="files-bookmarks-list" style="display:flex;gap:var(--space-1);flex-wrap:nowrap;"></div>
     <button id="files-bm-add" onclick="_filesPinMenu(this)" style="background:none;border:1px dashed var(--border);border-radius:var(--radius-sm);color:var(--dim);font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-1-5);cursor:pointer;white-space:nowrap;flex-shrink:0;" title="Bookmark current folder">+</button>
-    <button id="files-lib-btn" onclick="_libOpen()" style="display:none;margin-left:auto;background:var(--accent);color:var(--shade);border:none;border-radius:var(--radius-sm);font-size:var(--fs-xs);font-weight:600;padding:var(--space-0-5) var(--space-2);cursor:pointer;white-space:nowrap;flex-shrink:0;" title="View this folder as a searchable library">&#x1F4DA; Library</button>
+    <button id="files-lib-btn" onclick="_libOpen()" style="display:none;margin-left:auto;background:var(--accent);color:var(--shade);border:none;border-radius:var(--radius-sm);font-size:var(--fs-xs);font-weight:600;padding:var(--space-0-5) var(--space-2);cursor:pointer;white-space:nowrap;flex-shrink:0;" title="View this folder as a searchable library"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg> Library</button>
   </div>
   <!-- Search: name filter by default; Contents = ripgrep FTS (AMUX-2420) -->
   <div class="files-search-row" style="padding:var(--space-1) var(--space-2-5);border-bottom:1px solid var(--border);flex-shrink:0;background:var(--card);display:flex;gap:var(--space-1-5);align-items:center;">
@@ -1379,7 +1379,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button id="fe-drawer-prev" class="btn fe-drawer-btn" type="button" onclick="_fdStep(-1)" aria-label="Previous file" title="Previous file (&#x2190; or &#x2191;)">&#x2039;</button>
       <button id="fe-drawer-next" class="btn fe-drawer-btn" type="button" onclick="_fdStep(1)" aria-label="Next file" title="Next file (&#x2192; or &#x2193;). In text: Space, PgUp/PgDn, Home/End scroll">&#x203A;</button>
       <button id="fe-drawer-open" class="btn fe-drawer-btn" type="button" onclick="_fdOpenFull()" title="Open in the viewer (Enter)">Open</button>
-      <button id="fe-drawer-close" class="btn fe-drawer-btn" type="button" onclick="_fdClose()" aria-label="Close the preview" title="Close the preview (Esc)">&#x2715;</button>
+      <button id="fe-drawer-close" class="btn fe-drawer-btn" type="button" onclick="_fdClose()" aria-label="Close the preview" title="Close the preview (Esc)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div id="fe-drawer-body" class="fe-drawer-body"></div>
     <div id="fe-drawer-meta" class="fe-drawer-meta"></div>
@@ -1389,7 +1389,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Library view: flat, searchable, faceted cover grid (ebook folders) -->
   <div id="files-library" style="display:none;flex-direction:column;flex:1;min-height:0;">
     <div style="padding:var(--space-1-5) var(--space-2-5);border-bottom:1px solid var(--border);display:flex;gap:var(--space-1-5);flex-wrap:wrap;align-items:center;background:var(--card);">
-      <button onclick="_libClose()" title="Back to file list" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-xs);padding:var(--space-1) var(--space-2);cursor:pointer;white-space:nowrap;">&#9776; Files</button>
+      <button onclick="_libClose()" title="Back to file list" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-xs);padding:var(--space-1) var(--space-2);cursor:pointer;white-space:nowrap;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg> Files</button>
       <input id="lib-search" type="search" placeholder="Search title, author, group&hellip;" autocomplete="off" oninput="_libRender()"
         style="flex:1;min-width:120px;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-1) var(--space-2);font-size:var(--fs-md);color:var(--text);outline:none;">
       <select id="lib-author" onchange="_libRender()" class="lib-facet"></select>
@@ -1587,7 +1587,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <details class="tasks-about row-note"><summary class="btn" aria-label="These are tasks, not board issues. What to know" title="These are tasks, not board issues. What to know">&#x24D8;</summary>
       <div class="row-note-body"><p><b>These are tasks, not board issues.</b></p>
       <p>A task is what each worker's model said it was working on, recorded each time its "Task:" line changed. The board is separate: a task links to a board card only when the worker took it from one, and workers with the board off have no cards at all.</p>
-      <p><span aria-hidden="true">&#x2709;</span> messages the worker received during the task · <span aria-hidden="true">&#x25A3;</span> its board card · open a task for its timeline of connections. Every link opens that thing on its own page.</p></div></details>
+      <p><span aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span> messages the worker received during the task · <span aria-hidden="true">&#x25A3;</span> its board card · open a task for its timeline of connections. Every link opens that thing on its own page.</p></div></details>
   </div>
   <div id="tasks-list" class="tasks-list"></div>
   <div id="tasks-pager" class="tasks-pager"></div>
@@ -1776,7 +1776,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="map-view" style="display:none;">
   <div class="map-sidebar" id="map-sidebar">
     <div class="map-sidebar-hdr">
-      <span class="map-sidebar-hdr-title">&#x1F4CD; My Map</span>
+      <span class="map-sidebar-hdr-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg> My Map</span>
       <div class="map-sidebar-hdr-btns">
         <button class="notes-new-btn" onclick="_mapAddPin()" title="Drop a pin on the map"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
         <button class="notes-toggle-btn" onclick="_mapToggleSidebar()" title="Collapse sidebar"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg></button>
@@ -1846,8 +1846,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="map-pins-pane" id="map-pins-pane">
     <div class="map-geocoder-wrap" id="map-geocoder-wrap">
       <div class="map-geocoder-input-row">
-        <input class="map-geocoder-input" id="map-geocoder-input" placeholder="&#x1F50D; Search places, addresses&#x2026;" autocomplete="off" oninput="_mapGeoSearch(this.value)" onkeydown="_mapGeoKeydown(event)">
-        <button class="map-geocoder-clear" id="map-geocoder-clear" onclick="_mapGeoClear()" title="Clear">&#x2715;</button>
+        <input class="map-geocoder-input" id="map-geocoder-input" placeholder="Search places, addresses&#x2026;" autocomplete="off" oninput="_mapGeoSearch(this.value)" onkeydown="_mapGeoKeydown(event)">
+        <button class="map-geocoder-clear" id="map-geocoder-clear" onclick="_mapGeoClear()" title="Clear"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div class="map-geocoder-results" id="map-geocoder-results"></div>
     </div>
@@ -1902,11 +1902,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <ol class="map-sw-laps" id="map-sw-laps"></ol>
       <div class="map-sw-past" id="map-sw-past"></div>
     </section>
-    <div class="map-drop-hint" id="map-drop-hint">&#x1F4CD; Click anywhere on the map to place a pin &mdash; Esc to cancel</div>
+    <div class="map-drop-hint" id="map-drop-hint"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg> Click anywhere on the map to place a pin &mdash; Esc to cancel</div>
     <div class="map-toolbar">
-      <button class="btn map-drop-btn" id="map-drop-btn" onclick="_mapToggleDropMode()" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Drop a pin by clicking the map">&#x1F4CD; Drop Pin</button>
+      <button class="btn map-drop-btn" id="map-drop-btn" onclick="_mapToggleDropMode()" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Drop a pin by clicking the map"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg> Drop Pin</button>
       <button class="btn" onclick="_mapLocateMe()" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Center map on my location">&#x25CE; Locate Me</button>
-      <button class="btn" onclick="_mapSetDefaultView()" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Save current zoom/center as default">&#x1F4BE; Save View</button>
+      <button class="btn" onclick="_mapSetDefaultView()" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Save current zoom/center as default"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Save View</button>
       <select class="input map-base-select" id="map-base-select" onchange="_mapSetBase(this.value)" title="Map style" aria-label="Map style">
         <option value="street">Street</option>
         <option value="light">Light</option>
@@ -1915,7 +1915,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <option value="terrain">Terrain</option>
       </select>
       <button class="btn" id="map-pins-btn" onclick="_mapTogglePins()" aria-pressed="false" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Hide pins on the map (the list stays)">Hide pins</button>
-      <button class="btn" id="map-sw-btn" onclick="_mapSwToggle()" aria-pressed="false" aria-controls="map-sw" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Stopwatch for time trials: time, distance, pace and splits from your phone's GPS">&#x23F1; Stopwatch</button>
+      <button class="btn" id="map-sw-btn" onclick="_mapSwToggle()" aria-pressed="false" aria-controls="map-sw" style="font-size:var(--fs-base);padding:var(--space-0-5) var(--space-2);" title="Stopwatch for time trials: time, distance, pace and splits from your phone's GPS"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg> Stopwatch</button>
       <span class="map-coords" id="map-coords"></span>
     </div>
   </div>
@@ -1940,7 +1940,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <label class="map-modal-field"><span class="map-modal-label">Status</span>
         <select id="map-pin-status" class="map-modal-input"><option value="">No status</option><option value="want">Want to go</option><option value="been">Been</option><option value="favorite">Favorite</option><option value="closed">Closed</option></select></label>
       <label class="map-modal-field"><span class="map-modal-label">Your rating</span>
-        <select id="map-pin-rating" class="map-modal-input"><option value="">No rating</option><option value="5">&#x2605;&#x2605;&#x2605;&#x2605;&#x2605;</option><option value="4">&#x2605;&#x2605;&#x2605;&#x2605;</option><option value="3">&#x2605;&#x2605;&#x2605;</option><option value="2">&#x2605;&#x2605;</option><option value="1">&#x2605;</option></select></label>
+        <select id="map-pin-rating" class="map-modal-input"><option value="">No rating</option><option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option></select></label>
     </div>
     <label class="map-modal-field"><span class="map-modal-label">Date (optional, adds it to your calendar)</span>
       <input id="map-pin-event" class="map-modal-input" type="datetime-local"></label>
@@ -2085,13 +2085,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="pages-grid"><div id="pages-list" class="pages-list"></div><div id="pub-internal" class="pub-cards"></div></div>
     </section>
     <section class="pages-sec pages-sec-public" aria-labelledby="pages-h-public">
-      <div class="pages-head"><span class="pages-icon" aria-hidden="true">&#x1F310;</span>
+      <div class="pages-head"><span class="pages-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
         <div class="pages-head-text"><h2 id="pages-h-public">Public apps</h2><p class="ui-help">An app on this machine for anyone with the link, no amux sign-in, until you turn it off.</p></div>
         <span class="pages-head-actions"><button class="btn primary" onclick="_pubNew('app')">Share an app</button></span></div>
       <div id="pub-apps" class="pub-cards"></div>
     </section>
     <section class="pages-sec pages-sec-files" aria-labelledby="pages-h-files">
-      <div class="pages-head"><span class="pages-icon" aria-hidden="true">&#x1F4C1;</span>
+      <div class="pages-head"><span class="pages-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
         <div class="pages-head-text"><h2 id="pages-h-files">Public files</h2><p class="ui-help">A file or folder for anyone with the link. Only what you add here is public.</p></div>
         <span class="pages-head-actions"><button class="btn primary" onclick="_pubNew('file')">Share a file</button></span></div>
       <div id="pub-files" class="pub-files"></div>
@@ -2126,8 +2126,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div style="display:flex;align-items:center;gap:var(--space-2);padding:0 0 var(--space-1) 0;flex-wrap:wrap;">
     <input id="torrent-magnet" type="text" placeholder="Paste magnet link or torrent URL…" style="flex:1;min-width:200px;font-size:var(--fs-lg);padding:var(--space-2) var(--space-3);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-family:inherit;" autocomplete="off">
     <button onclick="_torrentAdd()" style="padding:var(--space-2) var(--space-4);background:var(--accent);color:var(--on-solid);border:none;border-radius:var(--radius-md);font-size:var(--fs-lg);cursor:pointer;white-space:nowrap;">Add torrent</button>
-    <button onclick="_torrentBrowseDir()" style="padding:var(--space-2) var(--space-3);background:var(--card);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-md);font-size:var(--fs-lg);cursor:pointer;" title="Browse download folder">&#x1F4C2;</button>
-    <button onclick="_torrentShowSettings()" style="padding:var(--space-2) var(--space-3);background:var(--card);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-md);font-size:var(--fs-lg);cursor:pointer;" title="Settings">&#x2699;</button>
+    <button onclick="_torrentBrowseDir()" style="padding:var(--space-2) var(--space-3);background:var(--card);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-md);font-size:var(--fs-lg);cursor:pointer;" title="Browse download folder"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></button>
+    <button onclick="_torrentShowSettings()" style="padding:var(--space-2) var(--space-3);background:var(--card);color:var(--dim);border:1px solid var(--border);border-radius:var(--radius-md);font-size:var(--fs-lg);cursor:pointer;" title="Settings"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
   </div>
   <div id="torrent-settings" style="display:none;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-2-5) var(--space-3-5);">
     <div style="display:flex;align-items:center;gap:var(--space-2);">
@@ -2352,7 +2352,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button type="button" class="cv-me" id="cv-me" onclick="document.getElementById('cv-me-file').click()" aria-label="Change your picture" title="Your picture (click to change)"></button>
       <input type="file" id="cv-me-file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" onchange="_cvSetAvatar(_cvMeKey(), this.files[0]); this.value=''">
       <span class="cv-side-title">Messages</span>
-      <button type="button" class="btn cv-new-btn" id="cv-new-btn" onclick="_cvNewMessage()" aria-label="New message" title="New message">&#x270E;</button>
+      <button type="button" class="btn cv-new-btn" id="cv-new-btn" onclick="_cvNewMessage()" aria-label="New message" title="New message"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
       <button type="button" class="cv-side-toggle" id="cv-side-toggle" onclick="_cvToggleSide()" aria-expanded="true" aria-controls="cv-side" title="Collapse the sidebar">&#xAB;</button>
     </div>
     <div class="cv-search"><input class="input" id="cv-search" type="search" placeholder="Search messages, people, channels…" autocomplete="off"
@@ -2362,7 +2362,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <nav class="cv-nav">
       <button class="cv-item" data-cv="@mentions" onclick="_cvSelect('@mentions')"><span class="cv-ico">@</span><span class="cv-lbl">Mentions</span><span class="cv-badge cv-badge-red" id="cv-mentions-n"></span></button>
       <button class="cv-item" data-cv="@unread" onclick="_cvSelect('@unread')"><span class="cv-ico">&#x25CB;</span><span class="cv-lbl">Unread</span><span class="cv-badge" id="cv-unread-n"></span></button>
-      <button class="cv-item" data-cv="@all" id="cv-all-item" onclick="_cvSelect('@all')"><span class="cv-ico">&#x2709;</span><span class="cv-lbl">All messages</span></button>
+      <button class="cv-item" data-cv="@all" id="cv-all-item" onclick="_cvSelect('@all')"><span class="cv-ico"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span><span class="cv-lbl">All messages</span></button>
     </nav>
     <button type="button" class="cv-sec" data-sec="channels" onclick="_cvToggleSec('channels')" aria-expanded="true" aria-controls="cv-channels"><span class="cv-sec-caret" aria-hidden="true">&#x25BE;</span>Channels</button><div id="cv-channels" class="cv-nav"></div>
     <button type="button" class="cv-sec" data-sec="people" id="cv-people-sec" onclick="_cvToggleSec('people')" aria-expanded="true" aria-controls="cv-people"><span class="cv-sec-caret" aria-hidden="true">&#x25BE;</span>People</button><div id="cv-people" class="cv-nav"></div>
@@ -2375,7 +2375,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="cv-head-title" id="cv-title"></div>
         <div class="cv-head-meta" id="cv-meta"></div>
       </div>
-      <button type="button" class="btn cv-pins-btn" id="cv-pins-btn" hidden onclick="_cvShowPins()" aria-label="Pinned messages" title="Pinned messages">&#x1F4CC; <span id="cv-pins-n"></span></button>
+      <button type="button" class="btn cv-pins-btn" id="cv-pins-btn" hidden onclick="_cvShowPins()" aria-label="Pinned messages" title="Pinned messages"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg> <span id="cv-pins-n"></span></button>
       <div class="cv-head-people" id="cv-head-people"></div>
     </header>
     <div id="cv-posts" class="cv-posts" aria-live="polite" onscroll="_cvOnScroll(this)"></div>
@@ -2397,10 +2397,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="peek-more-wrap">
         <button type="button" class="peek-attach-btn" id="cv-more-btn" title="Attach / dictate" aria-label="More: attach, dictate, voice note" onclick="_cvMoreToggle(event, 'cv-more-menu')">&#x22EE;</button>
         <div class="peek-more-menu" id="cv-more-menu">
-          <button type="button" onclick="_cvMoreClose();document.getElementById('cv-file').click()">&#128206; Attach file</button>
-          <button type="button" onclick="_cvMoreClose();_cvDictate('cv-input')">&#127908; Dictate</button>
-          <button type="button" id="cv-mic" onclick="_cvMoreClose();_cvVoiceToggle('main')" title="The words are typed for you, and the audio is attached (remove either before sending)">&#x1F399; Voice note</button>
-          <button type="button" class="peek-more-danger" onclick="_cvMoreClose();_cvClearInput('main')" title="Clear the message box and any staged attachments">&#x1F5D1; Clear input</button>
+          <button type="button" onclick="_cvMoreClose();document.getElementById('cv-file').click()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg> Attach file</button>
+          <button type="button" onclick="_cvMoreClose();_cvDictate('cv-input')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
+          <button type="button" id="cv-mic" onclick="_cvMoreClose();_cvVoiceToggle('main')" title="The words are typed for you, and the audio is attached (remove either before sending)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Voice note</button>
+          <button type="button" class="peek-more-danger" onclick="_cvMoreClose();_cvClearInput('main')" title="Clear the message box and any staged attachments"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear input</button>
         </div>
       </div>
       <div class="send-split cv-send-split"><button class="btn primary send-split-main" id="cv-send" onclick="_cvSend()" aria-label="Send">Send</button></div>
@@ -2411,7 +2411,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        every worker already in the thread without a fresh @mention. -->
   <aside id="cv-thread" class="cv-thread" aria-label="Thread" hidden>
     <header class="cv-head">
-      <button class="btn cv-thread-close" onclick="_cvCloseThread()" aria-label="Close the thread">&#x2715;</button>
+      <button class="btn cv-thread-close" onclick="_cvCloseThread()" aria-label="Close the thread"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       <div class="cv-head-main"><div class="cv-head-title">Thread</div><div class="cv-head-meta" id="cv-thread-meta"></div></div>
     </header>
     <div id="cv-thread-posts" class="cv-posts"></div>
@@ -2426,9 +2426,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="peek-more-wrap">
         <button type="button" class="peek-attach-btn" title="Dictate / voice reply" aria-label="More: dictate, voice reply" onclick="_cvMoreToggle(event, 'cv-thread-more-menu')">&#x22EE;</button>
         <div class="peek-more-menu" id="cv-thread-more-menu">
-          <button type="button" onclick="_cvMoreClose();_cvDictate('cv-thread-input')">&#127908; Dictate</button>
-          <button type="button" class="cv-mic" onclick="_cvMoreClose();_cvVoiceToggle('thread')">&#x1F399; Voice reply</button>
-          <button type="button" class="peek-more-danger" onclick="_cvMoreClose();_cvClearInput('thread')">&#x1F5D1; Clear input</button>
+          <button type="button" onclick="_cvMoreClose();_cvDictate('cv-thread-input')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
+          <button type="button" class="cv-mic" onclick="_cvMoreClose();_cvVoiceToggle('thread')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Voice reply</button>
+          <button type="button" class="peek-more-danger" onclick="_cvMoreClose();_cvClearInput('thread')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear input</button>
         </div>
       </div>
       <div class="send-split cv-send-split"><button class="btn primary send-split-main" id="cv-thread-send" onclick="_cvSendThread()" aria-label="Reply">Send</button></div>
@@ -2442,10 +2442,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="msgs-topbar">
   <div id="msgs-modes" style="display:flex;gap:var(--space-1-5);margin-bottom:var(--space-2-5);flex-shrink:0;">
     <button class="msg-mode-btn active" id="msgmode-messages" onclick="_msgSetMode('messages')">Messages</button>
-    <button class="msg-mode-btn" id="msgmode-trends" onclick="_msgSetMode('trends')">&#x1F4C8; Trends</button>
+    <button class="msg-mode-btn" id="msgmode-trends" onclick="_msgSetMode('trends')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> Trends</button>
     <!-- AMUX-4664: Trends can only answer what its theme list already names.
          Ask is the open-ended half: any question, over these same messages. -->
-    <button class="msg-mode-btn" id="msgmode-ask" onclick="_msgSetMode('ask')">&#x1F4AC; Ask</button>
+    <button class="msg-mode-btn" id="msgmode-ask" onclick="_msgSetMode('ask')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask</button>
     <select id="trends-days" onchange="_trendsLoad()" style="display:none;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);margin-left:auto;">
       <option value="7">Last 7 days</option>
       <option value="14">Last 14 days</option>
@@ -2611,11 +2611,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <input id="bw-url" type="text" placeholder="https://example.com" class="bw-in" style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter')_bwGo()">
     <button class="bw-btn primary" onclick="_bwGo()">Go</button>
     <button id="bw-live-btn" class="bw-btn" onclick="_bwToggleLive()" title="Live auto-refresh">&#9658; Live</button>
-    <button class="bw-btn" onclick="_bwScreenshot()" title="Snapshot">&#128247;</button>
-    <button class="bw-btn" data-bw-chrome onclick="_bwIdentify()" title="AF-496 — amux opens a SECOND Chrome beside your own and they look identical. This raises the amux one and draws a blue bar across it naming its profile.">&#128269; Which window?</button>
+    <button class="bw-btn" onclick="_bwScreenshot()" title="Snapshot"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+    <button class="bw-btn" data-bw-chrome onclick="_bwIdentify()" title="AF-496 — amux opens a SECOND Chrome beside your own and they look identical. This raises the amux one and draws a blue bar across it naming its profile."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg> Which window?</button>
     <button class="bw-btn" data-bw-chrome onclick="_bwNewProfile()" title="Create a profile and sign in to it">&#43; Profile</button>
     <button class="bw-btn" data-bw-chrome onclick="_bwImportProfile()" title="Import cookies from Chrome, Firefox, etc.">&#8615; Import</button>
-    <button class="bw-btn" data-bw-chrome onclick="_bwSaveProfile()" title="Register current site to a profile">&#128190; Save</button>
+    <button class="bw-btn" data-bw-chrome onclick="_bwSaveProfile()" title="Register current site to a profile"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Save</button>
   </div>
   <details id="bw-routing" style="margin:0 var(--space-2) var(--space-2);padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);" data-bw-chrome>
     <summary>Browser route settings</summary>
@@ -2644,8 +2644,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="bw-btn" onclick="_bwKey('Backspace')" title="Backspace">&#9003;</button>
     <button class="bw-btn" onclick="_bwScroll(-1)" title="Scroll up">&#9650;</button>
     <button class="bw-btn" onclick="_bwScroll(1)" title="Scroll down">&#9660;</button>
-    <button id="bw-el-btn" class="bw-btn" onclick="_bwToggleElements()" title="Show clickable elements">&#9776; Elements</button>
-    <button id="bw-inspect-btn" data-bw-chrome class="bw-btn" onclick="_bwToggleInspect()" title="Console, network &amp; JS errors">&#128269; Inspect</button>
+    <button id="bw-el-btn" class="bw-btn" onclick="_bwToggleElements()" title="Show clickable elements"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg> Elements</button>
+    <button id="bw-inspect-btn" data-bw-chrome class="bw-btn" onclick="_bwToggleInspect()" title="Console, network &amp; JS errors"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg> Inspect</button>
   </div>
   <!-- Agent task row -->
   <div class="bw-row" data-bw-chrome>
@@ -2677,7 +2677,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button class="bw-btn bw-itab" data-itab="trail" onclick="_bwInspTab('trail')" style="padding:var(--space-0-5) var(--space-2);" title="Durable redacted browser actions for this worker">Trail <span id="bw-ic-trail" style="opacity:0.6;"></span></button>
         <span style="flex:1;"></span>
         <button class="bw-btn" style="padding:var(--space-0-5) var(--space-1-5);" onclick="_bwRefreshInspect()" title="Refresh">&#x21bb;</button>
-        <button class="bw-btn" style="padding:var(--space-0-5) var(--space-1-5);" onclick="_bwClearInspect()" title="Clear buffers">&#128465;</button>
+        <button class="bw-btn" style="padding:var(--space-0-5) var(--space-1-5);" onclick="_bwClearInspect()" title="Clear buffers"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg></button>
       </div>
       <div id="bw-inspect-list" style="flex:1;overflow:auto;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.4;"></div>
     </div>
@@ -2779,7 +2779,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <!-- Video player overlay -->
 <div id="video-overlay" style="display:none;position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 92%, transparent);z-index:9999;flex-direction:column;align-items:center;justify-content:center;" onclick="if(event.target===this)_closeVideo()">
   <div id="vp-container" style="position:relative;width:90vw;max-width:1200px;">
-    <div class="vp-heading"><div id="vp-title"></div><button onclick="_closeVideo()" aria-label="Close video" title="Close video">&#x2715;</button></div>
+    <div class="vp-heading"><div id="vp-title"></div><button onclick="_closeVideo()" aria-label="Close video" title="Close video"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
     <div style="position:relative;background:var(--shade);border-radius:var(--radius-lg);overflow:hidden;">
       <video id="video-player" playsinline webkit-playsinline x-webkit-airplay="allow" airplay="allow" preload="metadata" style="width:100%;max-height:75vh;display:block;"></video>
       <!-- Loading/error overlay -->
@@ -2797,13 +2797,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <button id="vp-play" onclick="_vpTogglePlay()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-4xl);cursor:pointer;padding:0;width:24px;">&#x25B6;</button>
           <span id="vp-time" style="color:color-mix(in srgb, var(--on-solid) 70%, transparent);font-size:var(--fs-sm);font-family:var(--font-mono);min-width:100px;">0:00 / 0:00</span>
           <div style="flex:1;"></div>
-          <button id="vp-pip" onclick="_vpPiP()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-lg);cursor:pointer;padding:0;display:none;" title="Picture-in-Picture">&#x1F5BC;</button>
-          <button id="vp-airplay" onclick="_vpAirPlay()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-lg);cursor:pointer;padding:0;display:none;" title="AirPlay">&#x1F4E1;</button>
+          <button id="vp-pip" onclick="_vpPiP()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-lg);cursor:pointer;padding:0;display:none;" title="Picture-in-Picture"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></button>
+          <button id="vp-airplay" onclick="_vpAirPlay()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-lg);cursor:pointer;padding:0;display:none;" title="AirPlay"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></button>
           <div id="vp-volume-wrap" style="display:flex;align-items:center;gap:var(--space-1);">
-            <button id="vp-mute" onclick="_vpToggleMute()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-xl);cursor:pointer;padding:0;">&#x1F50A;</button>
+            <button id="vp-mute" onclick="_vpToggleMute()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-xl);cursor:pointer;padding:0;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button>
             <input id="vp-volume" type="range" min="0" max="1" step="0.05" value="1" oninput="_vpSetVolume(this.value)" style="width:70px;accent-color:var(--accent);cursor:pointer;">
           </div>
-          <button onclick="_vpFullscreen()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-xl);cursor:pointer;padding:0;" title="Fullscreen">&#x26F6;</button>
+          <button onclick="_vpFullscreen()" style="background:none;border:none;color:var(--on-solid);font-size:var(--fs-xl);cursor:pointer;padding:0;" title="Fullscreen"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
 
         </div>
       </div>
@@ -2823,7 +2823,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Reading line at 33% -->
   <div id="tp-reading-line" style="position:absolute;top:33%;left:0;right:0;height:2px;background:linear-gradient(to right,transparent,color-mix(in srgb, var(--yellow) 90%, var(--on-solid)) 20%,color-mix(in srgb, var(--yellow) 90%, var(--on-solid)) 80%,transparent);pointer-events:none;opacity:0.5;"></div>
   <!-- Top-right close -->
-  <button onclick="_tpClose()" style="position:absolute;top:14px;right:18px;background:color-mix(in srgb, var(--shade) 50%, transparent);border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-md);color:var(--on-solid);padding:var(--space-1-5) var(--space-3);font-size:var(--fs-xl);cursor:pointer;z-index:2;">&#x2715; Close</button>
+  <button onclick="_tpClose()" style="position:absolute;top:14px;right:18px;background:color-mix(in srgb, var(--shade) 50%, transparent);border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-md);color:var(--on-solid);padding:var(--space-1-5) var(--space-3);font-size:var(--fs-xl);cursor:pointer;z-index:2;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Close</button>
   <!-- Bottom toolbar -->
   <div id="tp-toolbar" style="position:absolute;bottom:20px;left:50%;transform:translateX(-50%);background:color-mix(in srgb, color-mix(in srgb, var(--pink) 4%, var(--bg)) 92%, transparent);backdrop-filter:blur(8px);border:1px solid color-mix(in srgb, var(--shade) 80%, var(--on-solid));border-radius:var(--radius-xl);padding:var(--space-2-5) var(--space-3-5);display:flex;align-items:center;gap:var(--space-3-5);font-size:var(--fs-lg);transition:opacity 0.3s;z-index:2;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 40px);">
     <button id="tp-play" onclick="_tpToggle()" style="background:color-mix(in srgb, var(--purple) 80%, var(--card));border:none;color:var(--on-solid);width:40px;height:40px;border-radius:var(--radius-round);font-size:var(--fs-3xl);cursor:pointer;">&#x25B6;</button>
@@ -2841,7 +2841,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button id="tp-cam-btn" onclick="_tpCameraToggle()" title="Front camera preview (C)" style="background:none;border:1px solid color-mix(in srgb, var(--shade) 67%, var(--on-solid));color:var(--on-solid);padding:var(--space-1-5) var(--space-2-5);border-radius:var(--radius-md);cursor:pointer;">Camera</button>
     <button id="tp-rec-btn" onclick="_tpRecordToggle()" title="Record yourself with the front camera while the script scrolls" style="background:none;border:1px solid color-mix(in srgb, var(--red) 95%, var(--shade));color:var(--on-solid);padding:var(--space-1-5) var(--space-2-5);border-radius:var(--radius-md);cursor:pointer;">&#x25CF; Rec</button>
     <button id="tp-save-btn" onclick="_tpRecordRetrySave()" title="Save the last take again" style="display:none;background:none;border:1px solid color-mix(in srgb, var(--yellow) 90%, var(--on-solid));color:var(--on-solid);padding:var(--space-1-5) var(--space-2-5);border-radius:var(--radius-md);cursor:pointer;">Save take</button>
-    <button onclick="_tpFullscreen()" title="Fullscreen (F)" style="background:none;border:1px solid color-mix(in srgb, var(--shade) 67%, var(--on-solid));color:var(--on-solid);padding:var(--space-1-5) var(--space-2-5);border-radius:var(--radius-md);cursor:pointer;">&#x26F6;</button>
+    <button onclick="_tpFullscreen()" title="Fullscreen (F)" style="background:none;border:1px solid color-mix(in srgb, var(--shade) 67%, var(--on-solid));color:var(--on-solid);padding:var(--space-1-5) var(--space-2-5);border-radius:var(--radius-md);cursor:pointer;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
   </div>
 </div>
 
@@ -2878,7 +2878,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <option value="used">Sort: Usage</option><option value="recent">Sort: Recently used</option><option value="created">Sort: Recently created</option><option value="edited">Sort: Recently edited</option><option value="name">Sort: Name</option>
           </select>
           <div class="sk-viewtoggle" role="group" aria-label="Layout">
-            <button class="btn" id="skills-view-list" aria-pressed="true" onclick="_skillsLayoutSet('list')">&#x2630; List</button>
+            <button class="btn" id="skills-view-list" aria-pressed="true" onclick="_skillsLayoutSet('list')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg> List</button>
             <button class="btn" id="skills-view-grid" aria-pressed="false" onclick="_skillsLayoutSet('grid')">&#x25A6; Grid</button>
           </div>
         </div>
@@ -2903,8 +2903,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <ul id="skills-groups" class="sk-groups"></ul>
         </section>
         <section class="sk-panel sk-tip" id="skills-tip">
-          <button class="sk-tip-x" aria-label="Dismiss tip" onclick="_skillsTipDismiss()">&#x2715;</button>
-          <div class="sk-tip-title">&#x1F4A1; Tip</div>
+          <button class="sk-tip-x" aria-label="Dismiss tip" onclick="_skillsTipDismiss()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+          <div class="sk-tip-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg> Tip</div>
           <div>Pin the skills you use most: a pinned skill is listed first here and sits one tap away in every worker's composer quick bar.</div>
         </section>
       </aside>
@@ -2936,7 +2936,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="draw-lib-scrim" id="draw-lib-scrim" onclick="_drawToggleLib(false)"></div>
   <section class="draw-main">
     <header class="draw-head">
-      <button class="draw-icon-btn draw-lib-open" id="draw-lib-open" onclick="_drawToggleLib(true)" aria-label="Show library" title="Library">&#x2630;</button>
+      <button class="draw-icon-btn draw-lib-open" id="draw-lib-open" onclick="_drawToggleLib(true)" aria-label="Show library" title="Library"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
       <div class="draw-title-wrap">
         <div class="draw-title-row">
           <input id="draw-title" class="draw-title" aria-label="Drawing name" spellcheck="false" onkeydown="_drawTitleKey(event)" onchange="_drawRename(this.value)">
@@ -2946,9 +2946,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       </div>
       <div class="draw-actions">
         <button class="btn draw-act" onclick="_drawNew()" title="New drawing" aria-label="New drawing"><span class="draw-act-ico">+</span><span class="draw-act-lbl">New</span></button>
-        <button class="btn draw-act draw-act-folder" id="draw-folder-btn" onclick="_drawDirPopHere(this)" title="Folder" aria-label="Choose folder"><span class="draw-act-ico">&#x1F4C1;</span></button>
+        <button class="btn draw-act draw-act-folder" id="draw-folder-btn" onclick="_drawDirPopHere(this)" title="Folder" aria-label="Choose folder"><span class="draw-act-ico"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span></button>
         <button class="btn draw-act" id="draw-live-btn" onclick="_drawToggleLive()" title="Live mode: canvas only, compact pen" aria-label="Live mode"><span class="draw-act-ico">&#x25C9;</span><span class="draw-act-lbl">Live mode</span></button>
-        <button class="btn draw-act" onclick="_drawOpenSend()" title="Send to a worker" aria-label="Send to worker"><span class="draw-act-ico">&#x27A4;</span><span class="draw-act-lbl">Send to worker</span></button>
+        <button class="btn draw-act" onclick="_drawOpenSend()" title="Send to a worker" aria-label="Send to worker"><span class="draw-act-ico"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/><path d="M6 12h16"/></svg></span><span class="draw-act-lbl">Send to worker</span></button>
         <div class="draw-menu-wrap">
           <button class="btn draw-act" id="draw-export-btn" onclick="_drawToggleExportMenu(event)" aria-haspopup="menu" aria-expanded="false" title="Export" aria-label="Export"><span class="draw-act-ico">&#x21E9;</span><span class="draw-act-lbl">Export &#x25BE;</span></button>
           <div id="draw-export-menu" class="draw-menu" role="menu" hidden>
@@ -2973,21 +2973,21 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <span class="draw-selbar-lbl" id="draw-selbar-lbl">Selection</span>
         <button class="btn" onclick="_drawSaveSelectionToLib()">Save to library</button>
         <button class="btn" id="draw-lock-btn" onclick="_drawToggleLock()">Lock</button>
-        <button class="btn danger" id="draw-delete-sel-btn" onclick="_drawDeleteSelection()" title="Delete the selection (Delete key)" aria-label="Delete selection">&#x1F5D1; Delete</button>
+        <button class="btn danger" id="draw-delete-sel-btn" onclick="_drawDeleteSelection()" title="Delete the selection (Delete key)" aria-label="Delete selection"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Delete</button>
       </div>
       <div class="draw-snapbar" id="draw-snapbar" role="toolbar" aria-label="Snapping">
         <button class="draw-snap" data-repeatable id="draw-snap-grid" aria-pressed="false" onclick="_drawToggleSnap('grid')" title="Snap to grid (hold Ctrl/Cmd to bypass)"><span class="draw-snap-ico">#</span><span class="draw-snap-lbl">Grid</span><span class="draw-snap-state"></span></button>
         <button class="draw-snap" data-repeatable id="draw-snap-align" aria-pressed="false" onclick="_drawToggleSnap('align')" title="Snap to other objects (hold Ctrl/Cmd to bypass)"><span class="draw-snap-ico">&#x2261;</span><span class="draw-snap-lbl">Align</span><span class="draw-snap-state"></span></button>
         <button class="draw-snap" data-repeatable id="draw-snap-connect" aria-pressed="false" onclick="_drawToggleSnap('connect')" title="Arrows bind to shapes (hold Ctrl/Cmd to bypass)"><span class="draw-snap-ico">&#x2194;</span><span class="draw-snap-lbl">Connect</span><span class="draw-snap-state"></span></button>
-        <button class="draw-snap draw-snap-fs" onclick="_drawFullscreen()" title="Full screen" aria-label="Full screen"><span class="draw-snap-ico">&#x26F6;</span></button>
+        <button class="draw-snap draw-snap-fs" onclick="_drawFullscreen()" title="Full screen" aria-label="Full screen"><span class="draw-snap-ico"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span></button>
       </div>
       <div class="draw-penbar" id="draw-penbar" role="toolbar" aria-label="Pen" hidden>
         <div class="draw-pen-colors" id="draw-pen-colors"></div>
         <div class="draw-pen-widths" id="draw-pen-widths"></div>
-        <button class="draw-pen-tool" data-repeatable id="draw-pen-freedraw" onclick="_drawPenTool('freedraw')" title="Pen" aria-label="Pen">&#x270E;</button>
+        <button class="draw-pen-tool" data-repeatable id="draw-pen-freedraw" onclick="_drawPenTool('freedraw')" title="Pen" aria-label="Pen"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
         <button class="draw-pen-tool" data-repeatable id="draw-pen-eraser" onclick="_drawPenTool('eraser')" title="Eraser" aria-label="Eraser">&#x232B;</button>
         <button class="draw-pen-tool" data-repeatable id="draw-pen-laser" onclick="_drawPenTool('laser')" title="Laser pointer" aria-label="Laser pointer">&#x2726;</button>
-        <button class="draw-pen-tool" data-repeatable onclick="_drawToggleLive()" title="Exit live mode" aria-label="Exit live mode">&#x2715;</button>
+        <button class="draw-pen-tool" data-repeatable onclick="_drawToggleLive()" title="Exit live mode" aria-label="Exit live mode"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
     <footer class="draw-status">
@@ -3007,7 +3007,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <span class="sx-detail-ico" aria-hidden="true">&#x25B6;</span>
       <code class="sched-id-badge" id="sched-detail-id" title="Schedule id: click to copy"></code>
       <span id="sched-detail-status"></span>
-      <button class="modal-close sx-detail-close" onclick="closeSchedDetail()" aria-label="Close details">&#x2715;</button>
+      <button class="modal-close sx-detail-close" onclick="closeSchedDetail()" aria-label="Close details"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <h3 id="sched-detail-title" class="sx-detail-title"></h3>
     <div class="sx-tabs" role="tablist" aria-label="Schedule detail sections">
@@ -3031,7 +3031,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <h3 id="sched-modal-title">Create Schedule</h3>
         <p id="sched-modal-sub">Set up a new scheduled task to run a command or trigger a worker.</p>
       </div>
-      <button class="modal-close" onclick="closeSchedModal()" aria-label="Close">&#x2715;</button>
+      <button class="modal-close" onclick="closeSchedModal()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div class="sx-create-main">
       <nav class="sx-create-nav" aria-label="Schedule form sections">
@@ -3056,7 +3056,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               </label>
               <label class="sx-type-card" for="sched-kind-tmux">
                 <input type="radio" name="sched-kind" id="sched-kind-tmux" value="tmux" checked onchange="updateSchedKindUI()">
-                <span class="sx-type-ico sx-ico-tmux" aria-hidden="true">&#x2709;</span>
+                <span class="sx-type-ico sx-ico-tmux" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span>
                 <span class="sx-type-text"><b>Trigger a worker</b><span>Send a message to a worker. Every run is a full model turn, which costs money.</span></span>
               </label>
             </div>
@@ -3357,7 +3357,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div id="tmpl-selected-wrap" style="display:none;">
           <span class="tmpl-selected-chip" id="tmpl-selected-chip">
             <span id="tmpl-selected-text"></span>
-            <button onclick="_clearTemplate()" title="Remove template">&#x2715;</button>
+            <button onclick="_clearTemplate()" title="Remove template"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
           </span>
         </div>
         <div id="tmpl-loading" style="font-size:var(--fs-sm);color:var(--dim);padding:var(--space-1) 0;">Loading templates…</div>
@@ -3381,7 +3381,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="create-branch-wrap" style="margin-top:var(--space-2);display:none;">
         <div style="display:flex;gap:var(--space-1-5);align-items:center;">
           <input id="create-branch" type="text" placeholder="worker/my-project" autocomplete="off" autocorrect="off" style="flex:1;" oninput="_onBranchInput(this.value);_filterBranches()" onfocus="_loadExistingBranches()">
-          <button class="btn" id="create-branch-suggest-btn" onclick="_suggestBranch()" title="Ask Claude to suggest branch names" style="flex-shrink:0;font-size:var(--fs-xl);">✨</button>
+          <button class="btn" id="create-branch-suggest-btn" onclick="_suggestBranch()" title="Ask Claude to suggest branch names" style="flex-shrink:0;font-size:var(--fs-xl);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></button>
         </div>
         <div id="create-branch-existing" style="display:none;flex-wrap:wrap;gap:var(--space-1);margin-top:var(--space-2);max-height:120px;overflow-y:auto;"></div>
         <div id="create-branch-suggestions" style="display:none;flex-wrap:wrap;gap:var(--space-1-5);margin-top:var(--space-2);"></div>
@@ -3440,7 +3440,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- min-width was a flat 400px, i.e. wider than a 390px phone: the box hung
        10px off the right edge. min() keeps the desktop width but lets it shrink. -->
   <div class="edit-box" style="min-width:min(400px, 100%);max-width:560px;">
-    <h3>&#x1F5A5; Connect iTerm2 pane</h3>
+    <h3><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg> Connect iTerm2 pane</h3>
     <p style="font-size:var(--fs-md);color:var(--dim);margin:0 0 var(--space-3);">Pick an open iTerm2 pane to watch and send messages to from amux.</p>
     <div id="iterm2-pane-list" style="max-height:300px;overflow-y:auto;margin-bottom:var(--space-3-5);display:flex;flex-direction:column;gap:var(--space-1-5);">
       <div style="color:var(--dim);font-size:var(--fs-lg);text-align:center;padding:var(--space-5);">Loading iTerm2 panes…</div>
@@ -3536,14 +3536,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         </button>
         <div class="peek-more-dropdown" id="peek-more-dropdown" role="menu"></div>
       </div>
-      <button class="btn peek-toolbar-btn" id="peek-close-btn" onclick="closePeek()" title="Close worker" aria-label="Close worker">&#x2715;</button>
+      <button class="btn peek-toolbar-btn" id="peek-close-btn" onclick="closePeek()" title="Close worker" aria-label="Close worker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div class="peek-find-wrap" id="peek-search-wrap" hidden>
       <input class="search-input" id="peek-search" type="search" placeholder="Find in terminal…" aria-label="Find in terminal" autocomplete="off" autocorrect="off"
         oninput="_peekSearchTyped(this.value)"
         onkeydown="if(event.key==='Enter'){event.preventDefault();_peekSearchFlush();if(!_peekMatches.length&&!_peekTabMode()){_peekDeepSearch();}else{event.shiftKey?peekSearchPrev():peekSearchNext();}}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();togglePeekFind(false);}">
       <span class="peek-find-count" id="peek-search-count" aria-live="polite"></span>
-      <button class="search-clear" onclick="clearPeekSearch();document.getElementById('peek-search').focus()" title="Clear search" aria-label="Clear terminal search">&#x2715;</button>
+      <button class="search-clear" onclick="clearPeekSearch();document.getElementById('peek-search').focus()" title="Clear search" aria-label="Clear terminal search"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       <div class="peek-deep-results" id="peek-deep-results" hidden></div>
     </div>
   </div>
@@ -3551,7 +3551,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="peek-focus-bar" id="peek-focus-bar">
     <h3 id="peek-focus-title"></h3>
     <button class="btn" onclick="_peekFocusBarExpand()" title="Show controls">&#x25BE; Expand</button>
-    <button class="btn" onclick="closePeek()" style="font-size:var(--fs-3xl);line-height:1;padding:var(--space-1) var(--space-2);">&#x2715;</button>
+    <button class="btn" onclick="closePeek()" style="font-size:var(--fs-3xl);line-height:1;padding:var(--space-1) var(--space-2);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <!-- Tab bar -->
   <div class="peek-tabs" onwheel="_peekTabsWheel(event)">
@@ -3589,7 +3589,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <!-- Working directory bar -->
   <div class="peek-dir-bar">
-    <span style="flex-shrink:0;opacity:0.6;">&#x1F4C1;</span>
+    <span style="flex-shrink:0;opacity:0.6;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
     <span id="peek-dir-text" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-directory')" title="Browse directory" style="cursor:pointer;text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:2px;"></span>
     <span id="peek-dir-branch" class="peek-dir-branch" style="display:none;"></span>
   </div>
@@ -3623,7 +3623,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="peek-status" class="overlay-status" onclick="_peekGeoDebug()" title="Tap for layout debug"></div>
     <div class="peek-cmd-bar">
       <button class="peek-cmd-toggle" id="peek-cmd-toggle" onclick="togglePeekCmd()">&#x25BC; Send command</button>
-      <button id="peek-pending-pill" onclick="setPeekTab('messages')" style="display:none;margin:0 auto var(--space-1);background:color-mix(in srgb, var(--yellow) 14%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 40%, transparent);color:var(--yellow);font-size:var(--fs-xs);font-weight:600;padding:var(--space-0-5) var(--space-3);border-radius:var(--radius-2xl);cursor:pointer;" title="Messages queued locally — will send when the server is reachable. Tap to view.">&#x23F3; queued</button>
+      <button id="peek-pending-pill" onclick="setPeekTab('messages')" style="display:none;margin:0 auto var(--space-1);background:color-mix(in srgb, var(--yellow) 14%, transparent);border:1px solid color-mix(in srgb, var(--yellow) 40%, transparent);color:var(--yellow);font-size:var(--fs-xs);font-weight:600;padding:var(--space-0-5) var(--space-3);border-radius:var(--radius-2xl);cursor:pointer;" title="Messages queued locally — will send when the server is reachable. Tap to view."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg> queued</button>
       <div class="peek-cmd-row open" id="peek-cmd-row" style="flex-wrap:wrap;">
         <div class="voice-status" id="voice-status"><span id="voice-status-text"></span></div>
         <div class="chips" style="width:100%;margin:0;" id="peek-chips"></div>
@@ -3638,7 +3638,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             onbeforeinput="slashAcBeforeInput(event)"
             onpaste="handlePeekPaste(event)"></textarea>
           <div class="composer-grip" id="peek-composer-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the message box (double-click to reset)" title="Drag to resize · double-click to reset"></div>
-          <button type="button" class="peek-input-expand" id="peek-input-expand" title="Expand to full screen" onclick="_expandPeekInput()">&#x26F6;</button>
+          <button type="button" class="peek-input-expand" id="peek-input-expand" title="Expand to full screen" onclick="_expandPeekInput()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
           <div id="slash-ac-list" class="ac-list slash-ac"></div>
         </div>
         <input type="file" id="peek-file-input" multiple
@@ -3646,18 +3646,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <div class="peek-more-wrap">
           <button class="peek-attach-btn" id="peek-composer-more-btn" title="Attach / history" onclick="_togglePeekMore(event)">&#x22EE;</button>
           <div class="peek-more-menu" id="peek-more-menu">
-            <button type="button" onclick="_peekMoreClose();document.getElementById('peek-file-input').click()">&#128206; Attach file</button>
-            <button type="button" onclick="_peekMoreClose();openCmdHistoryModal(peekSession||'')">&#x1F551; Message history</button>
-            <button type="button" onclick="_peekMoreClose();_openSavedMessages()">&#128190; Saved messages</button>
-            <button type="button" onclick="_peekMoreClose();_dictOpenPopup()">&#127908; Dictate</button>
-            <button type="button" onclick="_peekMoreClose();setPeekTab('dictation')">&#128220; Dictation history</button>
-            <button type="button" onclick="_peekMoreClose();_readLatestMessage(peekSession)" title="Read the worker's most recent full message aloud">&#x1F50A; Read aloud latest</button>
-            <button type="button" onclick="_peekMoreClose();setPeekTab('readalouds')">&#x1F50A; Read-aloud history</button>
+            <button type="button" onclick="_peekMoreClose();document.getElementById('peek-file-input').click()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg> Attach file</button>
+            <button type="button" onclick="_peekMoreClose();openCmdHistoryModal(peekSession||'')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</button>
+            <button type="button" onclick="_peekMoreClose();_openSavedMessages()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</button>
+            <button type="button" onclick="_peekMoreClose();_dictOpenPopup()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg> Dictate</button>
+            <button type="button" onclick="_peekMoreClose();setPeekTab('dictation')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg> Dictation history</button>
+            <button type="button" onclick="_peekMoreClose();_readLatestMessage(peekSession)" title="Read the worker's most recent full message aloud"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read aloud latest</button>
+            <button type="button" onclick="_peekMoreClose();setPeekTab('readalouds')"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read-aloud history</button>
             <!-- Last, and separated: the only DESTRUCTIVE entry in this menu.
                  Everything above opens something; this throws work away, so it
                  does not sit where a thumb lands by accident reaching for
                  "Attach file" at the top. -->
-            <button type="button" class="peek-more-danger" onclick="_peekMoreClose();_peekClearInput()" title="Clear the composer: text, saved draft, and any staged attachments">&#x1F5D1; Clear input</button>
+            <button type="button" class="peek-more-danger" onclick="_peekMoreClose();_peekClearInput()" title="Clear the composer: text, saved draft, and any staged attachments"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear input</button>
           </div>
           <!-- The listening pill: live volume bars + timer, right above the
                composer. Stop → transcribe → text lands in the input. -->
@@ -3674,15 +3674,15 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
               <span id="dict-popup-status" class="dict-popup-status">Listening…</span>
             </div>
             <div class="dict-popup-btns">
-              <button class="btn" onclick="_dictClosePopup(true)" title="Discard (Esc)" aria-label="Discard">&#x2715;</button>
-              <button class="btn primary" onclick="_dictStopRec()" title="Done: put the text in" aria-label="Done">&#x2713;</button>
+              <button class="btn" onclick="_dictClosePopup(true)" title="Discard (Esc)" aria-label="Discard"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              <button class="btn primary" onclick="_dictStopRec()" title="Done: put the text in" aria-label="Done"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>
             </div>
           </div>
         </div>
         <div class="send-split"><button class="btn primary send-split-main" onpointerdown="event.preventDefault();_tapTraceEv('pointerdown')" onpointerup="_tapTraceEv('pointerup');_btnFire(event, sendPeekCmd)" onpointercancel="_tapTraceEv('pointercancel')" ontouchstart="_btnTouchStart(event)" ontouchend="_btnTouchEnd(event, sendPeekCmd)" onclick="_tapTraceEv('click');_btnFire(event, sendPeekCmd)">Send</button><button class="btn primary send-split-arrow" onpointerdown="event.preventDefault()" onpointerup="_btnFire(event, () => _toggleSendMode(event))" ontouchstart="_btnTouchStart(event)" ontouchend="_btnTouchEnd(event, () => _toggleSendMode(event))" onclick="_btnFire(event, () => _toggleSendMode(event))" title="Switch send mode">&#x25BC;</button></div>
       </div>
       <!-- Drag-over hint (shown by CSS when drag-over class is on peek-overlay) -->
-      <div class="peek-drag-hint" style="display:none;">&#128206; Drop to attach</div>
+      <div class="peek-drag-hint" style="display:none;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.234 20.252 21 12.3"/><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"/></svg> Drop to attach</div>
       <!-- Fullscreen compose overlay (expand button in the input's corner) -->
       <div id="peek-input-fs" class="peek-input-fs">
         <div class="peek-input-fs-bar">
@@ -3704,7 +3704,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="psp-panes" class="psp-panes"></div>
     <div class="peek-split-files-header">
       <div id="psf-breadcrumb" style="flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;"></div>
-      <button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="togglePeekSplit()">&#x2715;</button>
+      <button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="togglePeekSplit()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div class="fe-col-headers psf-col-headers" id="psf-col-headers">
       <div class="fe-col-hdr" onclick="_psfSetSort('name')"><input type="checkbox" class="fe-check-all" data-fsel-body="#psf-body" title="Select all" aria-label="Select all" onclick="event.stopPropagation()">Name</div>
@@ -3775,7 +3775,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
          layout rather than by markup. -->
     <div class="peek-tasks-add peek-board-toolbar" style="gap:var(--space-2);">
       <div class="board-view-toggle" style="flex:0 0 auto;">
-        <button id="piv-list" class="bv-btn" onclick="setPeekIssuesView('list')" title="List view">&#x2630;</button>
+        <button id="piv-list" class="bv-btn" onclick="setPeekIssuesView('list')" title="List view"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></button>
         <button id="piv-kanban" class="bv-btn" onclick="setPeekIssuesView('kanban')" title="Board view">&#x25A4;</button>
       </div>
       <button id="piv-scope" class="btn" style="flex:0 0 auto;font-size:var(--fs-xs);padding:var(--space-1) var(--space-2);" onclick="togglePeekIssuesAll()" title="Toggle between this worker's issues and all workers'">This worker</button>
@@ -3805,7 +3805,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
                autocapitalize="off" autocorrect="off" spellcheck="false"
                oninput="_peekIssuesQuery=this.value;_bfTarget='peek';_bfRenderChips();renderPeekIssues()">
         <button class="search-clear"
-                onclick="document.getElementById('peek-issues-search').value='';_peekIssuesQuery='';_bfRenderChips();renderPeekIssues()">&#x2715;</button>
+                onclick="document.getElementById('peek-issues-search').value='';_peekIssuesQuery='';_bfRenderChips();renderPeekIssues()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </span>
       <button class="btn primary pbt-compact" style="flex:0 0 auto;font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);white-space:nowrap;" onclick="openBoardAdd('backlog')"><span class="pbt-text">+ New issue</span><span class="pbt-ico" aria-hidden="true">+</span></button>
     </div>
@@ -3842,7 +3842,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <details class="tasks-about row-note"><summary class="btn" aria-label="These are tasks, not board issues. What to know" title="These are tasks, not board issues. What to know">&#x24D8;</summary>
         <div class="row-note-body"><p><b>These are tasks, not board issues.</b></p>
       <p>A task is what this worker's model said it was working on, recorded each time its "Task:" line changed. The board is separate: a task links to a board card only when the worker took it from one, and workers with the board off have no cards at all.</p>
-      <p><span aria-hidden="true">&#x2709;</span> messages the worker received during the task · <span aria-hidden="true">&#x25A3;</span> its board card · open a task for its timeline of connections. Every link opens that thing on its own page.</p></div></details>
+      <p><span aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span> messages the worker received during the task · <span aria-hidden="true">&#x25A3;</span> its board card · open a task for its timeline of connections. Every link opens that thing on its own page.</p></div></details>
     </div>
     <div id="peek-tasks-list" class="tasks-list"></div>
     <div id="peek-tasks-pager" class="tasks-pager"></div>
@@ -3851,7 +3851,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="peek-tasks-add" style="gap:var(--space-2);padding:var(--space-2) var(--space-2-5);">
       <input type="search" id="peek-messages-search" placeholder="Search messages sent to this worker&hellip;" oninput="_peekMessagesRender()"
         style="flex:1;min-width:140px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-1) var(--space-2-5);font-size:var(--fs-md);color:var(--text);outline:none;">
-      <button type="button" class="btn cv-pins-btn" id="pm-pins-btn" hidden onclick="_pmShowPins()" aria-label="Pinned" title="Pinned messages and files">&#x1F4CC; <span id="pm-pins-n"></span></button>
+      <button type="button" class="btn cv-pins-btn" id="pm-pins-btn" hidden onclick="_pmShowPins()" aria-label="Pinned" title="Pinned messages and files"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg> <span id="pm-pins-n"></span></button>
       <!-- The kind chips ride in this row on wide screens (one control row per
            tab, 2026-10-23); they scroll sideways when there are many. -->
       <div id="peek-messages-filter" style="display:flex;gap:var(--space-1);flex:0 1 auto;min-width:0;max-width:50%;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;align-items:center;"></div>
@@ -3861,14 +3861,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <select id="peek-msgs-kind" class="pm-narrow" aria-label="Show messages from" onchange="_peekMsgSetFilter(this.value)"></select>
       <span id="peek-messages-count" style="font-size:var(--fs-xs);color:var(--dim);align-self:center;white-space:nowrap;"></span>
       <button class="btn pm-wide" id="peek-ask-toggle" onclick="_peekAskToggle()" title="Ask a question about this worker's messages"
-        style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:0 0 auto;">&#x1F4AC; Ask</button>
+        style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:0 0 auto;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask</button>
       <button class="btn pm-wide" onclick="_exportMessageHistory()" title="Export full message history as JSON"
         style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:0 0 auto;">Export</button>
       <!-- Phone: Ask and Export fold into an ellipsis so search keeps the row (Ethan, 2026-10-01). -->
       <details class="worker-group-menu pm-more" id="peek-msgs-more">
         <summary aria-label="More message actions" title="More">&#x22EF;</summary>
         <div class="worker-group-dropdown">
-          <button type="button" onclick="this.closest('details').open=false;_peekAskToggle()">&#x1F4AC; Ask about these messages</button>
+          <button type="button" onclick="this.closest('details').open=false;_peekAskToggle()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Ask about these messages</button>
           <button type="button" onclick="this.closest('details').open=false;_exportMessageHistory()">Export message history (JSON)</button>
           <label class="pm-date-item">Jump to date
             <input type="date" class="amux-dp" onchange="this.closest('details').open=false;_peekMsgsJumpToDate(this.value)"></label>
@@ -3900,7 +3900,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
        Gemini; the API key never reaches this page. -->
   <div id="peek-dictation-panel" class="peek-tasks-panel" style="padding:0;gap:0;">
     <div class="dict-recbar">
-      <button id="dict-rec-btn" class="dict-rec" onclick="_dictToggleRec()" title="Hold to dictate (or click to start/stop)">&#127908;</button>
+      <button id="dict-rec-btn" class="dict-rec" onclick="_dictToggleRec()" title="Hold to dictate (or click to start/stop)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
       <div style="flex:1;min-width:0;">
         <div id="dict-rec-status" class="dict-status">Tap the mic to dictate</div>
         <div id="dict-rec-hint" class="dict-hint">Cleaned text lands in the composer for review &mdash; nothing is sent automatically.</div>
@@ -3920,7 +3920,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="peek-simple-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div class="peek-tasks-add" style="gap:var(--space-2);padding:var(--space-2) var(--space-2-5);align-items:center;position:relative;">
       <span style="flex:1;font-size:var(--fs-base);color:var(--dim);">Plain-English summaries of this worker's work since your last message.</span>
-      <button class="btn" id="peek-simple-cfg-btn" onclick="_simpleCfgToggle(event)" title="Translation prompt &amp; display settings">&#x2699;</button>
+      <button class="btn" id="peek-simple-cfg-btn" onclick="_simpleCfgToggle(event)" title="Translation prompt &amp; display settings"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <button class="btn" id="peek-simple-gen" onclick="_simpleRender(true)" title="Translate the latest work again">Generate</button>
       <div id="peek-simple-cfg" class="tab-customizer-menu" style="display:none;right:8px;top:calc(100% + 2px);min-width:240px;padding:var(--space-3) var(--space-3-5);"></div>
     </div>
@@ -4044,7 +4044,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div class="search-wrap" id="peek-sched-search-wrap" style="flex:1 1 200px;min-width:160px;">
         <input class="search-input" id="peek-sched-search" type="text" placeholder="Search schedules — title, command, cadence…" autocomplete="off"
           oninput="_peekSchedSearch=this.value;document.getElementById('peek-sched-search-wrap').classList.toggle('has-value',!!this.value);_peekRenderSchedules()">
-        <button class="search-clear" onclick="document.getElementById('peek-sched-search').value='';_peekSchedSearch='';document.getElementById('peek-sched-search-wrap').classList.remove('has-value');_peekRenderSchedules()">&#x2715;</button>
+        <button class="search-clear" onclick="document.getElementById('peek-sched-search').value='';_peekSchedSearch='';document.getElementById('peek-sched-search-wrap').classList.remove('has-value');_peekRenderSchedules()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <span id="peek-sched-stats" style="font-size:var(--fs-xs);color:var(--dim);white-space:nowrap;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>
       <button class="btn" onclick="_sxNew(peekSession)" style="font-size:var(--fs-base);padding:var(--space-1) var(--space-2-5);flex:none;min-height:36px;">+ New</button>
@@ -4158,8 +4158,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div id="update-status" style="color:var(--dim);font-size:var(--fs-sm);min-height:1.2em;"></div>
       <div id="server-deploy-status" role="status" style="font-size:var(--fs-sm);margin:var(--space-1) auto 0;max-width:340px;line-height:1.35;"></div>
       <div style="display:flex;gap:var(--space-1-5);justify-content:center;margin-top:var(--space-1-5);">
-        <button id="pull-btn" class="btn" onclick="pullFromRemote(this)" style="font-size:var(--fs-xs);padding:var(--space-1) var(--space-3);">&#x2B07; Pull from remote</button>
-        <button class="btn" style="font-size:var(--fs-xs);padding:var(--space-1) var(--space-3);" onclick="location.href='/api/_clear_sw'" title="Unregister service workers, clear caches, and reload">&#x1F5D1; Clear cache</button>
+        <button id="pull-btn" class="btn" onclick="pullFromRemote(this)" style="font-size:var(--fs-xs);padding:var(--space-1) var(--space-3);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Pull from remote</button>
+        <button class="btn" style="font-size:var(--fs-xs);padding:var(--space-1) var(--space-3);" onclick="location.href='/api/_clear_sw'" title="Unregister service workers, clear caches, and reload"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear cache</button>
       </div>
       <div id="pull-status" style="color:var(--dim);font-size:var(--fs-xs);font-family:var(--font-mono);margin-top:var(--space-1);min-height:1.2em;white-space:pre-wrap;max-height:160px;overflow-y:auto;"></div>
       <script>if(window._cloudEmail){var _pb=document.getElementById('pull-btn');if(_pb)_pb.style.display='none';}</script>
@@ -4262,8 +4262,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="cmd-history-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)closeCmdHistoryModal()">
   <div style="display:flex;flex-direction:column;height:100%;max-width:680px;margin:0 auto;width:100%;">
     <div class="overlay-header">
-      <h2>&#x1F551; Message history</h2>
-      <button class="btn" onclick="closeCmdHistoryModal()">&#x2715;</button>
+      <h2><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 10"/></svg> Message history</h2>
+      <button class="btn" onclick="closeCmdHistoryModal()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2-5);">
       <input type="search" id="cmd-history-search" placeholder="Search past messages..."
@@ -4288,7 +4288,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div style="display:flex;flex-direction:column;height:100%;max-width:520px;margin:0 auto;width:100%;">
     <div class="overlay-header">
       <h2>&#x2263; Filters</h2>
-      <button class="btn" onclick="closeFiltersModal()">&#x2715;</button>
+      <button class="btn" onclick="closeFiltersModal()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;">
       <div class="filter-section">
@@ -4328,8 +4328,8 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 <div id="saved-messages-modal" class="overlay" style="z-index:210;" onclick="if(event.target===this)_closeSavedMessages()">
   <div style="display:flex;flex-direction:column;height:100%;max-width:680px;margin:0 auto;width:100%;">
     <div class="overlay-header">
-      <h2 id="sm-title">&#128190; Saved messages</h2>
-      <button class="btn" onclick="_closeSavedMessages()">&#x2715;</button>
+      <h2 id="sm-title"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Saved messages</h2>
+      <button class="btn" onclick="_closeSavedMessages()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2);align-items:stretch;">
       <textarea id="sm-new" rows="2" placeholder="Save a message to send later&#8230;"
@@ -4383,7 +4383,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div class="modal-box" style="max-width:480px;text-align:left;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-4);">
       <div style="font-size:var(--fs-3xl);font-weight:700;">Bulk Actions</div>
-      <button class="btn" style="padding:var(--space-1) var(--space-2-5);font-size:var(--fs-md);" onclick="closeBulkActions()">&#x2715;</button>
+      <button class="btn" style="padding:var(--space-1) var(--space-2-5);font-size:var(--fs-md);" onclick="closeBulkActions()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <div id="bulk-actions-body"></div>
   </div>
@@ -4397,7 +4397,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <div style="display:flex;gap:var(--space-2);">
         <button class="btn" id="skill-delete-btn" onclick="deleteSkill()" style="color:var(--red);display:none;">Delete</button>
         <button class="btn primary" onclick="saveSkill()">Save</button>
-        <button class="btn" onclick="closeSkillEdit()">&#x2715;</button>
+        <button class="btn" onclick="closeSkillEdit()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
     </div>
     <div style="display:flex;gap:var(--space-2);margin-bottom:var(--space-2-5);">
@@ -4433,17 +4433,17 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="file-menu-btn" id="file-menu-btn" onclick="_toggleFileMenu(event)" title="More actions" aria-label="More actions">&#x22EF;</button>
     <div class="file-actions" id="file-actions" role="menu">
       <button class="file-view-tab" id="file-tab-newwin" onclick="_fileOpenNewWindow()" title="Open this file in a new window">&#x29C9; Open in new window</button>
-      <button class="file-view-tab" id="file-tab-reveal" onclick="_fileShowInFolder()" title="Show this file in its folder">&#x1F4C2; Show in folder</button>
+      <button class="file-view-tab" id="file-tab-reveal" onclick="_fileShowInFolder()" title="Show this file in its folder"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg> Show in folder</button>
       <button class="file-view-tab" id="file-tab-askall" onclick="_mdAskAll()" title="Ask every @worker in this file one question; each reply shows under its line" hidden>Ask every @worker&#x2026;</button>
       <button class="file-view-tab" id="file-tab-worker" onclick="_fileOpenInWorker()" title="Hand this file to a worker with instructions">Open in worker&#x2026;</button>
       <div class="file-actions-sep" role="separator"></div>
       <button class="file-view-tab mdx-phone-copy" id="file-tab-mdxcopy" onclick="document.getElementById('mdx-copy').click()" title="Copy the note">&#x29C9; Copy</button>
       <button class="file-view-tab" id="file-tab-print" onclick="_filePrint()" title="Print this file">&#x2399; Print&#x2026;</button>
-      <button class="file-view-tab" id="file-download-btn" onclick="_fileDownload()" title="Save a copy of this file to this device" style="display:none;">&#x2B07; Download</button>
+      <button class="file-view-tab" id="file-download-btn" onclick="_fileDownload()" title="Save a copy of this file to this device" style="display:none;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Download</button>
       <button class="file-view-tab" id="file-tab-share" onclick="_fileShare()" title="Share this file">&#x2197; Share&#x2026;</button>
       <button class="file-view-tab" id="file-tab-teleprompter" onclick="_filesOpenTeleprompter()" title="Teleprompter mode" style="display:none;">&#x25B6; Teleprompter</button>
-      <button class="file-view-tab" id="file-tab-search" onclick="_mdSearchToggle()" title="Find in markdown" style="display:none;">&#x1F50D; Find</button>
-      <button class="file-view-tab" id="file-tab-readaloud" onclick="_ttsSpeak(_mdToSpeech(_fileData&&_fileData.content),this)" title="Read aloud" style="display:none;">&#x1F50A; Read Aloud</button>
+      <button class="file-view-tab" id="file-tab-search" onclick="_mdSearchToggle()" title="Find in markdown" style="display:none;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg> Find</button>
+      <button class="file-view-tab" id="file-tab-readaloud" onclick="_ttsSpeak(_mdToSpeech(_fileData&&_fileData.content),this)" title="Read aloud" style="display:none;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg> Read Aloud</button>
       <div class="file-actions-sep" role="separator"></div>
       <button class="file-view-tab" id="file-tab-copy" onclick="copyFileContent()" title="Copy the file's text">Copy text</button>
       <button class="file-view-tab" id="file-tab-copypath" onclick="_copyFilePath(_fileData&&_fileData.path||'')" title="Copy the file's path">Copy path</button>
@@ -4453,11 +4453,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="file-view-tab" id="file-tab-duplicate" onclick="_fileDuplicate()" title="Make a copy beside it">Duplicate</button>
       <button class="file-view-tab" id="file-tab-move" onclick="_fileMoveOpen()" title="Move this file to another folder">Move to&#x2026;</button>
       <button class="file-view-tab" id="file-tab-info" onclick="_fileInfo()" title="Size, kind, where it is and when it changed">&#x24D8; Get info</button>
-      <button class="file-view-tab" id="file-tab-pin" onclick="_filePinOverlay()" title="Float as overlay on desktop">&#x1F4CC; Pin</button>
+      <button class="file-view-tab" id="file-tab-pin" onclick="_filePinOverlay()" title="Float as overlay on desktop"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg> Pin</button>
       <div class="file-actions-sep" role="separator"></div>
       <button class="file-view-tab file-action-danger" id="file-tab-delete" onclick="_fileDeleteOpen()" title="Delete this file">Delete&#x2026;</button>
     </div><!-- /file-actions -->
-    <button class="btn" onclick="dismissFilePreview()" title="Close" aria-label="Close" style="flex-shrink:0;">&#x2715;</button>
+    <button class="btn" onclick="dismissFilePreview()" title="Close" aria-label="Close" style="flex-shrink:0;"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <div id="md-search-row">
     <input id="md-search-input" type="search" placeholder="Find in document…" autocomplete="off"
@@ -4466,7 +4466,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <span id="md-search-count"></span>
     <button class="btn" onclick="_mdSearchStep(-1)" title="Previous match">&#x2191;</button>
     <button class="btn" onclick="_mdSearchStep(1)" title="Next match">&#x2193;</button>
-    <button class="btn" onclick="_mdSearchClose()" title="Close search">&#x2715;</button>
+    <button class="btn" onclick="_mdSearchClose()" title="Close search"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <div id="file-body" class="file-overlay-body"></div>
   <!-- Previous / next image or video in the folder (app.js _fnavStep). -->
@@ -4509,7 +4509,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <option value="md">Markdown</option><option value="html">HTML</option><option value="text">Text</option></select>
         <button type="button" class="mdx-icon" id="mdx-copy" title="Copy" aria-label="Copy">&#x29C9;</button>
         </span>
-        <button type="button" class="mdx-icon" id="mdx-full" title="Full screen (Esc to leave)" aria-label="Full screen">&#x26F6;</button>
+        <button type="button" class="mdx-icon" id="mdx-full" title="Full screen (Esc to leave)" aria-label="Full screen"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
       </div>
       <div class="mdx-out" id="mdx-out-host"></div>
       <div class="mdx-alt" id="mdx-alt" hidden></div>
@@ -4537,12 +4537,12 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
   </header>
   <nav class="mdai-tabs" role="tablist">
-    <button class="mdai-tab" role="tab" data-tab="edit" onclick="_mdaiSetTab('edit')"><span class="mdai-tab-ico" aria-hidden="true">&#9998;</span>Edit</button>
-    <button class="mdai-tab" role="tab" data-tab="preview" onclick="_mdaiSetTab('preview')"><span class="mdai-tab-ico" aria-hidden="true">&#128065;</span>Preview</button>
-    <button class="mdai-tab" role="tab" data-tab="chat" onclick="_mdaiSetTab('chat')"><span class="mdai-tab-ico" aria-hidden="true">&#128172;</span>Chat<span class="mdai-tab-n"></span></button>
+    <button class="mdai-tab" role="tab" data-tab="edit" onclick="_mdaiSetTab('edit')"><span class="mdai-tab-ico" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></span>Edit</button>
+    <button class="mdai-tab" role="tab" data-tab="preview" onclick="_mdaiSetTab('preview')"><span class="mdai-tab-ico" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg></span>Preview</button>
+    <button class="mdai-tab" role="tab" data-tab="chat" onclick="_mdaiSetTab('chat')"><span class="mdai-tab-ico" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>Chat<span class="mdai-tab-n"></span></button>
     <button class="mdai-tab" role="tab" data-tab="sources" onclick="_mdaiSetTab('sources')"><span class="mdai-tab-ico" aria-hidden="true">&#9636;</span>Sources<span class="mdai-tab-n"></span></button>
     <button class="mdai-tab" role="tab" data-tab="runs" onclick="_mdaiSetTab('runs')"><span class="mdai-tab-ico" aria-hidden="true">&#9719;</span>Runs<span class="mdai-tab-n"></span></button>
-    <button class="mdai-tab" role="tab" data-tab="settings" onclick="_mdaiSetTab('settings')"><span class="mdai-tab-ico" aria-hidden="true">&#9881;</span>Settings</button>
+    <button class="mdai-tab" role="tab" data-tab="settings" onclick="_mdaiSetTab('settings')"><span class="mdai-tab-ico" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></span>Settings</button>
   </nav>
   <div class="mdai-cols">
     <div id="mdai-body" class="mdai-node-body mdai-main" role="tabpanel"></div>
@@ -4561,7 +4561,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="btn" id="explore-hidden-btn" onclick="toggleExploreHidden()" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" title="Show hidden files">.*</button>
     <button class="btn" onclick="triggerExploreUpload()" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" title="Upload files to current directory">&#x2191; Upload</button>
     <input type="file" id="explore-upload-input" multiple style="display:none;" onchange="handleExploreUpload(this.files)"><span class="upq-badge" style="display:none;"></span>
-    <button class="btn" onclick="closeExplore()">&#x2715;</button>
+    <button class="btn" onclick="closeExplore()"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <div style="padding:var(--space-1-5) var(--space-3);border-bottom:1px solid var(--border);">
     <input id="explore-search" type="search" placeholder="Search files…" autocomplete="off"
@@ -4584,7 +4584,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <input id="ws-save-input" class="ws-save-input" placeholder="Profile name…" style="display:none;"
         onkeydown="if(event.key==='Enter'){wsSaveProfileConfirm();event.preventDefault();}if(event.key==='Escape'){wsHideSaveInput();}">
       <button id="ws-save-btn" class="btn" onclick="wsShowSaveInput()" style="font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);" title="Save current layout as a profile">&#x2B; Save</button>
-      <button id="ws-save-ok" class="btn" onclick="wsSaveProfileConfirm()" style="display:none;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);background:var(--green);color:var(--on-solid);border-color:var(--green);">&#x2713;</button>
+      <button id="ws-save-ok" class="btn" onclick="wsSaveProfileConfirm()" style="display:none;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);background:var(--green);color:var(--on-solid);border-color:var(--green);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>
     </div>
     <div class="ws-note-dropdown" id="ws-note-dropdown">
       <div class="ws-note-menu" id="ws-note-menu"></div>
@@ -4593,19 +4593,19 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="ws-preset-dropdown" id="ws-preset-dropdown">
       <button class="ws-preset-btn" onclick="wsTogglePresetMenu()" title="Apply a layout preset">&#x25A6; Layout</button>
       <div class="ws-preset-menu" id="ws-preset-menu">
-        <button onclick="wsApplyPreset('auto')"><span class="preset-icon">&#x2728;</span> Auto</button>
+        <button onclick="wsApplyPreset('auto')"><span class="preset-icon"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg></span> Auto</button>
         <button onclick="wsApplyPreset('focus')"><span class="preset-icon">&#x25A0;</span> Focus (1 col)</button>
         <button onclick="wsApplyPreset('split')"><span class="preset-icon">&#x25EB;</span> Split (2 col)</button>
-        <button onclick="wsApplyPreset('tri')"><span class="preset-icon">&#x2630;</span> 3 Columns</button>
+        <button onclick="wsApplyPreset('tri')"><span class="preset-icon"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg></span> 3 Columns</button>
         <button onclick="wsApplyPreset('grid-2x2')"><span class="preset-icon">&#x25A6;</span> 2&times;2 Grid</button>
         <button onclick="wsApplyPreset('main-side')"><span class="preset-icon">&#x25E7;</span> Main + Sidebar</button>
         <button onclick="wsApplyPreset('rows')"><span class="preset-icon">&#x2261;</span> Stacked Rows</button>
       </div>
     </div>
-    <button class="btn" onclick="wsExpandActive()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);" title="Add all active/waiting workers">&#x26A1; Active</button>
+    <button class="btn" onclick="wsExpandActive()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);" title="Add all active/waiting workers"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> Active</button>
     <button class="btn" onclick="wsClearWorkspace()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);color:var(--dim);" title="Remove all panes">Clear</button>
-    <button class="btn" id="ws-fullscreen-btn" onclick="wsToggleFullscreen()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);" title="Toggle fullscreen">&#x26F6;</button>
-    <button class="btn" onclick="exitGridMode()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);">&#x2715; Exit</button>
+    <button class="btn" id="ws-fullscreen-btn" onclick="wsToggleFullscreen()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);" title="Toggle fullscreen"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+    <button class="btn" onclick="exitGridMode()" style="flex-shrink:0;font-size:var(--fs-sm);padding:var(--space-1) var(--space-2-5);"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Exit</button>
   </div>
   <div id="gridstack-container">
     <div class="grid-stack" id="gridstack"></div>
@@ -4632,7 +4632,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     </div>
     <div class="dt-toolbar">
       <button class="dt-toolbar-btn" onclick="dtClearConsole()" title="Clear console">&#x2298;</button>
-      <button class="dt-toolbar-btn" onclick="closeDevtools()" title="Close">&#x2715;</button>
+      <button class="dt-toolbar-btn" onclick="closeDevtools()" title="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
   </div>
   <div class="dt-panel active" id="dt-panel-console">

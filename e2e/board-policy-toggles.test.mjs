@@ -29,9 +29,9 @@ test('an isolated worker shows all toggles disabled with the reason',()=>{
  const doc={getElementById:()=>el};
  const run=(s)=>{
    el.innerHTML='';el.style.display='';
-   new Function('document','sessions','peekSession','esc','escJs',
+   new Function('document','sessions','peekSession','esc','escJs','_icon',
      snippet+'\n_peekBoardPolicySync();')(
-     doc,[s],s.name,x=>String(x),x=>String(x).replace(/'/g,"\\'"));
+     doc,[s],s.name,x=>String(x),x=>String(x).replace(/'/g,"\\'"),n=>'<svg data-icon="'+n+'"></svg>');
  };
  run({name:'iso',isolated:true,board_decompose:false,board_force_adherence:false,
       auto_drain_backlog:false,auto_pickup:false,auto_continue:false,standing_orders:false});

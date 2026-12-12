@@ -12588,3 +12588,4 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   /* Icons (amux.io/brand, Icons): Lucide via _icon(); size follows the text. */
   .ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; display: inline-block; }
   .ic-ok { color: var(--green); } .ic-warn { color: var(--yellow); } .ic-err { color: var(--red); } .ic-dim { color: var(--dim); }
+  .ic-fill { fill: currentColor; } .ic-info { color: var(--cyan); }

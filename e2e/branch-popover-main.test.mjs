@@ -17,10 +17,10 @@ function render(sessBranch, gitBranch) {
   let appended = null;
   const doc = { querySelectorAll: () => [], addEventListener() {}, removeEventListener() {}, body: { appendChild: (p) => { appended = p; } }, documentElement: { clientWidth: 400 },
     createElement: () => ({ style: {}, set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html; } }) };
-  const fn = new Function('document', 'gitInfo', 'sessions', 'esc', '_cssRect', 'window',
+  const fn = new Function('document', 'gitInfo', 'sessions', 'esc', '_cssRect', 'window', '_icon',
     slice('_isBranchMain') + '\n' + slice('showBranchPopover') + '\nreturn showBranchPopover;')(
     doc, { w: { branch: gitBranch } }, [{ name: 'w', branch: sessBranch }], (s) => String(s),
-    () => ({ left: 0, top: 0, bottom: 0, right: 0, width: 0, height: 0 }), { innerWidth: 400, innerHeight: 800 });
+    () => ({ left: 0, top: 0, bottom: 0, right: 0, width: 0, height: 0 }), { innerWidth: 400, innerHeight: 800 }, (n) => '<svg data-icon="' + n + '"></svg>');
   try { fn('w', { stopPropagation() {}, target: {} }); } catch (_) { /* positioning after render is not under test */ }
   return appended ? appended.html : '';
 }

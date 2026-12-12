@@ -428,6 +428,16 @@ window._syncWorkerRenames = _syncWorkerRenames;
   };
 })();
 
+// Icons (amux.io/brand, Icons): Lucide (ISC), stroke drawn in the current text
+// color so every theme recolors them. A status has its own shape as well as its
+// color. The owner's toolbar symbols are not replaced (docs/ui-style-guide.md).
+const _LUCIDE = {"alarm-clock": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2\"/><path d=\"M5 3 2 6\"/><path d=\"m22 6-3-3\"/><path d=\"M6.38 18.7 4 21\"/><path d=\"M17.64 18.67 20 21\"/>", "arrow-right": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>", "ban": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>", "bell": "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>", "bike": "<circle cx=\"18.5\" cy=\"17.5\" r=\"3.5\"/><circle cx=\"5.5\" cy=\"17.5\" r=\"3.5\"/><circle cx=\"15\" cy=\"5\" r=\"1\"/><path d=\"M12 17.5V14l-3-3 4-3 2 3h2\"/>", "book-open": "<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>", "bot": "<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>", "brain": "<path d=\"M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z\"/><path d=\"M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z\"/><path d=\"M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4\"/><path d=\"M17.599 6.5a3 3 0 0 0 .399-1.375\"/><path d=\"M6.003 5.125A3 3 0 0 0 6.401 6.5\"/><path d=\"M3.477 10.896a4 4 0 0 1 .585-.396\"/><path d=\"M19.938 10.5a4 4 0 0 1 .585.396\"/><path d=\"M6 18a4 4 0 0 1-1.967-.516\"/><path d=\"M19.967 17.484A4 4 0 0 1 18 18\"/>", "calendar": "<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>", "camera": "<path d=\"M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z\"/><circle cx=\"12\" cy=\"13\" r=\"3\"/>", "car": "<path d=\"M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2\"/><circle cx=\"7\" cy=\"17\" r=\"2\"/><path d=\"M9 17h6\"/><circle cx=\"17\" cy=\"17\" r=\"2\"/>", "chart-column": "<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/>", "check": "<path d=\"M20 6 9 17l-5-5\"/>", "circle": "<circle cx=\"12\" cy=\"12\" r=\"10\"/>", "circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/>", "circle-help": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"/><path d=\"M12 17h.01\"/>", "circle-stop": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\"/>", "clapperboard": "<path d=\"M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z\"/><path d=\"m6.2 5.3 3.1 3.9\"/><path d=\"m12.4 3.4 3.1 4\"/><path d=\"M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/>", "clipboard-list": "<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4\"/><path d=\"M12 16h4\"/><path d=\"M8 11h.01\"/><path d=\"M8 16h.01\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>", "clock-3": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16.5 12\"/>", "download": "<path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" x2=\"12\" y1=\"15\" y2=\"3\"/>", "eye": "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "file-text": "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>", "flag": "<path d=\"M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z\"/><line x1=\"4\" x2=\"4\" y1=\"22\" y2=\"15\"/>", "flame": "<path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/>", "folder": "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>", "folder-open": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>", "footprints": "<path d=\"M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z\"/><path d=\"M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z\"/><path d=\"M16 17h4\"/><path d=\"M4 13h4\"/>", "globe": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/>", "hand": "<path d=\"M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2\"/><path d=\"M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2\"/><path d=\"M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8\"/><path d=\"M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15\"/>", "heart": "<path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/>", "hotel": "<path d=\"M10 22v-6.57\"/><path d=\"M12 11h.01\"/><path d=\"M12 7h.01\"/><path d=\"M14 15.43V22\"/><path d=\"M15 16a5 5 0 0 0-6 0\"/><path d=\"M16 11h.01\"/><path d=\"M16 7h.01\"/><path d=\"M8 11h.01\"/><path d=\"M8 7h.01\"/><rect x=\"4\" y=\"2\" width=\"16\" height=\"20\" rx=\"2\"/>", "hourglass": "<path d=\"M5 22h14\"/><path d=\"M5 2h14\"/><path d=\"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22\"/><path d=\"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2\"/>", "image": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\"/>", "inbox": "<polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/>", "key-round": "<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\"/><circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>", "landmark": "<line x1=\"3\" x2=\"21\" y1=\"22\" y2=\"22\"/><line x1=\"6\" x2=\"6\" y1=\"18\" y2=\"11\"/><line x1=\"10\" x2=\"10\" y1=\"18\" y2=\"11\"/><line x1=\"14\" x2=\"14\" y1=\"18\" y2=\"11\"/><line x1=\"18\" x2=\"18\" y1=\"18\" y2=\"11\"/><polygon points=\"12 2 20 7 4 7\"/>", "laptop": "<path d=\"M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16\"/>", "library": "<path d=\"m16 6 4 14\"/><path d=\"M12 6v14\"/><path d=\"M8 8v12\"/><path d=\"M4 4v16\"/>", "link": "<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\"/><path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\"/>", "lock": "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "mail": "<rect width=\"20\" height=\"16\" x=\"2\" y=\"4\" rx=\"2\"/><path d=\"m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7\"/>", "map-pin": "<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>", "maximize": "<path d=\"M8 3H5a2 2 0 0 0-2 2v3\"/><path d=\"M21 8V5a2 2 0 0 0-2-2h-3\"/><path d=\"M3 16v3a2 2 0 0 0 2 2h3\"/><path d=\"M16 21h3a2 2 0 0 0 2-2v-3\"/>", "menu": "<line x1=\"4\" x2=\"20\" y1=\"12\" y2=\"12\"/><line x1=\"4\" x2=\"20\" y1=\"6\" y2=\"6\"/><line x1=\"4\" x2=\"20\" y1=\"18\" y2=\"18\"/>", "message-circle": "<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\"/>", "message-square": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "mic": "<path d=\"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><line x1=\"12\" x2=\"12\" y1=\"19\" y2=\"22\"/>", "monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"/><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"/><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"/>", "moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>", "music": "<path d=\"M9 18V5l12-2v13\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><circle cx=\"18\" cy=\"16\" r=\"3\"/>", "notebook-pen": "<path d=\"M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4\"/><path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><path d=\"M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z\"/>", "octagon-x": "<path d=\"m15 9-6 6\"/><path d=\"M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z\"/><path d=\"m9 9 6 6\"/>", "package": "<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\"/><path d=\"M12 22V12\"/><path d=\"m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7\"/><path d=\"m7.5 4.27 9 5.15\"/>", "paperclip": "<path d=\"M13.234 20.252 21 12.3\"/><path d=\"m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486\"/>", "pencil": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>", "phone": "<path d=\"M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z\"/>", "phone-off": "<path d=\"M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91\"/><line x1=\"22\" x2=\"2\" y1=\"2\" y2=\"22\"/>", "pin": "<path d=\"M12 17v5\"/><path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>", "plane": "<path d=\"M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z\"/>", "refresh-cw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>", "route": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "save": "<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\"/><path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>", "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>", "settings": "<path d=\"M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "shopping-bag": "<path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z\"/><path d=\"M3 6h18\"/><path d=\"M16 10a4 4 0 0 1-8 0\"/>", "siren": "<path d=\"M7 18v-6a5 5 0 1 1 10 0v6\"/><path d=\"M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z\"/><path d=\"M21 12h1\"/><path d=\"M18.5 4.5 18 5\"/><path d=\"M2 12h1\"/><path d=\"M12 2v1\"/><path d=\"m4.929 4.929.707.707\"/><path d=\"M12 12v6\"/>", "smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>", "smile": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M8 14s1.5 2 4 2 4-2 4-2\"/><line x1=\"9\" x2=\"9.01\" y1=\"9\" y2=\"9\"/><line x1=\"15\" x2=\"15.01\" y1=\"9\" y2=\"9\"/>", "sparkles": "<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\"/><path d=\"M20 3v4\"/><path d=\"M22 5h-4\"/><path d=\"M4 17v2\"/><path d=\"M5 18H3\"/>", "square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>", "square-check": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"m9 12 2 2 4-4\"/>", "square-kanban": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M8 7v7\"/><path d=\"M12 7v4\"/><path d=\"M16 7v9\"/>", "star": "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/>", "tag": "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>", "timer": "<line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\"/><line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\"/><circle cx=\"12\" cy=\"14\" r=\"8\"/>", "train-front": "<path d=\"M8 3.1V7a4 4 0 0 0 8 0V3.1\"/><path d=\"m9 15-1-1\"/><path d=\"m15 15 1-1\"/><path d=\"M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z\"/><path d=\"m8 19-2 3\"/><path d=\"m16 19 2 3\"/>", "trash-2": "<path d=\"M3 6h18\"/><path d=\"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6\"/><path d=\"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2\"/><line x1=\"10\" x2=\"10\" y1=\"11\" y2=\"17\"/><line x1=\"14\" x2=\"14\" y1=\"11\" y2=\"17\"/>", "trees": "<path d=\"M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0Z\"/><path d=\"M7 16v6\"/><path d=\"M13 19v3\"/><path d=\"M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5\"/>", "trending-up": "<polyline points=\"22 7 13.5 15.5 8.5 10.5 2 17\"/><polyline points=\"16 7 22 7 22 13\"/>", "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>", "user": "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/><circle cx=\"12\" cy=\"7\" r=\"4\"/>", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>", "utensils": "<path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7\"/>", "video": "<path d=\"m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5\"/><rect x=\"2\" y=\"6\" width=\"14\" height=\"12\" rx=\"2\"/>", "volume-2": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/><path d=\"M16 9a5 5 0 0 1 0 6\"/><path d=\"M19.364 18.364a9 9 0 0 0 0-12.728\"/>", "volume-x": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/><line x1=\"22\" x2=\"16\" y1=\"9\" y2=\"15\"/><line x1=\"16\" x2=\"22\" y1=\"9\" y2=\"15\"/>", "wrench": "<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z\"/>", "x": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>", "zap": "<path d=\"M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z\"/>"};
+function _icon(name, cls, label) {
+  const body = _LUCIDE[name] || '';
+  const a = label ? ' role="img" aria-label="' + esc(label) + '"' : ' aria-hidden="true"';
+  return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
+}
+
 // ── Theme ──
 // One theme engine (Ethan, 2026-10-26: "unify the entire Amux UI around a
 // single, extensible design system"). A theme is a versioned JSON document
@@ -1099,7 +1109,7 @@ function _showUpgradeModal(d) {
          'A dedicated, isolated machine for your workloads',
          'Support and maintenance from the amux team',
          'Ongoing workflow creation, tuning, and teaching'].map(f =>
-          '<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-0-5) 0 var(--space-0-5) var(--space-5);position:relative;"><span style="position:absolute;left:2px;color:var(--green);font-weight:700;">✓</span>' + f + '</div>').join('') +
+          ('<div style="color:var(--dim);font-size:var(--fs-md);padding:var(--space-0-5) 0 var(--space-0-5) var(--space-5);position:relative;"><span style="position:absolute;left:2px;color:var(--green);font-weight:700;">' + _icon('check') + '</span>') + f + '</div>').join('') +
       '</div>' +
       '<div style="font-size:var(--fs-3xl);font-weight:700;color:color-mix(in srgb, var(--purple) 47%, var(--text));margin-bottom:var(--space-0-5);">$5,000/month</div>' +
       '<div style="color:var(--dim);font-size:var(--fs-sm);margin-bottom:var(--space-3-5);">amux Platform · includes implementation &amp; enablement</div>' +
@@ -2483,7 +2493,7 @@ function showConnHistory() {
         + '</div>'
         + '<span style="color:var(--dim);flex-shrink:0;font-variant-numeric:tabular-nums;font-size:var(--fs-sm);">' + timeStr + '</span>'
         + (_outboxIsMessage(q) && (blocked || uncertain) ? ' <button type="button" class="btn conn-op-retry" onclick="_outboxRetryNow(\'' + escJs(q.id) + '\');document.getElementById(\'conn-hist-modal\')?.remove();" title="Send again">Send again</button>' : '')
-        + (blocked ? ' <button type="button" class="conn-op-dismiss" aria-label="Dismiss failed change" onclick="_dismissQueuedOp(\'' + escJs(q.id) + '\');document.getElementById(\'conn-hist-modal\')?.remove();showConnHistory();" title="Dismiss">&#x2715;</button>' : '')
+        + (blocked ? ' <button type="button" class="conn-op-dismiss" aria-label="Dismiss failed change" onclick="_dismissQueuedOp(\'' + escJs(q.id) + ('\');document.getElementById(\'conn-hist-modal\')?.remove();showConnHistory();" title="Dismiss">' + _icon('x') + '</button>') : '')
         + '</div>';
     }).join('');
     const draftRows = drafts.map(d =>
@@ -2524,7 +2534,7 @@ function showConnHistory() {
   modal.onclick = e => { if (e.target === modal) modal.remove(); };
   modal.innerHTML = '<div class="conn-hist-box" role="dialog" aria-modal="true" aria-labelledby="conn-modal-title" onclick="event.stopPropagation()">'
     + '<div class="conn-hist-head"><b id="conn-modal-title" class="conn-hist-title">Connection</b>'
-    + '<span id="conn-modal-status" class="conn-hist-status" style="color:' + stateColor + ';">' + stateLabel + '</span><button class="btn conn-hist-close" id="conn-modal-close" aria-label="Close connection history" onclick="this.closest(\'#conn-hist-modal\').remove()">&#x2715;</button></div>'
+    + '<span id="conn-modal-status" class="conn-hist-status" style="color:' + stateColor + ';">' + stateLabel + ('</span><button class="btn conn-hist-close" id="conn-modal-close" aria-label="Close connection history" onclick="this.closest(\'#conn-hist-modal\').remove()">' + _icon('x') + '</button></div>')
     + '<div class="conn-hist-subtitle">Connection interruptions on this device (this browser)</div>'
     + _pingWidgetHtml() + _swOfflineNoticeHtml() + '<div id="conn-modal-read-notice">' + _sessionReadNotice() + '</div><div id="conn-modal-write-notice">' + _localWriteNotice() + '</div>' + rows + blipHtml + pendingHtml + clearHtml + '</div>';
   document.body.appendChild(modal);
@@ -3432,7 +3442,7 @@ function _renderInstanceSwitcher() {
             ${isCurr
               ? '<span style="font-size:var(--fs-2xs);color:var(--accent);flex-shrink:0;">current</span>'
               : `<a href="${c.url+'/?_sync='+encodeURIComponent(btoa(JSON.stringify({servers:[...conns,...(conns.some(x=>x.url.replace(/\/+$/,'')===location.origin)?[]:[{name:location.host,url:location.origin}])],deviceName:localStorage.getItem('amux_device_name')||''})))}" onclick="event.stopPropagation();closeSettings();_switchServerUrl(${i},event);" style="background:var(--accent);color:var(--shade);border:none;border-radius:var(--radius-sm);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);cursor:pointer;flex-shrink:0;text-decoration:none;">Open</a>`}
-            <button onclick="_removeConnection(${i})" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-lg);padding:0 var(--space-0-5);flex-shrink:0;" title="Remove">&#x2715;</button>
+            <button onclick="_removeConnection(${i})" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:var(--fs-lg);padding:0 var(--space-0-5);flex-shrink:0;" title="Remove">${_icon('x')}</button>
           </div>`;
         }).join('');
   }
@@ -3918,7 +3928,7 @@ function openStyleGuide() {
       <section class="ui-guide-section"><h4>Color and surfaces</h4><div class="ui-guide-grid">${THEME_TOKENS.map(t=>t[1].slice(2)).map(token=>`<div class="ui-guide-swatch"><i style="background:var(--${token})" aria-hidden="true"></i><code>--${token}</code></div>`).join('')}</div><p class="ui-help">Use surface and text tokens in both themes. Pair accent fills with <code>--on-accent</code>. Status colors always have a text label.</p></section>
       <section class="ui-guide-section"><h4>Actions</h4><div class="ui-guide-row"><button id="ui-guide-primary" class="btn primary" onclick="_uiGuideAction(this)">Primary action</button><button class="btn" onclick="_uiGuideAction(this)">Secondary action</button><button class="btn danger" onclick="_uiGuideAction(this)">Destructive example</button><button class="btn" disabled>Unavailable</button><button class="btn" aria-busy="true" disabled>Working…</button></div><div class="ui-guide-row"><button class="btn" role="switch" aria-checked="true" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'));this.textContent=this.getAttribute('aria-checked') === 'true' ? 'On' : 'Off'">On</button><button class="btn" role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'));this.textContent=this.getAttribute('aria-checked') === 'true' ? 'On' : 'Off'">Off</button><button class="btn" role="switch" aria-checked="mixed">Partly on</button><span class="ui-help">A setting that is on or off is a switch: <code>.btn role="switch"</code> with <code>aria-checked</code>.</span></div><p class="ui-help">Use one primary action per group. Destructive actions keep a clear label and require confirmation when they affect real data. Examples here change no account or worker data.</p><output id="ui-guide-feedback" class="ui-help" role="status" aria-live="polite">Try an action to preview feedback.</output></section>
       <section class="ui-guide-section"><h4>Fields and validation</h4><div class="ui-guide-grid"><label class="ui-field">Name<input class="input" placeholder="Example name" autocomplete="off"><span class="ui-help">A label stays visible after typing.</span></label><label class="ui-field">Choice<select class="input"><option>First option</option><option>Second option</option></select><span class="ui-help">Use the native picker on mobile.</span></label><label class="ui-field">Invalid example<input class="input" value="Example" aria-invalid="true" aria-describedby="ui-guide-error"><span id="ui-guide-error" class="ui-error">Explain what to change, beside the field.</span></label><label class="ui-field">Notes<textarea class="input" rows="3" placeholder="An example draft"></textarea><span class="ui-help">Long content scrolls without hiding actions.</span></label></div></section>
-      <section class="ui-guide-section"><h4>Icons and status</h4><div class="ui-guide-row"><button class="settings-btn" aria-label="Example settings" onclick="_uiGuideAction(this)">&#x2699;</button><button class="btn" aria-label="Example notifications" onclick="_uiGuideAction(this)">&#x1F514;</button><span class="status-badge active">Working</span><span class="status-badge idle">Idle</span><span class="ui-help"><span style="color:var(--red)">18</span> limited</span></div><p class="ui-help">Keep the original toolbar symbols. Icon-only controls need an accessible label and a 44-pixel touch target. The compact mobile header uses a, a live dot, and counts.</p></section>
+      <section class="ui-guide-section"><h4>Icons and status</h4><div class="ui-guide-row"><button class="settings-btn" aria-label="Example settings" onclick="_uiGuideAction(this)">${_icon('settings')}</button><button class="btn" aria-label="Example notifications" onclick="_uiGuideAction(this)">${_icon('bell')}</button><span class="status-badge active">Working</span><span class="status-badge idle">Idle</span><span class="ui-help"><span style="color:var(--red)">18</span> limited</span></div><p class="ui-help">Keep the original toolbar symbols. Icon-only controls need an accessible label and a 44-pixel touch target. The compact mobile header uses a, a live dot, and counts.</p></section>
       <section class="ui-guide-section"><h4>Dialogs and menus</h4><div class="ui-guide-rule">Use a heading, an obvious Close control, a scrolling body, and an action row that stays reachable above the keyboard. Menus anchor to their trigger and fit inside the viewport.</div><div class="ui-guide-row"><button class="btn" onclick="_uiGuideDialog()">Try confirmation dialog</button><code>.modal-overlay → .modal → .modal-header / .modal-body / .modal-footer</code></div></section>
       <section class="ui-guide-section"><h4>Spacing and interaction</h4><div class="ui-guide-rule">Spacing: 4, 8, 12, 16, 24 pixels. Controls: 8-pixel corners. Dialogs: 12-pixel corners. Controls grow to at least 44 pixels on phones. Inputs use 16-pixel text on phones. Focus is visible; loading and disabled states explain why an action is unavailable.</div><p class="ui-help">Specialized editors, terminal output, maps, and media keep their own content layout. Their surrounding controls follow these same rules.</p></section>
     </div><footer class="modal-footer"><span class="ui-help">Shared styles · live components</span><button class="btn" onclick="closeStyleGuide()">Close</button></footer>
@@ -4372,7 +4382,7 @@ function openBulkActions() {
   }
   if (capped.length) {
     html += `<div style="padding:var(--space-3) var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-xl);margin-bottom:var(--space-2-5);">`;
-    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">&#x1F4C5; Usage limit reached</div>`;
+    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">${_icon('calendar')} Usage limit reached</div>`;
     html += `<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-3);">${capped.length} session${capped.length>1?'s':''} hit a usage cap (weekly or 5-hour session). amux auto-resumes each at the reset time shown — no action needed.</div>`;
     html += `<div style="display:flex;flex-direction:column;gap:var(--space-1);margin-bottom:var(--space-3-5);max-height:180px;overflow-y:auto;">`;
     capped.forEach(s => { html += _rlRow(s, 'var(--yellow)'); });
@@ -4382,7 +4392,7 @@ function openBulkActions() {
   }
   if (creditLimited.length) {
     html += `<div style="padding:var(--space-3) var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-xl);margin-bottom:var(--space-2-5);">`;
-    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">&#x26A0;&#xFE0F; Model usage limit reached</div>`;
+    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">${_icon('triangle-alert', 'ic-warn')} Model usage limit reached</div>`;
     html += `<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-3);">${creditLimited.length} session${creditLimited.length>1?'s':''} hit a per-model credit limit. There's no reset time, so switching the model is what unblocks them — each switch also sends "continue" so the interrupted turn resumes. Or top up at /usage-credits.</div>`;
     html += `<div style="display:flex;flex-direction:column;gap:var(--space-1);margin-bottom:var(--space-3-5);max-height:180px;overflow-y:auto;">`;
     creditLimited.forEach(s => { html += _clRow(s); });
@@ -4397,7 +4407,7 @@ function openBulkActions() {
     const codes = [...new Set(apiErr.map(s => s.api_error_code).filter(Boolean))].join('/');
     const looping = apiErr.filter(s => (s.api_error_count || 0) > 1);
     html += `<div style="padding:var(--space-3) var(--space-3-5);border:1px solid var(--border);border-radius:var(--radius-xl);margin-bottom:var(--space-2-5);">`;
-    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">&#x26A0;&#xFE0F; API error${codes ? ' ' + esc(codes) : ''} &mdash; server-side</div>`;
+    html += `<div style="font-weight:600;font-size:var(--fs-xl);margin-bottom:var(--space-2);">${_icon('triangle-alert', 'ic-warn')} API error${codes ? ' ' + esc(codes) : ''} &mdash; server-side</div>`;
     html += `<div style="font-size:var(--fs-md);color:var(--dim);margin-bottom:var(--space-3);">`
       + `${apiErr.length} session${apiErr.length>1?'s':''} stopped on a transient API error (Overloaded / 5xx). `
       + `There is no reset time and no model to switch &mdash; it is retryable now, so "continue" is the fix. `
@@ -5625,7 +5635,7 @@ async function _runSyncBanner(quiet = false, token = null) {
     _syncPillText = done < items.length ? 'Syncing ' + done + '/' + items.length + (live ? ' \u00b7 ' + live.pct + '%' : '') : '';
     updateConnectionStatus();
     itemsEl.innerHTML = items.map(i => {
-      const icon = i.status === 'done' ? '&#x2714;' : i.status === 'failed' ? '&#x2718;' : i.status === 'skipped' ? '&mdash;' : '';
+      const icon = i.status === 'done' ? (_icon('check')) : i.status === 'failed' ? (_icon('x')) : i.status === 'skipped' ? '&mdash;' : '';
       const prog = i.status === 'running' && i.progress
         ? '<div class="sync-progress"><div class="sync-progress-text">' + esc(i.progress) + '</div>'
           + '<div class="sync-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (i.pct || 0) + '"><span style="width:' + (i.pct || 0) + '%"></span></div></div>'
@@ -7430,36 +7440,36 @@ async function _notifSendTest() {
   // 1. Notification API present? On iOS it only exists in an installed PWA.
   if (typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     if (isIOS && !standalone) {
-      return report('✗ You are in Safari. iOS only allows notifications for an installed app:\n'
+      return report('You are in Safari. iOS only allows notifications for an installed app:\n'
         + '1. Tap the Share button\n2. "Add to Home Screen"\n3. Open amux from that new icon\n4. Then tap Test again.');
     }
-    return report('✗ This browser has no Web Push support'
+    return report('This browser has no Web Push support'
       + (isIOS ? ' (needs iOS/iPadOS 16.4+, opened from the Home Screen).' : '.'));
   }
-  steps.push('✓ ' + (standalone ? 'installed PWA' : 'notifications supported'));
+  steps.push('OK: ' + (standalone ? 'installed PWA' : 'notifications supported'));
 
   // 2. Permission
   let perm = Notification.permission;
   if (perm === 'default') { try { perm = await Notification.requestPermission(); } catch(e) {} }
   if (perm !== 'granted') {
-    return report('✗ Permission: ' + perm + '. Allow notifications when prompted'
+    return report('Permission: ' + perm + '. Allow notifications when prompted'
       + (isIOS ? ', or enable amux under Settings → Notifications.' : ', or in site settings.'));
   }
-  steps.push('✓ permission granted');
+  steps.push('permission granted');
 
   // 3. Service worker ready (hangs/fails if the TLS cert is not trusted)
   let reg;
-  try { reg = await _swReady(8000); steps.push('✓ service worker active'); }
+  try { reg = await _swReady(8000); steps.push('service worker active'); }
   catch(e) {
-    return report('✗ ' + e.message + '\n→ The amux TLS certificate is probably not trusted on this device. '
+    return report('Failed: ' + e.message + '\n→ The amux TLS certificate is probably not trusted on this device. '
       + 'Install it from ' + location.origin + '/ca and enable Full Trust under '
       + 'Settings → General → About → Certificate Trust Settings, then retry.');
   }
 
   // 4. Subscribe for background push
   const sub = await _pushSubscribe();
-  if (!sub.ok) { return report('✗ Push subscription failed: ' + (sub.reason || 'unknown')); }
-  steps.push('✓ subscribed (' + (sub.endpoint ? new URL(sub.endpoint).host : 'ok') + ')');
+  if (!sub.ok) { return report('Push subscription failed: ' + (sub.reason || 'unknown')); }
+  steps.push('subscribed (' + (sub.endpoint ? new URL(sub.endpoint).host : 'ok') + ')');
   if (!_notifsNative) { _notifsNative = true; localStorage.setItem('amux_notifs', '1'); _notifUpdateNativeBtn(); }
 
   // 5. Trigger a REAL server push and report the push service's response
@@ -7468,14 +7478,14 @@ async function _notifSendTest() {
     const j = await r.json();
     const res = (j.results || [])[0] || {};
     if (j.ok) {
-      steps.push('✓ push service accepted (HTTP ' + res.status + ')');
+      steps.push('push service accepted (HTTP ' + res.status + ')');
       return report('A notification was sent. It should appear shortly — even with amux closed. '
         + 'If you see nothing, check Settings → Notifications → amux (Allow, Lock Screen, Banners).');
     }
-    return report('✗ Push service rejected it: HTTP ' + (res.status || '?')
+    return report('Push service rejected it: HTTP ' + (res.status || '?')
       + (res.detail ? '\n' + res.detail : '') + '\n(VAPID subject can be set via AMUX_VAPID_SUBJECT.)');
   } catch (e) {
-    return report('✗ Server push request failed: ' + e.message);
+    return report('Server push request failed: ' + e.message);
   }
 }
 
@@ -7680,7 +7690,7 @@ function _needsYouRenderPanel() {
       const age = c.age_days >= 1 ? Math.round(c.age_days) + 'd' : Math.round(c.age_days * 24) + 'h';
       const sub = c.ask_question || c.title || '';
       return '<div class="notif-panel-item" onclick="toggleNeedsYouPanel();switchView(\'board\');setTimeout(function(){openBoardDetail(\'' + escJs(c.id) + '\')},250)">'
-        + '<span class="npi-icon">\u{1F64B}</span>'
+        + ('<span class="npi-icon">' + _icon('hand') + '</span>')
         + '<div class="npi-body"><div class="npi-title">' + esc(c.id) + ' — ' + esc((c.title || '').slice(0, 60)) + '</div>'
         + '<div class="npi-text">' + esc(sub.slice(0, 90)) + '</div></div>'
         + '<span class="npi-time">' + age + '</span></div>';
@@ -7709,22 +7719,22 @@ function _fireSessionNotif(name, title, body, kind) {
   // Home speaks in requests and results, not in which worker started what
   // (a "family-admin started working" pop-up confused the second Dana run).
   if (document.body.classList.contains('intent-simple')) return;
-  let icon = '\u{1f535}';
-  if (title.includes('needs input')) icon = '⚠️';
-  else if (title.includes('stopped')) icon = '⏹';
+  let icon = (_icon('circle', 'ic-fill ic-info'));
+  if (title.includes('needs input')) icon = (_icon('triangle-alert', 'ic-warn'));
+  else if (title.includes('stopped')) icon = (_icon('circle-stop'));
   else if (title.includes('started')) icon = '▶️';
-  else if (title.includes('finished')) icon = '✅';
+  else if (title.includes('finished')) icon = (_icon('circle-check', 'ic-ok'));
   _notifPush(icon, title, body || '', name, '', kind);
 }
 
 const _ALERT_LABELS = {
-  scheduler:      (a) => ({ icon: '⏰', title: 'Scheduler ran', body: a.message.replace(/^Ran schedule: /, '') + (a.session ? ' \xb7 ' + a.session : '') }),
-  auto_compact:   (a) => ({ icon: '\u{1f4e6}', title: 'Context compacted', body: a.session }),
-  auto_restart:   (a) => ({ icon: '\u{1f504}', title: 'Agent restarted', body: a.session + ' — ' + a.message }),
-  thinking_reset: (a) => ({ icon: '\u{1f504}', title: 'Thinking reset', body: a.session }),
+  scheduler:      (a) => ({ icon: (_icon('alarm-clock')), title: 'Scheduler ran', body: a.message.replace(/^Ran schedule: /, '') + (a.session ? ' \xb7 ' + a.session : '') }),
+  auto_compact:   (a) => ({ icon: (_icon('package')), title: 'Context compacted', body: a.session }),
+  auto_restart:   (a) => ({ icon: (_icon('refresh-cw')), title: 'Agent restarted', body: a.session + ' — ' + a.message }),
+  thinking_reset: (a) => ({ icon: (_icon('refresh-cw')), title: 'Thinking reset', body: a.session }),
   auto_continue:  (a) => ({ icon: '▶️', title: 'Agent continued', body: a.session }),
-  steering_delivered: (a) => ({ icon: '\u{1f4e8}', title: 'Steering delivered', body: a.session }),
-  task_pickup:      (a) => ({ icon: '\u{1f4cb}', title: 'Task assigned', body: a.session + (a.message ? ' — ' + a.message : '') }),
+  steering_delivered: (a) => ({ icon: (_icon('mail')), title: 'Steering delivered', body: a.session }),
+  task_pickup:      (a) => ({ icon: (_icon('clipboard-list')), title: 'Task assigned', body: a.session + (a.message ? ' — ' + a.message : '') }),
 };
 
 function _fireAmuxAlert(a) {
@@ -8370,7 +8380,7 @@ function _niRender() {
   const { item: it, n } = _niCurrent();
   _niRenderCounter();
   if (!it) {
-    body.innerHTML = '<div class="ni-empty" role="status"><div class="ni-empty-mark" aria-hidden="true">&#10003;</div><p>Nothing needs you.</p>'
+    body.innerHTML = ('<div class="ni-empty" role="status"><div class="ni-empty-mark" aria-hidden="true">' + _icon('check') + '</div><p>Nothing needs you.</p>')
       + (_niOlderCount && !_niShowOlder ? '<button class="btn ni-wide" onclick="_niToggleOlder()">Show ' + _niOlderCount + ' more (decisions workers can make, stale, or stopped)</button>' : '') + '</div>';
     foot.innerHTML = '<button class="btn primary ni-wide" onclick="closeNeedsInput()">Close</button>';
     return;
@@ -8937,7 +8947,7 @@ function _waitingTitle(s) {
 // transcripts (server-verified from subagent JSONL mtimes, not the status bar).
 function _agentsChip(s) {
   return s.agents_working
-    ? '<span class="status-badge active" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts">⚙ agents</span>'
+    ? ('<span class="status-badge active" style="margin-left:var(--space-1);" title="Background agents are actively writing their transcripts">' + _icon('settings') + ' agents</span>')
     : '';
 }
 
@@ -9315,7 +9325,7 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   else if (k === 'idle')    badge = '<span class="status-badge idle"' + _idleMovedTitle(s) + '>idle' + _idleMovedSuffix(s) + '</span>';
 
   if (s.running && (tele.health === 'degraded' || tele.health === 'missing')) badge += '<span class="status-badge telemetry-warn" title="'
-    + esc('Status channel ' + tele.health + ': ' + (tele.reason || '') + ' The status shown is ' + (s.status_authority || 'inferred') + '.') + '">⚠ telemetry</span>';
+    + esc('Status channel ' + tele.health + ': ' + (tele.reason || '') + ' The status shown is ' + (s.status_authority || 'inferred') + '.') + ('">' + _icon('triangle-alert', 'ic-warn') + ' telemetry</span>');
   // The worker-details header makes the pill itself the entry to this
   // evidence (updatePeekStatus), so it asks for no change here.
   if (opts && opts.inspect === false) return badge;
@@ -9928,59 +9938,59 @@ function _workerActionDefinitions(s) {
   const effort = provider === 'claude' ? flagValue(s.flags || '', '--effort') : '';
   const terminal = _workerRenderer(s.name) === 'terminal';
   return [
-    { key: 'task-label', icon: '&#x270F;', label: 'Task label' + (s.task_override ? '' : ' (none)'),
+    { key: 'task-label', icon: (_icon('pencil')), label: 'Task label' + (s.task_override ? '' : ' (none)'),
       run: "editField('" + name + "','task','" + escJs(s.task_override || '') + "')" },
     { separator: true },
-    !s.isolated ? { key: 'task-queue', icon: '&#x2637;', label: 'Task queue',
+    !s.isolated ? { key: 'task-queue', icon: (_icon('square-kanban')), label: 'Task queue',
       run: "closeAllMenus();_openWorkQueue('" + name + "')" } : null,
-    { key: 'peek-terminal', icon: terminal ? '&#x1F4BB;' : '&#x1F4AC;', label: terminal ? 'Peek terminal' : 'Open chat',
+    { key: 'peek-terminal', icon: terminal ? (_icon('laptop')) : (_icon('message-square')), label: terminal ? 'Peek terminal' : 'Open chat',
       run: "closeAllMenus();openPeek('" + name + "')" },
-    { key: 'read-latest', icon: '&#x1F50A;', label: 'Read latest message',
+    { key: 'read-latest', icon: (_icon('volume-2')), label: 'Read latest message',
       run: "closeAllMenus();_readLatestMessage('" + name + "')" },
-    s.dir ? { key: 'browse-files', icon: '&#x1F4C1;', label: 'Browse files',
+    s.dir ? { key: 'browse-files', icon: (_icon('folder')), label: 'Browse files',
       run: "_browseWorkerFiles('" + name + "','worker-menu')" } : null,
     { key: 'info', icon: '&#x2139;', label: 'Info',
       run: "closeAllMenus();showSessionInfo('" + name + "')" },
-    { key: 'pin', icon: '&#x1F4CC;', label: s.pinned ? 'Unpin' : 'Pin to top',
+    { key: 'pin', icon: (_icon('pin')), label: s.pinned ? 'Unpin' : 'Pin to top',
       run: "togglePin('" + name + "')" },
-    { key: 'rename', icon: '&#x270E;', label: 'Rename',
+    { key: 'rename', icon: (_icon('pencil')), label: 'Rename',
       run: "editField('" + name + "','name','" + name + "')" },
     { key: 'provider', icon: '&#x21C4;', label: 'Provider: ' + providerLabel(provider),
       run: "editField('" + name + "','provider','" + escJs(provider) + "')" },
-    { key: 'model', icon: '&#x2699;', label: 'Model' + (model ? ': ' + model : ''),
+    { key: 'model', icon: (_icon('settings')), label: 'Model' + (model ? ': ' + model : ''),
       run: "editField('" + name + "','model','" + escJs(model || '') + "','" + escJs(provider) + "')" },
-    provider === 'claude' ? { key: 'effort', icon: '&#x1F9E0;',
+    provider === 'claude' ? { key: 'effort', icon: (_icon('brain')),
       label: 'Effort' + (effort ? ': ' + effort : ' (default)'),
       run: "editField('" + name + "','effort','" + escJs(effort || '') + "','" + escJs(provider) + "')" } : null,
-    { key: 'yolo', icon: s.yolo ? '&#x2611;' : '&#x2610;', label: 'YOLO mode',
+    { key: 'yolo', icon: s.yolo ? (_icon('square-check')) : (_icon('square')), label: 'YOLO mode',
       run: "toggleYolo('" + name + "')" },
-    { key: 'isolated', icon: s.isolated ? '&#x2611;' : '&#x2610;',
+    { key: 'isolated', icon: s.isolated ? (_icon('square-check')) : (_icon('square')),
       label: 'Isolated (raw agent, no amux harness)',
       title: 'Run as a raw agent: just tmux plus the CLI, no amux harness, hidden from peers. The owner can still peek and send.',
       run: "toggleIsolated('" + name + "')" },
-    { key: 'description', icon: '&#x1F4DD;', label: 'Description',
+    { key: 'description', icon: (_icon('notebook-pen')), label: 'Description',
       run: "editField('" + name + "','desc','" + escJs(s.desc || '') + "')" },
     // `tags` is the API field. "Groups" is only the display vocabulary; using
     // the label as the field name once made Save silently do nothing.
-    { key: 'groups', icon: '&#x1F3F7;', label: 'Groups',
+    { key: 'groups', icon: (_icon('tag')), label: 'Groups',
       run: "editField('" + name + "','tags','" + escJs((s.tags || []).join(', ')) + "')" },
-    !s.isolated ? { key: 'auto-drain', icon: s.auto_drain_backlog ? '&#x2611;' : '&#x2610;', label: 'Auto-drain backlog',
+    !s.isolated ? { key: 'auto-drain', icon: s.auto_drain_backlog ? (_icon('square-check')) : (_icon('square')), label: 'Auto-drain backlog',
       title: 'When this worker runs out of todo cards, pull its oldest eligible backlog card into todo automatically. Human, trigger, and dependency blocks stay parked.',
       run: "toggleAutoDrain('" + name + "')" } : null,
-    !s.isolated ? { key: 'spans-groups', icon: s.spans_groups ? '&#x2611;' : '&#x2610;',
+    !s.isolated ? { key: 'spans-groups', icon: s.spans_groups ? (_icon('square-check')) : (_icon('square')),
       label: 'Messaging: shared groups only',
       title: 'Worker messages stay within a shared group. Owner input remains permitted.',
       run: "showToast('Worker messages stay within a shared group.')" } : null,
-    { key: 'directory', icon: '&#x1F4C1;', label: 'Change directory',
+    { key: 'directory', icon: (_icon('folder')), label: 'Change directory',
       run: "editField('" + name + "','dir','" + escJs(s.dir || '') + "')" },
-    { key: 'copy-worker-link', icon: '&#x1F517;', label: 'Copy worker link',
+    { key: 'copy-worker-link', icon: (_icon('link')), label: 'Copy worker link',
       title: 'A link that opens this worker: in the browser, or in the amux app on a phone or Mac.',
       run: "closeAllMenus();_copyWorkerDeeplink('" + escJs(name) + "')" },
-    s.dir ? { key: 'copy-directory-link', icon: '&#x1F517;', label: 'Copy directory link',
+    s.dir ? { key: 'copy-directory-link', icon: (_icon('link')), label: 'Copy directory link',
       run: "closeAllMenus();_copyFileDeeplink('" + escJs(s.dir) + "')" } : null,
     s.running ? { key: 'restart', icon: '&#x21BB;', label: 'Restart',
       run: "closeAllMenus();doRestart('" + name + "')" } : null,
-    s.running ? { key: 'stop', icon: '&#x23F9;', label: 'Stop',
+    s.running ? { key: 'stop', icon: (_icon('circle-stop')), label: 'Stop',
       run: "closeAllMenus();doStop('" + name + "')" } : null,
     s.running && terminal ? { key: 'clear-scrollback', icon: '&#x239A;', label: 'Clear scrollback',
       run: "clearScrollback('" + name + "')" } : null,
@@ -9988,15 +9998,15 @@ function _workerActionDefinitions(s) {
       run: "duplicateSession('" + name + "')" },
     { key: 'new-conversation', icon: '&#x1F195;', label: 'New conversation',
       run: "newConversation('" + name + "'," + (s.running ? 'true' : 'false') + ")" },
-    { key: 'share', icon: '&#x1F517;', label: 'Share link',
+    { key: 'share', icon: (_icon('link')), label: 'Share link',
       run: "closeAllMenus();shareSession('" + name + "')" },
     s.lifecycle === 'paused' && !s.running
       ? { key: 'resume', icon: '&#x25B6;', label: pending ? pending + '…' : 'Resume', disabled: !!pending, run: "resumeWorker('" + name + "')" }
       : { key: 'pause', icon: '&#x23F8;', label: pending ? pending + '…' : 'Pause', disabled: !!pending, run: "pauseWorker('" + name + "')" },
-    { key: 'archive', icon: '&#x1F4E6;', label: 'Archive',
+    { key: 'archive', icon: (_icon('package')), label: 'Archive',
       run: "archiveSession('" + name + "')" },
     { separator: true },
-    { key: 'delete', icon: '&#x2716;', label: 'Delete', danger: true,
+    { key: 'delete', icon: (_icon('x')), label: 'Delete', danger: true,
       run: "deleteSession('" + name + "')" },
   ].filter(Boolean);
 }
@@ -10008,7 +10018,7 @@ function _renderWorkerActionMenu(s, surface) {
   // selection the bulk bar acts on. Card and peek share every worker action
   // (worker-action-parity.spec), so Select is on both.
   const select = '<div class="' + itemClass + '" role="menuitem" data-worker-action="select" onclick="event.stopPropagation();' + (peek ? '_closePeekMore();' : '') + '_wselToggleOne(\'' + escJs(s.name) + '\')" title="Add to the selection; Ctrl/&#x2318;-click or Shift-click a card does the same">'
-    + '<span class="mi">&#x2611;</span>' + (_workerSel.has(s.name) ? 'Unselect' : 'Select') + '</div><div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
+    + ('<span class="mi">' + _icon('square-check') + '</span>') + (_workerSel.has(s.name) ? 'Unselect' : 'Select') + '</div><div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
   return select + _workerActionDefinitions(s).map(action => {
     if (action.separator) return '<div class="' + (peek ? 'peek-more-sep' : 'card-menu-sep') + '"></div>';
     const classes = itemClass + (action.danger ? ' danger' : '');
@@ -10036,10 +10046,10 @@ function _renderPeekWorkerActions(s) {
     + '<div class="peek-more-sep"></div>'
     + '<div class="peek-more-item" id="peek-file-browser-btn" data-peek-action="file-browser" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();_peekFileBrowser()">'
-    + '<span class="mi">&#x1F4C2;</span>File browser</div>'
+    + ('<span class="mi">' + _icon('folder-open') + '</span>File browser</div>')
     + '<div class="peek-more-item" id="peek-render-steps-btn" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();_peekShowRenderSteps()">'
-    + '<span class="mi">&#x2699;</span>Rendering steps</div>'
+    + ('<span class="mi">' + _icon('settings') + '</span>Rendering steps</div>')
     + _peekChatMenuItem(s);
   const previous = _peekActionTemplates.get(menu);
   if (previous === html && menu.firstChild) {
@@ -10854,7 +10864,7 @@ function _renderSessionCard(s) {
     <div class="card-header" onclick="headerTap('${s.name}', event)" onmousedown="tileMouseDown(event,'${s.name}')">
       <div class="card-header-top">
         <div class="card-drag-handle" title="Drag to reorder"><svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></svg></div>
-        <div class="card-name">${s.pinned ? '<span class="pin-icon">&#x1F4CC;</span> ' : ''}${s.isolated ? '<span class="card-isolated" title="ISOLATED (raw agent): tmux plus the CLI, no amux harness — no AMUX_SESSION/AMUX_URL, no MCP config or behavioral hooks. Passive lifecycle hooks report status only. Undiscoverable to peers: hidden from their fleet list and roster, and peer sends are refused. You can still peek and send from here. Applies at the next spawn.">ISOLATED</span> ' : ''}<a class="card-name-link" href="${esc(_workerCardHref(s.name))}" title="Open ${esc(s.name)}">${esc(s.name)}</a>${offCached ? ' <span class="card-offline-dot" title="Scrollback saved on this device — readable offline">&#x2B07;</span>' : ''}</div>
+        <div class="card-name">${s.pinned ? ('<span class="pin-icon">' + _icon('pin') + '</span> ') : ''}${s.isolated ? '<span class="card-isolated" title="ISOLATED (raw agent): tmux plus the CLI, no amux harness — no AMUX_SESSION/AMUX_URL, no MCP config or behavioral hooks. Passive lifecycle hooks report status only. Undiscoverable to peers: hidden from their fleet list and roster, and peer sends are refused. You can still peek and send from here. Applies at the next spawn.">ISOLATED</span> ' : ''}<a class="card-name-link" href="${esc(_workerCardHref(s.name))}" title="Open ${esc(s.name)}">${esc(s.name)}</a>${offCached ? (' <span class="card-offline-dot" title="Scrollback saved on this device — readable offline">' + _icon('download') + '</span>') : ''}</div>
         <button class="card-menu-btn" onclick="event.stopPropagation();toggleMenu('${s.name}')" title="Options">&#x22EF;</button>
         <div class="card-menu" id="menu-${s.name}">
         ${_renderWorkerActionMenu(s, 'card')}
@@ -11151,7 +11161,7 @@ function render() {
         <div class="card-name">${esc(d.name)}</div>
         <span class="draft-badge">${d.syncing ? 'syncing' : 'draft'}</span>
         <span class="last-active">${timeStr}</span>
-        <button class="card-menu-btn" onclick="event.stopPropagation();removeDraft('${esc(d.name)}');render();" title="Remove draft">&#x2716;</button>
+        <button class="card-menu-btn" onclick="event.stopPropagation();removeDraft('${esc(d.name)}');render();" title="Remove draft">${_icon('x')}</button>
       </div>
       ${d.dir ? '<div class="card-dir">' + esc(d.dir) + '</div>' : ''}
       ${d.creator ? '<div class="card-dir" style="font-size:var(--fs-xs);">' + esc(d.creator) + '</div>' : ''}
@@ -11723,7 +11733,7 @@ function _peekUpdateBranch() {
   if (!peekSessionDir || !b) { el.style.display = 'none'; el.textContent = ''; return; }
   const isMain = _isBranchMain(b), conflict = gi && gi._conflict;
   el.className = 'peek-dir-branch ' + (conflict ? 'conflict' : isMain ? 'on-main' : 'on-branch');
-  el.textContent = '\u2387 ' + b + (conflict ? ' \u26A0' : '');
+  el.textContent = '\u2387 ' + b + (conflict ? ' (conflict)' : '');
   el.title = conflict ? 'Another worker shares this branch — conflict risk'
            : isMain ? ('On ' + b + ' — tap to make a worker branch') : 'Worker branch';
   el.onclick = (e) => { e.stopPropagation(); showBranchPopover(peekSession, e); };
@@ -11747,7 +11757,7 @@ function showBranchPopover(name, e) {
   if (hasBranch) {
     pop.innerHTML = `
       <div style="font-size:var(--fs-sm);color:var(--dim);margin-bottom:var(--space-1-5);font-weight:600;">⎇ ${esc(displayBranch)}</div>
-      ${gi._conflict ? '<div style="font-size:var(--fs-base);color:var(--red);margin-bottom:var(--space-1-5);">⚠ Another worker shares this branch — conflicts possible</div>' : '<div style="font-size:var(--fs-base);color:var(--green);margin-bottom:var(--space-1-5);">✓ Isolated from other workers</div><div style="font-size:var(--fs-sm);color:var(--dim);margin-bottom:var(--space-1-5);">Not on main, so nothing here reaches anyone until it is merged or pushed. Isolation is not delivery.</div>'}
+      ${gi._conflict ? ('<div style="font-size:var(--fs-base);color:var(--red);margin-bottom:var(--space-1-5);">' + _icon('triangle-alert', 'ic-warn') + ' Another worker shares this branch — conflicts possible</div>') : ('<div style="font-size:var(--fs-base);color:var(--green);margin-bottom:var(--space-1-5);">' + _icon('check') + ' Isolated from other workers</div><div style="font-size:var(--fs-sm);color:var(--dim);margin-bottom:var(--space-1-5);">Not on main, so nothing here reaches anyone until it is merged or pushed. Isolation is not delivery.</div>')}
       <button class="btn" style="width:100%;" onclick="document.querySelectorAll('.branch-popover').forEach(p=>p.remove())">Close</button>`;
   } else {
     const suggested = 'session/' + name;
@@ -11757,7 +11767,7 @@ function showBranchPopover(name, e) {
       <input class="search-input" id="bp-input-${name}" value="${esc(suggested)}" style="font-size:var(--fs-md);margin-bottom:var(--space-2);">
       <div class="branch-popover-actions">
         <button class="btn primary" style="flex:1;" onclick="doCreateBranch('${name}')">Create &amp; checkout</button>
-        <button class="btn" onclick="document.querySelectorAll('.branch-popover').forEach(p=>p.remove())">✕</button>
+        <button class="btn" onclick="document.querySelectorAll('.branch-popover').forEach(p=>p.remove())">${_icon('x')}</button>
       </div>`;
   }
   // Append to body to escape card's overflow:hidden
@@ -11846,7 +11856,7 @@ async function fetchStats(name) {
       const fmt = tk >= 1000000 ? (tk/1000000).toFixed(1) + 'M' : tk >= 1000 ? (tk/1000).toFixed(0) + 'k' : tk;
       // Prepend tokens before the existing timestamp
       const existing = el.innerHTML;
-      el.innerHTML = `<span>&#x1F4CA; ${fmt} tokens</span>` + existing;
+      el.innerHTML = `<span>${_icon('chart-column')} ${fmt} tokens</span>` + existing;
     }
   } catch(e) {}
 }
@@ -12670,7 +12680,7 @@ function _renderPeekTabCustomizer() {
     + _tabCustCloseHtml('closePeekTabCustomizer()')
     + '</div>';
   html += '<div class="tab-customizer-item required" onclick="event.stopPropagation()" style="opacity:0.7;">'
-    + '<span style="padding:0 var(--space-1) 0 0;color:var(--dim);">\uD83D\uDCCC</span><input type="checkbox" checked disabled> Terminal (pinned)</div>';
+    + ('<span style="padding:0 var(--space-1) 0 0;color:var(--dim);">' + _icon('pin') + '</span><input type="checkbox" checked disabled> Terminal (pinned)</div>');
   html += ordered.map(t => {
     const req = PEEK_REQUIRED_TABS.has(t.id);
     const checked = req || !peekHiddenTabs.has(t.id);
@@ -12740,7 +12750,7 @@ function _loadLayoutPresetList(scope) {
       const n = escJs(p.name);
       return `<div style="display:flex;align-items:center;gap:var(--space-1);padding:var(--space-0-5) 0;">
       <button onclick="loadLayoutPreset('${n}','${scope}')" style="flex:1;text-align:left;background:none;border:none;cursor:pointer;color:var(--text);font-size:var(--fs-md);padding:var(--space-0-5) 0;">${esc(p.name)}</button>`
-      + (scope === 'global' ? `<button onclick="shareLayoutPreset('${n}')" title="Copy share link" style="background:none;border:none;cursor:pointer;color:var(--dim);font-size:var(--fs-xs);padding:var(--space-0-5);">&#x1F517;</button>` : '')
+      + (scope === 'global' ? `<button onclick="shareLayoutPreset('${n}')" title="Copy share link" style="background:none;border:none;cursor:pointer;color:var(--dim);font-size:var(--fs-xs);padding:var(--space-0-5);">${_icon('link')}</button>` : '')
       + `<button onclick="deleteLayoutPreset('${n}','${scope}')" title="Delete" aria-label="Delete preset ${esc(p.name)}" style="background:none;border:none;cursor:pointer;color:var(--dim);font-size:var(--fs-xs);padding:var(--space-0-5);">&times;</button>
     </div>`;
     }).join('');
@@ -13230,7 +13240,7 @@ function _renderArchivedSectionBody() {
           <span class="archived-card-spacer"></span>
           <div class="archived-card-actions">
             <button class="archived-wake-btn" onclick="wakeSession('${esc(s.name)}')">Wake</button>
-            <button class="archived-del-btn" onclick="deleteSession('${esc(s.name)}')">&#x2715;</button>
+            <button class="archived-del-btn" onclick="deleteSession('${esc(s.name)}')">${_icon('x')}</button>
           </div>
         </div>
         ${meta.length ? `<div class="archived-card-meta">${meta.join('<span style="opacity:0.4;">&middot;</span>')}</div>` : ''}
@@ -14215,7 +14225,7 @@ async function openOutcome() {
       placeholder="e.g. Add a dark mode toggle to settings and ship it"
       onkeydown="if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();_modalClose(true)}">${esc(draft)}</textarea>
     <div class="outcome-files">
-      <button type="button" class="btn" title="Or paste an image (Ctrl/Cmd+V)" onclick="document.getElementById('outcome-file').click()">&#x1F4CE; Attach a recording or files</button>
+      <button type="button" class="btn" title="Or paste an image (Ctrl/Cmd+V)" onclick="document.getElementById('outcome-file').click()">${_icon('paperclip')} Attach a recording or files</button>
       <input type="file" id="outcome-file" multiple hidden onchange="_outcomeAttach(this.files);this.value=''">
       <div id="outcome-file-list" class="peek-attach-bar oc-file-list" aria-live="polite"></div>
     </div>
@@ -14264,7 +14274,7 @@ async function openOutcome() {
     title.classList.add('outcome-title');
     title.insertAdjacentHTML('beforeend', '<button type="button" class="btn outcome-clear" id="outcome-clear" onclick="_outcomeClearForm()"'
       + ' title="Clear every field: description, attachments, preset (None) and groups" aria-label="Clear all fields">'
-      + '<span aria-hidden="true">&#x2715;</span> Clear</button>');
+      + ('<span aria-hidden="true">' + _icon('x') + '</span> Clear</button>'));
   }
   document.querySelectorAll('#modal-msg .oc-combo-list').forEach(l => l.addEventListener('mousedown', _ocComboMouse));
   document.getElementById('outcome-preset').value = last;
@@ -14362,7 +14372,7 @@ function _outcomeThumb(f) {
   if (f.kind === 'video') return '<span class="oc-video-thumb">' + (f.thumb ? '<img src="' + esc(f.thumb) + '" alt="">' : '')
     + '<span class="oc-play" aria-hidden="true">&#x25B6;</span></span>';
   if (f.kind === 'image' && f.thumb) return '<img src="' + esc(f.thumb) + '" alt="">';
-  return '<span class="chip-icon">' + (f.kind === 'audio' ? '&#x1F3B5;' : _fileIcon(f.name)) + '</span>';
+  return '<span class="chip-icon">' + (f.kind === 'audio' ? (_icon('music')) : _fileIcon(f.name)) + '</span>';
 }
 // The preview shows the device's copy. It is given no path, because its
 // "Open in the file viewer" would open beneath this dialog.
@@ -14384,7 +14394,7 @@ function _outcomeRenderFiles() {
   el.classList.toggle('has-files', _outcomeFiles.length > 0);
   el.innerHTML = _outcomeFiles.map((f, i) => {
     const status = f.failed ? '<span class="chip-err" title="did not upload">!</span><span class="oc-file-state">did not upload</span>'
-      : f.path ? '<span class="oc-file-ok" aria-label="uploaded">&#x2713;</span>' : '<span class="oc-file-state">uploading</span>';
+      : f.path ? ('<span class="oc-file-ok" aria-label="uploaded">' + _icon('check') + '</span>') : '<span class="oc-file-state">uploading</span>';
     return '<div class="peek-attach-chip outcome-file oc-kind-' + f.kind + (f.failed ? ' failed' : f.path ? '' : ' uploading') + '">'
       + _attachThumbButton(_outcomeThumb(f), f.name, '_outcomePreview(' + i + ', this)')
       + '<span class="chip-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' + status
@@ -14859,7 +14869,7 @@ function _homeRenderOutcome(o) {
     + '</div>'
     + '<div class="home-msgs" id="home-msgs">' + posts
     // Below the request that asked for them, not above it (walkthrough).
-    + (o.reminders || []).map(x => '<div class="home-reminder">&#x23F0; Reminder set: ' + esc(x.title) + ' · '
+    + (o.reminders || []).map(x => ('<div class="home-reminder">' + _icon('alarm-clock') + ' Reminder set: ') + esc(x.title) + ' · '
       + esc(_homeReminderWhen(x)) + '</div>').join('')
     + (o.drafts || []).map(_homeHeldDraftHtml).join('')
     + (working ? _homeTypingPost(helper, 'Working on it', waitNote) : '')
@@ -16638,9 +16648,9 @@ function _utInline(s) {
   return h.replace(/\n/g, '<br>');
 }
 function _utPlanMark(status) {
-  if (status === 'completed') return '☑';      // ☑
+  if (status === 'completed') return (_icon('square-check'));      // ☑
   if (status === 'in_progress') return '◐';    // ◐
-  return '☐';                                   // ☐
+  return (_icon('square'));                                   // ☐
 }
 function renderUniformTranscript(events) {
   if (!events || !events.length) return '';
@@ -17917,7 +17927,7 @@ async function _simplePlayEntry(i, btn) {
   const text = e && (e.summary || '').trim();
   if (!text) { if (typeof showToast === 'function') showToast('Nothing to read'); return; }
   const orig = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '&#x23F3;'; }
+  if (btn) { btn.disabled = true; btn.innerHTML = (_icon('hourglass')); }
   try {
     const r = await fetch(API + '/api/tts', {
       method: 'POST',
@@ -18073,7 +18083,7 @@ function _peekChatMenuItem(s) {
   const on = !!s.chat_companion;
   return '<div class="peek-more-item" id="peek-chat-toggle-btn" data-peek-action="chat-toggle" role="menuitem" '
     + 'onclick="event.stopPropagation();_closePeekMore();_peekChatSet(' + (on ? 'false' : 'true') + ')">'
-    + '<span class="mi">&#128172;</span>' + (on ? 'Turn off chat' : 'Turn on chat') + '</div>';
+    + ('<span class="mi">' + _icon('message-square') + '</span>') + (on ? 'Turn off chat' : 'Turn on chat') + '</div>';
 }
 
 function setPeekTab(tab) {
@@ -18384,7 +18394,7 @@ function _steeringRender() {
     const ago = timeAgo(m.queued_at);
     const sysTag = m.system ? `<span style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, color-mix(in srgb, var(--card) 27%, var(--term-text)) 15%, transparent);color:var(--dim);margin-right:var(--space-1-5);">SYSTEM${m.guard ? ' · ' + esc(m.guard) : ''}</span>` : '';
     const hasDelay = m.deliver_at > Date.now() / 1000 && !m.system;
-    const delayTag = hasDelay ? `<button type="button" class="steer-delay-tag" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border:0;border-radius:var(--radius-sm);background:color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 15%, transparent);color:var(--accent);margin-right:var(--space-1-5);cursor:pointer;" onclick="_steeringSetDelay('${m.id}',0)" title="Delivered at the worker's first turn boundary after ${esc(new Date(m.deliver_at * 1000).toLocaleString())}. Click to remove the delay.">${esc(_steerDeliverLabel(m.deliver_at))} ✕</button>` : '';
+    const delayTag = hasDelay ? `<button type="button" class="steer-delay-tag" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border:0;border-radius:var(--radius-sm);background:color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 15%, transparent);color:var(--accent);margin-right:var(--space-1-5);cursor:pointer;" onclick="_steeringSetDelay('${m.id}',0)" title="Delivered at the worker's first turn boundary after ${esc(new Date(m.deliver_at * 1000).toLocaleString())}. Click to remove the delay.">${esc(_steerDeliverLabel(m.deliver_at))} ${_icon('x')}</button>` : '';
     const ps = m.local ? _pendingMsgState(m) : null;
     const pendTag = ps ? `<span class="steer-pending-state" style="font-size:var(--fs-2xs);font-weight:600;padding:1px var(--space-1-5);border-radius:var(--radius-sm);background:color-mix(in srgb, var(--yellow) 16%, transparent);color:var(--yellow);margin-right:var(--space-1-5);">${esc(ps.label)}</span><span class="steer-pending-note" style="font-size:var(--fs-xs);color:var(--dim);">${esc(ps.note)}${m.error && m.decision ? ': ' + esc(m.error) : ''}</span>` : '';
     if (ps) _steerReportStuck(m, ps);
@@ -18395,12 +18405,12 @@ function _steeringRender() {
       ? `<button class="btn primary steer-pending-retry" ${dis} onclick="_outboxRetryNow('${escJs(m.id)}')">${esc(ps.retry)}</button>`
       : `<button class="btn primary" ${dis} onclick="_steeringSendNow('${m.id}')">Send now</button>`;
     const cancelBtn = m.local
-      ? `<button class="btn steer-pending-remove" ${dis} onclick="_outboxRemoveMessage('${escJs(m.id)}')" title="Remove from this device" aria-label="Remove from this device">✕</button>`
-      : `<button class="btn" ${dis} onclick="_steeringCancel('${m.id}')">✕</button>`;
+      ? `<button class="btn steer-pending-remove" ${dis} onclick="_outboxRemoveMessage('${escJs(m.id)}')" title="Remove from this device" aria-label="Remove from this device">${_icon('x')}</button>`
+      : `<button class="btn" ${dis} onclick="_steeringCancel('${m.id}')">${_icon('x')}</button>`;
     // Edit before it goes out (Ethan, 2026-10-25). System pushes are amux's own
     // prompts; a server row still settling has nothing to edit yet.
-    const editBtn = (!m.system && (m.local || !m.pending)) ? `<button class="btn steer-edit" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringEdit('${escJs(m.id)}')" title="Edit message" aria-label="Edit message">✎</button>` : '';
-    const delayBtn = (!m.system && !m.pending && !hasDelay) ? `<button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringDelayPrompt('${m.id}')" title="Delay delivery" aria-label="Delay delivery">⏱</button>` : '';
+    const editBtn = (!m.system && (m.local || !m.pending)) ? `<button class="btn steer-edit" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringEdit('${escJs(m.id)}')" title="Edit message" aria-label="Edit message">${_icon('pencil')}</button>` : '';
+    const delayBtn = (!m.system && !m.pending && !hasDelay) ? `<button class="btn" style="font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);" onclick="_steeringDelayPrompt('${m.id}')" title="Delay delivery" aria-label="Delay delivery">${_icon('timer')}</button>` : '';
     return `<div class="steer-row" style="display:flex;align-items:flex-start;gap:var(--space-2-5);padding:var(--space-2-5) var(--space-3);background:${m.system ? 'color-mix(in srgb, var(--on-solid) 2%, transparent)' : 'var(--card)'};border:1px solid ${hasDelay ? 'color-mix(in srgb, color-mix(in srgb, var(--purple) 85%, var(--bg)) 25%, transparent)' : m.pending ? 'color-mix(in srgb, var(--yellow) 45%, transparent)' : 'var(--border)'};border-radius:var(--radius-lg);${m.system ? 'opacity:0.85;' : ''}">
       <div style="flex:1;min-width:0;">
         ${(sysTag || delayTag || pendTag) ? `<div style="margin-bottom:var(--space-1);">${sysTag}${delayTag}${pendTag}</div>` : ''}
@@ -18601,7 +18611,7 @@ async function _steeringEdit(msgId) {
   setTimeout(() => { const t = document.getElementById('steer-edit-input'); if (t && document.activeElement !== t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 30);
   if (!await shown) return;
   const text = (document.getElementById('steer-edit-input')?.value || '').replace(/\s+$/, '');
-  if (!text.trim()) { showToast('Empty. Use ✕ to remove the message instead'); return; }
+  if (!text.trim()) { showToast('Empty. Use Remove to delete the message instead'); return; }
   if (text === m.text) return;
   if (m.local) { await _outboxEditMessage(msgId, text); return; }
   try {
@@ -19358,7 +19368,7 @@ function _peekBoardPolicySync() {
   const h = '<span class="pbc-one" data-session="' + esc(peekSession) + '">'
     + '<span class="pbc-label">Board</span>' + _boardOneSwitchHTML(peekSession, s)
     + '<details class="row-note' + (why ? ' warn' : '') + '"><summary class="btn" aria-label="What the Board switch does" title="What the Board switch does">'
-    + (why ? '&#x26A0;' : '&#x24D8;') + '</summary><div class="row-note-body">'
+    + (why ? (_icon('triangle-alert', 'ic-warn')) : '&#x24D8;') + '</summary><div class="row-note-body">'
     + (why ? '<p class="pbc-note pbc-why"><b>' + esc(why) + '</b></p>' : '')
     + '<p class="pbc-help">' + esc(_BOARD_ONE_NOTE) + '</p></div></details></span>';
   // Rebuild only when something changed: the panel was replaced on every board
@@ -20027,7 +20037,7 @@ function _peekMemorySharedBanner(data) {
   const show = (html, warn, label) => {
     el.innerHTML = html; note.hidden = false; note.classList.toggle('warn', warn);
     const sum = note.querySelector('summary');
-    sum.innerHTML = warn ? '&#x26A0;' : '&#x24D8;'; sum.title = label; sum.setAttribute('aria-label', label);
+    sum.innerHTML = warn ? (_icon('triangle-alert', 'ic-warn')) : '&#x24D8;'; sum.title = label; sum.setAttribute('aria-label', label);
   };
   const me = (sessions || []).find(x => x.name === peekSession) || {};
   const others = (data && data.shared_with) || [];
@@ -20264,7 +20274,7 @@ _loadModelCatalog().then(() => { if (!_initialLoad) render(); }).catch(() => {})
       const more = _suppressed ? ' (+' + _suppressed + ' more)' : '';
       _suppressed = 0;
       if (typeof showToast === 'function') {
-        showToast('\u26a0 ' + kind + ': ' + text + (where ? ' @ ' + where : '') + more);
+        showToast(kind + ': ' + text + (where ? ' @ ' + where : '') + more);
       }
     } catch (e) {}
   }
@@ -22106,7 +22116,7 @@ function _peekSplitRenderPanes() {
       pane.innerHTML = '<div class="psp-pane-bar"><select class="input psp-pane-view" aria-label="Pane view"></select>'
         + '<span class="psp-pane-spacer"></span>'
         + '<button type="button" class="btn psp-pane-add" title="Add a pane" aria-label="Add a pane">+</button>'
-        + '<button type="button" class="btn psp-pane-close" title="Close this pane" aria-label="Close this pane">&#x2715;</button></div>'
+        + ('<button type="button" class="btn psp-pane-close" title="Close this pane" aria-label="Close this pane">' + _icon('x') + '</button></div>')
         + '<iframe class="psp-frame" title="Split pane" allow="clipboard-write; clipboard-read"></iframe>';
       host.appendChild(pane);
     }
@@ -22394,7 +22404,7 @@ function _peekComputerHeadRender() {
   if (!d) { host.innerHTML = '<p class="ui-help">Reading computer use…</p>'; return; }
   if (d.error && !('up' in d)) { host.innerHTML = '<p class="ui-error" role="alert">Computer use status: ' + esc(d.error) + '</p>'; return; }
   const perms = d.permissions || {};
-  const perm = (on, name) => '<span class="pcu-perm" data-on="' + (on ? '1' : '0') + '">' + (on ? '✓ ' : '✗ ') + esc(name) + '</span>';
+  const perm = (on, name) => '<span class="pcu-perm" data-on="' + (on ? '1' : '0') + '">' + (on ? (_icon('check') + ' ') : (_icon('x') + ' ')) + esc(name) + '</span>';
   const inApp = typeof _macSettingsBridge === 'function' && _macSettingsBridge();
   const state = d.up
     ? '<span class="pcu-state" data-up="1">On</span>' + perm(perms.accessibility, 'Accessibility') + perm(perms.screen_recording, 'Screen Recording')
@@ -22911,7 +22921,7 @@ async function _psfViewFile(filePath) {
     } else {
       content.className = 'file-overlay-body file-image';
       const sizeMB = data.size ? (typeof _fmtBytes === 'function' ? _fmtBytes(data.size) : Math.round(data.size / 1024) + ' KB') : '';
-      content.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:var(--space-3);padding:var(--space-8);"><div style="font-size:var(--fs-7xl);">📦</div><div style="font-size:var(--fs-2xl);color:var(--dim);">' + esc(fname) + (sizeMB ? ' · ' + sizeMB : '') + '</div></div>';
+      content.innerHTML = ('<div style="display:flex;flex-direction:column;align-items:center;gap:var(--space-3);padding:var(--space-8);"><div style="font-size:var(--fs-7xl);">' + _icon('package') + '</div><div style="font-size:var(--fs-2xl);color:var(--dim);">') + esc(fname) + (sizeMB ? ' · ' + sizeMB : '') + '</div></div>';
     }
     body.appendChild(content);
   } catch(e) {
@@ -24205,7 +24215,7 @@ async function _peekShowRenderSteps() {
   }
   const t = _peekTrace;
   const row = (on, name, what, note) =>
-    '<tr style="' + (on ? '' : 'opacity:0.45;') + '"><td style="padding:var(--space-0-5) var(--space-2) var(--space-0-5) 0;white-space:nowrap;">' + (on ? '&#x2713;' : '&middot;')
+    '<tr style="' + (on ? '' : 'opacity:0.45;') + '"><td style="padding:var(--space-0-5) var(--space-2) var(--space-0-5) 0;white-space:nowrap;">' + (on ? (_icon('check')) : '&middot;')
     + ' <code>' + esc(name) + '</code></td><td style="padding:var(--space-0-5) 0;">' + esc(what) + (note ? '<div style="color:var(--dim);font-size:var(--fs-sm);">' + esc(note) + '</div>' : '') + '</td></tr>';
   const table = rows => '<table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:var(--space-1) 0 var(--space-2-5);">' + rows.join('') + '</table>';
   const h = text => '<div style="font-weight:700;margin-top:var(--space-2);">' + esc(text) + '</div>';
@@ -25229,7 +25239,7 @@ function _peekRenderPlan(d) {
     _av.textContent = '';
     _av.classList.remove('pp-active-done');
   }
-  const ICO = { pending: '○', in_progress: '◆', completed: '✓' };
+  const ICO = { pending: '○', in_progress: '◆', completed: (_icon('check')) };
   document.getElementById('peek-plan-list').innerHTML = tasks.map(t => {
     const st = t.status || 'pending';
     const blk = (t.blockedBy && t.blockedBy.length && st !== 'completed')
@@ -26903,7 +26913,7 @@ function _openSavedMessages() {
   if (st) st.classList.add('active');
   if (al) al.classList.remove('active');
   const title = document.getElementById('sm-title');
-  if (title) title.innerHTML = '&#128190; Saved messages' + (peekSession ? ' &middot; <span style="color:var(--dim);font-weight:400;">' + peekSession.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</span>' : '');
+  if (title) title.innerHTML = ('' + _icon('save') + ' Saved messages') + (peekSession ? ' &middot; <span style="color:var(--dim);font-weight:400;">' + peekSession.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</span>' : '');
   const nt = document.getElementById('sm-new');
   const curInp = document.getElementById('peek-cmd-input');
   if (nt) nt.value = (curInp && curInp.value.trim()) ? curInp.value : '';   // "save this draft" flow
@@ -26943,7 +26953,7 @@ async function _smRefresh() {
     return '<div class="sm-item" data-id="'+it.id+'" style="display:flex;gap:var(--space-2);align-items:flex-start;padding:var(--space-2-5) var(--space-3);border-radius:var(--radius-lg);cursor:pointer;border:1px solid var(--border);background:var(--card);">'
       + '<span style="flex:1;min-width:0;font-size:var(--fs-xl);color:var(--text);white-space:pre-wrap;word-break:break-word;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;">'+esc(preview)+'</span>'
       + badge
-      + '<button class="btn" data-act="del" title="Delete" style="flex-shrink:0;font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);color:var(--red);">&#x2715;</button>'
+      + ('<button class="btn" data-act="del" title="Delete" style="flex-shrink:0;font-size:var(--fs-xs);padding:var(--space-0-5) var(--space-2);color:var(--red);">' + _icon('x') + '</button>')
       + '</div>';
   }).join('');
   listEl.querySelectorAll('.sm-item').forEach(el => {
@@ -26978,12 +26988,12 @@ let peekFiles = []; // [{name, path, url, isImage, previewUrl}]
 
 function _fileIcon(name) {
   const ext = name.split('.').pop().toLowerCase();
-  if (['png','jpg','jpeg','gif','webp','bmp'].includes(ext)) return '🖼';
-  if (ext === 'pdf') return '📄';
-  if (['epub','fb2','cbz','cbr','mobi','azw','azw3','azw4','kfx','djvu','lit','pdb'].includes(ext)) return '📚';
-  if (['txt','md','log'].includes(ext)) return '📝';
-  if (['csv','json'].includes(ext)) return '📊';
-  return '📎';
+  if (['png','jpg','jpeg','gif','webp','bmp'].includes(ext)) return (_icon('image'));
+  if (ext === 'pdf') return (_icon('file-text'));
+  if (['epub','fb2','cbz','cbr','mobi','azw','azw3','azw4','kfx','djvu','lit','pdb'].includes(ext)) return (_icon('library'));
+  if (['txt','md','log'].includes(ext)) return (_icon('notebook-pen'));
+  if (['csv','json'].includes(ext)) return (_icon('chart-column'));
+  return (_icon('paperclip'));
 }
 
 // AN ATTACHMENT PREVIEWS BEFORE IT IS SENT (Ethan, 2026-10-29: "when i
@@ -27068,7 +27078,7 @@ function renderPeekFiles() {
       status = `<span style="color:var(--green)">all uploaded</span>`;
     }
     bar.innerHTML = `<div class="peek-attach-summary" onclick="_peekFilesExpanded=!_peekFilesExpanded;renderPeekFiles()">
-      <span>📎 ${peekFiles.length} files${totalMB > 0 ? ' (' + totalMB.toFixed(1) + ' MB)' : ''}</span>
+      <span>${_icon('paperclip')} ${peekFiles.length} files${totalMB > 0 ? ' (' + totalMB.toFixed(1) + ' MB)' : ''}</span>
       ${status}
       <span class="chip-remove" onclick="event.stopPropagation();clearPeekFiles()" title="Remove all">×</span>
     </div>` + (_peekFilesExpanded ? _renderPeekFileChips() : '');
@@ -27103,7 +27113,7 @@ function _renderPeekFileChips() {
       const pct = _uploadPct(f);
       statusHtml = `<span style="color:var(--dim);font-size:var(--fs-4xs);">${esc(f.status || (pct + '%'))}</span>`;
     } else {
-      statusHtml = `<span style="color:var(--green);font-size:var(--fs-sm);margin-right:var(--space-0-5);">✓</span>`;
+      statusHtml = `<span style="color:var(--green);font-size:var(--fs-sm);margin-right:var(--space-0-5);">${_icon('check')}</span>`;
     }
     const cls = f.path ? '' : (f.error ? ' failed' : ' uploading');
     return `<div class="peek-attach-chip${cls}">
@@ -27272,7 +27282,7 @@ function _renderCardFileChips(name) {
     else thumb = `<span class="chip-icon">${_fileIcon(f.name)}</span>`;
     thumb = _attachThumbButton(thumb, f.name, `_attachPreview('card',${i},'${escJs(name)}')`);
     let status;
-    if (f.path) status = `<span style="color:var(--green);font-size:var(--fs-sm);">✓</span>`;
+    if (f.path) status = `<span style="color:var(--green);font-size:var(--fs-sm);">${_icon('check')}</span>`;
     else if (f.error) status = `<span class="chip-err" title="${esc(f.error)}">!</span>` +
       `<button type="button" class="chip-retry" onclick="event.stopPropagation();retryCardFile('${name}',${i})" title="Retry upload">Retry</button>`;
     else { const pct = _uploadPct(f);
@@ -28272,7 +28282,7 @@ async function peekShowTranscripts() {
         <span style="flex:1;font-size:var(--fs-xs);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(t.name)}">${esc(t.name)}</span>
         <span style="font-size:var(--fs-xs);color:var(--dim);flex-shrink:0">${kb} KB</span>
         <span style="font-size:var(--fs-2xs);color:var(--dim);flex-shrink:0">${dt}</span>
-        <a href="${url}" download="${esc(t.name)}" style="font-size:var(--fs-xs);color:var(--accent);text-decoration:none;flex-shrink:0">&#11015;</a>
+        <a href="${url}" download="${esc(t.name)}" style="font-size:var(--fs-xs);color:var(--accent);text-decoration:none;flex-shrink:0">${_icon('download')}</a>
       </div>`;
     }).join('');
   }
@@ -28288,7 +28298,7 @@ async function peekShowTranscripts() {
       const bd=await br.json();
       _modalClose(false);
       setTimeout(()=>peekShowTranscripts(),100);
-    })()">&#128190; Backup Now</button>
+    })()">${_icon('save')} Backup Now</button>
     <button class="btn primary" onclick="_modalClose(false)">Close</button>`;
   document.getElementById('modal-backdrop').classList.add('open');
 }
@@ -28613,7 +28623,7 @@ function _atStatusBadge(s) {
 function _atAgentsChip(s) {
   return s.agents_working
     ? '<span class="status-badge active" style="margin-right:var(--space-1-5);" ' +
-      'title="Background agents are live">\u2699 agents</span>'
+      ('title="Background agents are live">' + _icon('settings') + ' agents</span>')
     : '';
 }
 
@@ -28808,7 +28818,7 @@ const _ACTION_CHIPS = [
     { id: 'left', label: '\u2190', action: 'keys', value: 'Left', desc: 'Arrow Left (previous question)' },
     { id: 'right', label: '\u2192', action: 'keys', value: 'Right', desc: 'Arrow Right (next question)' },
     { id: 'btab', label: 'Shift+Tab', action: 'keys', value: 'BTab', desc: 'Shift+Tab (previous question)' },
-    { id: 'push', label: '\u2B06 Push', action: 'special', value: 'gitPush', desc: 'Git push' },
+    { id: 'push', label: 'Push', action: 'special', value: 'gitPush', desc: 'Git push' },
     { id: 'ctrlc', label: 'Ctrl+C', action: 'keys', value: 'C-c', desc: 'Interrupt', danger: true },
     { id: 'ctrlo', label: 'Ctrl+O', action: 'keys', value: 'C-o', desc: 'Accept & continue' },
     { id: 'esc', label: 'Esc', action: 'keys', value: 'Escape', desc: 'Escape' },
@@ -28816,9 +28826,9 @@ const _ACTION_CHIPS = [
     { id: 'tab', label: 'Tab', action: 'keys', value: 'Tab', desc: 'Tab key' },
     { id: 'yes', label: 'Yes', action: 'send', value: 'yes', desc: 'Send "yes"' },
     { id: 'no', label: 'No', action: 'send', value: 'no', desc: 'Send "no"' },
-    { id: 'log', label: '\uD83D\uDCC4 Log', action: 'special', value: 'downloadLog', desc: 'Download terminal log' },
-    { id: 'sendlog', label: '\uD83D\uDCE5 Load log', action: 'special', value: 'sendLog', desc: 'Tell the worker to read its full ~/.amux/logs file as context' },
-    { id: 'transcripts', label: '\uD83D\uDCBE Transcripts', action: 'special', value: 'showTranscripts', desc: 'Conversation transcripts' },
+    { id: 'log', label: 'Log', action: 'special', value: 'downloadLog', desc: 'Download terminal log' },
+    { id: 'sendlog', label: 'Load log', action: 'special', value: 'sendLog', desc: 'Tell the worker to read its full ~/.amux/logs file as context' },
+    { id: 'transcripts', label: 'Transcripts', action: 'special', value: 'showTranscripts', desc: 'Conversation transcripts' },
 ];
 function _getAllChips() {
   // Skills get their own section (they're the amux-native commands users add
@@ -29023,7 +29033,7 @@ async function _approvalsRefresh() {
       // Every channel's held messages, emails among them, in one tab.
       + (pending.length ? '<button class="appr-btn-outline appr-open-outbound" aria-label="Open in Outbound" onclick="event.stopPropagation();switchView(\'outbound\')"><span class="appr-long">Open in </span>Outbound</button>' : '')
       + '<button class="appr-dismiss' + (pending.length ? '' : ' appr-dismiss-solo') + '" onclick="event.stopPropagation();_apprDismiss()" '
-      + 'aria-label="Hide this banner" title="Hide until something new is held">&#x2715;</button>'
+      + ('aria-label="Hide this banner" title="Hide until something new is held">' + _icon('x') + '</button>')
       + '</div>';
     _apprShownIds = _apprIds(pending, grants);
     if (collapsed) {
@@ -29037,7 +29047,7 @@ async function _approvalsRefresh() {
       html += '<details open style="margin:var(--space-1) 0;text-align:left;">'
         + '<summary style="cursor:pointer;display:flex;align-items:center;gap:var(--space-2-5);min-height:34px;">'
         + '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-        + '&#x1F511; <b>' + esc(g.requested_by || '?') + '</b> wants to message <b>'
+        + ('' + _icon('key-round') + ' <b>') + esc(g.requested_by || '?') + '</b> wants to message <b>'
         + esc(gp.target || '?') + '</b> across a group boundary</span>'
         + '<span style="opacity:0.7;font-size:var(--fs-sm);">expires in ' + gmins + 'm</span>'
         + '<button onclick="event.preventDefault();_grantApprove(\'' + esc(g.id) + '\',this)" '
@@ -29245,8 +29255,8 @@ function _apprHeaders(pv) {
 // is one line there: "✉️ 6 emails held". The full sentence stays in the DOM.
 function _apprHeadline(emails, grants) {
   const parts = [];
-  if (grants) parts.push('\u{1F511} ' + grants + ' permission request' + (grants === 1 ? '' : 's'));
-  if (emails) parts.push('\u2709\uFE0F ' + emails + '<span class="appr-long"> external</span> email' + (emails === 1 ? '' : 's'));
+  if (grants) parts.push((_icon('key-round') + ' ') + grants + ' permission request' + (grants === 1 ? '' : 's'));
+  if (emails) parts.push((_icon('mail') + ' ') + emails + '<span class="appr-long"> external</span> email' + (emails === 1 ? '' : 's'));
   return parts.join(' \u00B7 ') + ' held<span class="appr-long"> for your approval</span>';
 }
 
@@ -29619,7 +29629,7 @@ function renderChips(container, sessionName, isPeek) {
     const cls = chip.danger ? 'chip danger' : 'chip';
     html += '<div class="' + cls + '" data-chip-idx="' + i + '" data-chip-action="' + esc(chip.action || '') + '"'
       + ' onclick="_chipPress(this,\'' + esc(sessionName || '') + '\',' + !!isPeek + ')">'
-      + (_chipEditing ? '<span class="chip-drag-handle">\u2630</span>' : '')
+      + (_chipEditing ? ('<span class="chip-drag-handle">' + _icon('menu') + '</span>') : '')
       + esc(chip.label)
       + (_chipEditing ? '<span class="chip-remove-btn" onclick="event.stopPropagation();removeChip(' + i + ')">\u00D7</span>' : '')
       + '</div>';
@@ -29628,7 +29638,7 @@ function renderChips(container, sessionName, isPeek) {
   html += '<div class="chip chip-add" onclick="openChipPicker()">+</div>';
   // Edit toggle
   html += '<div class="chip chip-edit-toggle' + (_chipEditing ? ' active' : '') + '" onclick="toggleChipEdit()">'
-    + (_chipEditing ? '\u2713' : '\u270E') + '</div>';
+    + (_chipEditing ? (_icon('check')) : (_icon('pencil'))) + '</div>';
   container.innerHTML = html;
   container._chips = chips;
   if (_chipEditing) {
@@ -29724,7 +29734,7 @@ function openChipPicker() {
   const existingIds = new Set(existing.map(c => c.id));
   let html = '<div class="chip-picker-overlay" onclick="if(event.target===this)closeChipPicker()">'
     + '<div class="chip-picker">'
-    + '<div class="chip-picker-header"><input id="chip-picker-search" placeholder="Search commands..." oninput="filterChipPicker()"><button class="btn" onclick="closeChipPicker()" aria-label="Close command picker">&#x2715;</button></div>'
+    + ('<div class="chip-picker-header"><input id="chip-picker-search" placeholder="Search commands..." oninput="filterChipPicker()"><button class="btn" onclick="closeChipPicker()" aria-label="Close command picker">' + _icon('x') + '</button></div>')
     + '<div class="chip-picker-body" id="chip-picker-body">'
     + '<div class="chip-picker-section">Custom</div>'
     + '<div class="chip-picker-item" data-search="create custom new" onclick="openCustomChipForm()" style="color:var(--accent);font-weight:600;">'
@@ -29733,7 +29743,7 @@ function openChipPicker() {
   existing.filter(c => c.id.startsWith('custom-')).forEach(c => {
     html += '<div class="chip-picker-item added" data-search="' + esc((c.label + ' ' + c.value).toLowerCase()) + '">'
       + '<span>' + esc(c.label) + '</span><span class="cpd">' + esc(c.value.length > 40 ? c.value.slice(0,40) + '...' : c.value) + '</span>'
-      + '<span style="color:var(--dim);font-size:var(--fs-sm);">\u2713</span></div>';
+      + ('<span style="color:var(--dim);font-size:var(--fs-sm);">' + _icon('check') + '</span></div>');
   });
   _getAllChips().forEach(sec => {
     html += '<div class="chip-picker-section">' + esc(sec.section) + '</div>';
@@ -29744,7 +29754,7 @@ function openChipPicker() {
         + ' data-chip=\'' + esc(JSON.stringify({id:item.id,label:item.label,action:item.action,value:item.value,danger:item.danger||false})) + '\'>'
         + '<span>' + esc(item.label) + '</span>'
         + '<span class="cpd">' + esc(item.desc || '') + '</span>'
-        + (added ? '<span style="color:var(--dim);font-size:var(--fs-sm);">\u2713</span>' : '')
+        + (added ? ('<span style="color:var(--dim);font-size:var(--fs-sm);">' + _icon('check') + '</span>') : '')
         + '</div>';
     });
   });
@@ -30078,8 +30088,8 @@ function _abSetState(kind, info) {
   if (st) { st.textContent = text || ''; st.dataset.state = kind; }
   if (_abEls.bar) _abEls.bar.dataset.state = kind;
   if (kind === 'playing') btn.innerHTML = '&#x23F8;';
-  else if (kind === 'loading' || kind === 'buffering' || kind === 'reconnecting') btn.innerHTML = '&#x23F3;';
-  else if (kind === 'error') btn.innerHTML = '&#x26A0;';
+  else if (kind === 'loading' || kind === 'buffering' || kind === 'reconnecting') btn.innerHTML = (_icon('hourglass'));
+  else if (kind === 'error') btn.innerHTML = (_icon('triangle-alert', 'ic-warn'));
   else btn.innerHTML = '&#x25B6;';
 }
 
@@ -30369,7 +30379,7 @@ async function _ttsSpeak(text, btn) {
   // btn is optional — the ellipsis "read latest" actions have no button to spin,
   // so every btn access is guarded and the floating _ttsLoading covers them.
   const orig = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '&#x23F3;'; }
+  if (btn) { btn.disabled = true; btn.innerHTML = (_icon('hourglass')); }
   _ttsLoading(true);
   // CLAIM THE USER GESTURE NOW, BEFORE ANY await (Ethan, iOS PWA, 2026-08-14).
   //
@@ -30520,7 +30530,7 @@ async function _raRender() {
   if (!el) return;
   await _raLoadIndex();
   if (!_raIndex.length) {
-    el.innerHTML = '<div style="padding:var(--space-6) var(--space-4);text-align:center;color:var(--dim);font-size:var(--fs-lg);">No read-alouds yet.<br><span style="font-size:var(--fs-base);">Tap 🔊 on a message, a selection, or a worker to read it aloud — clips land here to replay. They auto-clear after 30 days.</span></div>';
+    el.innerHTML = ('<div style="padding:var(--space-6) var(--space-4);text-align:center;color:var(--dim);font-size:var(--fs-lg);">No read-alouds yet.<br><span style="font-size:var(--fs-base);">Tap ' + _icon('volume-2') + ' on a message, a selection, or a worker to read it aloud — clips land here to replay. They auto-clear after 30 days.</span></div>');
     return;
   }
   el.innerHTML = _raIndex.map(e => {
@@ -30535,7 +30545,7 @@ async function _raRender() {
       + '<button class="ra-play" title="Replay" onclick="_raReplay(\'' + escJs(e.id) + '\')">&#x25B6;</button>'
       + '<div class="ra-body"><div class="ra-meta">' + sess + esc(when) + '</div>'
       + '<div class="ra-text">' + snippet + (e.text && e.text.length > 180 ? '…' : '') + '</div></div>'
-      + '<button class="ra-del" title="Delete" onclick="_raDelete(\'' + escJs(e.id) + '\')">&#x2715;</button>'
+      + '<button class="ra-del" title="Delete" onclick="_raDelete(\'' + escJs(e.id) + ('\')">' + _icon('x') + '</button>')
       + '</div>';
   }).join('');
 }
@@ -30575,7 +30585,7 @@ function openTTS(prefillText) {
     + '<div class="tts-footer">'
     + '<div id="tts-status" style="flex:1;font-size:var(--fs-md);color:var(--dim);"></div>'
     + '<button class="tts-btn tts-btn-secondary" onclick="closeTTS()">Cancel</button>'
-    + '<button class="tts-btn tts-btn-primary" id="tts-generate-btn" onclick="generateTTS()">&#x1F50A; Generate</button>'
+    + ('<button class="tts-btn tts-btn-primary" id="tts-generate-btn" onclick="generateTTS()">' + _icon('volume-2') + ' Generate</button>')
     + '</div></div></div>';
   document.body.appendChild(div);
   _ttsLoadVoices();
@@ -30653,7 +30663,7 @@ async function generateTTS() {
     showToast('TTS failed: ' + e.message, 'error');
     if (status) status.textContent = 'Error';
   } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = '&#x1F50A; Generate'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = ('' + _icon('volume-2') + ' Generate'); }
   }
 }
 
@@ -31979,7 +31989,7 @@ async function _pmUnpinFile(id) {
 async function _pmShowPins() {
   if (!_pmPins.length && !_pmFilePins.length) return;
   const fileRows = _pmFilePins.map(p => '<div class="pm-pin-row"><button type="button" class="btn cv-pin-item pm-pin-file" data-path="' + esc(p.file_path || '') + '">'
-    + '<span class="cv-pin-who">&#x1F4C4; ' + esc(p.title || String(p.file_path || '').split('/').pop()) + '</span>'
+    + ('<span class="cv-pin-who">' + _icon('file-text') + ' ') + esc(p.title || String(p.file_path || '').split('/').pop()) + '</span>'
     + '<span class="cv-pin-body">' + esc(p.file_path || '') + '</span></button>'
     + '<button type="button" class="btn pm-pin-unfile" data-id="' + esc(String(p.id)) + '">Unpin</button></div>').join('');
   const html = '<div class="cv-pins-list">' + fileRows + _pmPins.map((x, i) => '<div class="pm-pin-row"><button type="button" class="btn cv-pin-item" data-i="' + i + '">'
@@ -32231,7 +32241,7 @@ function _cmdHistItemHTML(e, ctx) {
   const idTag = _mid
     ? `<code class="msg-id-badge" title="Message id — click to copy" onclick="event.stopPropagation();_copyMsgId('${esc(_mid)}')">MSG-${esc(_mid)}</code>`
     : '';
-  const pinTag = ctx.ownTab && _mid && _pmPinned(_mid) ? '<span class="pm-pin-mark" title="Pinned">\u{1F4CC}</span>' : '';
+  const pinTag = ctx.ownTab && _mid && _pmPinned(_mid) ? ('<span class="pm-pin-mark" title="Pinned">' + _icon('pin') + '</span>') : '';
   const meta = pinTag + tag + _msgDeliveryChip(e) + _msgSubmitChip(e) + senderTag + sessTag + tsTag
     + _msgContextChip(e) + idTag
     + _msgCardChips(e);
@@ -32352,7 +32362,7 @@ function _updatePendingPill() {
   const n = peekSession ? _pendingSendsFor(peekSession)
     .filter(message => !online || _outboxNeedsAttention(offlineQueue[message.idx])).length : 0;
   pill.style.display = n ? '' : 'none';
-  if (n) pill.innerHTML = '&#x23F3; ' + n + ' message' + (n === 1 ? '' : 's')
+  if (n) pill.innerHTML = (_icon('hourglass') + ' ') + n + ' message' + (n === 1 ? '' : 's')
     + (online ? ' waiting' : ' saved offline') + ' &mdash; view details';
 }
 function _peekMessagesBadge() {
@@ -34363,14 +34373,14 @@ function _dictRenderHistory() {
     html += '<div class="dict-row" id="dict-row-' + it.id + '">'
       + '<div class="dict-time">' + time + '</div>'
       + '<div class="dict-text">' + esc(it.text || '')
-      + (it.ai_edited ? '<span class="dict-aibadge" title="AI-edited">&#10024; AI</span>' : '') + '</div>'
+      + (it.ai_edited ? ('<span class="dict-aibadge" title="AI-edited">' + _icon('sparkles') + ' AI</span>') : '') + '</div>'
       + '<div class="dict-acts">'
-      + '<button title="Copy" onclick="_dictCopy(' + it.id + ')">&#128203;</button>'
+      + '<button title="Copy" onclick="_dictCopy(' + it.id + (')">' + _icon('clipboard-list') + '</button>')
       + '<button title="Insert into composer" onclick="_dictInsertId(' + it.id + ')">&#8629;</button>'
-      + '<button title="Teach: correct a word it got wrong (select the word first)" onclick="_dictTeach(' + it.id + ')">&#128214;</button>'
-      + '<button title="AI edit" onclick="_dictAiEdit(' + it.id + ')">&#10024;</button>'
+      + '<button title="Teach: correct a word it got wrong (select the word first)" onclick="_dictTeach(' + it.id + (')">' + _icon('book-open') + '</button>')
+      + '<button title="AI edit" onclick="_dictAiEdit(' + it.id + (')">' + _icon('sparkles') + '</button>')
       + (it.ai_edited ? '<button title="Undo AI edit" onclick="_dictUndo(' + it.id + ')">&#8630;</button>' : '')
-      + '<button title="Delete" class="danger" onclick="_dictDelete(' + it.id + ')">&#128465;</button>'
+      + '<button title="Delete" class="danger" onclick="_dictDelete(' + it.id + (')">' + _icon('trash-2') + '</button>')
       + '</div></div>';
   }
   body.innerHTML = html;
@@ -34426,8 +34436,8 @@ function _dictRenderDict() {
       + '<div class="dict-word">' + esc(w.word)
       + (w.correct ? ' <span class="dict-arrow">&rarr;</span> <b>' + esc(w.correct) + '</b>' : '')
       + '</div><div class="dict-acts">'
-      + '<button title="Edit" onclick="_dictEditWord(' + w.id + ')">&#9998;</button>'
-      + '<button title="Delete" class="danger" onclick="_dictDelWord(' + w.id + ')">&#128465;</button>'
+      + '<button title="Edit" onclick="_dictEditWord(' + w.id + (')">' + _icon('pencil') + '</button>')
+      + '<button title="Delete" class="danger" onclick="_dictDelWord(' + w.id + (')">' + _icon('trash-2') + '</button>')
       + '</div></div>').join('');
   }
   body.innerHTML = html;
@@ -34627,7 +34637,7 @@ function _msgCopyBtn(btn, encText) {
   const text = decodeURIComponent(encText);
   const done = () => {
     showToast('Copied');
-    if (btn) { const prev = btn.innerHTML; btn.innerHTML = '&#x2713;'; setTimeout(() => { btn.innerHTML = prev; }, 900); }
+    if (btn) { const prev = btn.innerHTML; btn.innerHTML = (_icon('check')); setTimeout(() => { btn.innerHTML = prev; }, 900); }
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(done, () => { _copyExplorePathFallback(text); done(); });
@@ -34992,7 +35002,7 @@ function renderListDefault() {
   const has = !!_listDefaultRead();
   const same = has && _listDefaultMatchesNow();
   if (btn) {
-    btn.textContent = same ? 'Default ✓ (tap to clear)' : 'Save as default';
+    btn.textContent = same ? 'Default (tap to clear)' : 'Save as default';
     btn.classList.toggle('primary', !same);
   }
   if (hint) hint.textContent = same ? 'New tabs start with these filters.'
@@ -35015,10 +35025,10 @@ function renderActiveFilters() {
   const el = document.getElementById('active-filters');
   if (!el) return;
   const chips = [];
-  if (logSearchMode) chips.push(`<span class="active-filter-chip" onclick="setLogSearchMode(false)">Logs search<span class="afx">&#x2715;</span></span>`);
-  filterProviders.forEach(p => chips.push(`<span class="active-filter-chip" onclick="toggleProviderFilter('${escJs(p)}')">${esc(_PROVIDER_LABELS[p]||p)}<span class="afx">&#x2715;</span></span>`));
-  filterModels.forEach(m => chips.push(`<span class="active-filter-chip" onclick="toggleModelFilter('${escJs(m)}')">${esc(_mLabel(m))}<span class="afx">&#x2715;</span></span>`));
-  filterStatuses.forEach(k => chips.push(`<span class="active-filter-chip" onclick="toggleStatusFilter('${k}')">${_STATUS_LABELS[k]||k}<span class="afx">&#x2715;</span></span>`));
+  if (logSearchMode) chips.push(`<span class="active-filter-chip" onclick="setLogSearchMode(false)">Logs search<span class="afx">${_icon('x')}</span></span>`);
+  filterProviders.forEach(p => chips.push(`<span class="active-filter-chip" onclick="toggleProviderFilter('${escJs(p)}')">${esc(_PROVIDER_LABELS[p]||p)}<span class="afx">${_icon('x')}</span></span>`));
+  filterModels.forEach(m => chips.push(`<span class="active-filter-chip" onclick="toggleModelFilter('${escJs(m)}')">${esc(_mLabel(m))}<span class="afx">${_icon('x')}</span></span>`));
+  filterStatuses.forEach(k => chips.push(`<span class="active-filter-chip" onclick="toggleStatusFilter('${k}')">${_STATUS_LABELS[k]||k}<span class="afx">${_icon('x')}</span></span>`));
   if (chips.length) chips.push(`<span class="active-filter-clear" onclick="clearAllFilters()">Clear all</span>`);
   el.innerHTML = chips.join('');
   el.style.display = chips.length ? 'flex' : 'none';
@@ -35081,7 +35091,7 @@ function renderCsvTable(csv) {
   });
   const delimLabel = parsed.meta.delimiter === '\t' ? ' · TSV' : '';
   const metaText = `${_csvRows.length.toLocaleString()}${truncated ? '+' : ''} rows × ${_csvHeader.length} cols${delimLabel}`;
-  const truncNote = truncated ? `<span class="csv-truncated">⚠ first ${MAX_ROWS.toLocaleString()} of ${allRows.length.toLocaleString()}</span>` : '';
+  const truncNote = truncated ? `<span class="csv-truncated">${_icon('triangle-alert', 'ic-warn')} first ${MAX_ROWS.toLocaleString()} of ${allRows.length.toLocaleString()}</span>` : '';
 
   const colgroup = '<col class="csv-rownum-col" style="width:42px">' +
     _csvColWidths.map((w,i) => `<col data-ci="${i}" style="width:${w}px">`).join('');
@@ -35755,7 +35765,7 @@ function _fvAnnCheck() {
       pop = document.createElement('div');
       pop.id = 'fv-ann-pop';
       pop.className = 'fv-ann-pop';
-      pop.innerHTML = '<button type="button" class="btn">&#x1F4AC; Comment</button>';
+      pop.innerHTML = ('<button type="button" class="btn">' + _icon('message-square') + ' Comment</button>');
       pop.addEventListener('mousedown', e => e.preventDefault());   // keep the selection
       pop.querySelector('button').onclick = e => { e.stopPropagation(); _fvAnnAdd(); };
       document.body.appendChild(pop);
@@ -35829,12 +35839,12 @@ function _fvAnnRender() {
       + '<div class="fv-ann-item-q">' + esc(_fvAnnClip(it.text, 160)) + '</div>'
       + '<div class="fv-ann-item-c">' + esc(it.comment) + '</div>'
       + '<div class="fv-ann-item-row"><input class="input" list="fv-ann-workers-l" value="' + esc(it.worker || '') + '" placeholder="Pick a worker" aria-label="Send to" onchange="_fvAnnSetWorker(' + i + ',this.value)">'
-      + '<button type="button" class="btn" onclick="_fvAnnRemove(' + i + ')" aria-label="Remove this comment" title="Remove">&#x2715;</button></div>'
+      + '<button type="button" class="btn" onclick="_fvAnnRemove(' + i + (')" aria-label="Remove this comment" title="Remove">' + _icon('x') + '</button></div>')
       + '</div>').join('') + '</div>'
       + '<datalist id="fv-ann-workers-l">' + _fvAnnWorkers().map(n => '<option value="' + esc(n) + '">').join('') + '</datalist>';
   }
   h += '<div class="fv-ann-row">'
-    + '<button type="button" class="btn" onclick="_fvAnnToggleList()" aria-expanded="' + (_fvAnn.listOpen ? 'true' : 'false') + '">&#x1F4AC; ' + items.length + ' comment' + (items.length === 1 ? '' : 's') + ' &#x2192; ' + esc(to) + '</button>'
+    + '<button type="button" class="btn" onclick="_fvAnnToggleList()" aria-expanded="' + (_fvAnn.listOpen ? 'true' : 'false') + ('">' + _icon('message-square') + ' ') + items.length + ' comment' + (items.length === 1 ? '' : 's') + ' &#x2192; ' + esc(to) + '</button>'
     + '<button type="button" class="btn primary" onclick="_fvAnnSend()">Send to workers</button>'
     + '</div>';
   bar.innerHTML = h;
@@ -36323,7 +36333,7 @@ async function _filePresent(path) {
   // the exit is a button on the slide (always visible on touch screens) and
   // the Back gesture (a history entry popped by Back closes the show).
   ov.innerHTML = '<div class="present-msg">Loading…</div><div class="present-hud"></div>'
-    + '<button type="button" class="present-close" aria-label="Exit presentation" title="Exit (Esc)">✕</button>';
+    + ('<button type="button" class="present-close" aria-label="Exit presentation" title="Exit (Esc)">' + _icon('x') + '</button>');
   document.body.appendChild(ov);
   const st = _present = {path, ov, pdf: null, page: 1, total: 0, cache: new Map(), gen: 0, idleT: 0, touchX: null};
   window._presentState = {path, page: 1, total: 0, rendered: 0, fullscreen: false};
@@ -36543,7 +36553,7 @@ function _officeCommentsMount(host, items, onPick, meta) {
   const panel = document.createElement('aside');
   panel.className = 'office-panel';
   panel.setAttribute('aria-label', 'Comments and changes');
-  let html = '<div class="office-panel-head"><span>' + esc(title) + '</span><button class="btn office-panel-close" type="button" aria-label="Close">✕</button></div><div class="office-panel-list">';
+  let html = '<div class="office-panel-head"><span>' + esc(title) + ('</span><button class="btn office-panel-close" type="button" aria-label="Close">' + _icon('x') + '</button></div><div class="office-panel-list">');
   let i = 0;
   for (const g of groups) {
     if (g.name) html += '<div class="office-panel-group">' + esc(g.name) + '</div>';
@@ -36573,7 +36583,7 @@ function _officeCommentsMount(host, items, onPick, meta) {
   const fab = document.createElement('button');
   fab.type = 'button';
   fab.className = 'btn office-panel-fab';
-  fab.textContent = '💬 ' + (total || counts.change || counts.note);
+  fab.innerHTML = _icon('message-square') + ' ' + esc(String(total || counts.change || counts.note));
   fab.title = 'Show ' + title;
   fab.onclick = () => host.classList.toggle('office-panel-open');
   host.classList.add('office-has-panel');
@@ -36641,7 +36651,7 @@ async function _renderBinaryPreview(data, body) {
       if (typeof d.text === 'string') {
         main.innerHTML = '<div class="binprev-note">Unpacked from gzip:</div><pre class="binprev-text">' + esc(d.text) + '</pre>';
       } else {
-        const rows = (d.entries || []).map(e => '<tr><td>' + (e.dir ? '&#x1F4C1; ' : '') + esc(e.name) + '</td><td class="binprev-num">' + (e.dir ? '' : esc(_fmtBytes(e.size || 0))) + '</td></tr>').join('');
+        const rows = (d.entries || []).map(e => '<tr><td>' + (e.dir ? (_icon('folder') + ' ') : '') + esc(e.name) + '</td><td class="binprev-num">' + (e.dir ? '' : esc(_fmtBytes(e.size || 0))) + '</td></tr>').join('');
         main.innerHTML = '<div class="binprev-note">' + (d.total || 0) + ' entr' + (d.total === 1 ? 'y' : 'ies') + (d.truncated ? ', first ' + (d.entries || []).length + ' shown' : '') + '</div>'
           + '<div class="xlsx-scroll"><table class="xlsx-table"><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
       }
@@ -37059,7 +37069,7 @@ function _renderFileBody(data, mode) {
     // exactly what agents produce most, so the misleading case was the common one.
     const sizeMB = data.size ? _fmtBytes(data.size) : '';
     body.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:var(--space-6);padding:var(--space-10);">
-      <div style="font-size:var(--fs-8xl);">🎵</div>
+      <div style="font-size:var(--fs-8xl);">${_icon('music')}</div>
       <div style="font-size:var(--fs-3xl);color:var(--text);font-weight:600;">${esc(fname)}</div>
       <div style="font-size:var(--fs-lg);color:var(--dim);">${sizeMB || ''}</div>
       <div style="font-size:var(--fs-md);color:var(--dim);text-align:center;">Playing in persistent player below.<br>Close this overlay — audio keeps playing.</div>
@@ -37084,7 +37094,7 @@ function _renderFileBody(data, mode) {
     const rawUrl = API + '/api/file/raw?path=' + encodeURIComponent(data.path) + (peekSessionDir ? '&cwd=' + encodeURIComponent(peekSessionDir) : '');
     // Ebook formats we can't render in-browser (MOBI/AZW/CBR/DJVU…) get a
     // reader-styled card rather than the generic binary blob.
-    const icon = data.is_ebook ? '📚' : '📦';
+    const icon = data.is_ebook ? (_icon('library')) : (_icon('package'));
     const note = data.is_ebook ? `<div style="font-size:var(--fs-base);color:var(--dim);text-align:center;max-width:22em;">This ebook format (${data.ebook_kind || data.ext}) can’t be previewed in the browser — download to open in your reader.</div>` : '';
     body.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:var(--space-3);padding:var(--space-8);"><div style="font-size:var(--fs-7xl);">${icon}</div><div style="font-size:var(--fs-2xl);color:var(--dim);">${fname}${sizeMB ? ' · ' + sizeMB : ''}${data.ext ? ' · ' + data.ext : ''}</div>${note}<a href="${_authUrl(rawUrl)}" download="${fname}" style="padding:var(--space-2) var(--space-4);background:var(--green);color:var(--on-solid);border-radius:var(--radius-md);font-size:var(--fs-lg);font-weight:600;text-decoration:none;">Download</a></div>`;
     return;
@@ -37335,7 +37345,7 @@ function _mdxDecoratePreview(body) {
     const a = document.createElement('a');
     a.href = '#'; a.className = 'mdx-anchor'; a.dataset.slug = h.id;
     a.title = 'Copy a link to this heading'; a.setAttribute('aria-label', 'Copy a link to this heading');
-    a.textContent = '🔗';
+    a.innerHTML = _icon('link'); a.setAttribute('aria-label', 'Link to this heading');
     h.appendChild(a);
   });
   const editable = _fileEditable(_fileData);
@@ -37742,7 +37752,7 @@ const _MDX_BLOCKS = [
   { k: 'details', icon: 'details', label: 'Collapsible section' },
   { k: 'worker', icon: 'worker', label: 'Tag a worker' },
   '|',
-  { k: 'shortcuts', mark: '⚡', label: 'Shortcuts…' },
+  { k: 'shortcuts', mark: (_icon('zap')), label: 'Shortcuts…' },
 ];
 // A block on its own lines: a blank line before it unless the caret already starts one.
 function _mdxBlock(text, selOff, selLen) {
@@ -37902,7 +37912,7 @@ function _mdxSlashItems(q) {
   q = q.toLowerCase();
   if (!q) return _MDX_BLOCKS;
   // Your shortcuts come first: /today puts in today's date.
-  const sc = (_mdxSc || []).map((x, i) => ({ k: 'sc:' + i, mark: '⚡', label: x.trigger + ' → ' + _mdxScExpand(x.text).text, trigger: String(x.trigger || '').toLowerCase() }))
+  const sc = (_mdxSc || []).map((x, i) => ({ k: 'sc:' + i, mark: (_icon('zap')), label: x.trigger + ' → ' + _mdxScExpand(x.text).text, trigger: String(x.trigger || '').toLowerCase() }))
     .filter(x => x.trigger.startsWith(q));
   return sc.concat(all.filter(it => it.label.toLowerCase().split(/[\s:]+/).some(w => w.startsWith(q)) || it.label.toLowerCase().startsWith(q) || it.k === q));
 }
@@ -38045,7 +38055,7 @@ function _mdxScInput() {
   const c = _caretXY(ta), tr = _cssRect(ta), z = _uiZoomFactor();
   const box = { left: tr.left + c.x / z, right: tr.left + c.x / z, top: tr.top + c.y / z, bottom: tr.top + (c.y + c.h) / z };
   const x = _mdxSc[hit.i];
-  const m = _mdxMenuOpen([{ k: 'sc:' + hit.i, mark: '⚡', label: _mdxScExpand(x.text).text + '   ↵' }], box, { keepOn: ta, onPick: () => _mdxScPick() });
+  const m = _mdxMenuOpen([{ k: 'sc:' + hit.i, mark: (_icon('zap')), label: _mdxScExpand(x.text).text + '   ↵' }], box, { keepOn: ta, onPick: () => _mdxScPick() });
   m.classList.add('mdx-slash', 'mdx-sc');
   m.querySelector('[data-k]')?.classList.add('on');
 }
@@ -38084,7 +38094,7 @@ async function _mdxScEdit() {
   const list = (await _mdxScLoad()).map(x => ({ trigger: x.trigger, text: x.text }));
   const row = (x) => '<div class="mdx-sc-row"><input class="input mdx-sc-trig" aria-label="Type this" placeholder="today" value="' + esc(x.trigger || '') + '">'
     + '<input class="input mdx-sc-text" aria-label="To put in" placeholder="[[{YYYY}-{M}-{D}]]" value="' + esc(x.text || '') + '">'
-    + '<button type="button" class="btn mdx-sc-del" aria-label="Remove shortcut">✕</button></div>';
+    + ('<button type="button" class="btn mdx-sc-del" aria-label="Remove shortcut">' + _icon('x') + '</button></div>');
   const done = showConfirm('', 'Save shortcuts');
   const msg = document.getElementById('modal-msg');
   msg.classList.remove('modal-text');
@@ -38445,7 +38455,7 @@ function _mdxBind() {
     if (a) {
       e.preventDefault(); e.stopPropagation();
       const name = (_fileData && _fileData.path || '').split('/').pop();
-      const text = (a.parentElement.textContent || '').replace('🔗', '').trim();
+      const text = (a.parentElement.textContent || '').trim();
       _copyTextWithToast('[' + text + '](' + name + '#' + a.dataset.slug + ')', 'Copied a link to this heading');
       return;
     }
@@ -40606,7 +40616,7 @@ function _fdShowCard(path, gen, why, reason) {
   const icon = row && row.querySelector('.fe-cell-name .fe-icon, .fe-cell-name svg, .fe-cell-name img');
   const fact = (k, v) => v ? '<div class="fe-drawer-card-fact"><span>' + k + '</span><span>' + esc(v) + '</span></div>' : '';
   body.innerHTML = '<div class="fe-drawer-card">'
-    + '<div class="fe-drawer-card-icon" aria-hidden="true">' + (icon ? icon.outerHTML : '&#x1F4C4;') + '</div>'
+    + '<div class="fe-drawer-card-icon" aria-hidden="true">' + (icon ? icon.outerHTML : (_icon('file-text'))) + '</div>'
     + '<div class="fe-drawer-card-name">' + esc(name) + '</div>'
     + '<div class="fe-drawer-card-why">No preview for this type' + (reason ? ': ' + esc(reason) : '') + '</div>'
     + fact('Type', type) + fact('Size', f.size) + fact('Modified', f.mod)
@@ -40679,7 +40689,7 @@ async function _fdShowRich(path, gen, body, kind, fromText) {
     _fdFooter(path, 'audio');
     const host = _fdHost(body, 'audio');
     host.classList.add('fe-drawer-audio');
-    host.innerHTML = '<div class="fe-drawer-audio-icon" aria-hidden="true">&#x1F3B5;</div>'
+    host.innerHTML = ('<div class="fe-drawer-audio-icon" aria-hidden="true">' + _icon('music') + '</div>')
       + '<audio controls preload="metadata"></audio><div class="fe-drawer-audio-meta">' + esc(size) + '</div>';
     const meta = host.querySelector('.fe-drawer-audio-meta');
     const k = new _MediaKeeper(host.querySelector('audio'), { label: 'fe-drawer-audio', onState: (st, info) => {
@@ -40900,12 +40910,12 @@ async function _downloadFileBytes(url, filename) {
 async function _fileDownload() {
   const dlBtn = document.getElementById('file-download-btn');
   try {
-    dlBtn.textContent = '⏳ …';
+    dlBtn.textContent = '…';
     await _downloadFileBytes(dlBtn.dataset.url, dlBtn.dataset.filename || 'download');
-    dlBtn.textContent = '✓ Done';
-    setTimeout(() => { dlBtn.textContent = '⬇ Download'; }, 2000);
+    dlBtn.textContent = 'Done';
+    setTimeout(() => { dlBtn.textContent = 'Download'; }, 2000);
   } catch(e) {
-    dlBtn.textContent = '⬇ Download';
+    dlBtn.textContent = 'Download';
     await showAlert('Download failed: ' + e.message);
   }
 }
@@ -41529,7 +41539,7 @@ function _filesSharedLoad() {
 // shared). `tag` names the source when the row mixes them (All).
 function _filesRowChip(b, src, tag) {
   const t = b.type === 'file' ? 'file' : 'dir';
-  const ic = t === 'file' ? '\u{1F4C4} ' : '\u{1F4C1} ';
+  const ic = t === 'file' ? (_icon('file-text') + ' ') : (_icon('folder') + ' ');
   const label = b.label || b.path.split('/').filter(Boolean).pop() || b.path;
   return '<span class="files-bm-chip files-row-chip" data-source="' + src + '" data-path="' + esc(b.path) + '" '
     + 'style="display:inline-flex;align-items:center;background:transparent;border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-2);font-size:var(--fs-xs);color:var(--text);white-space:nowrap;flex-shrink:0;" '
@@ -41559,7 +41569,7 @@ function _filesRenderBookmarks() {
     html += bm.map((b, i) => {
       seen.add(b.path);
       const t = b.type === 'file' ? 'file' : 'dir';
-      const ic = t === 'file' ? '\u{1F4C4} ' : '';
+      const ic = t === 'file' ? (_icon('file-text') + ' ') : '';
       return '<span class="files-bm-chip" data-source="pinned" oncontextmenu="event.preventDefault();_filesRemoveBookmark(' + i + ')" '
         + 'style="display:inline-flex;align-items:center;gap:var(--space-0-5);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);font-size:var(--fs-xs);color:var(--text);white-space:nowrap;flex-shrink:0;" '
         + 'title="' + esc(b.path) + '">'
@@ -41604,7 +41614,7 @@ function _filesInheritedChips(own) {
       if (!b || !b.path || seen.has(b.path)) continue;
       seen.add(b.path);
       const t = b.type === 'file' ? 'file' : 'dir';
-      const ic = t === 'file' ? '\u{1F4C4} ' : '';
+      const ic = t === 'file' ? (_icon('file-text') + ' ') : '';
       html += '<span class="files-bm-chip files-bm-inherited" '
         + 'style="display:inline-flex;align-items:center;gap:var(--space-0-5);background:transparent;border:1px dashed var(--border);border-radius:var(--radius-md);padding:var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);font-size:var(--fs-xs);color:var(--text);white-space:nowrap;flex-shrink:0;" '
         + 'title="' + esc(b.path) + ' (shortcut for ' + esc(layer.scopeLabel) + ')">'
@@ -41698,7 +41708,7 @@ function _libUpdateBtn(entries) {
 async function _libOpen() {
   const btn = document.getElementById('files-lib-btn');
   const label = btn ? btn.innerHTML : '';
-  if (btn) btn.innerHTML = '⏳';
+  if (btn) btn.innerHTML = (_icon('hourglass'));
   try {
     const r = await fetch(API + '/api/library?path=' + encodeURIComponent(_filesPath));
     const d = await r.json();
@@ -41715,7 +41725,7 @@ async function _libOpen() {
     if (searchWrap) searchWrap.style.display = 'none';
     _libRender();
   } catch(e) { showToast('Library load failed'); }
-  finally { if (btn) btn.innerHTML = label || '📚 Library'; }
+  finally { if (btn) btn.innerHTML = label || ('' + _icon('library') + ' Library'); }
 }
 function _libClose() {
   document.getElementById('files-library').style.display = 'none';
@@ -41765,13 +41775,13 @@ function _libRender() {
 }
 function _libCard(b, idx) {
   const coverUrl = b.cover ? _authUrl(API + '/api/file/raw?path=' + encodeURIComponent(b.cover)) : '';
-  const ph = '<div class="lib-ph" style="width:100%;aspect-ratio:2/3;border-radius:var(--radius-sm);background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:var(--fs-6xl);">📚</div>';
+  const ph = ('<div class="lib-ph" style="width:100%;aspect-ratio:2/3;border-radius:var(--radius-sm);background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:var(--fs-6xl);">' + _icon('library') + '</div>');
   const cover = coverUrl
     ? '<img loading="lazy" src="' + coverUrl + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';" style="width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:var(--radius-sm);background:var(--bg);display:block;">' +
-      '<div class="lib-ph" style="display:none;width:100%;aspect-ratio:2/3;border-radius:var(--radius-sm);background:var(--bg);align-items:center;justify-content:center;font-size:var(--fs-6xl);">📚</div>'
+      ('<div class="lib-ph" style="display:none;width:100%;aspect-ratio:2/3;border-radius:var(--radius-sm);background:var(--bg);align-items:center;justify-content:center;font-size:var(--fs-6xl);">' + _icon('library') + '</div>')
     : ph;
   const badges = b.formats.map(f => '<span style="font-size:var(--fs-4xs);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0 var(--space-0-5);color:var(--dim);">' + esc(f.fmt) + '</span>').join(' ');
-  const stars = b.rating ? '<span style="color:color-mix(in srgb, var(--yellow) 95%, var(--on-solid));font-size:var(--fs-4xs);" title="' + b.rating + '">' + '★'.repeat(Math.round(b.rating)) + '</span>' : '';
+  const stars = b.rating ? '<span style="color:color-mix(in srgb, var(--yellow) 95%, var(--on-solid));font-size:var(--fs-4xs);" title="' + b.rating + '">' + (_icon('star', 'ic-fill')).repeat(Math.round(b.rating)) + '</span>' : '';
   return '<div class="lib-card" onclick="_libOpenBook(' + idx + ')" style="cursor:pointer;display:flex;flex-direction:column;gap:var(--space-1);" title="' + esc(b.title) + '\\n' + esc(b.authors.join(', ')) + '">' +
     '<div style="position:relative;box-shadow:var(--shadow-sm);border-radius:var(--radius-sm);">' + cover + '</div>' +
     '<div style="font-size:var(--fs-xs);font-weight:600;color:var(--text);line-height:1.2;max-height:2.4em;overflow:hidden;">' + esc(b.title) + '</div>' +
@@ -42283,7 +42293,7 @@ function _fselRenderBar() {
     + '<button class="btn" onclick="_fselDownload()"' + (files ? '' : ' disabled title="Folders cannot be downloaded"') + '>Download' + (files && files < n ? ' ' + files : '') + '</button>'
     + '<button class="btn" onclick="_fselMove()">Move to\u2026</button>'
     + '<button class="btn fsel-danger" onclick="_fselDelete()">Delete</button>'
-    + '<button class="btn fsel-close" onclick="_fselClear()" title="Clear selection (Esc)" aria-label="Clear selection">\u2715</button>';
+    + ('<button class="btn fsel-close" onclick="_fselClear()" title="Clear selection (Esc)" aria-label="Clear selection">' + _icon('x') + '</button>');
 }
 function _fselBeacon(action, ok, failed) {
   try {
@@ -42442,7 +42452,7 @@ function _renderFilesEntries(body, path, data, cacheTs) {
     const ageStr = age < 60 ? age + 'm ago' : Math.round(age/60) + 'h ago';
     const banner = document.createElement('div');
     banner.style.cssText = 'padding:var(--space-0-5) var(--space-3);font-size:var(--fs-xs);color:var(--dim);background:var(--card);border-bottom:1px solid var(--border);';
-    banner.innerHTML = '&#x1F4F5; Offline cache &middot; ' + ageStr;
+    banner.innerHTML = ('' + _icon('phone-off') + ' Offline cache &middot; ') + ageStr;
     body.appendChild(banner);
   }
 
@@ -43501,7 +43511,7 @@ function _emailRenderSubtabs(accounts, health) {
     const bad = health[a] && health[a] !== 'ok';
     return '<button class="conn-scope-btn" onclick="_emailPick(\'' + esc(a) + '\')" '
       + 'style="min-height:34px;' + (on ? 'background:var(--accent);color:var(--on-solid);' : '') + '">'
-      + esc(a) + (bad ? ' ⚠️' : '') + '</button>';
+      + esc(a) + (bad ? (' ' + _icon('triangle-alert', 'ic-warn')) : '') + '</button>';
   }).join('');
 }
 
@@ -43615,7 +43625,7 @@ function _emailRenderList(msgs) {
       + ' onclick="_emailToggleBody(\'' + id + '\')">'
       // Star is the flag, in the position every client puts it.
       + '<button class="mail-star" title="Flag" onclick="event.stopPropagation();_emailAnnotate('
-      + arg + ',{flagged:' + (m.flagged ? 'false' : 'true') + '})">' + (m.flagged ? '★' : '☆') + '</button>'
+      + arg + ',{flagged:' + (m.flagged ? 'false' : 'true') + '})">' + (m.flagged ? (_icon('star', 'ic-fill')) : (_icon('star'))) + '</button>'
       + '<div class="mail-from" title="' + esc(s.addr) + '">' + esc(s.name || s.addr) + '</div>'
       + '<div class="mail-mid">'
       + '<span class="mail-subj">' + esc(m.subject || '(no subject)') + '</span>'
@@ -43633,9 +43643,9 @@ function _emailRenderList(msgs) {
       // so the row never reflows and the list does not jump under the cursor.
       + '<div class="mail-actions" onclick="event.stopPropagation()">'
       + '<button title="Keep" onclick="_emailAnnotate(' + arg + ',{verdict:\''
-        + (m.verdict === 'approved' ? '' : 'approved') + '\'})">✓</button>'
+        + (m.verdict === 'approved' ? '' : 'approved') + ('\'})">' + _icon('check') + '</button>')
       + '<button title="Reject" onclick="_emailAnnotate(' + arg + ',{verdict:\''
-        + (m.verdict === 'rejected' ? '' : 'rejected') + '\'})">✕</button>'
+        + (m.verdict === 'rejected' ? '' : 'rejected') + ('\'})">' + _icon('x') + '</button>')
       + '<button title="Rank higher" onclick="_emailAnnotate(' + arg + ',{rank_delta:'
         + (Number(m.rank_delta || 0) + 5) + '})">▲</button>'
       + '<button title="Rank lower" onclick="_emailAnnotate(' + arg + ',{rank_delta:'
@@ -43920,7 +43930,7 @@ function _connAcctRow(c, r, wide) {
   const action = r.st[2] === 'reconnect' ? '<button class="btn cx-mini" onclick="event.stopPropagation();_connReconnect(\'' + escJs(r.family === 'google' ? 'google' : r.family) + '\',\'' + escJs(a.account) + '\')">Reconnect</button>'
     : r.st[2] === 'grant' ? '<button class="btn cx-mini" onclick="event.stopPropagation();_connReconnect(\'google\',\'' + escJs(a.account) + '\')">Grant</button>' : '';
   const chips = r.svcs ? '<span class="cx-svcs">' + r.svcs.map(x => '<span class="cx-svc cx-' + x.st[1] + '" title="' + esc(x.sv.label + ': ' + x.st[0]) + '">'
-    + (x.st[1] === 'ok' ? '✓ ' : x.st[1] === 'warn' ? '– ' : '✗ ') + esc(x.sv.label.replace(/^Google /, '')) + '</span>').join('') + '</span>' : '';
+    + (x.st[1] === 'ok' ? (_icon('check') + ' ') : x.st[1] === 'warn' ? '– ' : (_icon('x') + ' ')) + esc(x.sv.label.replace(/^Google /, '')) + '</span>').join('') + '</span>' : '';
   const sub = chips + (wide && r.checked ? '<span class="cx-acct-sub">Checked ' + esc(_connAgo(r.checked)) + '</span>' : '');
   // A stable hue per account, so the same address reads as the same person on every card.
   let hue = 0;
@@ -44352,7 +44362,7 @@ async function _connScopePicker(id, level, enabled) {
   ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
   ov.innerHTML = '<div class="conn-picker">'
     + '<div class="conn-picker-h"><span>' + (enabled ? 'Enable' : 'Disable') + ' <b>' + esc(id) + '</b> for a ' + esc(level) + '</span>'
-    + '<button class="conn-picker-x" onclick="this.closest(\'.conn-picker-overlay\').remove()">&#10005;</button></div>'
+    + ('<button class="conn-picker-x" onclick="this.closest(\'.conn-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
     + '<input class="conn-picker-search" type="text" placeholder="Search ' + esc(level) + 's…" autocomplete="off">'
     + '<div class="conn-picker-list"></div></div>';
   document.body.appendChild(ov);
@@ -44422,7 +44432,7 @@ async function _connectorTest(id, btn) {
   } catch (e) {
     track('test_failed', false);
     out = document.getElementById('conn-test-' + id);
-    if (out) { out.textContent = '✗ ' + e; out.className = 'conn-test-result bad'; }
+    if (out) { out.textContent = 'Failed: ' + e; out.className = 'conn-test-result bad'; }
   } finally {
     btn.disabled = false; btn.textContent = orig;
   }
@@ -45588,7 +45598,7 @@ function _mdaiChatExample() {
   ta.value = 'look at the messages responsible for lifecycle work, and include that in the table';
   _mdaiChatGrow(ta); ta.focus();
 }
-function _mdaiSrcIcon(kind) { return { amux: '&#128488;', mdai: '&#9672;', folder: '&#128193;', file: '&#128196;', url: '&#127760;', missing: '&#9888;' }[kind] || '&#128196;'; }
+function _mdaiSrcIcon(kind) { return { amux: (_icon('message-circle')), mdai: '&#9672;', folder: (_icon('folder')), file: (_icon('file-text')), url: (_icon('globe')), missing: (_icon('triangle-alert', 'ic-warn')) }[kind] || (_icon('file-text')); }
 function _mdaiSourcesHtml() {
   if (!_mdaiCur.doc) return '<div class="mdai-empty">Sources are editable once the file parses.</div>';
   if (!_mdaiSrcEd.src || _mdaiSrcEd.srcFor !== _mdaiCur.abs + ':' + _mdaiCur.mtime) { _mdaiSrcInit('src', _mdaiCur.sources); _mdaiSrcEd.srcFor = _mdaiCur.abs + ':' + _mdaiCur.mtime; }
@@ -45893,7 +45903,7 @@ async function _mdaiConnectPicker(sourceAbs) {
   const srcName = (sourceAbs || '').split('/').pop();
   ov.innerHTML = '<div class="mdai-picker">'
     + '<div class="mdai-picker-h"><span>Connect <b>' + esc(srcName) + '</b> into a .mdai node</span>'
-    + '<button class="mdai-picker-x" onclick="this.closest(\'.mdai-picker-overlay\').remove()">&#10005;</button></div>'
+    + ('<button class="mdai-picker-x" onclick="this.closest(\'.mdai-picker-overlay\').remove()">' + _icon('x') + '</button></div>')
     + '<div class="mdai-picker-list" id="mdai-picker-list"><div style="padding:var(--space-4);color:var(--dim);font-size:var(--fs-lg);">Loading nodes…</div></div>'
     + '<div class="mdai-picker-foot"><button class="fe-tb-btn" id="mdai-picker-new">New .mdai to connect into</button></div>'
     + '</div>';
@@ -46021,7 +46031,7 @@ async function cacheFilesDir(rootPath, maxDepth = 2) {
   let count = 0;
   const setStatus = msg => { if (statusEl) statusEl.textContent = msg; };
   setStatus('Scanning\u2026');
-  if (btn) { btn.disabled = true; btn.textContent = '\u23F3 Caching'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Caching'; }
 
   async function walkDir(path, depth) {
     try {
@@ -46059,8 +46069,8 @@ async function cacheFilesDir(rootPath, maxDepth = 2) {
   }
 
   await walkDir(rootPath, 0);
-  if (btn) { btn.disabled = false; btn.textContent = '\u2601 Cache'; }
-  setStatus('\u2713 ' + count + ' cached');
+  if (btn) { btn.disabled = false; btn.textContent = 'Cache'; }
+  setStatus(count + ' cached');
   setTimeout(() => setStatus(''), 5000);
 }
 
@@ -46185,8 +46195,8 @@ async function setFilesSessionDir() {
     const olbl = document.getElementById('files-session-oitem-label');
     const sess = _exploreSession;
     const restoreLabel = () => setTimeout(() => { if (lbl) lbl.textContent = 'Set dir for ' + sess; if (olbl) olbl.textContent = 'Set dir for ' + sess; }, 2000);
-    if (lbl) lbl.textContent = '✓ Set!';
-    if (olbl) olbl.textContent = '✓ Set!';
+    if (lbl) lbl.textContent = 'Set!';
+    if (olbl) olbl.textContent = 'Set!';
     restoreLabel();
     await fetchSessions();
   } catch(e) { console.error('setFilesSessionDir:', e); }
@@ -46333,7 +46343,7 @@ function _showFilesMenu(path, btn, type) {
   if (type !== 'dir' && type !== 'directory') {
     const pinItem = document.createElement('button');
     pinItem.className = 'explore-menu-item';
-    pinItem.textContent = '\u{1F4CC} Pin';
+    pinItem.textContent = 'Pin';
     pinItem.onclick = () => { popup.remove(); _filePinOverlay(path); };
     popup.appendChild(pinItem);
   }
@@ -46696,7 +46706,7 @@ function _renderExploreEntries(body, path, data, cacheTs) {
   if (cacheTs) {
     const age = Math.round((Date.now() - cacheTs) / 60000);
     const ageStr = age < 60 ? age + 'm ago' : Math.round(age/60) + 'h ago';
-    body.innerHTML = '<div style="padding:var(--space-1) var(--space-3);font-size:var(--fs-xs);color:var(--dim);background:var(--card);border-bottom:1px solid var(--border);">&#x1F4F5; Offline cache &middot; ' + ageStr + '</div>';
+    body.innerHTML = ('<div style="padding:var(--space-1) var(--space-3);font-size:var(--fs-xs);color:var(--dim);background:var(--card);border-bottom:1px solid var(--border);">' + _icon('phone-off') + ' Offline cache &middot; ') + ageStr + '</div>';
   }
   const q = (document.getElementById('explore-search')?.value || '').toLowerCase();
   const entries = q ? data.entries.filter(e => e.name.toLowerCase().includes(q)) : data.entries;
@@ -46719,7 +46729,7 @@ function _renderExploreEntries(body, path, data, cacheTs) {
     row.dataset.path = entryPath;
     row.dataset.type = entry.type === 'dir' ? 'dir' : 'file';
     if (_fsel.paths.has(entryPath)) row.classList.add('fsel-selected');
-    const icon = entry.type === 'dir' ? '&#x1F4C2;' : '&#x1F4C4;';
+    const icon = entry.type === 'dir' ? (_icon('folder-open')) : (_icon('file-text'));
     const displayName = entry.name + (entry.type === 'dir' ? '/' : '');
     const menuBtn = `<button class="explore-menu-btn" title="Options" onclick="event.stopPropagation();_showExploreMenu('${entryPath.replace(/'/g,"\\'")}',this,'${entry.type}')">⋯</button>`;
     const mtime = entry.modified ? `<span class="explore-mtime">${timeAgo(entry.modified)}</span>` : '';
@@ -47409,7 +47419,7 @@ function _renderTemplateAccordion() {
   acc.innerHTML = _allTemplates.map((t, i) =>
     `<div class="tmpl-item" id="tmpl-item-${i}">
       <div class="tmpl-item-hdr" onclick="_toggleTmplItem(${i})">
-        <span class="tmpl-item-icon">${t.icon || '📋'}</span>
+        <span class="tmpl-item-icon">${t.icon || (_icon('clipboard-list'))}</span>
         <span class="tmpl-item-label">${esc(t.label)}</span>
         <span class="tmpl-item-chev">&#x25B6;</span>
       </div>
@@ -47612,7 +47622,7 @@ async function _suggestBranch() {
       sugg.style.display = 'flex';
     }
   } catch(e) {}
-  btn.textContent = '✨'; btn.disabled = false;
+  btn.innerHTML = _icon('sparkles'); btn.disabled = false;
 }
 async function submitCreate() {
   const name = document.getElementById('create-name').value.trim();
@@ -48093,7 +48103,7 @@ function _peekShowSelPopover() {
     pop = document.createElement('div');
     pop.id = 'peek-sel-popover';
     pop.style.cssText = 'position:fixed;z-index:10000;background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-lg);box-shadow:var(--shadow-md);padding:var(--space-1);display:flex;gap:var(--space-0-5);font-size:var(--fs-base);';
-    pop.innerHTML = '<button id="peek-sel-lookup" class="peek-sel-btn">&#x1F50D; Look up</button><button id="peek-sel-copy" class="peek-sel-btn">Copy</button><button id="peek-sel-read" class="peek-sel-btn">&#x1F50A; Read aloud</button><button id="peek-sel-pin" title="Pin this to the worker" class="peek-sel-btn">&#x1F4CC; Pin</button>';
+    pop.innerHTML = ('<button id="peek-sel-lookup" class="peek-sel-btn">' + _icon('search') + ' Look up</button><button id="peek-sel-copy" class="peek-sel-btn">Copy</button><button id="peek-sel-read" class="peek-sel-btn">' + _icon('volume-2') + ' Read aloud</button><button id="peek-sel-pin" title="Pin this to the worker" class="peek-sel-btn">' + _icon('pin') + ' Pin</button>');
     document.body.appendChild(pop);
     pop.querySelector('#peek-sel-lookup').onclick = (e) => { e.stopPropagation(); _peekLookupSelection(); };
     pop.querySelector('#peek-sel-copy').onclick = (e) => {
@@ -48184,7 +48194,7 @@ function _peekShowLookupModal(query, result, loading) {
     modal = document.createElement('div');
     modal.id = 'peek-lookup-modal';
     modal.style.cssText = 'position:fixed;inset:0;background:color-mix(in srgb, var(--shade) 70%, transparent);z-index:10001;display:flex;align-items:center;justify-content:center;padding:var(--space-5);';
-    modal.innerHTML = '<div style="background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-2xl);max-width:560px;width:100%;max-height:80dvh;overflow:auto;padding:var(--space-5);box-shadow:var(--shadow-xl);color:var(--dim);position:relative;"><button id="peek-lookup-close" style="position:absolute;top:10px;right:12px;background:none;border:none;color:var(--dim);font-size:var(--fs-3xl);cursor:pointer;">&#x2715;</button><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Looking up</div><div id="peek-lookup-query" style="font-family:var(--font-mono);font-size:var(--fs-lg);background:color-mix(in srgb, var(--text) 7%, var(--shade));padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3-5);word-break:break-word;max-height:120px;overflow:auto;"></div><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Explanation</div><div id="peek-lookup-result" style="font-size:var(--fs-xl);line-height:1.55;white-space:pre-wrap;"></div></div>';
+    modal.innerHTML = ('<div style="background:color-mix(in srgb, var(--purple) 10%, var(--bg));border:1px solid color-mix(in srgb, var(--shade) 73%, var(--on-solid));border-radius:var(--radius-2xl);max-width:560px;width:100%;max-height:80dvh;overflow:auto;padding:var(--space-5);box-shadow:var(--shadow-xl);color:var(--dim);position:relative;"><button id="peek-lookup-close" style="position:absolute;top:10px;right:12px;background:none;border:none;color:var(--dim);font-size:var(--fs-3xl);cursor:pointer;">' + _icon('x') + '</button><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Looking up</div><div id="peek-lookup-query" style="font-family:var(--font-mono);font-size:var(--fs-lg);background:color-mix(in srgb, var(--text) 7%, var(--shade));padding:var(--space-2) var(--space-3);border-radius:var(--radius-md);margin-bottom:var(--space-3-5);word-break:break-word;max-height:120px;overflow:auto;"></div><div style="font-size:var(--fs-xs);color:var(--dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:var(--space-1-5);">Explanation</div><div id="peek-lookup-result" style="font-size:var(--fs-xl);line-height:1.55;white-space:pre-wrap;"></div></div>');
     document.body.appendChild(modal);
     modal.querySelector('#peek-lookup-close').onclick = () => { modal.style.display = 'none'; };
     modal.addEventListener('click', (e) => { if (e.target === modal) modal.style.display = 'none'; });
@@ -48910,7 +48920,7 @@ const _SORT_OPTS = [
   { id: 'status',  label: 'Status',               hint: 'Working, needs input, errors, rate limited, idle, stopped' },
   { id: 'manual',  label: 'Manual',               hint: 'Drag the grip to arrange; new workers join at the bottom' },
 ];
-const _SORT_GLYPH = { natural: '⇅', human: '●', alpha: 'A↓', status: '☷', manual: '⠿' };
+const _SORT_GLYPH = { natural: '⇅', human: '●', alpha: 'A↓', status: (_icon('square-kanban')), manual: '⠿' };
 
 function _sortLabel(id) {
   const o = _SORT_OPTS.find(x => x.id === id);
@@ -48931,7 +48941,7 @@ function toggleSortMenu() {
     const on = o.id === sortMode;
     return `<div class="sort-opt${on ? ' active' : ''}" onclick="event.stopPropagation();setSortMode('${o.id}')">
       <div style="display:flex;align-items:center;gap:var(--space-1-5);">
-        <span style="width:14px;opacity:${on ? 1 : 0.35};">${on ? '✓' : ''}</span>
+        <span style="width:14px;opacity:${on ? 1 : 0.35};">${on ? (_icon('check')) : ''}</span>
         <span style="font-weight:${on ? 600 : 400};">${esc(o.label)}</span>
       </div>
       <div style="font-size:var(--fs-3xs);color:var(--dim);margin-left:var(--space-5);">${esc(o.hint)}</div>
@@ -49614,7 +49624,7 @@ function _renderBoardArchivedSection(container) {
             + (trig
                 ? '<div class="board-archived-trigger" title="archiving DE-ARMS this trigger — '
                   + 'archived cards are excluded from every autonomy loop, so it will not fire">'
-                  + '⚑ ' + esc(trig) + '</div>'
+                  + (_icon('flag') + ' ') + esc(trig) + '</div>'
                 : '')
             + '</div>';
         });
@@ -50098,7 +50108,7 @@ function _chromeRender() {
   for (const t of _chromeTabs) {
     const cls = t.id === _chromeActiveId ? ' active' : '';
     const label = (t.name || 'Tab ' + t.id).replace(/</g,'&lt;');
-    const close = _chromeTabs.length > 1 ? '<span class="chrome-tab-close" onclick="event.stopPropagation();_chromeCloseTab('+t.id+')">&#x2715;</span>' : '';
+    const close = _chromeTabs.length > 1 ? '<span class="chrome-tab-close" onclick="event.stopPropagation();_chromeCloseTab('+t.id+(')">' + _icon('x') + '</span>') : '';
     h += '<div class="chrome-tab'+cls+'" onclick="_chromeSwitchTab('+t.id+')" onmousedown="if(event.button===1){event.preventDefault();_chromeCloseTab('+t.id+')}" ondblclick="event.stopPropagation();_chromeRenameTab('+t.id+')" data-tab-id="'+t.id+'"><span class="chrome-tab-label">'+label+'</span>'+close+'</div>';
   }
   h += '<button class="chrome-tab-add" onclick="_chromeAddTab()" title="New tab" style="margin:0 var(--space-1) var(--space-1) var(--space-1);">+</button>';
@@ -50906,7 +50916,7 @@ async function _callsDrawerRender() {
   let h = '<div class="cx-drawer" role="dialog" aria-label="Call ' + esc(c.id) + '">';
   h += '<div class="cx-dhead calls-dhead"><span class="calls-who">' + esc(_callsWho(c)) + '</span>'
     + '<span class="cx-pill ' + (_CALLS_PILL[c.status] || 'cx-idle') + '">' + esc(c.status.replace('_', ' ')) + '</span>'
-    + '<button class="cx-x" aria-label="Close" onclick="_callsClose()">&#x2715;</button></div>';
+    + ('<button class="cx-x" aria-label="Close" onclick="_callsClose()">' + _icon('x') + '</button></div>');
   h += '<div class="cx-dbody">';
   h += '<div class="calls-meta">' + esc(c.to_number) + ' · ' + esc(c.worker || 'owner') + ' · ' + esc(timeAgo(c.requested_at))
     + (c.duration_s != null ? ' · ' + esc(fmtDuration(c.duration_s)) : '') + '</div>';
@@ -50933,7 +50943,7 @@ const _CRM_VIEWS = [
   // is seen (owner, MSG-131209: "make sure crm and outbound are in sync").
   ['outbound', 'Outbound', '↗', 'Opens the Outbound tab, filtered to CRM touches.'],
   ['campaigns', 'Campaigns', '◎', 'Each push: its goal, ICP, sequences, app and mailboxes, and how it is going.'],
-  ['people', 'People', '☺', 'Reachable channels, watched sources and a brief on each person.'],
+  ['people', 'People', (_icon('smile')), 'Reachable channels, watched sources and a brief on each person.'],
   ['companies', 'Companies', '▦', 'Account fit, domains and lookalike companies.'],
   ['deals', 'Deals', '◇', 'Opportunities opened by signups and outbound replies.'],
   ['followups', 'Follow-ups', '◷', 'What is due across channels: follow-ups and approved touches to do.'],
@@ -51466,10 +51476,10 @@ async function _crmTouchHtml(t) {
   const dis = (_crm.busy || settling) ? ' disabled' : '';
   const editing = _crm.editing === t.id;
   const chk = (ok, label, why) => '<span class="crm-check ' + (ok === true ? 'ok' : ok === false ? 'bad' : 'unk') + '"' + (why ? ' title="' + esc(why) + '"' : '') + '>'
-    + (ok === true ? '✓ ' : ok === false ? '✕ ' : '? ') + esc(label) + '</span>';
+    + (ok === true ? (_icon('check') + ' ') : ok === false ? (_icon('x') + ' ') : '? ') + esc(label) + '</span>';
   let h = '<div class="cx-drawer crm-touch-detail" role="dialog" aria-label="' + esc(_crmSubject(t)) + '"><div class="cx-dhead crm-dhead">'
     + _crmTouchPill(t) + '<span class="cx-pill cx-idle">' + esc(_crmChannelName(t.channel)) + (t.action && t.action !== t.channel ? ' ' + esc(t.action) : '') + '</span>'
-    + '<span class="crm-dspacer"></span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
+    + ('<span class="crm-dspacer"></span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   h += '<button class="btn crm-back" onclick="_crmTouchBack()">&#x2039; Outbound</button>';
   h += '<h3 class="crm-dtitle">' + esc(_crmSubject(t)) + '</h3>';
   h += '<div class="crm-meta crm-dmeta">' + esc([t.contact_name || t.account_name, t.account_name && t.contact_name ? t.account_name : '', t.due_date ? 'due ' + t.due_date : '', t.created ? 'drafted ' + timeAgo(t.created) : ''].filter(Boolean).join(' · ')) + '</div>';
@@ -51516,7 +51526,7 @@ async function _crmTouchHtml(t) {
     foot += '<div class="crm-actions crm-decide">'
       + (editing
         ? '<button class="btn primary" data-id="' + id + '" onclick="_crmSaveDraft(this.dataset.id)"' + dis + '>Save draft</button><button class="btn" onclick="_crm.editing=\'\';_crmDrawerRender()">Cancel</button>'
-        : (t.status === 'drafted' ? '<button class="btn primary crm-approve" data-id="' + id + '" onclick="_crmDecide(this.dataset.id,\'approve\')"' + (blocked ? ' disabled title="' + esc(blocked) + '"' : dis) + '>&#x2713; Approve<span class="crm-long"> touch</span></button>' : '')
+        : (t.status === 'drafted' ? '<button class="btn primary crm-approve" data-id="' + id + '" onclick="_crmDecide(this.dataset.id,\'approve\')"' + (blocked ? ' disabled title="' + esc(blocked) + '"' : dis) + ('>' + _icon('check') + ' Approve<span class="crm-long"> touch</span></button>') : '')
           + '<button class="btn" data-id="' + id + '" onclick="_crm.editing=this.dataset.id;_crmDrawerRender()"' + dis + '>Edit<span class="crm-long"> draft</span></button>'
           + '<button class="btn" data-id="' + id + '" onclick="_crmDecide(this.dataset.id,\'decline\')"' + dis + '>Decline</button>'
           + (t.assignee ? '<button class="btn" data-id="' + id + '" onclick="_crmRedraft(_crmTouchById(this.dataset.id))"' + dis + ' title="Ask ' + esc(t.assignee) + ' to redraft it, with your note">Redraft</button>' : ''))
@@ -51831,7 +51841,7 @@ function _crmCampaignHtml(c, allSeqs, pool) {
   const free = allSeqs.filter(s => !s.campaign_id);
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(c.name) + '"><div class="cx-dhead">'
     + '<span class="cx-pill ' + (_CRM_CAMPAIGN_PILL[c.status] || 'cx-idle') + '">' + esc(c.status) + '</span>'
-    + '<span class="crm-name crm-dname">' + esc(c.name) + '</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
+    + '<span class="crm-name crm-dname">' + esc(c.name) + ('</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   h += '<section class="crm-card crm-brief"><div class="crm-card-h">How it is going</div>'
     + '<div class="crm-meta crm-wrap">' + esc([c.sequences + ' sequence' + (c.sequences === 1 ? '' : 's'), c.enrolled + ' enrolled', c.contacted + ' contacted', c.replied + ' replied',
       c.booked + ' booked', c.won + ' won', c.open_deals ? c.open_deals + ' open deal' + (c.open_deals === 1 ? '' : 's') : ''].filter(Boolean).join(' · ')) + '</div>'
@@ -51967,7 +51977,7 @@ const _CRM_STEP_KINDS = [
   ['telegram', 'dm', 'Telegram', 'A Telegram message to the chat on their record, from the amux bot, once you approve it.'],
 ];
 function _crmStepKind(s) { return _CRM_STEP_KINDS.find(k => k[0] === s.channel && k[1] === s.action) || [s.channel, s.action, _crmChannelName(s.channel) + ' ' + s.action, '']; }
-const _CRM_STEP_ICON = { email: '&#9993;', linkedin: 'in', x: '&#120143;', imessage: '&#128172;', sms: '&#128241;', whatsapp: '&#128172;', slack: '#', telegram: '&#9992;' };
+const _CRM_STEP_ICON = { email: (_icon('mail')), linkedin: 'in', x: '&#120143;', imessage: (_icon('message-square')), sms: (_icon('smartphone')), whatsapp: (_icon('message-square')), slack: '#', telegram: (_icon('plane')) };
 
 function _crmSeqSteps(q) {
   if (!_crm.seqEdit || _crm.seqEdit.id !== q.id) _crm.seqEdit = { id: q.id, steps: JSON.parse(JSON.stringify(q.steps || [])), dirty: false, open: -1 };
@@ -52114,7 +52124,7 @@ function _crmSequenceHtml(q, pool, prog) {
   const rate = q.reply_rate != null ? ' (' + Math.round(q.reply_rate * 100) + '%)' : '';
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(q.name) + '"><div class="cx-dhead">'
     + '<span class="cx-pill ' + (active ? 'cx-ok' : 'cx-idle') + '">' + esc(active ? 'active' : 'idle') + '</span>'
-    + '<span class="crm-name crm-dname">' + esc(q.name) + '</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
+    + '<span class="crm-name crm-dname">' + esc(q.name) + ('</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   h += '<div class="crm-stats crm-seq-stats">' + tile(enrolled, 'Enrolled') + tile(q.reached || 0, 'Reached') + tile(replied + rate, 'Replied') + tile(g.booked || 0, 'Booked') + '</div>';
   if (q.approval) h += '<div class="cx-sec">Approval</div>' + _seqApprovalHtml(q.approval, 'crm');
   h += _crmSeqProgressHtml(prog);
@@ -52160,7 +52170,7 @@ function _crmSequenceHtml(q, pool, prog) {
   // From addresses
   const rules = (pool && pool.health && pool.health.rules) || {};
   h += '<div class="cx-sec">From emails</div><div class="crm-from-chips">' + (q.mailboxes || []).map(a => '<span class="cx-pill cx-idle crm-chip">' + esc(a)
-      + ' <button class="crm-chip-x" aria-label="Remove ' + esc(a) + '" data-id="' + esc(q.id) + '" data-a="' + esc(a) + '" onclick="_crmSeqMailbox(this.dataset.id,this.dataset.a,false)">&#x2715;</button></span>').join('')
+      + ' <button class="crm-chip-x" aria-label="Remove ' + esc(a) + '" data-id="' + esc(q.id) + '" data-a="' + esc(a) + ('" onclick="_crmSeqMailbox(this.dataset.id,this.dataset.a,false)">' + _icon('x') + '</button></span>')).join('')
     + '</div><div class="crm-form-row crm-form"><input id="crm-seq-mbox" class="input" type="email" placeholder="ethan@trymixpeek.com" aria-label="From address to add">'
     + '<button class="btn" data-id="' + esc(q.id) + '" onclick="_crmSeqMailbox(this.dataset.id,document.getElementById(\'crm-seq-mbox\').value,true)">Add</button></div>'
     + '<div class="crm-meta crm-wrap">' + esc(((q.mailboxes || []).length ? 'Each cold email goes from the ready address with the fewest sends today, so they share the load; a follow-up stays in its thread.'
@@ -52338,7 +52348,7 @@ async function _crmDrawerRender() {
     const key = 'campaign:' + o.id;
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
-    el.innerHTML = c ? _crmCampaignHtml(c, seqs || [], pool) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
+    el.innerHTML = c ? _crmCampaignHtml(c, seqs || [], pool) : ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
     _crmFunnelBars();
     return;
   }
@@ -52353,7 +52363,7 @@ async function _crmDrawerRender() {
     if (_crm.shown === key && _crmEditing()) return;
     _crm.shown = key;
     _crm.seqView = q ? { q, pool, prog } : null;
-    el.innerHTML = q ? _crmSequenceHtml(q, pool, prog) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
+    el.innerHTML = q ? _crmSequenceHtml(q, pool, prog) : ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
     _crmFunnelBars();
     return;
   }
@@ -52365,7 +52375,7 @@ async function _crmDrawerRender() {
     try { t = ((await _crmApi('/touches?' + (who ? 'contact_id=' + encodeURIComponent(who) : 'limit=1000'))) || []).find(x => x.id === o.id) || t; } catch (e) { console.warn('[crm] touch load failed', e); }
     if (t) _crm.touch = t;
     if (!_crm.seqs) { try { _crm.seqs = await _crmApi('/sequences'); } catch (_) { _crm.seqs = []; } }
-    const html = t ? await _crmTouchHtml(t) : '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>';
+    const html = t ? await _crmTouchHtml(t) : ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>');
     if (!_crm.open || _crm.open.id !== o.id || gen !== _crm.drawerGen) return;
     const key = 'touch:' + o.id;
     if (_crm.shown === key && _crmEditing()) return;
@@ -52395,11 +52405,11 @@ async function _crmDrawerRender() {
   const key = o.kind + ':' + o.id;
   if (_crm.shown === key && _crmEditing()) return;
   _crm.shown = key;
-  if (!x) { el.innerHTML = '<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div></div>'; return; }
+  if (!x) { el.innerHTML = ('<div class="cx-drawer" role="dialog"><div class="cx-dhead"><span class="crm-name">Not found</span><button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div></div>'); return; }
   const p = (o.kind === 'deal' ? '/deals/' : path) + encodeURIComponent(o.id);
   let h = '<div class="cx-drawer" role="dialog" aria-label="' + esc(x.name || x.title) + '"><div class="cx-dhead">'
     + (o.kind !== 'deal' ? _crmGrade(x.icp_grade) : '') + '<span class="crm-name crm-dname">' + esc(x.name || x.title) + '</span>'
-    + '<button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody">';
+    + ('<button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody">');
   if (o.kind === 'person') {
     h += '<div class="crm-meta">' + esc([x.id, x.source ? 'added by ' + x.source : ''].filter(Boolean).join(' · ')) + '</div>';
     h += _crmPersonBrief(x, chans, brief);
@@ -52468,7 +52478,7 @@ function _crmNewHtml(kind) {
     : kind === 'deal' ? f('title', 'Deal title') + f('account', 'Company name') + f('amount', 'Amount (USD)', 'number')
     : f('name', 'Full name') + f('email', 'Email', 'email') + f('phone', 'Phone', 'tel') + f('company', 'Company') + f('role', 'Role') + f('linkedin', 'LinkedIn URL');
   return '<div class="cx-drawer" role="dialog" aria-label="New ' + kind + '"><div class="cx-dhead"><span class="crm-name crm-dname">New ' + kind + '</span>'
-    + '<button class="cx-x" aria-label="Close" onclick="_crmClose()">&#x2715;</button></div><div class="cx-dbody"><div class="crm-form">' + body
+    + ('<button class="cx-x" aria-label="Close" onclick="_crmClose()">' + _icon('x') + '</button></div><div class="cx-dbody"><div class="crm-form">') + body
     + '<button class="btn primary" data-kind="' + kind + '" onclick="_crmCreate(this.dataset.kind)">Add</button></div></div></div>';
 }
 
@@ -52572,10 +52582,10 @@ function _habitsRender() {
     const done = (h.log || []).includes(today);
     const streak = _habitsStreak(h);
     const streakClass = streak >= 7 ? ' fire' : '';
-    const streakIcon = streak >= 30 ? '🔥🔥' : streak >= 7 ? '🔥' : streak >= 3 ? '⚡' : '';
+    const streakIcon = streak >= 30 ? (_icon('flame') + _icon('flame')) : streak >= 7 ? (_icon('flame')) : streak >= 3 ? (_icon('zap')) : '';
     return '<div class="habit-card" data-idx="' + idx + '">'
       + '<div class="habit-header">'
-      + '<button class="habit-check' + (done ? ' done' : '') + '" onclick="_habitsToggle(' + idx + ',this)" aria-label="Toggle">' + (done ? '✓' : '') + '</button>'
+      + '<button class="habit-check' + (done ? ' done' : '') + '" onclick="_habitsToggle(' + idx + ',this)" aria-label="Toggle">' + (done ? (_icon('check')) : '') + '</button>'
       + '<span class="habit-name">' + esc(h.name) + '</span>'
       + '<span class="habit-streak' + streakClass + '">' + streakIcon + ' ' + streak + 'd</span>'
       + '</div>'
@@ -53185,12 +53195,12 @@ function _mapRenderPins() {
       '<div class="map-pin-dot" style="background:' + color + '"></div>' +
       (thumb ? '<img class="map-pin-thumb" src="' + escHtml(thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
       '<div class="map-pin-info">' +
-        '<div class="map-pin-name">' + escHtml(pin.name||'Unnamed') + distLabel + (hasNotes ? ' <span style="font-size:var(--fs-2xs);color:var(--dim);font-weight:400;">\uD83D\uDCDD</span>' : '') + '</div>' +
+        '<div class="map-pin-name">' + escHtml(pin.name||'Unnamed') + distLabel + (hasNotes ? (' <span style="font-size:var(--fs-2xs);color:var(--dim);font-weight:400;">' + _icon('notebook-pen') + '</span>') : '') + '</div>' +
         _mapStatusLine(pin) +
         (tagChips ? '<div class="map-pin-tagrow">' + tagChips + '</div>' : '') +
         (preview ? '<div class="map-pin-desc">' + escHtml(preview.substring(0,80)) + (preview.length>80?'\u2026':'') + '</div>' : '') +
       '</div>' +
-      '<button class="map-pin-edit-btn" onclick="event.stopPropagation();_mapOpenPinModal(\x27' + pin.id + '\x27)" title="Edit">&#x270F;</button>' +
+      '<button class="map-pin-edit-btn" onclick="event.stopPropagation();_mapOpenPinModal(\x27' + pin.id + ('\x27)" title="Edit">' + _icon('pencil') + '</button>') +
     '</div>';
   }).join('');
 }
@@ -53323,7 +53333,7 @@ function _mapSetDefaultView() {
   _mapSettings.defaultZoom = _map.getZoom();
   _mapSave();
   const btn = document.querySelector('.map-toolbar .btn:nth-child(3)');
-  if (btn) { const o = btn.textContent; btn.textContent = '\u2713 Saved!'; setTimeout(function(){btn.textContent=o;},1500); }
+  if (btn) { const o = btn.textContent; btn.textContent = 'Saved!'; setTimeout(function(){btn.textContent=o;},1500); }
 }
 
 // "YOU ARE HERE" (Ethan, 2026-10-11: "there should be a clear pin on where
@@ -53559,7 +53569,7 @@ function _mapOpenPinModal(id, latlng) {
   document.getElementById('map-pin-lat').value = pin ? pin.lat : (latlng ? latlng.lat.toFixed(6) : '');
   document.getElementById('map-pin-lng').value = pin ? pin.lng : (latlng ? latlng.lng.toFixed(6) : '');
   const hint = document.getElementById('map-pin-coords-hint');
-  if (latlng) hint.textContent = '\uD83D\uDCCD Dropped at ' + latlng.lat.toFixed(5) + ', ' + latlng.lng.toFixed(5);
+  if (latlng) hint.textContent = 'Dropped at ' + latlng.lat.toFixed(5) + ', ' + latlng.lng.toFixed(5);
   else hint.textContent = '';
   const pinTags = pin ? (pin.tags||[]) : [];
   const tagsRow = document.getElementById('map-pin-tags-row');
@@ -53708,7 +53718,7 @@ async function _mapDeleteTag() {
 }
 
 // ── Map: status, lists, table + bulk edits, duplicates, places (2026-10-20) ──
-function _mapStars(n) { return n ? '★'.repeat(n) + '<span style="opacity:.3">' + '★'.repeat(5 - n) + '</span>' : ''; }
+function _mapStars(n) { return n ? (_icon('star', 'ic-fill')).repeat(n) + '<span style="opacity:.3">' + (_icon('star', 'ic-fill')).repeat(5 - n) + '</span>' : ''; }
 
 // One line under a pin's name: status, your rating, visits, a closed warning.
 function _mapStatusLine(pin) {
@@ -53890,7 +53900,7 @@ function _mapRenderBulkBar() {
     '<select class="input" aria-label="Set status" onchange="if(this.value){_mapBulkApply(\x27status\x27,this.value===\x27none\x27?\x27\x27:this.value)}"><option value="">Status…</option>' +
       Object.keys(_MAP_STATUS).map(function(k) { return '<option value="' + k + '">' + _MAP_STATUS[k] + '</option>'; }).join('') + '<option value="none">No status</option></select>' +
     '<select class="input" aria-label="Set rating" onchange="if(this.value){_mapBulkApply(\x27rating\x27,this.value===\x27none\x27?null:parseInt(this.value,10))}"><option value="">Rating…</option>' +
-      [5,4,3,2,1].map(function(r) { return '<option value="' + r + '">' + '★'.repeat(r) + '</option>'; }).join('') + '<option value="none">No rating</option></select>' +
+      [5,4,3,2,1].map(function(r) { return '<option value="' + r + '">' + r + (r === 1 ? ' star' : ' stars') + '</option>'; }).join('') + '<option value="none">No rating</option></select>' +
     '<select class="input" aria-label="Add group" onchange="if(this.value){_mapBulkApply(\x27add_tags\x27,[this.value])}"><option value="">Add group…</option>' + tagOpts + '</select>' +
     '<select class="input" aria-label="Remove group" onchange="if(this.value){_mapBulkApply(\x27remove_tags\x27,[this.value])}"><option value="">Remove group…</option>' + tagOpts + '</select>' +
     (n === 2 ? '<button type="button" class="btn" onclick="_mapMergeSelected()">Merge</button>' : '') +
@@ -53963,7 +53973,7 @@ function _mapPinFactsHtml(pin) {
   const pl = pin.place;
   if (pl) {
     const st = pl.businessStatus === 'CLOSED_PERMANENTLY' ? 'Permanently closed' : pl.businessStatus === 'CLOSED_TEMPORARILY' ? 'Temporarily closed' : 'Open for business';
-    out.push('Google: ' + st + (pl.rating ? ', ' + pl.rating + '★ (' + (pl.ratingCount || 0) + ')' : '') + (pl.refreshedAt ? ', checked ' + escHtml(String(pl.refreshedAt).slice(0, 10)) : ''));
+    out.push('Google: ' + st + (pl.rating ? ', ' + pl.rating + ' stars (' + (pl.ratingCount || 0) + ')' : '') + (pl.refreshedAt ? ', checked ' + escHtml(String(pl.refreshedAt).slice(0, 10)) : ''));
     if (pl.hours && pl.hours.length) out.push('<details><summary>Hours</summary>' + pl.hours.map(escHtml).join('<br>') + '</details>');
   } else if (pin.placeLink && pin.placeLink.status === 'no_match') {
     out.push('Google: no matching place found nearby');
@@ -54043,17 +54053,17 @@ let _locHighlight = null;
 let _locLoading = 0;
 // Colours follow Ethan's mockup (2026-10-03): drive blue, walk green, bike orange.
 const _LOC_MODE = {
-  driving: {label: 'Driving', short: 'Drive', color: 'color-mix(in srgb, var(--accent) 87%, var(--shade))', icon: '\u{1F697}'},
-  walking: {label: 'Walking', short: 'Walk', color: 'color-mix(in srgb, var(--green) 87%, var(--bg))', icon: '\u{1F6B6}'},
-  cycling: {label: 'Cycling', short: 'Bike', color: 'var(--orange)', icon: '\u{1F6B2}'},
-  running: {label: 'Running', short: 'Run', color: 'color-mix(in srgb, var(--red) 93%, var(--card))', icon: '\u{1F3C3}'},
-  train:   {label: 'Train', short: 'Train', color: 'var(--purple)', icon: '\u{1F686}'},
-  still:   {label: 'Stays', short: 'Stays', color: 'color-mix(in srgb, var(--yellow) 93%, var(--card))', icon: '\u{1F4CD}'},
+  driving: {label: 'Driving', short: 'Drive', color: 'color-mix(in srgb, var(--accent) 87%, var(--shade))', icon: (_icon('car'))},
+  walking: {label: 'Walking', short: 'Walk', color: 'color-mix(in srgb, var(--green) 87%, var(--bg))', icon: (_icon('footprints'))},
+  cycling: {label: 'Cycling', short: 'Bike', color: 'var(--orange)', icon: (_icon('bike'))},
+  running: {label: 'Running', short: 'Run', color: 'color-mix(in srgb, var(--red) 93%, var(--card))', icon: (_icon('footprints'))},
+  train:   {label: 'Train', short: 'Train', color: 'var(--purple)', icon: (_icon('train-front'))},
+  still:   {label: 'Stays', short: 'Stays', color: 'color-mix(in srgb, var(--yellow) 93%, var(--card))', icon: (_icon('map-pin'))},
   unknown: {label: 'Moving', short: 'Moving', color: 'var(--dim)', icon: '•'},
-  stop:    {label: 'Stop', short: 'Stop', color: 'color-mix(in srgb, var(--yellow) 83%, var(--on-solid))', icon: '\u{1F4CD}'},
+  stop:    {label: 'Stop', short: 'Stop', color: 'color-mix(in srgb, var(--yellow) 83%, var(--on-solid))', icon: (_icon('map-pin'))},
   // The server's "gap": two places with no fixes between them (the phone
   // stopped recording). Straight-line distance, drawn dashed, never a trip.
-  gap:     {label: 'Moved, not recorded', short: 'Gap', color: 'var(--dim)', icon: '\u{2754}'},
+  gap:     {label: 'Moved, not recorded', short: 'Gap', color: 'var(--dim)', icon: (_icon('circle-help'))},
 };
 function _mapSidebarTab(tab) {
   _mapTab = tab === 'history' ? 'history' : 'pins';
@@ -54573,14 +54583,14 @@ function _mapGeoFetch(q) {
 
 function _mapGeoTypeIcon(r) {
   var cat = r.category || '', type = r.type || '';
-  if (type === 'restaurant' || type === 'food' || type === 'cafe' || type === 'bar' || type === 'bakery' || type === 'meal_takeaway') return '&#x1F374;';
-  if (type === 'lodging' || type === 'hotel' || type === 'hostel' || type === 'motel') return '&#x1F3E8;';
-  if (type === 'park' || type === 'natural_feature' || cat === 'natural') return '&#x1F333;';
-  if (type === 'tourist_attraction' || type === 'museum' || type === 'art_gallery' || cat === 'tourism') return '&#x1F3DB;';
-  if (type === 'store' || type === 'shopping_mall' || type === 'supermarket' || cat === 'shop') return '&#x1F6CD;';
-  if (type === 'route' || cat === 'highway') return '&#x1F6E3;';
-  if (cat === 'amenity') return '&#x1F3DB;';
-  return '&#x1F4CD;';
+  if (type === 'restaurant' || type === 'food' || type === 'cafe' || type === 'bar' || type === 'bakery' || type === 'meal_takeaway') return (_icon('utensils'));
+  if (type === 'lodging' || type === 'hotel' || type === 'hostel' || type === 'motel') return (_icon('hotel'));
+  if (type === 'park' || type === 'natural_feature' || cat === 'natural') return (_icon('trees'));
+  if (type === 'tourist_attraction' || type === 'museum' || type === 'art_gallery' || cat === 'tourism') return (_icon('landmark'));
+  if (type === 'store' || type === 'shopping_mall' || type === 'supermarket' || cat === 'shop') return (_icon('shopping-bag'));
+  if (type === 'route' || cat === 'highway') return (_icon('route'));
+  if (cat === 'amenity') return (_icon('landmark'));
+  return (_icon('map-pin'));
 }
 
 function _mapGeoStaticUrl(lat, lon, size) {
@@ -54625,7 +54635,7 @@ function _mapPinThumbUrl(pin, maxW) {
 function _mapMetaRow(pin) {
   var parts = [];
   if (typeof pin.rating === 'number') {
-    parts.push('<span style="color:var(--yellow);font-weight:600">★ ' + pin.rating.toFixed(1) + '</span>' +
+    parts.push(('<span style="color:var(--yellow);font-weight:600">' + _icon('star', 'ic-fill') + ' ') + pin.rating.toFixed(1) + '</span>' +
       (pin.ratingCount ? '<span style="color:var(--dim)"> (' + pin.ratingCount + ')</span>' : ''));
   }
   if (typeof pin.priceLevel === 'number') {
@@ -54774,12 +54784,12 @@ let logsSearchQuery = '';
 let _logsTimer = null;
 
 const _LOG_TYPE_CFG = {
-  board:   {icon:'&#x1F4CB;', color:'color-mix(in srgb, var(--green) 66%, var(--shade))',        label:'Board'},
-  session: {icon:'&#x26A1;',  color:'var(--accent)',   label:'Session'},
-  memory:  {icon:'&#x1F9E0;', color:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))',         label:'Memory'},
-  file:    {icon:'&#x1F4CE;', color:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))',         label:'File'},
-  system:  {icon:'&#x2699;',  color:'var(--dim)',       label:'System'},
-  http:    {icon:'&#x1F517;', color:'var(--dim)',       label:'HTTP'},
+  board:   {icon:(_icon('clipboard-list')), color:'color-mix(in srgb, var(--green) 66%, var(--shade))',        label:'Board'},
+  session: {icon:(_icon('zap')),  color:'var(--accent)',   label:'Session'},
+  memory:  {icon:(_icon('brain')), color:'color-mix(in srgb, var(--purple) 78%, var(--on-solid))',         label:'Memory'},
+  file:    {icon:(_icon('paperclip')), color:'color-mix(in srgb, var(--orange) 92%, var(--on-solid))',         label:'File'},
+  system:  {icon:(_icon('settings')),  color:'var(--dim)',       label:'System'},
+  http:    {icon:(_icon('link')), color:'var(--dim)',       label:'HTTP'},
 };
 const _LOG_ACTION_COLOR = {
   created:'color-mix(in srgb, var(--green) 66%, var(--shade))', started:'color-mix(in srgb, var(--green) 66%, var(--shade))', 'status-added':'color-mix(in srgb, var(--green) 66%, var(--shade))',
@@ -55015,12 +55025,12 @@ function renderStats() {
     if (e.type === 'session' && e.action === 'message-sent') msgSent++;
   }
   const cards = [
-    {label:'Events (24h)',    value:h24.length,                icon:'&#x26A1;'},
-    {label:'Total tracked',   value:_logsEvents.length,        icon:'&#x1F4CA;'},
-    {label:'Errors (24h)',    value:errCount,                  icon:'&#x274C;', hi: errCount>0},
-    {label:'Board created',   value:boardCreates,              icon:'&#x1F4CB;'},
+    {label:'Events (24h)',    value:h24.length,                icon:(_icon('zap'))},
+    {label:'Total tracked',   value:_logsEvents.length,        icon:(_icon('chart-column'))},
+    {label:'Errors (24h)',    value:errCount,                  icon:(_icon('x', 'ic-err')), hi: errCount>0},
+    {label:'Board created',   value:boardCreates,              icon:(_icon('clipboard-list'))},
     {label:'Workers started',value:sessionStarts,             icon:'&#x25B6;'},
-    {label:'Messages sent',   value:msgSent,                   icon:'&#x1F4AC;'},
+    {label:'Messages sent',   value:msgSent,                   icon:(_icon('message-square'))},
   ];
   let html = '<div class="stats-grid">';
   for (const c of cards) {
@@ -55476,7 +55486,7 @@ function _schedLastRunHTML(s) {
     ? (+s.last_run > 2e9 ? +s.last_run : +s.last_run * 1000)
     : new Date(String(s.last_run).replace(' ', 'T')).getTime();
   const abs = new Date(ms).toLocaleString();
-  return `<span class="sx-sub sx-dim"><span title="last run: ${esc(abs)}">&#x2713; ${relTime(ms)}</span> &middot; ${total}</span>`;
+  return `<span class="sx-sub sx-dim"><span title="last run: ${esc(abs)}">${_icon('check')} ${relTime(ms)}</span> &middot; ${total}</span>`;
 }
 
 // ── Scheduler page (redesign, 2026-10-11) ─────────────────────────────────────
@@ -55496,8 +55506,8 @@ const _sxSelected = new Set();
 const _SX_ROWS_PER_GROUP = 5;
 const _SX_GROUPS = [
   { key: 'loop', label: 'Active Loops', icon: '&#x21BB;', purpose: 'keep the platform healthy (more often than hourly)' },
-  { key: 'routine', label: 'Daily Routines', icon: '&#x2600;', purpose: 'recurring work to keep things on track (hourly to daily)' },
-  { key: 'weekly', label: 'Weekly &amp; Less', icon: '&#x1F4C5;', purpose: 'longer-term maintenance and audits (weekly, monthly, once)' },
+  { key: 'routine', label: 'Daily Routines', icon: (_icon('sun')), purpose: 'recurring work to keep things on track (hourly to daily)' },
+  { key: 'weekly', label: 'Weekly &amp; Less', icon: (_icon('calendar')), purpose: 'longer-term maintenance and audits (weekly, monthly, once)' },
   { key: 'inactive', label: 'Inactive', icon: '&#x23F8;', purpose: 'paused or finished; nothing here fires' },
 ];
 
@@ -55744,7 +55754,7 @@ function _sxHue(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c
 function _sxTypeIcon(s) {
   return s.kind === 'shell'
     ? `<span class="sx-type-ico sx-ico-shell" role="img" aria-label="Run a command" title="Run a command: runs on this machine, no model turn, no cost per run">$</span>`
-    : `<span class="sx-type-ico sx-ico-tmux" role="img" aria-label="Trigger a worker" title="Trigger a worker: each run is a full model turn for the worker">&#x2709;</span>`;
+    : `<span class="sx-type-ico sx-ico-tmux" role="img" aria-label="Trigger a worker" title="Trigger a worker: each run is a full model turn for the worker">${_icon('mail')}</span>`;
 }
 function _sxWorkerChip(s, sessMap) {
   if (!s.session) {
@@ -56030,7 +56040,7 @@ function renderScheduler(opts) {
 
   if (!scope.length) {
     listEl.innerHTML = `<div class="sx-empty">
-      <div class="sx-empty-ico">&#x23F0;</div>
+      <div class="sx-empty-ico">${_icon('alarm-clock')}</div>
       <div class="sx-empty-title">No schedules yet</div>
       <div>Run a shell command or send a worker a message on a timer.</div>
       <button class="btn primary" onclick="${main ? '_sxNew()' : '_sxNew(peekSession)'}">+ New schedule</button>
@@ -56153,12 +56163,12 @@ function _evRender(opts) {
   if (!rows.length && type !== 'event') {
     // None yet: one line, not a section that takes half a phone screen.
     el.innerHTML = '<section class="sx-ev-empty" data-group="events">'
-      + '<span class="sx-ev-empty-text"><span aria-hidden="true">&#x26A1;</span> When something happens'
+      + ('<span class="sx-ev-empty-text"><span aria-hidden="true">' + _icon('zap') + '</span> When something happens')
       + (q ? ': nothing matches' : ' &middot; none yet') + '</span>' + newBtn + '</section>';
     return;
   }
   el.innerHTML = '<section class="sx-group" data-group="events">'
-    + '<header class="sx-group-head"><span class="sx-group-ico" aria-hidden="true">&#x26A1;</span>'
+    + ('<header class="sx-group-head"><span class="sx-group-ico" aria-hidden="true">' + _icon('zap') + '</span>')
     + '<div class="sx-group-text"><h3>When something happens <span class="sx-count">' + rows.length + '</span></h3>'
     + '<p>Runs when an event matches, not on a clock.</p></div>' + newBtn + '</header>'
     + (rows.length ? rows.map(_evRowHTML).join('')
@@ -56206,8 +56216,8 @@ async function _sxNew(worker) {
   const pick = await new Promise(resolve => {
     window._sxNewPick = (v) => { resolve(v); _modalClose(false); };
     showFormModal('New', '<div class="sx-ev-choice">'
-      + '<button class="btn sx-ev-choice-btn" onclick="_sxNewPick(\'time\')"><b>&#x23F1; At a time</b><span>every day at 9, every 15 minutes, once on Friday</span></button>'
-      + '<button class="btn sx-ev-choice-btn" onclick="_sxNewPick(\'event\')"><b>&#x26A1; When something happens</b><span>a browser hits a CAPTCHA, a card moves to done</span></button>'
+      + ('<button class="btn sx-ev-choice-btn" onclick="_sxNewPick(\'time\')"><b>' + _icon('timer') + ' At a time</b><span>every day at 9, every 15 minutes, once on Friday</span></button>')
+      + ('<button class="btn sx-ev-choice-btn" onclick="_sxNewPick(\'event\')"><b>' + _icon('zap') + ' When something happens</b><span>a browser hits a CAPTCHA, a card moves to done</span></button>')
       + '</div>', 'Cancel').then(() => resolve(null));
   });
   if (pick === 'time') return worker ? _peekNewSchedule() : openSchedModal();
@@ -56760,7 +56770,7 @@ function renderSystemJobs() {
     ).join('');
     const ctl = toggle + envs;
     const tick = j.last_tick_at
-      ? `<span title="last tick">✓ ${_sysAge(j.last_tick_age_s)} ago</span>`
+      ? `<span title="last tick">${_icon('check')} ${_sysAge(j.last_tick_age_s)} ago</span>`
       : (j.spawned ? `<span title="no tick recorded yet">no tick yet</span>` : '');
     const budget = (j.stale_after_s != null && ['stalled','hung','slow'].includes(j.status))
       ? `<span class="sysjob-budget">budget ${_sysAge(j.stale_after_s)}</span>` : '';
@@ -57184,7 +57194,7 @@ function _mdDiagramOpen(fig) {
   ov.setAttribute('role', 'dialog');
   ov.setAttribute('aria-label', 'Diagram');
   ov.innerHTML = '<div class="md-dv-bar"><span class="md-dv-hint">Pinch or double-tap to zoom, drag to pan</span>'
-    + '<button class="btn md-dv-close" aria-label="Close diagram">&#x2715;</button></div><div class="md-dv-wrap"><div class="md-dv-img"></div></div>';
+    + ('<button class="btn md-dv-close" aria-label="Close diagram">' + _icon('x') + '</button></div><div class="md-dv-wrap"><div class="md-dv-img"></div></div>');
   // The clone keeps Mermaid's id: its <style> and arrow markers are scoped to it.
   const svg = src.cloneNode(true);
   const holder = ov.querySelector('.md-dv-img');
@@ -58420,7 +58430,7 @@ function _bfRenderChips() {
   row.innerHTML = ast.terms.map((t, i) =>
     '<span class="bf-chip' + (t.neg ? ' bf-chip-neg' : '') + '">'
     + esc((t.neg ? '-' : '') + t.key + ': ' + t.vals.join(', '))
-    + '<span class="bf-chip-x" onclick="_bfRemoveTerm(' + i + ')" title="Remove filter">\u2715</span></span>'
+    + '<span class="bf-chip-x" onclick="_bfRemoveTerm(' + i + (')" title="Remove filter">' + _icon('x') + '</span></span>')
   ).join('');
 }
 function _bfRemoveTerm(idx) {
@@ -58766,7 +58776,7 @@ function _boardRenderViews() {
     h += '<button class="board-view-chip saved' + (on ? ' active' : '') + '"'
       +  ' title="' + esc(v.q) + '" onclick="_boardApplyView(\'' + v.id + '\')">' + esc(v.name)
       +  (n ? '<span class="bvc-n">' + n + '</span>' : '')
-      +  '<span class="bvc-x" onclick="_boardDeleteView(\'' + v.id + '\',event)" title="Delete view">&#x2715;</span></button>';
+      +  '<span class="bvc-x" onclick="_boardDeleteView(\'' + v.id + ('\',event)" title="Delete view">' + _icon('x') + '</span></button>');
   });
   // Focus button (AMUX-2170): rapid-fire triage of whatever is:needsyou
   // returns — one card at a time, resolve, auto-advance. Shown with a live
@@ -58774,7 +58784,7 @@ function _boardRenderViews() {
   const _nyN = _boardViewCount('is:needsyou');
   if (_nyN) h += '<button class="board-view-chip focus" onclick="_focusStart(\'is:needsyou\')" '
     + 'title="Rapid-fire triage everything blocked on you" '
-    + 'style="border-color:var(--accent);color:var(--accent);font-weight:600;">\u26A1 Focus<span class="bvc-n">' + _nyN + '</span></button>';
+    + ('style="border-color:var(--accent);color:var(--accent);font-weight:600;">' + _icon('zap') + ' Focus<span class="bvc-n">') + _nyN + '</span></button>';
   h += '<button class="board-view-chip add" onclick="_boardSaveCurrentView()" title="Save the current query as a view">+ Save view</button>';
   h += '<button class="board-view-chip add" onclick="_boardQueryHelp()" title="Query syntax">?</button>';
   el.innerHTML = h;
@@ -58839,7 +58849,7 @@ function _focusPrev() { if (_focusIdx > 0) { _focusIdx--; _focusRender(); } }
 function _focusDone() {
   const ov = document.getElementById('focus-overlay');
   if (ov) ov.querySelector('.focus-body').innerHTML =
-    '<div style="text-align:center;padding:var(--space-16) var(--space-5);"><div style="font-size:var(--fs-7xl);">\u2705</div>'
+    ('<div style="text-align:center;padding:var(--space-16) var(--space-5);"><div style="font-size:var(--fs-7xl);">' + _icon('circle-check', 'ic-ok') + '</div>')
     + '<div style="font-size:var(--fs-3xl);font-weight:600;margin-top:var(--space-3);">Inbox zero.</div>'
     + '<div style="color:var(--dim);margin-top:var(--space-1-5);">Nothing else is blocked on you.</div>'
     + '<button class="btn primary" style="margin-top:var(--space-5);" onclick="_focusClose()">Done</button></div>';
@@ -58927,7 +58937,7 @@ function _focusRender() {
   const sess = item.session ? '<span class="focus-sess" onclick="_focusClose();openPeek(\'' + escJs(item.session) + '\',{query:\'' + escJs(item.id) + '\'})" title="Open the worker">' + esc(item.session) + ' \u2197</span>' : '';
   ov.querySelector('.focus-head').innerHTML =
     '<span class="focus-progress">' + (_focusIdx + 1) + ' / ' + _focusList.length + ' blocked on you</span>'
-    + '<button class="focus-x" onclick="_focusClose()" title="Close (Esc)">\u2715</button>';
+    + ('<button class="focus-x" onclick="_focusClose()" title="Close (Esc)">' + _icon('x') + '</button>');
   ov.querySelector('.focus-body').innerHTML =
     '<div class="focus-idrow"><span class="focus-id" onclick="_focusClose();openBoardDetail(\'' + escJs(item.id) + '\')">' + esc(item.id) + '</span>'
     + '<span class="status-badge" style="background:' + sty.bg + ';color:' + sty.color + ';border:1px solid ' + sty.border + ';">' + esc(item.status || 'todo') + '</span>' + sess + '</div>'
@@ -58936,11 +58946,11 @@ function _focusRender() {
     + '<div class="focus-ask">' + _linkifyUrls(_linkifyCardIds(esc(_focusAsk(item)))) + '</div>';
   ov.querySelector('.focus-actions').innerHTML =
     '<button class="btn" onclick="_focusPrev()" title="Previous (k)">\u2190</button>'
-    + '<button class="btn primary" onclick="_focusAnswer()" title="Answer (e)">\u270E Answer</button>'
-    + '<button class="btn" style="color:var(--green);border-color:var(--green);" onclick="_focusDecide(\'approved\')" title="Approve (a)">\u2713 Approve</button>'
-    + '<button class="btn" style="color:var(--red);border-color:var(--red);" onclick="_focusDecide(\'rejected\')" title="Reject (r)">\u2717 Reject</button>'
+    + ('<button class="btn primary" onclick="_focusAnswer()" title="Answer (e)">' + _icon('pencil') + ' Answer</button>')
+    + ('<button class="btn" style="color:var(--green);border-color:var(--green);" onclick="_focusDecide(\'approved\')" title="Approve (a)">' + _icon('check') + ' Approve</button>')
+    + ('<button class="btn" style="color:var(--red);border-color:var(--red);" onclick="_focusDecide(\'rejected\')" title="Reject (r)">' + _icon('x') + ' Reject</button>')
     + '<button class="btn" onclick="_focusUnblock()" title="Just clear the block (u)">Unblock</button>'
-    + '<button class="btn" onclick="_focusNudge()" title="Nudge the owning worker (n)">\uD83D\uDC49 Nudge</button>'
+    + ('<button class="btn" onclick="_focusNudge()" title="Nudge the owning worker (n)">' + _icon('arrow-right') + ' Nudge</button>')
     + '<button class="btn" onclick="_focusNext()" title="Skip (j)">Skip \u2192</button>';
 }
 
@@ -59038,7 +59048,7 @@ function _colMenu(e, st, lane) {
       h += '<div class="card-menu-item" style="cursor:not-allowed;opacity:0.45;" '
         + 'title="' + esc(t.label) + ' has a ' + t.gate.length + '-item gate. A gate is a '
         + 'per-card claim, so it cannot be answered once for a whole column. Move these '
-        + 'individually.">&#128274; Migrate all to ' + esc(t.label) + '</div>';
+        + ('individually.">' + _icon('lock') + ' Migrate all to ') + esc(t.label) + '</div>';
     } else {
       h += '<div class="card-menu-item" onclick="event.stopPropagation();_colMigrateAll(\''
         + escJs(st) + '\',\'' + escJs(t.id) + '\',\'' + escJs(lane) + '\')">&#8594; Migrate all to '
@@ -59178,7 +59188,7 @@ function _boardCtxMenu(e, id) {
   h += '<div class="card-menu-sep"></div>';
   const triaged = _boardInTriage(item);
   h += '<div class="card-menu-item" id="board-ctx-triage" onclick="event.stopPropagation();_boardCtxClose();_boardSetTriage(\''
-    + escJs(id) + '\',' + (!triaged) + ')"><span class="mi">' + (triaged ? '&#x2713;' : '&#x23F8;') + '</span> '
+    + escJs(id) + '\',' + (!triaged) + ')"><span class="mi">' + (triaged ? (_icon('check')) : '&#x23F8;') + '</span> '
     + (triaged ? 'Accept from triage' : 'Put in triage') + '</div>';
   h += '<div class="card-menu-item" onclick="event.stopPropagation();_boardCtxCopy(\''
     + escJs(id) + '\')"><span class="mi">&#x2398;</span> Copy ID</div>';
@@ -59416,14 +59426,14 @@ function _renderBoardCard(item) {
   // 'undefined is working on this right now' in the LIVE tooltip.
   let h = '<div class="board-card' + (pinned ? ' board-card-pinned' : '') + (_liveNow ? ' board-card-live' : _observedNow ? ' board-card-observed' : '') + '" data-id="' + item.id + '"' + (_liveNow ? ' title="' + esc(item.session) + ' is working on this right now"' : '') + ' onclick="openBoardDetail(\'' + item.id + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">';
   h += '<div class="board-drag-handle" onclick="event.stopPropagation()" title="Drag to move"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="3.5" cy="2.5" r="1.25"/><circle cx="8.5" cy="2.5" r="1.25"/><circle cx="3.5" cy="6" r="1.25"/><circle cx="8.5" cy="6" r="1.25"/><circle cx="3.5" cy="9.5" r="1.25"/><circle cx="8.5" cy="9.5" r="1.25"/></svg></div>';
-  h += '<button class="board-pin-btn' + (pinned ? ' active' : '') + '" onclick="event.stopPropagation();_togglePin(\'' + item.id + '\')" title="' + (pinned ? 'Unpin' : 'Pin to top') + '">&#x1F4CC;</button>';
+  h += '<button class="board-pin-btn' + (pinned ? ' active' : '') + '" onclick="event.stopPropagation();_togglePin(\'' + item.id + '\')" title="' + (pinned ? 'Unpin' : 'Pin to top') + ('">' + _icon('pin') + '</button>');
   const _bq = typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '';
   h += '<div class="board-card-key">' + _hlSearch(esc(item.id), _bq)
     + (_liveNow ? '<span class="board-card-live-label"><span class="board-live-dot"></span>Working now</span>' + (() => { const _ws = (sessions || []).find(_x => _x.name === item.session); const _to = _ws && _ws.task_override; return _to ? '<span class="board-card-llm-task" title="LLM-reported task">' + esc(_to) + '</span>' : ''; })() : '')
     + (_observedNow ? '<span class="board-card-live-label">Last linked · out of date</span>' : '')
     + '</div>';
-  if (item.doing_rot) h += '<div class="board-card-rot" title="Rotting: ' + item.doing_rot_days + 'd in doing with no board update and no commit/PR evidence. Evidence it forward or demote it.">&#x26A0; ' + Math.round(item.doing_rot_days) + 'd no evidence</div>';
-  if (item.no_executor) h += '<div class="board-card-noexec" title="In doing, but nobody is executing it: ' + esc(item.no_executor) + '. Shepherding is not ownership.">&#x1F6A8; no executor</div>';
+  if (item.doing_rot) h += '<div class="board-card-rot" title="Rotting: ' + item.doing_rot_days + ('d in doing with no board update and no commit/PR evidence. Evidence it forward or demote it.">' + _icon('triangle-alert', 'ic-warn') + ' ') + Math.round(item.doing_rot_days) + 'd no evidence</div>';
+  if (item.no_executor) h += '<div class="board-card-noexec" title="In doing, but nobody is executing it: ' + esc(item.no_executor) + ('. Shepherding is not ownership.">' + _icon('siren') + ' no executor</div>');
   // ISOLATED OWNER (AMUX-3728). The server computes owner_isolated and a
   // written-out owner_reach for every card whose owning session is a raw agent,
   // precisely so consumers do not each re-derive what isolation implies — and
@@ -59436,7 +59446,7 @@ function _renderBoardCard(item) {
   // sentence is used verbatim rather than paraphrased; that is what the field is
   // for and re-wording it here would be the second spelling the comment warns
   // against.
-  if (item.owner_isolated) h += '<div class="board-card-isolated" title="' + esc(item.owner_reach || 'The owning session is an isolated raw agent.') + '">&#x1F512; isolated owner</div>';
+  if (item.owner_isolated) h += '<div class="board-card-isolated" title="' + esc(item.owner_reach || 'The owning session is an isolated raw agent.') + ('">' + _icon('lock') + ' isolated owner</div>');
   // ARCHIVED WITH A LIVE STATUS (AF-460/AF-461). `archived` is a boolean flag,
   // not a status, so a card can be archived AND still show `backlog`/`doing`/
   // `needsyou` with no visible difference from an ordinary actionable card —
@@ -59453,7 +59463,7 @@ function _renderBoardCard(item) {
   // would put the marker on every archived row instead of the ~15% that are
   // actually stuck, which reads as decoration (ethos rule 5).
   if (item.archived && !_isClosedStatus(item.status)) {
-    h += '<div class="board-card-archived-live" title="Archived, but still shows status \'' + esc(item.status || '') + '\'. Every closing verb refuses with archived_task_immutable until you unarchive it first (amux board unarchive ' + esc(item.id) + ', then done/discard as usual).">&#x1F4E6; archived, cannot close</div>';
+    h += '<div class="board-card-archived-live" title="Archived, but still shows status \'' + esc(item.status || '') + '\'. Every closing verb refuses with archived_task_immutable until you unarchive it first (amux board unarchive ' + esc(item.id) + (', then done/discard as usual).">' + _icon('package') + ' archived, cannot close</div>');
   }
   h += _leaseChip(item);
   h += _blockedByChip(item);
@@ -59467,9 +59477,9 @@ function _renderBoardCard(item) {
   if (firstLine) h += '<div class="board-card-desc">' + _hlSearch(esc(firstLine), typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '') + (((item.desc !== undefined ? item.desc.length : (item.desc_len || 0)) > 80) ? '\u2026' : '') + '</div>';
   h += '<div class="board-card-footer">';
   if (boardViewMode !== 'worker' && item.session) h += '<span class="board-card-session" data-session="' + esc(item.session) + '">' + (_liveNow ? '<span class="board-live-dot"></span>' : '') + _hlSearch(esc(item.session), _bq) + '</span>';
-  if (item.shepherd) h += '<span class="board-card-shepherd" data-session="' + esc(item.shepherd) + '" title="Shepherd: watching this for the owner. NOT accountable for executing it.">&#x1F441; watched by ' + _hlSearch(esc(item.shepherd), _bq) + '</span>';
+  if (item.shepherd) h += '<span class="board-card-shepherd" data-session="' + esc(item.shepherd) + ('" title="Shepherd: watching this for the owner. NOT accountable for executing it.">' + _icon('eye') + ' watched by ') + _hlSearch(esc(item.shepherd), _bq) + '</span>';
   groups.forEach(function(t) { h += '<span class="board-card-tag" data-tag="' + esc(t) + '">' + _hlSearch(esc(t), _bq) + '</span>'; });
-  if (item.due) { const today = new Date().toISOString().slice(0,10); const overdue = item.due < today && item.status !== 'done'; h += '<span class="board-card-time" style="' + (overdue ? 'color:var(--red)' : 'color:var(--accent)') + '">&#x1F4C5; ' + item.due + '</span>'; }
+  if (item.due) { const today = new Date().toISOString().slice(0,10); const overdue = item.due < today && item.status !== 'done'; h += '<span class="board-card-time" style="' + (overdue ? 'color:var(--red)' : 'color:var(--accent)') + ('">' + _icon('calendar') + ' ') + item.due + '</span>'; }
   h += '<span class="board-card-time">' + timeAgo(item.updated || item.created) + '</span>';
   if (item.creator) h += '<span class="board-card-time">' + _hlSearch(esc(item.creator), _bq) + '</span>';
   h += '</div>';
@@ -59520,7 +59530,7 @@ function _leaseChip(item) {
   const attempt = Number(lease.attempt || 0);
   const label = esc(lease.holder)
     + (attempt > 1 ? ' &middot; attempt ' + attempt : '')
-    + (beat ? ' &middot; \u2665 <span class="lease-beat" data-at="' + beat + '">' + timeAgo(beat) + '</span>' : ' &middot; no heartbeat recorded');
+    + (beat ? (' &middot; ' + _icon('heart', 'ic-fill') + ' <span class="lease-beat" data-at="') + beat + '">' + timeAgo(beat) + '</span>' : ' &middot; no heartbeat recorded');
   const why = expired
     ? 'Lease EXPIRED ' + timeAgo(expires) + '. ' + lease.holder + ' still holds the card on the board, but the hold is no longer alive, so another worker may claim it.'
     : 'Held by ' + lease.holder + ' (attempt ' + (attempt || 1) + ', generation ' + (lease.generation || 1) + ')'
@@ -59530,7 +59540,7 @@ function _leaseChip(item) {
       // leases are ALWAYS in the future, so that arm is the common case here.
       + (expires ? ', lease expires in ' + fmtDuration(Math.round(expires - now)) : '');
   return '<div class="board-card-lease' + (expired ? ' board-card-lease-stale' : '') + '" title="' + esc(why) + '">'
-    + (expired ? '&#x23F1; expired &middot; ' : '&#x1F517; ') + label + '</div>';
+    + (expired ? ('' + _icon('timer') + ' expired &middot; ') : (_icon('link') + ' ')) + label + '</div>';
 }
 
 // Which of this card's dependencies are not finished yet.
@@ -59555,7 +59565,7 @@ function _blockedByChip(item) {
     + (unknown.length ? unknown.length + ' dependency(ies) not in the loaded board, so their status is unknown here: ' + unknown.join(', ') + '. ' : '')
     + 'This card cannot finish until they resolve.';
   const label = blocking.length ? shown : unknown.length + ' unknown';
-  return '<div class="board-card-blocked" title="' + esc(why) + '">&#x26D4; blocked by ' + esc(label) + '</div>';
+  return '<div class="board-card-blocked" title="' + esc(why) + ('">' + _icon('ban', 'ic-err') + ' blocked by ') + esc(label) + '</div>';
 }
 
 async function _togglePin(id) {
@@ -59774,17 +59784,17 @@ function _renderBoardColumnsInto(host, items, scope) {
     // would be a control that cannot do what it says.
     if (isGlobal && !stObj.stray) {
       const _hasGate = Array.isArray(stObj.gate) && stObj.gate.length;
-      html += '<button class="col-gate-btn' + (_hasGate ? ' has-gate' : '') + '" onclick="event.stopPropagation();editStatusGate(\'' + st + '\')" title="Edit gate checklist for this column">&#9745;&#xFE0E; Gate</button>';
+      html += '<button class="col-gate-btn' + (_hasGate ? ' has-gate' : '') + '" onclick="event.stopPropagation();editStatusGate(\'' + st + ('\')" title="Edit gate checklist for this column">' + _icon('square-check') + '&#xFE0E; Gate</button>');
       if (!builtIn.has(st)) {
         // TRASH, NOT ✕ (AMUX-2491): the delete affordance must not look like
         // the app's 43 consequence-free dismiss ✕s — the glyph carries the
         // semantics, the confirm dialog is only the last line.
-        html += '<button class="col-del-btn" onclick="event.stopPropagation();deleteBoardStatus(\'' + st + '\')" title="Delete the ' + esc(stObj.label) + ' column">&#128465;</button>';
+        html += '<button class="col-del-btn" onclick="event.stopPropagation();deleteBoardStatus(\'' + st + '\')" title="Delete the ' + esc(stObj.label) + (' column">' + _icon('trash-2') + '</button>');
       }
     }
     if (!isGlobal && scope.session && !stObj.stray) {
       const _sgHas = sessionGates[scope.session] && Array.isArray(sessionGates[scope.session][st]) && sessionGates[scope.session][st].length;
-      html += '<button class="col-gate-btn' + (_sgHas ? ' has-gate' : '') + '" onclick="event.stopPropagation();editSessionGate(\'' + escJs(scope.session) + '\',\'' + st + '\')" title="Edit this worker&#39;s gate for ' + esc(stObj.label) + '">&#9745;&#xFE0E; Gate</button>';
+      html += '<button class="col-gate-btn' + (_sgHas ? ' has-gate' : '') + '" onclick="event.stopPropagation();editSessionGate(\'' + escJs(scope.session) + '\',\'' + st + '\')" title="Edit this worker&#39;s gate for ' + esc(stObj.label) + ('">' + _icon('square-check') + '&#xFE0E; Gate</button>');
     }
     // MIGRATE-ALL, on BOTH boards (Ethan: "the board elipse needs to be on the
     // worker board page"). It sits beside Gate because it is the same class of
@@ -59918,7 +59928,7 @@ function _renderBoardBySession(visible, container) {
     html += '<div class="board-session-group board-human-group">';
     html += '<div class="board-session-header" onclick="toggleSessionGroup(\'__human__\',' + (!!collapsed) + ')">';
     html += '<span class="board-session-chevron' + (collapsed ? '' : ' open') + '">\u25B6</span>';
-    html += '<span class="board-session-name">&#x1F464; Yours</span>';
+    html += ('<span class="board-session-name">' + _icon('user') + ' Yours</span>');
     html += '<div class="board-session-counts">' + _sessionCountsHtml(humanItems) + '</div></div>';
     if (!collapsed) {
       html += '<div class="board-session-items">';
@@ -60888,7 +60898,7 @@ function _sxRenderTemplates() {
   const el = document.getElementById('sched-templates');
   if (el) {
     el.innerHTML = _SX_TEMPLATES.map((t, i) => `<button type="button" class="sx-template" onclick="_sxUseTemplate(${i})">
-      ${t.kind === 'shell' ? '<span class="sx-type-ico sx-ico-shell" aria-hidden="true">$</span>' : '<span class="sx-type-ico sx-ico-tmux" aria-hidden="true">&#x2709;</span>'}
+      ${t.kind === 'shell' ? '<span class="sx-type-ico sx-ico-shell" aria-hidden="true">$</span>' : ('<span class="sx-type-ico sx-ico-tmux" aria-hidden="true">' + _icon('mail') + '</span>')}
       <span><b>${esc(t.name)}</b><span>${esc(t.blurb)}</span></span></button>`).join('');
   }
   const sel = document.getElementById('sched-template-copy');
@@ -61834,8 +61844,8 @@ function _bdWorkerActivity(item) {
     return true;
   });
 }
-const _BD_KIND_ICON = { status:'\uD83D\uDCCD', transition:'\u2192', commit:'\u2318', claim:'\u270B',
-  request:'\uD83D\uDCAC', decision:'\u2713', warn:'\u26A0', note:'\u00B7' };
+const _BD_KIND_ICON = { status:(_icon('map-pin')), transition:'\u2192', commit:'\u2318', claim:(_icon('hand')),
+  request:(_icon('message-square')), decision:(_icon('check')), warn:(_icon('triangle-alert', 'ic-warn')), note:'\u00B7' };
 const _BD_KIND_COL = { status:'var(--accent)', transition:'var(--text)', commit:'var(--green)',
   claim:'var(--yellow)', request:'var(--accent)', decision:'var(--green)', warn:'var(--red)', note:'var(--dim)' };
 function _bdRenderHistory(item) {
@@ -61866,22 +61876,22 @@ function _bdRenderStatusBanner(item) {
     // evidence, but that evidence is not a replacement for this summary.
     const summary = String(item.last_result || 'No final outcome recorded.');
     el.style.display = '';
-    el.innerHTML = '<div class="bd-sb-label">\uD83D\uDCCD Final outcome</div>'
+    el.innerHTML = ('<div class="bd-sb-label">' + _icon('map-pin') + ' Final outcome</div>')
       + '<div class="bd-sb-text">' + _linkifyUrls(_linkifyCardIds(esc(summary))) + '</div>'
-      + (sess ? '<button class="btn" style="margin-top:var(--space-2);font-size:var(--fs-sm);min-height:36px;" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + '\')">\uD83D\uDD04 Refresh from ' + esc(sess) + '</button>' : '');
+      + (sess ? '<button class="btn" style="margin-top:var(--space-2);font-size:var(--fs-sm);min-height:36px;" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + ('\')">' + _icon('refresh-cw') + ' Refresh from ') + esc(sess) + '</button>' : '');
     return;
   }
   if (evs.length) {
     const last = evs[evs.length - 1];
     el.style.display = '';
-    el.innerHTML = '<div class="bd-sb-label">\uD83D\uDCCD Latest status'
+    el.innerHTML = ('<div class="bd-sb-label">' + _icon('map-pin') + ' Latest status')
       + (last.ts ? ' \u00B7 ' + esc(last.ts) : '') + '</div>'
       + '<div class="bd-sb-text">' + _linkifyUrls(_linkifyCardIds(esc(last.body.replace(/^STATUS\s*\([^)]*\):\s*/i, '')))) + '</div>'
-      + (sess ? '<button class="btn" style="margin-top:var(--space-2);font-size:var(--fs-sm);min-height:36px;" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + '\')">\uD83D\uDD04 Refresh from ' + esc(sess) + '</button>' : '');
+      + (sess ? '<button class="btn" style="margin-top:var(--space-2);font-size:var(--fs-sm);min-height:36px;" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + ('\')">' + _icon('refresh-cw') + ' Refresh from ') + esc(sess) + '</button>' : '');
   } else if (sess && !/^(done|verified|discarded)$/i.test(String(item.status || ''))) {
     el.style.display = '';
     el.innerHTML = '<div class="bd-sb-empty">No status posted yet.'
-      + ' <button class="btn" style="font-size:var(--fs-sm);min-height:36px;margin-left:var(--space-1-5);" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + '\')">\uD83D\uDCAC Ask ' + esc(sess) + '</button></div>';
+      + ' <button class="btn" style="font-size:var(--fs-sm);min-height:36px;margin-left:var(--space-1-5);" onclick="_askCardStatus(\'' + escJs(item.id) + '\',\'' + escJs(sess) + ('\')">' + _icon('message-square') + ' Ask ') + esc(sess) + '</button></div>';
   } else { el.style.display = 'none'; }
 }
 function _bdCopyLink() {
@@ -62621,7 +62631,7 @@ function addBoardStatus() {
     ' onkeydown="if(event.key===\'Enter\'){event.preventDefault();saveNewBoardStatus();}if(event.key===\'Escape\')cancelNewBoardStatus();" />' +
     '<div style="display:flex;gap:var(--space-1);margin-top:var(--space-1-5);">' +
     '<button class="btn" style="flex:1;font-size:var(--fs-base);" onclick="saveNewBoardStatus()">Add</button>' +
-    '<button class="btn" style="font-size:var(--fs-base);" onclick="cancelNewBoardStatus()">&#x2715;</button>' +
+    ('<button class="btn" style="font-size:var(--fs-base);" onclick="cancelNewBoardStatus()">' + _icon('x') + '</button>') +
     '</div></div>';
   // Insert before the "+ Add column" button (last child is the button)
   const addColBtn = container.querySelector('.board-add-col-btn');
@@ -62852,7 +62862,7 @@ function _calPanelHtml() {
   const row = (checked, color, label, onchange, sub) => '<label class="cal-row"><input type="checkbox" '
     + (checked ? 'checked ' : '') + 'onchange="' + onchange + '"><span class="cal-swatch" style="--sw:' + esc(color) + '"></span>'
     + '<span class="cal-name">' + esc(label) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span></label>';
-  let h = '<div class="cal-panel-head"><b>Calendars</b><button class="cal-x" aria-label="Close" onclick="_calPanelClose()">&#x2715;</button></div>';
+  let h = ('<div class="cal-panel-head"><b>Calendars</b><button class="cal-x" aria-label="Close" onclick="_calPanelClose()">' + _icon('x') + '</button></div>');
   h += '<div class="cal-group">amux</div>';
   h += row(_calShowEvents, 'color-mix(in srgb, var(--purple) 92%, var(--shade))', 'Local events', "_fcToggleLayer('events');_calPanelRefresh()", 'synced out via the iCal feed');
   h += row(_calShowIssues, 'color-mix(in srgb, var(--bg-inset) 59%, var(--text))', 'Board due dates', "_fcToggleLayer('issues');_calPanelRefresh()");
@@ -63206,8 +63216,8 @@ function openGcalEventModal(fcEvent) {
       </div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:var(--space-2);font-size:var(--fs-lg)">
         <div style="color:var(--dim)">${esc(when)}</div>
-        ${p.location ? '<div>📍 <a href="https://maps.google.com/?q=' + encodeURIComponent(p.location) + '" target="_blank" rel="noopener">' + esc(p.location) + '</a></div>' : ''}
-        ${p.calendarName ? '<div style="color:var(--dim)">📅 ' + esc(p.calendarName) + (p.accountId && p.accountId !== p.calendarName ? ' · ' + esc(p.accountId) : '') + '</div>' : ''}
+        ${p.location ? ('<div>' + _icon('map-pin') + ' <a href="https://maps.google.com/?q=') + encodeURIComponent(p.location) + '" target="_blank" rel="noopener">' + esc(p.location) + '</a></div>' : ''}
+        ${p.calendarName ? ('<div style="color:var(--dim)">' + _icon('calendar') + ' ') + esc(p.calendarName) + (p.accountId && p.accountId !== p.calendarName ? ' · ' + esc(p.accountId) : '') + '</div>' : ''}
         ${going ? '<div>Going? <b>' + esc(going) + '</b></div>' : ''}
         ${(p.attendees || []).length ? '<div style="color:var(--dim)">' + p.attendees.length + ' guest' + (p.attendees.length === 1 ? '' : 's') + ' · ' + yes + ' yes</div>' : ''}
         ${p.organizer ? '<div style="color:var(--dim)">Organized by ' + esc(p.organizer) + '</div>' : ''}
@@ -63215,7 +63225,7 @@ function openGcalEventModal(fcEvent) {
         ${attendeesHtml}
       </div>
       <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:var(--space-2);flex-wrap:wrap">
-        ${p.meetingUrl ? '<a class="btn primary" href="' + esc(p.meetingUrl) + '" target="_blank" rel="noopener">📹 Join call</a>' : ''}
+        ${p.meetingUrl ? '<a class="btn primary" href="' + esc(p.meetingUrl) + ('" target="_blank" rel="noopener">' + _icon('video') + ' Join call</a>') : ''}
         ${p.htmlLink ? '<a class="btn" href="' + esc(p.htmlLink) + '" target="_blank" rel="noopener">Open in Google Calendar ↗</a>' : ''}
         <button class="btn" onclick="closeGcalEventModal()">Close</button>
       </div>
@@ -63492,7 +63502,7 @@ function _gpSizeButtons() {
     '<button class="gp-size-btn" title="Third width" onclick="wsSetFraction(this,4,event)">&#x2153;</button>' +
     '<button class="gp-size-btn" title="Half width" onclick="wsSetFraction(this,6,event)">&#xBD;</button>' +
     '<button class="gp-size-btn" title="Two-thirds width" onclick="wsSetFraction(this,8,event)">&#x2154;</button>' +
-    '<button class="gp-size-btn" title="Full width" onclick="wsSetFraction(this,12,event)">&#x26F6;</button>' +
+    ('<button class="gp-size-btn" title="Full width" onclick="wsSetFraction(this,12,event)">' + _icon('maximize') + '</button>') +
   '</div>';
 }
 
@@ -63506,7 +63516,7 @@ function addGridPane(name, x, y, w, h) {
       '<span class="gp-title">' + esc(name) + '</span>' +
       _gpSizeButtons() +
       '<button class="gp-peek-btn" onclick="openPeek(\'' + safeName + '\');event.stopPropagation();" title="Open in peek">&#x2197;</button>' +
-      '<button class="gp-close" onclick="removeGridPane(\'' + safeName + '\')">&#x2715;</button>' +
+      '<button class="gp-close" onclick="removeGridPane(\'' + safeName + ('\')">' + _icon('x') + '</button>') +
     '</div>' +
     '<iframe class="gp-peek-frame" id="' + sid + '-frame" src="?peekEmbed=' + encodeURIComponent(name) + '" title="' + esc(name) + ' peek"></iframe>';
   const widget = _grid.addWidget({ id: name, x, y, w: w || 6, h: h || 8, content });
@@ -63684,7 +63694,7 @@ function _wsRenderProfileBar() {
   el.innerHTML = names.map(n => {
     const safe = n.replace(/'/g, "\\'");
     return `<span class="ws-profile-chip" onclick="wsLoadProfile('${safe}')">${esc(n)
-      }<button class="ws-profile-del" onclick="event.stopPropagation();wsDeleteProfile('${safe}')" title="Delete this browser profile">&#128465;</button></span>`;
+      }<button class="ws-profile-del" onclick="event.stopPropagation();wsDeleteProfile('${safe}')" title="Delete this browser profile">${_icon('trash-2')}</button></span>`;
   }).join('');
 }
 
@@ -63852,7 +63862,7 @@ function wsAddTermPane(x, y, w, h, pid) {
       '<span class="gp-title" id="' + sid + '-title">shell</span>' +
       _gpSizeButtons() +
       '<button class="gp-peek-btn" onclick="wsTermSendTmux(\'' + safeId + '\')" title="Attach / create a tmux session">tmux</button>' +
-      '<button class="gp-close" onclick="wsRemoveTermPane(\'' + safeId + '\')">&#x2715;</button>' +
+      '<button class="gp-close" onclick="wsRemoveTermPane(\'' + safeId + ('\')">' + _icon('x') + '</button>') +
     '</div>' +
     '<div class="gp-term-body" id="' + sid + '-body" style="position:relative;"></div>';
   const widget = _grid.addWidget({ id: pid, x, y, w: w || 6, h: h || 8, content });
@@ -65477,15 +65487,6 @@ function _timeSince(ts) {
   return Math.floor(s/3600) + 'h ago';
 }
 
-// Icons (amux.io/brand, Icons): Lucide (ISC), stroke drawn in the current text
-// color so every theme recolors them. A status has its own shape as well as its
-// color. The owner's toolbar symbols are not replaced (docs/ui-style-guide.md).
-const _LUCIDE = {"triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/>","circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","octagon-x": "<path d=\"m15 9-6 6\"/><path d=\"M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z\"/><path d=\"m9 9 6 6\"/>","loader": "<path d=\"M12 2v4\"/><path d=\"m16.2 7.8 2.9-2.9\"/><path d=\"M18 12h4\"/><path d=\"m16.2 16.2 2.9 2.9\"/><path d=\"M12 18v4\"/><path d=\"m4.9 19.1 2.9-2.9\"/><path d=\"M2 12h4\"/><path d=\"m4.9 4.9 2.9 2.9\"/>","circle-dashed": "<path d=\"M10.1 2.182a10 10 0 0 1 3.8 0\"/><path d=\"M13.9 21.818a10 10 0 0 1-3.8 0\"/><path d=\"M17.609 3.721a10 10 0 0 1 2.69 2.7\"/><path d=\"M2.182 13.9a10 10 0 0 1 0-3.8\"/><path d=\"M20.279 17.609a10 10 0 0 1-2.7 2.69\"/><path d=\"M21.818 10.1a10 10 0 0 1 0 3.8\"/><path d=\"M3.721 6.391a10 10 0 0 1 2.7-2.69\"/><path d=\"M6.391 20.279a10 10 0 0 1-2.69-2.7\"/>","moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>","file-text": "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","clock": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>","mic": "<path d=\"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><line x1=\"12\" x2=\"12\" y1=\"19\" y2=\"22\"/>"};
-function _icon(name, cls, label) {
-  const body = _LUCIDE[name] || '';
-  const a = label ? ' role="img" aria-label="' + esc(label) + '"' : ' aria-hidden="true"';
-  return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
-}
 function renderDebugInfo() {
   const el = document.getElementById('debug-info');
   if (!el) return;
@@ -65715,7 +65716,7 @@ function _skillsRender(q, countEl, container) {
     const fk = escJs(it.key || '');
     return '<div class="skill-card sk-row sk-' + it.type + (pin ? ' is-pinned' : '') + '" id="' + id + '">' +
       '<div class="sk-row-main" onclick="_skillToggle(\'' + id + '\',\'' + fk + '\')">' +
-        '<button class="sk-pin' + (pin ? ' active' : '') + '" aria-pressed="' + pin + '" aria-label="' + (pin ? 'Unpin ' : 'Pin ') + esc(it.cmd) + '" title="' + (pin ? 'Unpin' : 'Pin to the quick bar') + '" onclick="event.stopPropagation();_skillPinToggle(\'' + safeCmd + '\')">\u{1F4CC}</button>' +
+        '<button class="sk-pin' + (pin ? ' active' : '') + '" aria-pressed="' + pin + '" aria-label="' + (pin ? 'Unpin ' : 'Pin ') + esc(it.cmd) + '" title="' + (pin ? 'Unpin' : 'Pin to the quick bar') + '" onclick="event.stopPropagation();_skillPinToggle(\'' + safeCmd + ('\')">' + _icon('pin') + '</button>') +
         '<span class="skill-card-name sk-name">' + esc(it.cmd) + '</span>' +
         '<span class="sk-desc" title="' + esc(it.desc) + '">' + esc(it.desc || (it.hint ? it.cmd + ' ' + it.hint : '')) + '</span>' +
         '<span class="sk-badge sk-badge-' + it.type + '">' + badge[it.type] + '</span>' +
@@ -66287,7 +66288,7 @@ function renderServerList() {
     html += '<div style="min-width:0;flex:1;"><div style="font-size:var(--fs-sm);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(c.name || c.url) + '</div>';
     if (c.name) html += '<div style="font-size:var(--fs-3xs);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(c.url.replace(/^https?:\/\//, '')) + '</div>';
     html += '</div>';
-    html += '<button class="btn" style="font-size:var(--fs-4xs);padding:1px var(--space-1-5);flex-shrink:0;margin-left:var(--space-2);" onclick="event.preventDefault();event.stopPropagation();_removeConnection(' + i + ');renderServerList()">&#x2715;</button>';
+    html += '<button class="btn" style="font-size:var(--fs-4xs);padding:1px var(--space-1-5);flex-shrink:0;margin-left:var(--space-2);" onclick="event.preventDefault();event.stopPropagation();_removeConnection(' + i + (');renderServerList()">' + _icon('x') + '</button>');
     html += '</a>';
   });
   if (!conns.length || conns.every(c => c.url.replace(/\/+$/, '') === current)) {
@@ -66441,10 +66442,10 @@ async function _offlineInfoRefresh() {
   await _storageEstimateRefresh();
   let durability;
   if (_storagePersisted) {
-    durability = `<span style="color:var(--green);">&#x1F512; Protected from eviction</span>`
+    durability = `<span style="color:var(--green);">${_icon('lock')} Protected from eviction</span>`
                + ` — survives restarts and idle time.`;
   } else {
-    durability = `<span style="color:var(--yellow);">&#x26A0; Best-effort storage</span>`
+    durability = `<span style="color:var(--yellow);">${_icon('triangle-alert', 'ic-warn')} Best-effort storage</span>`
                + ` — the browser may clear this when idle or low on space`
                + (window.matchMedia('(display-mode: standalone)').matches
                    ? `.` : `. Add amux to your Home Screen to make it durable.`);
@@ -67211,7 +67212,7 @@ function _vaultGroupChips() {
   const el = document.getElementById('vault-e-group-chips');
   if (!el) return;
   const on = [...document.querySelectorAll('#vault-e-group-list input:checked')].map(c => c.value);
-  el.innerHTML = on.length ? on.map(n => '<span class="vault-ms-chip"><span class="vault-ms-name">' + esc(n) + '</span><button type="button" class="vault-ms-x" aria-label="Remove ' + esc(n) + '" onclick="_vaultGroupUnpick(\'' + escJs(n) + '\')">&#x2715;</button></span>').join('') : '<span class="ui-help">No groups selected</span>';
+  el.innerHTML = on.length ? on.map(n => '<span class="vault-ms-chip"><span class="vault-ms-name">' + esc(n) + '</span><button type="button" class="vault-ms-x" aria-label="Remove ' + esc(n) + '" onclick="_vaultGroupUnpick(\'' + escJs(n) + ('\')">' + _icon('x') + '</button></span>')).join('') : '<span class="ui-help">No groups selected</span>';
 }
 function _vaultEditTarget() {
   const scope = document.querySelector('input[name="vault-e-scope"]:checked')?.value || 'global';
@@ -68130,7 +68131,7 @@ function renderSettingsServerList() {
     html += '<div class="settings-server-name">' + esc(s.name || s.url.replace(/^https?:\/\//, '')) + '</div>';
     if (s.name) html += '<div class="settings-server-url">' + esc(s.url.replace(/^https?:\/\//, '')) + '</div>';
     html += '</div>';
-    html += '<button class="btn" style="font-size:var(--fs-4xs);padding:1px var(--space-1);flex-shrink:0;margin-left:var(--space-1-5);" onclick="event.preventDefault();event.stopPropagation();removeServer(' + i + ');renderSettingsServerList()">&#x2715;</button>';
+    html += '<button class="btn" style="font-size:var(--fs-4xs);padding:1px var(--space-1);flex-shrink:0;margin-left:var(--space-1-5);" onclick="event.preventDefault();event.stopPropagation();removeServer(' + i + (');renderSettingsServerList()">' + _icon('x') + '</button>');
     html += '</a>';
   });
   if (!servers.length || servers.every(s => s.url.replace(/\/+$/, '') === current)) {
@@ -68907,11 +68908,11 @@ function _navCurrent() {
 function _navSame(a, b) { return !!a && !!b && a.k === b.k && a.id === b.id; }
 
 function _navLabel(p) {
-  if (p.k === 'file') return '📄 ' + String(p.id).split('/').pop();
+  if (p.k === 'file') return 'File ' + String(p.id).split('/').pop();
   if (p.k === 'peek') return '▸ ' + p.id;
   if (p.k === 'card') {
     const it = (typeof boardItems !== 'undefined' && boardItems || []).find(i => i.id === p.id);
-    return '☷ ' + p.id + (it && it.title ? ' · ' + it.title : '');
+    return 'Card ' + p.id + (it && it.title ? ' · ' + it.title : '');
   }
   const t = document.getElementById('tab-' + p.id);
   const name = (t && (t.getAttribute('aria-label') || t.title || t.textContent) || p.id).trim();
@@ -69662,7 +69663,7 @@ function _pullContributeNote(el, d) {
 
 async function pullFromRemote(btn) {
   const el = document.getElementById('pull-status');
-  btn.disabled = true; btn.textContent = '⏳ Pulling...';
+  btn.disabled = true; btn.textContent = 'Pulling...';
   el.textContent = '';
   // `r` is declared out here so the catch can tell a transport failure (no response
   // at all) from a response we could not parse. The old code could not: it reported
@@ -69701,7 +69702,7 @@ async function pullFromRemote(btn) {
     el.style.color = 'var(--red)';
   } finally {
     // finally, because the success path now returns early.
-    btn.disabled = false; btn.textContent = '⬇ Pull from remote';
+    btn.disabled = false; btn.textContent = 'Pull from remote';
   }
 }
 
@@ -69898,7 +69899,7 @@ async function pullFromRemote(btn) {
                   (typeof result === 'object' && result !== null) ? JSON.stringify(result, null, 2) : String(result);
       _dtLogPush('info', '← ' + out);
     } catch(e) {
-      _dtLogPush('error', '✗ ' + e.message);
+      _dtLogPush('error', 'Error: ' + e.message);
     }
   };
 
@@ -69985,7 +69986,7 @@ async function pullFromRemote(btn) {
       body: 'Four short chapters — pick what matters to you. Each is under a minute.' }
   ];
   var _WT_CHAPTERS = {
-    fleet: { label: '\u26A1 Run a fleet, not a chatbot', steps: [
+    fleet: { label: ('' + _icon('zap') + ' Run a fleet, not a chatbot'), steps: [
       { target: '#tab-board', targetFallback: '.tab-bar-outer', pos: 'bottom',
         title: 'The board is the source of truth',
         body: 'Tasks live on a shared kanban. Agents claim work atomically (no duplicates), and status gates keep them honest — “done” requires evidence, “verified” requires proof it works in production.' },
@@ -69993,7 +69994,7 @@ async function pullFromRemote(btn) {
         title: 'Slice the fleet',
         body: 'Filter workers by model or provider, and flip on log search to grep INSIDE every agent\u2019s terminal output at once — “which agent touched the billing code?” is one search.' }
     ]},
-    phone: { label: '\u{1F4F1} Your business, from your phone', steps: [
+    phone: { label: ('' + _icon('smartphone') + ' Your business, from your phone'), steps: [
       { target: '.cards', pos: 'top', padX: 20, padY: 10,
         title: 'The whole thing is a PWA',
         body: 'Add amux to your home screen and this exact dashboard — every terminal, every control — runs from your phone. Peeks open instantly and update about every second.' },
@@ -70004,7 +70005,7 @@ async function pullFromRemote(btn) {
         title: 'Nothing gets lost',
         body: 'Every message to every agent is recorded server-side — browse and search the full history from any device, filtered to the worker you came from.' }
     ]},
-    auto: { label: '\u{1F916} Automate the business itself', steps: [
+    auto: { label: ('' + _icon('bot') + ' Automate the business itself'), steps: [
       { target: '#tab-scheduler', targetFallback: '.tab-bar-outer', pos: 'bottom',
         title: 'Schedules: agents on a clock',
         body: 'Recurring prompts to any agent — daily digests, inbox triage, deploy watchdogs, closed-loop “keep pushing until done” drivers. Every schedule mutation is audit-logged.' },
@@ -70015,7 +70016,7 @@ async function pullFromRemote(btn) {
         title: 'A real browser with your logins',
         body: 'Agents drive a browser with saved auth profiles — pull invoices, publish content, work dashboards that have no API. End-to-end business workflows, unattended.' }
     ]},
-    build: { label: '\u{1F6E0} Set up your command center (guided)', cleanup: function() {
+    build: { label: ('' + _icon('wrench') + ' Set up your command center (guided)'), cleanup: function() {
         try { closeEventModal(); } catch(e) {}
         try { closeSchedModal(); } catch(e) {}
         try { closeBoardEdit(); } catch(e) {}
@@ -70084,7 +70085,7 @@ async function pullFromRemote(btn) {
       html += '<div class="wt-chapters">';
       Object.keys(_WT_CHAPTERS).forEach(function(k) {
         html += '<button class="wt-chapter' + (done[k] ? ' done' : '') + '" onclick="_wtChapter(\'' + k + '\')">' +
-                _WT_CHAPTERS[k].label + (done[k] ? ' <span class="wt-ch-check">\u2713</span>' : '') + '</button>';
+                _WT_CHAPTERS[k].label + (done[k] ? (' <span class="wt-ch-check">' + _icon('check') + '</span>') : '') + '</button>';
       });
       html += '</div><div class="wt-footer"><div></div><div class="wt-btns">' +
               '<button class="wt-btn wt-btn-primary" onclick="_wtDismiss()">Finish</button></div></div>';
@@ -70683,7 +70684,7 @@ function _trendsRender() {
         + (verified?('<span class="tr-pill tr-pill-v">' + verified + ' verified</span>'):'')
         + (done?('<span class="tr-pill tr-pill-d">' + done + ' done</span>'):'')
         + (inProg>0?('<span class="tr-pill tr-pill-p">' + inProg + ' in progress</span>'):'')
-        + (needYou?('<span class="tr-pill tr-pill-y" onclick="event.stopPropagation();_trendsFocusTheme(\'' + g.key + '\')">\u26A1 ' + needYou + ' need you</span>'):(openC.length===0?'<span class="tr-pill tr-pill-done">\u2713 all closed</span>':''))
+        + (needYou?('<span class="tr-pill tr-pill-y" onclick="event.stopPropagation();_trendsFocusTheme(\'' + g.key + ('\')">' + _icon('zap') + ' ') + needYou + ' need you</span>'):(openC.length===0?('<span class="tr-pill tr-pill-done">' + _icon('check') + ' all closed</span>'):''))
       + '</span></div>'
       // WHO is responsible — owners inline, no drilling.
       + '<div class="tr-owners"><span class="tr-owners-l">Owners:</span> ' + ([...g.sessions].slice(0,8).map(sn =>
@@ -70708,13 +70709,13 @@ function _trendsRender() {
   // clustering above is the current-window evidence beneath it.
   const summaryTop = '<div id="trends-summary-wrap" style="margin-bottom:var(--space-4);">'
     + '<div style="display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-1-5);flex-wrap:wrap;">'
-    + '<span style="font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:0.05em;color:var(--accent);font-weight:600;">\uD83D\uDCC8 Weekly task-theme summary</span>'
+    + ('<span style="font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:0.05em;color:var(--accent);font-weight:600;">' + _icon('trending-up') + ' Weekly task-theme summary</span>')
     + '<select id="trends-week" onchange="_trendsLoadSummary(this.value)" style="font-size:var(--fs-sm);padding:var(--space-0-5) var(--space-1-5);margin-left:auto;"></select></div>'
     + '<div id="trends-digest" class="rv-digest md-content"><span style="color:var(--dim);">Loading summary\u2026</span></div></div>';
   const totalNeed = groups.reduce((a,g)=>a + [...g.cards].map(id=>byId[id]).filter(c=>c && (c.tags||[]).some(x=>_NEEDS_HUMAN_TAGS.has(String(x).toLowerCase())) && !_isClosedStatus(c.status)).length, 0);
   const answerBar = '<div class="tr-answer">'
-    + (totalNeed ? '<span style="color:var(--red);font-weight:600;">\u26A1 ' + totalNeed + ' item(s) need you</span> <button class="btn" style="font-size:var(--fs-sm);min-height:34px;margin-left:var(--space-1-5);" onclick="_focusStart(\'is:blocked\')">Clear them</button>'
-                 : '<span style="color:var(--green);font-weight:600;">\u2713 Nothing needs you — it\'s all moving.</span>')
+    + (totalNeed ? ('<span style="color:var(--red);font-weight:600;">' + _icon('zap') + ' ') + totalNeed + ' item(s) need you</span> <button class="btn" style="font-size:var(--fs-sm);min-height:34px;margin-left:var(--space-1-5);" onclick="_focusStart(\'is:blocked\')">Clear them</button>'
+                 : ('<span style="color:var(--green);font-weight:600;">' + _icon('check') + ' Nothing needs you — it\'s all moving.</span>'))
     + '</div>';
   html = summaryTop + answerBar + '<div style="font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:0.05em;color:var(--dim);font-weight:600;margin:var(--space-2-5) 0 var(--space-1-5);">By theme \u00B7 what \u00B7 who \u00B7 status \u00B7 needs-you</div>' + html;
   if (bodyEl) bodyEl.innerHTML = html;
@@ -70972,7 +70973,7 @@ function _metricsRender() {
 
   if (!sys.psutil) {
     html += `<div class="metrics-no-psutil">
-      \u26A0\uFE0F Process-level CPU &amp; RAM per worker requires psutil &mdash;
+      ${_icon('triangle-alert', 'ic-warn')} Process-level CPU &amp; RAM per worker requires psutil &mdash;
       run <code>pip3 install psutil</code> then restart the server.
       System metrics are shown via fallback commands.
     </div>`;
@@ -71658,7 +71659,7 @@ function _hostRender() {
 
   // The measured contract: if the probe could not run, say so instead of a blank panel.
   if (d.measured === false) {
-    html += `<div class="metrics-no-psutil">⚠️ Host analysis did not run: ${esc(String(d.why_unmeasured || 'unknown reason'))}</div>`;
+    html += `<div class="metrics-no-psutil">${_icon('triangle-alert', 'ic-warn')} Host analysis did not run: ${esc(String(d.why_unmeasured || 'unknown reason'))}</div>`;
     el.innerHTML = html;
     return;
   }
@@ -72109,7 +72110,7 @@ function _reclaimRender() {
   // stopped answering, and the walk thread is still parked in the kernel on it.
   if (scan.status === 'stalled') {
     html += `<div class="reclaim-warn">
-      <div style="font-weight:600;margin-bottom:var(--space-1);">⚠ Scan stalled on one directory</div>
+      <div style="font-weight:600;margin-bottom:var(--space-1);">${_icon('triangle-alert', 'ic-warn')} Scan stalled on one directory</div>
       <div style="font-size:var(--fs-base);line-height:1.55;">
         ${esc(scan.error || '')}
         <div style="margin-top:var(--space-1-5);">
@@ -72289,7 +72290,7 @@ function _reclaimRender() {
           : `<input type="checkbox"${checked} onchange="_reclaimToggle('${escJs(f.path)}')">`}</td>
         <td style="font-family:var(--font-mono);font-size:var(--fs-sm);word-break:break-all;">${esc(f.path)}${prot
           ? `<div class="reclaim-protected-why"><span class="reclaim-chip protected">Protected</span> ${esc(f.protected.reason || f.protected.class || '')}</div>` : ''}</td>
-        <td style="font-size:var(--fs-sm);">${esc(meta.label)}${f.regenerable ? '' : ' <span style="color:var(--yellow);" title="Not regenerable. Review before removing.">⚠</span>'}</td>
+        <td style="font-size:var(--fs-sm);">${esc(meta.label)}${f.regenerable ? '' : (' <span style="color:var(--yellow);" title="Not regenerable. Review before removing.">' + _icon('triangle-alert', 'ic-warn') + '</span>')}</td>
         <td style="font-weight:600;">${_fmtBytes(f.bytes)}</td>
         <td style="font-size:var(--fs-sm);color:var(--dim);">${(f.file_count||0).toLocaleString()}</td>
         <td style="font-size:var(--fs-xs);color:var(--dim);">${esc(f.detail || '')}</td>
@@ -72576,10 +72577,10 @@ function _torrentRender() {
     const isPaused = t.status === 'paused' || t.status === 'waiting';
     const isDone = t.status === 'complete';
     const ctrlBtns = isDone
-      ? `<button onclick="_torrentRemove('${t.gid}')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Remove" aria-label="Remove">&#x2716;</button>`
+      ? `<button onclick="_torrentRemove('${t.gid}')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Remove" aria-label="Remove">${_icon('x')}</button>`
       : `${isActive ? `<button onclick="_torrentAction('${t.gid}','pause')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Pause" aria-label="Pause">&#x23F8;</button>` : ''}
          ${isPaused ? `<button onclick="_torrentAction('${t.gid}','resume')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Resume" aria-label="Resume">&#x25B6;</button>` : ''}
-         <button onclick="_torrentAction('${t.gid}','remove')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Stop &amp; remove" aria-label="Stop &amp; remove">&#x23F9;</button>`;
+         <button onclick="_torrentAction('${t.gid}','remove')" style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);cursor:pointer;font-size:var(--fs-2xl);min-width:44px;min-height:44px;padding:0;" title="Stop &amp; remove" aria-label="Stop &amp; remove">${_icon('circle-stop')}</button>`;
     return `<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-2-5) var(--space-3-5);">
       <div style="display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-1-5);">
         <strong style="flex:1;font-size:var(--fs-lg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.name || t.gid)}</strong>
@@ -73106,7 +73107,7 @@ function _vpHoverHide() {
 function _vpToggleMute() {
   const v = document.getElementById('video-player');
   v.muted = !v.muted;
-  document.getElementById('vp-mute').innerHTML = v.muted ? '&#x1F507;' : '&#x1F50A;';
+  document.getElementById('vp-mute').innerHTML = v.muted ? (_icon('volume-x')) : (_icon('volume-2'));
   document.getElementById('vp-volume').value = v.muted ? 0 : v.volume;
 }
 
@@ -73114,7 +73115,7 @@ function _vpSetVolume(val) {
   const v = document.getElementById('video-player');
   v.volume = parseFloat(val);
   v.muted = val == 0;
-  document.getElementById('vp-mute').innerHTML = val == 0 ? '&#x1F507;' : '&#x1F50A;';
+  document.getElementById('vp-mute').innerHTML = val == 0 ? (_icon('volume-x')) : (_icon('volume-2'));
 }
 
 function _vpFullscreen() {
@@ -73531,7 +73532,7 @@ function _msgsScopeRender() {
   const chips = document.getElementById('msgs-scope-chips');
   if (chips) chips.innerHTML = [...[..._msgsScope.groups].map(n => ['groups', n]), ...[..._msgsScope.workers].map(n => ['workers', n])]
     .map(([k, n]) => '<span class="vault-ms-chip">' + (k === 'groups' ? 'group ' : '') + esc(n)
-      + '<button type="button" class="vault-ms-x" aria-label="Remove ' + esc(n) + '" onclick="_msgsScopeToggle(\'' + k + '\',\'' + escJs(n) + '\',false)">✕</button></span>').join('');
+      + '<button type="button" class="vault-ms-x" aria-label="Remove ' + esc(n) + '" onclick="_msgsScopeToggle(\'' + k + '\',\'' + escJs(n) + ('\',false)">' + _icon('x') + '</button></span>')).join('');
   _msgsScopeFilter();
 }
 function _msgsScopeFilter() {
@@ -74092,7 +74093,7 @@ function _tasksChips(sc, t, key) {
   const n = Number(t.messages || 0);
   let html = '<button type="button" class="task-link task-link-msgs' + (n ? '' : ' none') + '" onclick="event.stopPropagation();_tasksShowMsgs(\'' + sc + '\',\'' + escJs(key) + '\')"'
     + ' title="' + (n ? n + ' message' + (n === 1 ? '' : 's') + ' this worker received while on this task' : 'No messages while on this task') + '">'
-    + '<span aria-hidden="true">&#x2709;</span> ' + n + '</button>';
+    + ('<span aria-hidden="true">' + _icon('mail') + '</span> ') + n + '</button>';
   if (t.card) {
     html += '<button type="button" class="task-link task-link-card task-card-open" onclick="event.stopPropagation();_tasksOpenCard(\'' + escJs(String(t.card)) + '\')" title="Board card this task came from: ' + esc(t.card_title || t.card) + '">'
       + '<span aria-hidden="true">&#x25A3;</span> <code>' + esc(String(t.card)) + '</code>'
@@ -74120,7 +74121,7 @@ function _tasksRender(sc) {
     const m = t.match || null;
     const snip = m && m.message_id && m.snippet
       ? '<button type="button" class="task-hit" onclick="event.stopPropagation();_tasksOpenMessage(\'' + escJs(String(m.message_id)) + '\')" title="Open the matching message in Messages">'
-        + '<span aria-hidden="true">&#x2709;</span> ' + _tasksHl(m.snippet, s.q) + '</button>' : '';
+        + ('<span aria-hidden="true">' + _icon('mail') + '</span> ') + _tasksHl(m.snippet, s.q) + '</button>' : '';
     html += '<div class="task-item' + (open ? ' open' : '') + '" id="' + s.prefix + 'item-' + esc(key) + '" data-task-key="' + esc(key) + '">'
       + '<div class="task-num" title="Task ' + n + ' in sequence">#' + n + '</div>'
       + '<div class="task-main"><div class="task-row' + (t.ended ? '' : ' is-current') + '" role="button" tabindex="0" aria-expanded="' + open + '" title="Show when this task ran, its card and its messages"'
@@ -74508,7 +74509,7 @@ async function _msgTaskChipsFill(root) {
     const t = _msgTaskCache.get(c.dataset.taskAt);
     if (!t || !t.task) return;
     c.innerHTML = '<button type="button" class="msg-task-link" onclick="event.stopPropagation();_tasksReveal(\'' + escJs(t.session) + '\',' + t.ts + ')" title="The task ' + esc(t.session) + ' was on when this arrived. Open it in Tasks">'
-      + '<span aria-hidden="true">&#x2611;</span> during: ' + esc(String(t.task).slice(0, 80)) + '</button>';
+      + ('<span aria-hidden="true">' + _icon('square-check') + '</span> during: ') + esc(String(t.task).slice(0, 80)) + '</button>';
     c.hidden = false;
   });
 }
@@ -74659,7 +74660,7 @@ let _sqlSchemaLoaded = false;
 // thumbnail is a sandbox="" frame: no script, an opaque origin, no pointer
 // events, so an artifact's own code never runs with the owner's session.
 const _ART_KINDS = [['all', 'All'], ['deck', 'Decks'], ['pdf', 'PDFs'], ['page', 'Pages'], ['doc', 'Docs'], ['image', 'Images'], ['video', 'Video']];
-const _ART_ICONS = { deck: '\u{1F4CA}', pdf: '\u{1F4C4}', page: '\u{1F310}', doc: '\u{1F4DD}', sheet: '\u{1F4C8}', image: '\u{1F5BC}', video: '\u{1F3AC}' };
+const _ART_ICONS = { deck: (_icon('chart-column')), pdf: (_icon('file-text')), page: (_icon('globe')), doc: (_icon('notebook-pen')), sheet: (_icon('trending-up')), image: (_icon('image')), video: (_icon('clapperboard')) };
 // A spreadsheet sits under Docs: there is no Sheets chip.
 const _artChip = k => k === 'sheet' ? 'doc' : k;
 const _ART_RENDER_CAP = 400;
@@ -74944,8 +74945,8 @@ function _pagesEmptyBox(icon, title, text) {
 }
 const _PUB_EMPTY = {
   internal: '',
-  app: _pagesEmptyBox('&#x1F310;', 'Nothing shared.', 'A worker shares an app with <code>amux publish &lt;port&gt;</code> when you ask it to.'),
-  file: _pagesEmptyBox('&#x1F4C1;', 'No public files.', 'Only a file or folder you add here can be opened by others.'),
+  app: _pagesEmptyBox((_icon('globe')), 'Nothing shared.', 'A worker shares an app with <code>amux publish &lt;port&gt;</code> when you ask it to.'),
+  file: _pagesEmptyBox((_icon('folder')), 'No public files.', 'Only a file or folder you add here can be opened by others.'),
 };
 function _pubName(l) {
   return l.title || (l.file ? l.file.split('/').pop() : 'Port ' + l.port);
@@ -75008,7 +75009,7 @@ function _pubFileRow(l) {
   const id = escJs(l.id), href = l.url || l.path, folder = (l.files || 0) !== 1 || !/\.[^/]+$/.test(l.file || '');
   if (l.pending) {
     return `<div class="pub-file pub-pending" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
-      <span class="pub-file-icon" aria-hidden="true">${folder ? '&#x1F4C1;' : '&#x1F4C4;'}</span>
+      <span class="pub-file-icon" aria-hidden="true">${folder ? (_icon('folder')) : (_icon('file-text'))}</span>
       <div class="pages-row-main"><b>${esc(_pubName(l))}</b><span class="ui-help pub-pending-note">Waiting for your approval: nobody can open it yet.</span>
         <span class="ui-help">${esc(l.file)}</span></div>
       <button class="btn primary" onclick="_pubApprove('${id}')">Approve</button>
@@ -75016,7 +75017,7 @@ function _pubFileRow(l) {
   }
   const size = _pubSize(l.size_bytes) + (folder ? ' &middot; ' + (l.files || 0) + ' file' + (l.files === 1 ? '' : 's') : '');
   return `<div class="pub-file" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
-    <span class="pub-file-icon" aria-hidden="true">${folder ? '&#x1F4C1;' : '&#x1F4C4;'}</span>
+    <span class="pub-file-icon" aria-hidden="true">${folder ? (_icon('folder')) : (_icon('file-text'))}</span>
     <div class="pages-row-main"><b>${esc(_pubName(l))}</b>
       <a class="ui-help pub-url" href="${esc(href)}" target="_blank" rel="noopener">${esc(href)}</a>
       <span class="ui-help">${esc(l.file)} &middot; ${size}</span></div>
@@ -75036,8 +75037,8 @@ function _pubMenu(e, id) {
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', '&#x2197;', internal ? 'Open' : 'Open link')
     + (internal ? '' : item('copy', '&#x2398;', 'Copy link'))
-    + item('rename', '&#x270E;', 'Rename address')
-    + '<div class="card-menu-sep"></div>' + item('remove', '&#x2715;', internal ? 'Remove from Apps' : 'Turn off');
+    + item('rename', (_icon('pencil')), 'Rename address')
+    + '<div class="card-menu-sep"></div>' + item('remove', (_icon('x')), internal ? 'Remove from Apps' : 'Turn off');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-act]');
     if (!it) return;
@@ -75401,7 +75402,7 @@ async function _pagesList() {
   }
   const pages = d.pages || [];
   if (!pages.length) {
-    el.innerHTML = _pagesEmptyBox('&#x1F4C4;', 'Create your first HTML app', 'An HTML app here has a worker and a database as its backend: the app saves to its database, and the worker does anything that needs judgment or outside data. Create one, then tell its worker what to build.');
+    el.innerHTML = _pagesEmptyBox((_icon('file-text')), 'Create your first HTML app', 'An HTML app here has a worker and a database as its backend: the app saves to its database, and the worker does anything that needs judgment or outside data. Create one, then tell its worker what to build.');
     return;
   }
   const ago = iso => iso ? timeAgo(Date.parse(iso) / 1000) : '';
@@ -76422,7 +76423,7 @@ let _gmailSidebarOpen = true;
 let _gmailSearchTimer = null;
 
 const _LABEL_ICONS = {
-  INBOX:'📥', STARRED:'⭐', SENT:'📤', DRAFTS:'📝', SPAM:'⚠️', TRASH:'🗑️', UNREAD:'●',
+  INBOX:(_icon('inbox')), STARRED:(_icon('star', 'ic-fill')), SENT:(_icon('send')), DRAFTS:(_icon('notebook-pen')), SPAM:(_icon('triangle-alert', 'ic-warn')), TRASH:(_icon('trash-2')), UNREAD:'●',
 };
 
 function _gmailFmtFrom(from) {
@@ -76507,7 +76508,7 @@ async function _gmailLoadLabels() {
   el.innerHTML = labels.map(l => `
     <div class="gmail-label-item \${l.name === _gmailActiveLabel ? 'active' : ''}"
          onclick="_gmailSwitchLabel('\${esc(l.name)}')">
-      <span class="gmail-label-icon">\${_LABEL_ICONS[l.name] || '🏷️'}</span>
+      <span class="gmail-label-icon">\${_LABEL_ICONS[l.name] || '${_icon('tag')}'}</span>
       <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${esc(l.name === 'INBOX' ? 'Inbox' : l.name)}</span>
     </div>`).join('');
 }
@@ -77552,7 +77553,7 @@ async function _bwLoadProfiles() {
       // says so, and the title names the workers and groups it is denied to.
       const acc = p.access || null;
       const limited = acc && acc.all_workers === false;
-      o.textContent = (missing ? '⚠' : icon) + ' '
+      o.textContent = (missing ? '(missing) ' : icon ? icon + ' ' : '')
                     + (shortLabel ? shortLabel + ' (' + p.name + ')' : p.name)
                     + (missing ? ' — no profile directory, starts logged out'
                                : (doms ? ' — ' + doms : ''))
@@ -77575,14 +77576,14 @@ async function _bwLoadProfiles() {
       }
       return o;
     };
-    saved.forEach(p => sel.appendChild(opt(p, '⭐')));
+    saved.forEach(p => sel.appendChild(opt(p, '')));
     if (saved.length && scratch.length) {
       const sep = document.createElement('option');
       sep.disabled = true;
       sep.textContent = '─── unsaved / scratch profiles (' + scratch.length + ') ───';
       sel.appendChild(sep);
     }
-    scratch.forEach(p => sel.appendChild(opt(p, '🔓')));
+    scratch.forEach(p => sel.appendChild(opt(p, '(scratch)')));
     for (const [label, rows] of [['QA / synthetic accounts', tests], ['Deprecated / retained for recovery', deprecated]]) {
       if (!rows.length) continue;
       const group = document.createElement('optgroup'); group.label = label;
@@ -77592,7 +77593,7 @@ async function _bwLoadProfiles() {
     (d.chrome_profiles || []).filter(p => !isolatedNames.has(p)).forEach(p => {
       const o = document.createElement('option');
       o.value = p;
-      o.textContent = '🌐 ' + p + ' — import on first use';
+      o.textContent = p + ' — import on first use';
       o.title = 'Copies login state into an isolated amux profile; your normal Chrome can stay open';
       sel.appendChild(o);
     });
@@ -78342,7 +78343,7 @@ async function _bwAgentRun() {
   const out = document.getElementById('bw-agent-result');
   const stopBtn = document.getElementById('bw-agent-stop');
   out.style.display = '';
-  out.textContent = '⏳ Agent working on: ' + task + '\n(this can take a while — vision loop)';
+  out.textContent = 'Agent working on: ' + task + '\n(this can take a while — vision loop)';
   stopBtn.style.display = '';
   _bwStatus('Agent running…');
   _bwAgentCtl = new AbortController();
@@ -78351,7 +78352,7 @@ async function _bwAgentRun() {
     if (_bwCurrentUrl) body.start_url = _bwCurrentUrl;
     const r = await fetch('/api/browser/agent', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body), signal: _bwAgentCtl.signal });
     const d = await r.json();
-    if (d.error) { out.textContent = '⚠️ ' + d.error; }
+    if (d.error) { out.textContent = 'Error: ' + d.error; }
     else {
       let txt = (d.result || '(no summary)') + '\n\n— ' + (d.iterations || 0) + ' steps, stop: ' + (d.stop_reason || '?');
       if (d.log && d.log.length) {
@@ -78362,8 +78363,8 @@ async function _bwAgentRun() {
     _bwStatus('Agent done');
     _bwScreenshot(1);
   } catch(e) {
-    if (e.name === 'AbortError') { out.textContent = '⏹ Stopped (client). The server-side loop finishes its current step.'; _bwStatus('Agent stopped'); }
-    else { out.textContent = '⚠️ ' + e.message; _bwStatus('Agent error'); }
+    if (e.name === 'AbortError') { out.textContent = 'Stopped (client). The server-side loop finishes its current step.'; _bwStatus('Agent stopped'); }
+    else { out.textContent = 'Error: ' + e.message; _bwStatus('Agent error'); }
   } finally {
     stopBtn.style.display = 'none';
     _bwAgentCtl = null;
@@ -78458,12 +78459,12 @@ function _jrnlRenderSidebar() {
     const preview = (e.text || e.prompt1 || e.prompt2 || e.prompt3 || '').substring(0, 120);
     const dateStr = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
     html += '<div class="jrnl-entry-card' + (e.id === _jrnlActiveId ? ' active' : '') + '" onclick="_jrnlSelect(\'' + e.id + '\')">';
-    html += '<div class="jrnl-entry-date">' + esc(dateStr) + (e.starred ? ' &#9733;' : '') + '</div>';
+    html += '<div class="jrnl-entry-date">' + esc(dateStr) + (e.starred ? (' ' + _icon('star', 'ic-fill')) : '') + '</div>';
     html += '<div class="jrnl-entry-preview">' + esc(preview) + '</div>';
     html += '<div class="jrnl-entry-meta">';
-    if (e.place_name) html += '<span class="loc">&#128205; ' + esc(e.place_name.split(',')[0]) + '</span>';
+    if (e.place_name) html += ('<span class="loc">' + _icon('map-pin') + ' ') + esc(e.place_name.split(',')[0]) + '</span>';
     if (e.tags) for (const t of e.tags.split(',').filter(Boolean).slice(0, 3)) html += '<span class="tag">' + esc(t) + '</span>';
-    if (e.media && e.media.length) html += '<span class="media-count">&#128247; ' + e.media.length + '</span>';
+    if (e.media && e.media.length) html += ('<span class="media-count">' + _icon('camera') + ' ') + e.media.length + '</span>';
     html += '</div></div>';
   }
   list.innerHTML = html;
@@ -78555,7 +78556,7 @@ function _jrnlRenderEditor() {
   html += '<label>Location</label>';
   html += '<div style="display:flex;gap:var(--space-2);align-items:center;">';
   html += '<input type="text" id="jrnl-ed-place" value="' + esc(entry.place_name || '') + '" placeholder="Place name">';
-  html += '<button class="jrnl-loc-btn" onclick="_jrnlGetLocation()">&#128205; Detect</button>';
+  html += ('<button class="jrnl-loc-btn" onclick="_jrnlGetLocation()">' + _icon('map-pin') + ' Detect</button>');
   html += '</div>';
   html += '<input type="hidden" id="jrnl-ed-lat" value="' + (entry.lat || '') + '">';
   html += '<input type="hidden" id="jrnl-ed-lng" value="' + (entry.lng || '') + '">';
@@ -79316,7 +79317,7 @@ function _bdEnhanceRecord(item) {
     const key = item.id + ':' + label;
     disclosure.open = _bdSectionOpen.has(key) ? _bdSectionOpen.get(key) : !['Gate criteria', 'Next action & results', 'Worker actions', 'Retired artifacts'].includes(label);
     const head = document.createElement('summary');
-    head.innerHTML = '<span class="bd-section-icon" aria-hidden="true">' + ({related:'↗',subtasks:'☷',files:'◇',history:'◷'}[kind] || '≡') + '</span><h4>' + esc(label + original.slice(base.length)) + '</h4>';
+    head.innerHTML = '<span class="bd-section-icon" aria-hidden="true">' + ({related:'↗',subtasks:(_icon('square-kanban')),files:'◇',history:'◷'}[kind] || '≡') + '</span><h4>' + esc(label + original.slice(base.length)) + '</h4>';
     heading.remove(); disclosure.appendChild(head);
     const body = document.createElement('div'); body.className = 'bd-section-body';
     while (section.firstChild) body.appendChild(section.firstChild);
@@ -80446,7 +80447,7 @@ function _recRenderSide() {
     }
     pick.forEach((p, i) => {
       const w = _recWorkerInfo(p.worker);
-      h += '<div class="rec-worker"><div class="rec-worker-name">@' + esc(p.worker) + '<button type="button" class="btn" aria-label="Remove" onclick="_recRemoveWorker(' + i + ')">&#x2715;</button></div>'
+      h += '<div class="rec-worker"><div class="rec-worker-name">@' + esc(p.worker) + '<button type="button" class="btn" aria-label="Remove" onclick="_recRemoveWorker(' + i + (')">' + _icon('x') + '</button></div>')
         + (w.desc ? '<div class="ui-help">' + esc(w.desc) + '</div>' : '')
         + '<input class="input" placeholder="Instructions for this worker (optional)" value="' + esc(p.instructions || '') + '" oninput="_recPick[\'' + esc(d.id) + '\'][' + i + '].instructions=this.value"></div>';
     });
@@ -80706,7 +80707,7 @@ async function _recorderRender() {
     const people = s && s.meeting && (s.meeting.attendees || []).length;
     const live = row.id === _recorderCurrentId();
     h += '<div class="recorder-item' + (row.id === _recSel ? ' selected' : '') + (live ? ' live' : '') + '" data-rec-id="' + id + '" data-sync-state="' + esc((l && l.state) || 'synced') + '" onclick="if(!event.target.closest(\'button\'))_recSelect(this.dataset.recId)">'
-      + '<div class="rec-item-title"><span class="rec-item-ico" aria-hidden="true">' + (live ? '&#x1F534;' : _recKind(row) === 'screen' ? '&#x1F5A5;&#xFE0F;' : _recKind(row) === 'meeting' ? '&#x1F465;' : '&#x1F399;&#xFE0F;') + '</span>' + esc(_recTitle(row))
+      + '<div class="rec-item-title"><span class="rec-item-ico" aria-hidden="true">' + (live ? (_icon('circle', 'ic-fill ic-err')) : _recKind(row) === 'screen' ? (_icon('monitor')) : _recKind(row) === 'meeting' ? (_icon('users')) : (_icon('mic'))) + '</span>' + esc(_recTitle(row))
       + (people ? '<span class="rec-item-people" title="Participants">' + people + '</span>' : '') + '</div>'
       + '<div class="recorder-item-head"><span class="recorder-when">' + esc(d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})) + '</span>'
       + '<span class="recorder-meta">' + esc(_recorderClock(dur)) + ' · ' + esc(_recorderSize(bytes)) + (l && l.recovered ? ' · recovered after a reload' : '') + '</span></div>'
@@ -81214,7 +81215,7 @@ function _showPinGroupPicker(fp, groups, groupKeys) {
       + 'style="display:flex;align-items:center;gap:var(--space-2);width:100%;padding:var(--space-2-5) var(--space-3);margin-bottom:var(--space-1-5);'
       + 'border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg);color:var(--text);'
       + 'cursor:pointer;font-size:var(--fs-md);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-      + '<span style="font-size:1.1em;">\u{1F4CC}</span> Add tab to: ' + esc(label) + '</button>';
+      + ('<span style="font-size:1.1em;">' + _icon('pin') + '</span> Add tab to: ') + esc(label) + '</button>';
   });
 
   html += '</div>';
@@ -81315,7 +81316,7 @@ function _cvAvatar(name, worker, key) {
   const w = who ? ' data-who="' + esc(who) + '" data-who-name="' + esc(name || '') + '"' : '';
   const prof = key && _cvProfiles[key];
   if (prof && prof.avatar) return '<img class="cv-av cv-av-img" alt="" loading="lazy"' + w + ' src="' + esc(_authUrl(API + prof.avatar)) + '">';
-  if (worker) return '<span class="cv-av" style="background:var(--border);color:var(--text)"' + w + '>&#x1F916;</span>';
+  if (worker) return '<span class="cv-av" style="background:var(--border);color:var(--text)"' + w + ('>' + _icon('bot') + '</span>');
   const pic = _avatarUrl(key);
   if (pic) return '<img class="cv-av cv-av-img" src="' + esc(pic) + '" alt="" title="' + esc(name || '') + '"' + w + '>';
   return '<span class="cv-av" style="background:' + _cvColor(name) + '"' + w + '>' + esc((name || '?').charAt(0).toUpperCase()) + '</span>';
@@ -81467,7 +81468,7 @@ function _cvRenderSide() {
   if (allItem) allItem.style.display = L.me && L.me.scope_level && L.me.scope_level !== 'global' ? 'none' : '';
   const admin = !!(L.me && L.me.can_admin_channels);
   document.getElementById('cv-channels').innerHTML = ((L.channels || []).map(c =>
-    _cvItem(c.conv, '<span class="cv-ico">' + (c.private ? '&#x1F512;' : '#') + '</span>', c.title || c.name, c.unread, c.mentions)).join('') || '<div class="cv-empty">No channels yet</div>')
+    _cvItem(c.conv, '<span class="cv-ico">' + (c.private ? (_icon('lock')) : '#') + '</span>', c.title || c.name, c.unread, c.mentions)).join('') || '<div class="cv-empty">No channels yet</div>')
     // Owners and admins manage channels from here (AA-52). The server refuses
     // everyone else, so this only hides a button nobody else could use.
     + (admin ? '<button type="button" class="cv-item" id="cv-manage-channels" onclick="_cvManageChannels()"><span class="cv-ico">+</span><span class="cv-lbl">Manage channels</span></button>' : '');
@@ -81519,7 +81520,7 @@ async function _cvChRender() {
     + '<label class="cv-ch-check"><input type="checkbox" id="cv-ch-new-private"> Private</label>'
     + '<button type="button" class="btn primary" id="cv-ch-create" onclick="_cvChCreate()">Create</button></div>'
     + (d.channels || []).map(c => '<div class="cv-ch-row" data-ch="' + esc(c.name) + '"><span class="cv-ch-name">'
-      + (c.private ? '&#x1F512; ' : '#') + esc(c.title || c.name) + (c.title ? ' <small class="cv-ch-dim">#' + esc(c.name) + '</small>' : '')
+      + (c.private ? (_icon('lock') + ' ') : '#') + esc(c.title || c.name) + (c.title ? ' <small class="cv-ch-dim">#' + esc(c.name) + '</small>' : '')
       + '<small class="cv-ch-dim">' + c.people + (c.people === 1 ? ' person' : ' people') + (c.archived ? ' · archived' : '') + '</small></span>'
       + '<button type="button" class="btn" data-ch="' + esc(c.name) + '" onclick="_cvChOpen(this.dataset.ch)">Settings</button></div>').join('');
 }
@@ -81794,7 +81795,7 @@ function _cvSqRun(now) {
 function _cvSqConvs() {
   const L = _cv.list || {};
   return [].concat(
-    (L.channels || []).map(c => ({ conv: c.conv, name: '#' + (c.title || c.name), kind: 'Channel', key: c.name, ico: '<span class="cv-ico">' + (c.private ? '&#x1F512;' : '#') + '</span>' })),
+    (L.channels || []).map(c => ({ conv: c.conv, name: '#' + (c.title || c.name), kind: 'Channel', key: c.name, ico: '<span class="cv-ico">' + (c.private ? (_icon('lock')) : '#') + '</span>' })),
     (L.people || []).filter(p => !p.me).map(p => ({ conv: p.conv, name: p.name, kind: 'Person', key: String(p.email || p.name).split('@')[0], ico: _cvAvatar(p.name, false, p.email) })),
     (L.direct || []).map(d => ({ conv: d.conv, name: d.worker, kind: 'Direct message', key: d.worker, ico: _cvAvatar(d.worker, true) })),
     (L.workers || []).map(w => ({ conv: w.conv, name: w.name, kind: 'Worker', key: w.name, ico: _cvAvatar(w.name, true) })));
@@ -81831,7 +81832,7 @@ function _cvSqRender() {
       + list.map(([v, name, ico, kind]) => opt(esc(name) + (kind ? '<small>' + esc(kind) + '</small>' : ''), ico, () => _cvSqSetTok(m, v))).join('');
   } else if (!q) {
     const recent = _cvSqRecent();
-    if (recent.length) h += '<div class="cv-sq-sec">Recent searches</div>' + recent.map(r => opt(esc(r), '<span class="cv-ico">&#x1F552;</span>', () => { _cvSqInput().value = r; _cvSearch(r); })).join('');
+    if (recent.length) h += '<div class="cv-sq-sec">Recent searches</div>' + recent.map(r => opt(esc(r), ('<span class="cv-ico">' + _icon('clock-3') + '</span>'), () => { _cvSqInput().value = r; _cvSearch(r); })).join('');
     h += '<div class="cv-sq-tip">Type to search every conversation you can read. Filters: <code>from:doron</code> <code>in:#amux</code> <code>after:7d</code> <code>has:file</code></div>';
   } else {
     const hitConvs = text ? convs.filter(c => c.name.toLowerCase().replace(/^#/, '').includes(text.replace(/^#/, ''))).slice(0, 5) : [];
@@ -82029,7 +82030,7 @@ function _cvRenderHead(sel, d) {
       (g === 'general' ? 'Everyone with workspace access' : ch.private ? 'Private: only people added' : 'Everything in the ' + g + ' group');
     if (_cv.list && _cv.list.me && _cv.list.me.can_admin_channels) {
       document.getElementById('cv-head-people').innerHTML = ppl.slice(0, 4).map(p => _cvAvatar(p.name, false, p.key)).join('')
-        + '<button type="button" class="btn cv-chan-gear" id="cv-chan-gear" data-ch="' + esc(g) + '" onclick="_cvManageChannels(this.dataset.ch)" aria-label="Channel settings" title="Channel settings">&#x2699;</button>';
+        + '<button type="button" class="btn cv-chan-gear" id="cv-chan-gear" data-ch="' + esc(g) + ('" onclick="_cvManageChannels(this.dataset.ch)" aria-label="Channel settings" title="Channel settings">' + _icon('settings') + '</button>');
       return;
     }
   } else if (sel.indexOf('w:') === 0) {
@@ -82125,7 +82126,7 @@ function _cvThumbFailed(img) {
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'cv-thumb-chip';
-  chip.textContent = '\u{1F5BC} ' + (img.alt || 'image') + ' (no preview in this browser; open)';
+  chip.textContent = (img.alt || 'image') + ' (no preview in this browser; open)';
   const path = img.dataset.path, url = img.dataset.url;
   chip.onclick = () => path ? openFilePreview(path) : window.open(url, '_blank', 'noopener');
   img.replaceWith(chip);
@@ -82218,9 +82219,9 @@ function _cvDelivHtml(p) {
     // Where its answer will be: here, its own thread (from a direct message), or its
     // terminal (an isolated worker gets the owner's words with no reply route).
     const where = d.reply === 'pane' ? '; it answers in its terminal' : d.reply === 'thread' ? '; it answers in its thread' : '';
-    if (d.state === 'queued') return '<span title="' + esc(d.detail || '') + '">&#x23F3; queued for ' + esc(w) + esc(where) + '</span>';
-    return d.ok ? '<span class="ok">&#x2713; delivered to ' + esc(w) + esc(where) + '</span>'
-      : '<span class="bad" title="' + esc(d.detail || '') + '">&#x2715; not delivered to ' + esc(w) + (d.detail ? ': ' + esc(String(d.detail).slice(0, 60)) : '') + '</span>';
+    if (d.state === 'queued') return '<span title="' + esc(d.detail || '') + ('">' + _icon('hourglass') + ' queued for ') + esc(w) + esc(where) + '</span>';
+    return d.ok ? ('<span class="ok">' + _icon('check') + ' delivered to ') + esc(w) + esc(where) + '</span>'
+      : '<span class="bad" title="' + esc(d.detail || '') + ('">' + _icon('x') + ' not delivered to ') + esc(w) + (d.detail ? ': ' + esc(String(d.detail).slice(0, 60)) : '') + '</span>';
   });
   return '<div class="cv-deliv">' + chips.join('') + '</div>';
 }
@@ -82250,12 +82251,12 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     + (p.last_reply_ts ? '<span class="cv-thread-last">Last reply ' + esc(new Date(p.last_reply_ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '</span>' : '') + '</button>' : '';
   const acts = real && !p.deleted && !p.pending ? '<div class="cv-acts" role="toolbar" aria-label="Message actions">'
     + _CV_QUICK.slice(0, 3).map(e => '<button type="button" title="React ' + e + '" aria-label="React ' + e + '" onclick="_cvReact(' + p.id + ',\'' + e + '\')">' + e + '</button>').join('')
-    + (!inThread ? '<button type="button" title="Reply in thread" aria-label="Reply in thread" onclick="_cvOpenThread(' + p.id + ')">&#x1F4AC;</button>' : '')
-    + '<button type="button" title="Copy link" aria-label="Copy link" onclick="_cvCopyLink(' + p.id + ',' + (p.parent_id || 0) + ')">&#x1F517;</button>'
-    + (pinned ? '<button type="button" title="Unpin" aria-label="Unpin" onclick="_cvPin(' + p.id + ',false)">&#x1F4CC;&#xFE0E;</button>'
-      : '<button type="button" title="Pin to this conversation" aria-label="Pin" onclick="_cvPin(' + p.id + ',true)">&#x1F4CC;</button>')
-    + (mine ? '<button type="button" title="Edit" aria-label="Edit" onclick="_cvEdit(' + p.id + ')">&#x270F;&#xFE0F;</button>' : '')
-    + (mine || owner ? '<button type="button" title="Delete" aria-label="Delete" onclick="_cvDelete(' + p.id + ')">&#x1F5D1;&#xFE0F;</button>' : '')
+    + (!inThread ? '<button type="button" title="Reply in thread" aria-label="Reply in thread" onclick="_cvOpenThread(' + p.id + (')">' + _icon('message-square') + '</button>') : '')
+    + '<button type="button" title="Copy link" aria-label="Copy link" onclick="_cvCopyLink(' + p.id + ',' + (p.parent_id || 0) + (')">' + _icon('link') + '</button>')
+    + (pinned ? '<button type="button" title="Unpin" aria-label="Unpin" onclick="_cvPin(' + p.id + (',false)">' + _icon('pin') + '&#xFE0E;</button>')
+      : '<button type="button" title="Pin to this conversation" aria-label="Pin" onclick="_cvPin(' + p.id + (',true)">' + _icon('pin') + '</button>'))
+    + (mine ? '<button type="button" title="Edit" aria-label="Edit" onclick="_cvEdit(' + p.id + (')">' + _icon('pencil') + '</button>') : '')
+    + (mine || owner ? '<button type="button" title="Delete" aria-label="Delete" onclick="_cvDelete(' + p.id + (')">' + _icon('trash-2') + '</button>') : '')
     + '</div><button type="button" class="cv-more" aria-label="More actions" onclick="_cvMore(this)">&#x22EF;</button>' : '';
   if (plain) {
     const name = opts.name || p.author_name || '';
@@ -82269,7 +82270,7 @@ function _cvPostHtml(p, showConv, inThread, opts) {
     '<span class="cv-post-who">' + esc(p.author_name) + (mine ? ' <span style="color:var(--dim);font-weight:400">(you)</span>' : '') + '</span>' +
     '<span class="cv-post-ts" title="' + esc(t.toLocaleString()) + '">' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</span>' +
     (p.edited_at && !p.deleted ? '<span class="cv-edited" title="' + esc(new Date(p.edited_at).toLocaleString()) + '">(edited)</span>' : '') +
-    (pinned && !p.deleted ? '<span class="cv-post-pinned" title="' + esc(_cvPinTitle(p.id)) + '">&#x1F4CC; Pinned</span>' : '') +
+    (pinned && !p.deleted ? '<span class="cv-post-pinned" title="' + esc(_cvPinTitle(p.id)) + ('">' + _icon('pin') + ' Pinned</span>') : '') +
     (showConv ? '<span class="cv-post-conv" data-cv="' + esc(p.conv) + '" onclick="_cvOpenThreadOrScroll(this.dataset.cv,' + (p.parent_id || p.id) + ')">in ' + esc(_cvFindName(p.conv)) + (p.parent_id ? ' (thread)' : '') + '</span>' : '') +
     (p.pending ? '<span class="cv-post-tag">Queued: sends when you are back online</span>' : p.tag ? '<span class="cv-post-tag">' + esc(p.tag) + '</span>' : '') +
     '</div>' + body + (p.snippet ? '<div class="cv-snippet">' + esc(p.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>') + '</div>' : '')
@@ -82570,7 +82571,7 @@ async function _cvVoiceDone(where, blob, ms) {
   if (v.token !== token) return;
   if (!path) { bar.innerHTML = 'The audio could not be saved.'; return; }
   v.note = { kind: 'audio', path, mime: blob.type, dur_ms: ms, transcript: '' };
-  bar.innerHTML = '&#x1F3A4; Voice note ' + esc(_recorderClock(ms)) + ' attached<span id="cv-voice-words-' + where + '"> (transcribing)</span>'
+  bar.innerHTML = ('' + _icon('mic') + ' Voice note ') + esc(_recorderClock(ms)) + ' attached<span id="cv-voice-words-' + where + '"> (transcribing)</span>'
     + ' <button type="button" class="btn" onclick="_cvVoiceClear(\'' + where + '\')" aria-label="Remove the audio">Remove audio</button>';
   input.focus();
 }
@@ -83076,8 +83077,8 @@ function _vxSkeleton(worker) {
     +     '<div class="vx-avatar" id="vx-avatar"><div class="vx-avatar-in">' + _VX_ROBOT + '</div></div>'
     +     '<h3 class="vx-title">Chat with your worker</h3>'
     +     '<p class="vx-sub">Have natural, hands-free conversations with <b>' + w + '</b>.</p>'
-    +     '<div class="vx-chips"><span class="vx-chip">&#x1F399; Natural voice</span><span class="vx-chip">&#x26A1; Real-time</span>'
-    +     '<span class="vx-chip">&#x270B; Interrupt anytime</span><span class="vx-chip">&#x2699; Same capabilities</span></div>'
+    +     ('<div class="vx-chips"><span class="vx-chip">' + _icon('mic') + ' Natural voice</span><span class="vx-chip">' + _icon('zap') + ' Real-time</span>')
+    +     ('<span class="vx-chip">' + _icon('hand') + ' Interrupt anytime</span><span class="vx-chip">' + _icon('settings') + ' Same capabilities</span></div>')
     +   '</div>'
     +   '<div class="vx-wave-row"><span class="vx-elapsed" id="vx-elapsed">0:00</span>'
     +     '<canvas class="vx-wave" id="vx-wave" height="44" aria-hidden="true"></canvas>'
@@ -83085,14 +83086,14 @@ function _vxSkeleton(worker) {
     +   '<div class="vx-live" id="vx-live" aria-live="polite" aria-label="Transcript"></div>'
     +   '<div class="vx-log" id="vx-log" role="log" aria-label="Log: what happened"></div>'
     +   '<div class="vx-controls">'
-    +     '<div class="vx-ctl"><button class="vx-round" id="vx-mute" data-repeatable onclick="_vxToggleMute()" aria-label="Mute" disabled>&#x1F507;</button><span id="vx-mute-lbl">Mute</span></div>'
+    +     ('<div class="vx-ctl"><button class="vx-round" id="vx-mute" data-repeatable onclick="_vxToggleMute()" aria-label="Mute" disabled>' + _icon('volume-x') + '</button><span id="vx-mute-lbl">Mute</span></div>')
     // data-repeatable: Start/End and Mute are toggles. Without it the shared
     // press contract (state/feedback.mjs) swallowed End-then-Start, because a
     // write the previous press started (the session mint, a save) was still
     // bound to the button.
-    +     '<div class="vx-ctl"><button class="vx-round vx-call" id="vx-call" data-repeatable onclick="_vxCallButton()" aria-label="Start conversation">&#x260E;</button><span id="vx-call-lbl">Start</span></div>'
-    +     '<div class="vx-ctl"><button class="vx-round" id="vx-voice-btn" onclick="_vxToggleSettings()" aria-label="Voice settings" aria-expanded="true">&#x2699;</button><span>Voice</span></div>'
-    +     '<div class="vx-ctl vx-ctl-log"><button class="vx-round" id="vx-log-btn" data-repeatable onclick="_vxToggleLog()" aria-label="Show log" aria-pressed="false">&#x2630;</button><span id="vx-log-lbl">Log</span></div>'
+    +     ('<div class="vx-ctl"><button class="vx-round vx-call" id="vx-call" data-repeatable onclick="_vxCallButton()" aria-label="Start conversation">' + _icon('phone') + '</button><span id="vx-call-lbl">Start</span></div>')
+    +     ('<div class="vx-ctl"><button class="vx-round" id="vx-voice-btn" onclick="_vxToggleSettings()" aria-label="Voice settings" aria-expanded="true">' + _icon('settings') + '</button><span>Voice</span></div>')
+    +     ('<div class="vx-ctl vx-ctl-log"><button class="vx-round" id="vx-log-btn" data-repeatable onclick="_vxToggleLog()" aria-label="Show log" aria-pressed="false">' + _icon('menu') + '</button><span id="vx-log-lbl">Log</span></div>')
     +   '</div>'
     +   '<form class="vx-type" onsubmit="event.preventDefault();_vxTypeSend()"><input class="input" id="vx-type-input" placeholder="Or type to ' + w + '" autocomplete="off"><button class="btn" type="submit">Send</button></form>'
     +   '<div class="vx-settings" id="vx-settings">'
@@ -84489,7 +84490,7 @@ function _vxRenderPlayer() {
     +   '<button class="vx-pbtn" onclick="_vxSeek(_vxP.pos-15000)" aria-label="Back 15 seconds">&#x21BA;15</button>'
     +   '<button class="vx-pbtn vx-pplay" id="vx-pplay" onclick="_vxPlayToggle()" aria-label="' + (_vxP.playing ? 'Pause' : 'Play') + '">' + (_vxP.playing ? '&#x275A;&#x275A;' : '&#x25B6;') + '</button>'
     +   '<button class="vx-pbtn" onclick="_vxSeek(_vxP.pos+15000)" aria-label="Forward 15 seconds">15&#x21BB;</button>'
-    +   '<button class="vx-pbtn" onclick="_vxDownload(\'' + escJs(r.id) + '\',\'' + (a ? 'audio' : 'transcript') + '\')" aria-label="Download">&#x2B07;</button>'
+    +   '<button class="vx-pbtn" onclick="_vxDownload(\'' + escJs(r.id) + '\',\'' + (a ? 'audio' : 'transcript') + ('\')" aria-label="Download">' + _icon('download') + '</button>')
     + '</div>'
     + '<div class="vx-ptabs"><button class="vx-ptab' + (_vxPlayerTab === 'transcript' ? ' active' : '') + '" onclick="_vxPlayerTab=\'transcript\';_vxRenderPlayer()">Transcript</button>'
     + '<button class="vx-ptab' + (_vxPlayerTab === 'log' ? ' active' : '') + '" onclick="_vxPlayerTab=\'log\';_vxRenderPlayer()">Log (' + evs.length + ')</button>'
@@ -85554,7 +85555,7 @@ function _drawRenderChrome() {
       const sep = i > 0 && !(i === 1 && segs[0] === '/') ? '<span class="draw-crumb-sep">/</span>' : '';
       return sep + '<button class="draw-crumb" data-path="' + esc(cum) + '" onclick="_drawDirPop(this.dataset.path, this)" title="' + esc(cum) + '">' + esc(s) + '</button>';
     });
-    crumbs.innerHTML = '<span class="draw-crumb-ico" aria-hidden="true">&#x1F5C0;</span>' + parts.join('')
+    crumbs.innerHTML = ('<span class="draw-crumb-ico" aria-hidden="true">' + _icon('folder') + '</span>') + parts.join('')
       + '<span class="draw-crumb-file">' + esc(_drawBase(d.path)) + '</span>';
   }
   _drawRenderSnapbar();
@@ -85620,8 +85621,8 @@ async function _drawDirPop(path, anchor, mode) {
   if (path !== '/') rows.push('<button class="draw-pop-row" data-path="' + esc(parent) + '" onclick="_drawDirPop(this.dataset.path)">&#x2191; Up</button>');
   for (const e of (data.entries || [])) {
     const p = path.replace(/\/+$/, '') + '/' + e.name;
-    if (e.type === 'dir') rows.push('<button class="draw-pop-row" data-path="' + esc(p) + '" onclick="_drawDirPop(this.dataset.path)">&#x1F4C1; ' + esc(e.name) + '</button>');
-    else if (/\.excalidraw$/i.test(e.name)) rows.push('<button class="draw-pop-row draw-pop-file" data-path="' + esc(p) + '" onclick="_drawPopOpen(this.dataset.path)">&#x270E; ' + esc(e.name) + '</button>');
+    if (e.type === 'dir') rows.push('<button class="draw-pop-row" data-path="' + esc(p) + ('" onclick="_drawDirPop(this.dataset.path)">' + _icon('folder') + ' ') + esc(e.name) + '</button>');
+    else if (/\.excalidraw$/i.test(e.name)) rows.push('<button class="draw-pop-row draw-pop-file" data-path="' + esc(p) + ('" onclick="_drawPopOpen(this.dataset.path)">' + _icon('pencil') + ' ') + esc(e.name) + '</button>');
   }
   pop.innerHTML = '<div class="draw-pop-path">' + esc(path) + '</div>'
     + '<div class="draw-pop-list">' + (rows.join('') || '<div class="draw-pop-empty">Empty folder</div>') + '</div>'
@@ -86152,7 +86153,7 @@ async function _drawRenderDrawings(body, q) {
     const files = (data.entries || []).filter(e => e.type !== 'dir' && /\.excalidraw$/i.test(e.name) && (!q || e.name.toLowerCase().includes(q)));
     const html = files.length ? files.map(e => {
       const p = dir.replace(/\/+$/, '') + '/' + e.name;
-      return '<div class="draw-row"><button class="draw-pop-row draw-pop-file' + (p === d.path ? ' current' : '') + '" data-path="' + esc(p) + '" onclick="_drawPopOpen(this.dataset.path)">&#x270E; ' + esc(e.name) + '</button>'
+      return '<div class="draw-row"><button class="draw-pop-row draw-pop-file' + (p === d.path ? ' current' : '') + '" data-path="' + esc(p) + ('" onclick="_drawPopOpen(this.dataset.path)">' + _icon('pencil') + ' ') + esc(e.name) + '</button>'
         + '<button class="draw-row-more" data-key="' + esc(p) + '" onclick="_drawItemMenu(event, \'drawing\', this.dataset.key)" aria-label="Drawing actions" title="Rename or delete">&#x22EF;</button>' + '</div>';
     }).join('') : '<div class="draw-empty">No drawings in this folder yet.</div>';
     if (!q) d.folderHtml = html;
@@ -87435,7 +87436,7 @@ function openCmdk() {
     ov.innerHTML = '<div class="modal cmdk" role="dialog" aria-label="Search amux">'
       + '<div class="cmdk-grab" aria-hidden="true"><span></span></div>'
       + '<div class="cmdk-inrow"><input id="cmdk-input" class="input cmdk-input" type="search" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Search workers, groups, cards, tabs, actions…" aria-controls="cmdk-list">'
-      + '<button type="button" id="cmdk-mic" class="btn cmdk-mic" onclick="event.preventDefault();_cvDictate(\'cmdk-input\')" aria-label="Dictate a search" title="Dictate a search">&#x1F3A4;</button></div>'
+      + ('<button type="button" id="cmdk-mic" class="btn cmdk-mic" onclick="event.preventDefault();_cvDictate(\'cmdk-input\')" aria-label="Dictate a search" title="Dictate a search">' + _icon('mic') + '</button></div>')
       + '<div id="cmdk-list" class="cmdk-list" role="listbox"></div>'
       + '<div id="cmdk-foot" class="cmdk-foot"></div></div>';
     ov.addEventListener('mousedown', e => { if (e.target === ov) closeCmdk(); });
@@ -87662,14 +87663,14 @@ document.addEventListener('keydown', e => {
 // Every fire is beaconed as kind=hotkey (verdict hotkey_fired or
 // hotkey_action_failed) so a dead binding shows up in server-rs.log.
 const _HK_ACTIONS = {
-  dictate: { label: 'Start dictation', desc: 'Dictate into the input you are typing in', ico: '🎤', tone: 'purple' },
-  search: { label: 'Search', desc: 'Open search', ico: '🔍', tone: 'blue', run: () => openCmdk() },
+  dictate: { label: 'Start dictation', desc: 'Dictate into the input you are typing in', ico: (_icon('mic')), tone: 'purple' },
+  search: { label: 'Search', desc: 'Open search', ico: (_icon('search')), tone: 'blue', run: () => openCmdk() },
   new_task: { label: 'New task', desc: 'Create a board card (uses the text you typed, if any)', ico: '+', tone: 'green' },
-  new_schedule: { label: 'New schedule', desc: 'Open the schedule editor', ico: '⏱', tone: 'blue', run: () => { switchView('scheduler'); openSchedModal(); } },
+  new_schedule: { label: 'New schedule', desc: 'Open the schedule editor', ico: (_icon('timer')), tone: 'blue', run: () => { switchView('scheduler'); openSchedModal(); } },
   open_workers: { label: 'Open Workers', desc: 'Go to the Workers tab', ico: '▦', tone: 'gray', run: () => switchView('sessions') },
-  open_board: { label: 'Open Board', desc: 'Go to the Board tab', ico: '☷', tone: 'gray', run: () => switchView('board') },
-  open_messages: { label: 'Open Messages', desc: 'Go to the Messages tab', ico: '✉', tone: 'red', run: () => switchView('messages') },
-  open_draw: { label: 'Open Draw', desc: 'Open the drawing canvas', ico: '✎', tone: 'orange', run: () => switchView('draw') },
+  open_board: { label: 'Open Board', desc: 'Go to the Board tab', ico: (_icon('square-kanban')), tone: 'gray', run: () => switchView('board') },
+  open_messages: { label: 'Open Messages', desc: 'Go to the Messages tab', ico: (_icon('mail')), tone: 'red', run: () => switchView('messages') },
+  open_draw: { label: 'Open Draw', desc: 'Open the drawing canvas', ico: (_icon('pencil')), tone: 'orange', run: () => switchView('draw') },
   record: { label: 'Start or stop recording', desc: 'Record from anywhere in amux (the Mac app records natively)', ico: '●', tone: 'red', run: () => _recorderToggle() },
   open_hotkeys: { label: 'Open Hotkeys', desc: 'Come back to this tab', ico: '⌘', tone: 'gray', run: () => switchView('hotkeys') },
   go_back: { label: 'Back', desc: 'Go back to the previous tab, worker, card or file', ico: '‹', tone: 'gray', run: () => navBack() },
@@ -88038,7 +88039,7 @@ function _hkOpenDialog(id) {
   const opts = Object.entries(_HK_ACTIONS).map(([k, a]) => '<option value="' + k + '">' + esc(a.label) + '</option>').join('');
   ov.innerHTML = '<div class="modal hk-modal" role="dialog" aria-labelledby="hk-dlg-title">'
     + '<div class="hk-modal-head"><h3 id="hk-dlg-title">' + (src ? 'Edit hotkey' : 'Add hotkey') + '</h3>'
-    + '<button class="modal-close" onclick="_hkCloseDialog()" aria-label="Close">&#x2715;</button></div>'
+    + ('<button class="modal-close" onclick="_hkCloseDialog()" aria-label="Close">' + _icon('x') + '</button></div>')
     + '<p class="ui-help">Choose an action and set a key combination or a text trigger.</p>'
     + '<div class="ui-field"><label class="field-label" for="hk-action">Action</label><select id="hk-action" class="input">' + opts + '</select></div>'
     + '<div class="ui-field"><span class="field-label">Trigger type</span><div class="hk-types" role="radiogroup">'
@@ -88526,8 +88527,8 @@ const _OB_VIEWS = [
   ['sent', 'Sent'], ['declined', 'Declined'], ['failed', 'Failed'], ['all', 'All'],
 ];
 const _OB_CHANNEL = {
-  email: ['✉', 'Email'], x: ['𝕏', 'X'], twitter: ['𝕏', 'X'], linkedin: ['in', 'LinkedIn'], slack: ['#', 'Slack'],
-  telegram: ['✈', 'Telegram'], discord: ['◎', 'Discord'], whatsapp: ['◔', 'WhatsApp'], whatsapp_app: ['◔', 'WhatsApp'],
+  email: ['@', 'Email'], x: ['𝕏', 'X'], twitter: ['𝕏', 'X'], linkedin: ['in', 'LinkedIn'], slack: ['#', 'Slack'],
+  telegram: ['T', 'Telegram'], discord: ['◎', 'Discord'], whatsapp: ['◔', 'WhatsApp'], whatsapp_app: ['◔', 'WhatsApp'],
   sequence: ['⇶', 'Sequence'], imessage: ['◌', 'iMessage'], reddit: ['◉', 'Reddit'], hn: ['Y', 'Hacker News'], devto: ['D', 'DEV'], youtube: ['▶', 'YouTube'],
 };
 function _obChan(c) { return _OB_CHANNEL[c] || ['↗', c ? c.charAt(0).toUpperCase() + c.slice(1) : 'Other']; }
@@ -88719,7 +88720,7 @@ function _obRender(where = 'main') {
   const kindEl = _obEl(where, 'kind');
   if (kindEl) kindEl.innerHTML = _obKind ? '<button class="cx-filter ob-chip ob-kind-chip on" data-k="' + esc(_obKind) + '" onclick="_obSetKind(\'\',' + q + ')"'
     + ' title="Showing only ' + esc((_OB_KIND_LABEL[_obKind] || _obKind).toLowerCase()) + ' messages. Tap to show every message." aria-label="Remove the ' + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' filter">'
-    + esc(_OB_KIND_LABEL[_obKind] || _obKind) + ' <span aria-hidden="true">&#x2715;</span></button>' : '';
+    + esc(_OB_KIND_LABEL[_obKind] || _obKind) + (' <span aria-hidden="true">' + _icon('x') + '</span></button>') : '';
   const chip = (c, info) => {
     const [ico, name] = _obChan(c);
     const r = _obRoute({ via: info.via, connector: info.connector, connector_label: info.connector_label });
@@ -89344,7 +89345,7 @@ function _polRender() {
     caseHtml = '<div class="pol-case-sum ' + (fails.length ? 'bad' : 'good') + '">' + cases.passed + ' of ' + cases.n_considered + ' checks pass'
       + (cases.policy === 'draft' ? ' for your unsaved changes' : '') + '</div>'
       + (fails.length ? fails : cases.results).slice(0, fails.length ? 50 : 200).map(r => '<div class="pol-case ' + (r.pass ? 'pass' : 'fail') + '">'
-        + '<span class="pol-case-mark">' + (r.pass ? '✓' : '✗') + '</span><div><div>' + esc(r.story) + '</div>'
+        + '<span class="pol-case-mark">' + (r.pass ? (_icon('check')) : (_icon('x'))) + '</span><div><div>' + esc(r.story) + '</div>'
         + '<div class="pol-why">' + esc(r.kind === 'guarantee' ? 'Always, under ' + r.under : 'Example policy') + ' · expects ' + esc(_polLabel(_POL_EFFECTS, r.expect))
         + (r.pass ? '' : ', got ' + esc(_polLabel(_POL_EFFECTS, r.got)) + (r.rule_id ? ' (' + esc(r.rule_id) + ')' : '')) + '</div></div></div>').join('');
   }
@@ -89633,7 +89634,7 @@ async function _boxVerify(id) {
   const r = await _boxAct(id, 'verify', '/api/boxes/' + encodeURIComponent(id) + '/verify');
   const v = r && r.result;
   _box.out[id] = v && v.checks
-    ? v.checks.map(c => (c.ok ? '✓ ' : '✗ ') + esc(c.name) + (c.detail ? '  <span class="box-dim">' + esc(c.detail) + '</span>' : '')).join('\n')
+    ? v.checks.map(c => (c.ok ? (_icon('check') + ' ') : (_icon('x') + ' ')) + esc(c.name) + (c.detail ? '  <span class="box-dim">' + esc(c.detail) + '</span>' : '')).join('\n')
       + '\n' + (v.ok ? 'All ' + v.n_considered + ' checks pass.' : (v.checks.filter(c => !c.ok).length + ' of ' + v.n_considered + ' checks fail.'))
     : esc('Verify did not finish: ' + ((r && (r.error || r.stderr)) || 'no result'));
   showToast(v ? (v.ok ? 'Box verified' : 'Box verify found problems') : 'Verify failed');
