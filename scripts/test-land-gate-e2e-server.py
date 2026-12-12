@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The land gate's e2e server (owner, 2026-12-12: "speed up the cicd").
+
+- A change with nothing the server compiles (dashboard static files, e2e
+  specs, site, scripts, docs) is served by the prebuilt server from main,
+  reading the composed tree's dashboard from disk: no server build.
+- A change to Rust, Cargo files or a crate's other inputs builds the server
+  once in the composed tree with the Rust leg's target dir.
+- The e2e leg and the Rust leg run at once (main), and the base tree they
+  may both ask for is created once."""
+import os
+import sys
+import tempfile
+import threading
+import types
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+import land_gate as g  # noqa: E402
+
+fails = 0
+
+
+def check(cond, label):
+    global fails
+    print(("ok   " if cond else "FAIL ") + label)
+    fails += 0 if cond else 1
+
+
+g.LOG = os.path.join(tempfile.mkdtemp(), "land.log")
+tree = tempfile.mkdtemp()
+
+for f, want in (("crates/amux-dashboard/static/app.js", False), ("crates/amux-dashboard/static/app.css", False),
+                ("e2e/dictation-dock.spec.ts", False), ("site/index.html", False), ("scripts/land_gate.py", False),
+                ("crates/amux-server/src/api/dictation.rs", True), ("crates/amux-dashboard/build.rs", True),
+                ("crates/amux-server/migrations/0200_x.sql", True), ("Cargo.lock", True), ("Cargo.toml", True)):
+    check(bool(g.SERVER_INPUT.match(f)) == want, "%s %s the server" % (f, "is compiled into" if want else "is not compiled into"))
+
+g.PREBUILT_SERVER = sys.executable   # any executable stands in for main's server
+diff = []
+g.git = lambda *a, **k: "\n".join(diff)
+built = []
+
+
+def fake_sh(cmd, **kw):
+    built.append(cmd)
+    return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+
+
+g.sh = fake_sh
+
+diff[:] = ["crates/amux-dashboard/static/app.js", "e2e/dictation-dock.spec.ts"]
+env, how = g.e2e_server(tree, "base")
+check(how == "prebuilt" and env.get("AMUX_E2E_SERVER_BIN") == sys.executable, "a dashboard-only change uses main's server: %s" % how)
+check(env.get("AMUX_DASHBOARD_DIR") == os.path.join(tree, "crates", "amux-dashboard", "static"),
+      "and serves the composed tree's dashboard")
+check(not built, "and builds nothing")
+
+diff[:] = ["crates/amux-dashboard/static/app.js", "crates/amux-server/src/api/dictation.rs"]
+env, how = g.e2e_server(tree, "base")
+check(built and built[-1][-3:] == ["build", "-p", "amux-server"], "a Rust change builds the server: %s" % (built[-1:] or "nothing"))
+check(how == "build_failed" and env == {}, "and a failed build is said, never served from main: %s" % how)
+
+g.PREBUILT_SERVER = "/nonexistent/amux-server-rs"
+built.clear()
+diff[:] = ["crates/amux-dashboard/static/app.js"]
+env, how = g.e2e_server(tree, "base")
+check(how != "prebuilt" and built, "with no prebuilt server it builds one")
+
+# main runs the e2e leg beside the Rust leg: the source says so, and both
+# legs are started before either is joined.
+src = open(os.path.join(HERE, "scripts", "land_gate.py")).read()
+i_side = src.find("ts = threading.Thread(target=do_side)")
+i_rust = src.find('legs["rust"] = {"verdict": "rust_skipped"')
+i_join = src.find("ts.join()")
+check(0 < i_side < i_rust < i_join, "the e2e leg starts before the Rust leg runs and is joined after it")
+check("with base_lock:" in src, "the base tree both legs may ask for is made under a lock")
+
+print("test-land-gate-e2e-server:", "PASS" if not fails else "%d FAILED" % fails)
+sys.exit(1 if fails else 0)

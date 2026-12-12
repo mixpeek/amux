@@ -636,7 +636,42 @@ def rank_specs(tree, base, specs, min_score=0):
     return sorted((sp for sp in specs if score[sp] >= min_score), key=lambda sp: -score[sp])
 
 
-def playwright(tree, specs, timeout=E2E_TIMEOUT_S):
+# What the e2e server is built from. A change with nothing the server binary
+# compiles (Rust, Cargo files, build scripts, migrations, templates) is served
+# by the server already built from main, reading the change's dashboard from
+# disk (AMUX_DASHBOARD_DIR): serve-head.sh built a debug amux-server for every
+# land, minutes of the e2e leg's 185 s median (owner, 2026-12-12: "speed up
+# the cicd ... until its e2e less than 2 mins").
+SERVER_INPUT = re.compile(r"^(crates/(?!amux-dashboard/static/)[^/]+/.*|Cargo\.(toml|lock)|\.cargo/.*|rust-toolchain.*)$")
+PREBUILT_SERVER = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_PREBUILT_SERVER", "~/.local/bin/amux-server-rs"))
+
+
+def e2e_server(tree, base):
+    """(env additions, how) for the e2e server of the composed tree."""
+    changed = [f for f in git(tree, "diff", "--name-only", base, "HEAD").splitlines() if f]
+    compiled = [f for f in changed if SERVER_INPUT.match(f) and not f.endswith(".md")]
+    if not compiled and os.access(PREBUILT_SERVER, os.X_OK):
+        return ({"AMUX_E2E_SERVER_BIN": PREBUILT_SERVER,
+                 "AMUX_DASHBOARD_DIR": os.path.join(tree, "crates", "amux-dashboard", "static")}, "prebuilt")
+    # Built once, in the composed tree with the Rust leg's target dir, so the
+    # library the Rust leg compiles is reused (same paths, same fingerprints).
+    target = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target"))
+    cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
+    t0 = time.time()
+    try:
+        r = sh([*cargo, "build", "-p", "amux-server"], cwd=tree, env=dict(os.environ, CARGO_TARGET_DIR=target),
+               timeout=E2E_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return {}, "build_timeout"
+    binp = os.path.join(target, "debug", "amux-server")
+    if r.returncode != 0 or not os.access(binp, os.X_OK):
+        log("verdict=e2e_server_build_failed rc=%s" % r.returncode)
+        return {}, "build_failed"
+    log("verdict=e2e_server_built secs=%d" % (time.time() - t0))
+    return {"AMUX_E2E_SERVER_BIN": binp}, "built"
+
+
+def playwright(tree, specs, timeout=E2E_TIMEOUT_S, server_env=None):
     nm = os.path.join(tree, "node_modules")
     if not os.path.isdir(nm):
         return None, "no node_modules for the composed tree", 0
@@ -653,6 +688,8 @@ def playwright(tree, specs, timeout=E2E_TIMEOUT_S):
     leaked = env.pop("AMUX_DASHBOARD_DIR", None)
     if leaked:
         log("verdict=e2e_dashboard_dir_dropped inherited=%s served=composed_tree" % leaked)
+    # The gate's own choice (e2e_server): the composed tree's dashboard, never an inherited one.
+    env.update(server_env or {})
     t0 = time.time()
     try:
         r = sh(["npx", "playwright", "test", "-c", "e2e/playwright.config.ts", "--project=desktop",
@@ -728,8 +765,13 @@ def e2e_leg(repo, tree, base, base_tree_fn):
         specs = (changed + ranked)[:max(MAX_LOCAL_SPECS, len(changed))]
         note = "%d specs selected; the %d that name the most of the change run here (changed specs first), CI runs the rest" % (
             n_selected, len(specs))
-    res, stats, secs = playwright(tree, specs)
-    out = {"specs": specs, "secs": round(secs), "note": note,
+    t_srv = time.time()
+    server_env, server_how = e2e_server(tree, base)
+    srv_secs = time.time() - t_srv
+    log("verdict=e2e_server how=%s secs=%d" % (server_how, srv_secs))
+    res, stats, secs = playwright(tree, specs, server_env=server_env)
+    secs += srv_secs
+    out = {"specs": specs, "secs": round(secs), "note": note, "server": server_how,
            "n_selected": n_selected, "n_run": len(specs)}
     if res is None:
         return dict(out, verdict="e2e_unmeasured", detail=stats)
@@ -739,7 +781,11 @@ def e2e_leg(repo, tree, base, base_tree_fn):
     files = sorted({re.sub(r"^\[[^\]]+\] ", "", n).split(" > ")[0] for n in res["unexpected"]})
     btree = base_tree_fn()
     link_node_modules(repo, btree)
-    was, _, _ = playwright(btree, files)
+    base_env = {}
+    if server_how == "prebuilt":
+        # main's own dashboard, served by main's server.
+        base_env = dict(server_env, AMUX_DASHBOARD_DIR=os.path.join(btree, "crates", "amux-dashboard", "static"))
+    was, _, _ = playwright(btree, files, server_env=base_env)
     inherited = [n for n in res["unexpected"] if was is not None and n in was["unexpected"]]
     mine = [n for n in res["unexpected"] if n not in inherited]
     return dict(out, verdict="e2e_fail" if mine else "e2e_pass", failing=mine, inherited=inherited)
@@ -947,15 +993,19 @@ def gate(a):
     composed = compose(repo, tree, base, head, main)
     base_cache = {}
 
+    import threading
+    base_lock = threading.Lock()
+
     def base_tree():
-        if "t" not in base_cache:
-            bt = gate_tree(lane(), "-base")
-            checkout(repo, bt, main)
-            base_cache["t"] = bt
-        return base_cache["t"]
+        # The Rust leg and the e2e leg run at once and may both ask.
+        with base_lock:
+            if "t" not in base_cache:
+                bt = gate_tree(lane(), "-base")
+                checkout(repo, bt, main)
+                base_cache["t"] = bt
+            return base_cache["t"]
 
     legs["load"] = {"verdict": "load_skipped", "why": skip} if skip else wait_for_load()
-    import threading
     review_out = {}
 
     def do_review():
@@ -971,11 +1021,31 @@ def gate(a):
             review_out["r"] = {"verdict": "review_unmeasured", "errors": [str(e)], "open": [], "blocking": []}
     th = threading.Thread(target=do_review)
     th.start()
+    # The e2e and checks legs run beside the Rust leg (owner, 2026-12-12:
+    # "speed up the cicd"): one after the other they added the e2e leg's
+    # median 185 s to every land that had both. Each leg's own secs stays in
+    # its receipt, and the gate's wall time is logged as legs_wall_s.
+    side = {}
+
+    def do_side():
+        try:
+            side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
+            added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
+            side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
+        except Exception as e:  # a leg is never the gate's crash
+            side.setdefault("e2e", {"verdict": "e2e_unmeasured", "detail": str(e)})
+            side.setdefault("checks", {"verdict": "checks_unmeasured", "detail": str(e)})
+    t_legs = time.time()
+    ts = threading.Thread(target=do_side)
+    ts.start()
     legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_leg(repo, tree, files, base_tree)
-    legs["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
-    added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
-    legs["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
+    ts.join()
+    legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
+    legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
     th.join()
+    log("verdict=land_gate_legs_wall legs_wall_s=%d rust_s=%s e2e_s=%s review_s=%s" % (
+        time.time() - t_legs, legs["rust"].get("secs", "-"), legs["e2e"].get("secs", "-"),
+        (review_out.get("r") or {}).get("secs", "-")))
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
     blocking = {"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
                 "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured",
