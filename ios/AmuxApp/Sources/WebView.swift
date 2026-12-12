@@ -79,6 +79,9 @@ struct WebView: UIViewRepresentable {
         context.coordinator.refreshControl = refresh
         context.coordinator.webView = webView
         DispatchQueue.main.async { onWebView(webView) }
+        #if DEBUG && targetEnvironment(simulator)
+        SimTestHarness.shared.attach(webView)   // simulator tests only (SimTestHarness.swift)
+        #endif
 
         // Capture JS console.log/error/warn into os_log
         let script = WKUserScript(source: """
