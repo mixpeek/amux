@@ -747,6 +747,91 @@ def e2e_leg(repo, tree, base, base_tree_fn):
 
 # ---------- machine pressure ----------
 
+# ---------- checks ----------
+# The repo-wide checks of checks.yml's catalogue that no changed path points
+# to, so select-checks-cells.sh cannot pick them (AF-1821). Each runs only when
+# the change touches what it guards. Two passed this gate and held main's
+# checks red for hours on 2026-12-11 and 12-12: a3e4dbcfa changed the header on
+# 445 site pages and not scripts/site-header.html, and 6679c1a66 added a
+# scripts/test-* file that nothing invoked.
+CHECKS_LEG = (
+    ("site header is the same on every page",
+     lambda f, added: f.startswith("site/") or f.startswith("scripts/site-header")),
+    ("no harness is written and then never invoked (AF-346)",
+     lambda f, added: f in added and f.startswith("scripts/") and os.path.basename(f).startswith("test")),
+    ("every test harness fails a cell that never ran (AF-561)",
+     lambda f, added: f in added and f.startswith("scripts/") and os.path.basename(f).startswith("test")),
+    ("the checks shards run the whole catalogue (scripts/ci-checks.py)",
+     lambda f, added: f.startswith(".github/workflows/") or f.startswith("scripts/ci-checks")),
+)
+CHECKS_STEP_TIMEOUT_S = 600
+
+
+def checks_selected(files, added):
+    """[(catalogue step name, the changed file that selected it)], in CHECKS_LEG order."""
+    out = []
+    for name, wants in CHECKS_LEG:
+        hit = next((f for f in files if wants(f, added)), None)
+        if hit:
+            out.append((name, hit))
+    return out
+
+
+def catalogue_runs(tree):
+    """{step name: run} from the tree's own checks.yml, or None when it cannot be read."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("ci_checks_leg", os.path.join(tree, "scripts", "ci-checks.py"))
+        cc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cc)
+        return {c["name"]: c["run"] for c in cc.catalogue(os.path.join(tree, ".github", "workflows", "checks.yml"))}
+    except Exception as e:  # noqa: BLE001 - an unreadable catalogue is unmeasured, said below
+        log("verdict=checks_catalogue_unreadable tree=%s error=%s" % (tree, str(e)[:200]))
+        return None
+
+
+def run_check(tree, run):
+    """(passed, last lines) for one catalogue step, as GitHub runs a `run:` step."""
+    try:
+        r = sh(["bash", "-e", "-c", run], cwd=tree, timeout=CHECKS_STEP_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return False, "timed out after %ds" % CHECKS_STEP_TIMEOUT_S
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-1200:]
+
+
+def checks_leg(tree, files, added, base_tree_fn):
+    picked = checks_selected(files, added)
+    if not picked:
+        return {"verdict": "checks_none", "measured": True, "n_considered": len(CHECKS_LEG), "ran": []}
+    runs = catalogue_runs(tree)
+    if runs is None:
+        return {"verdict": "checks_unmeasured", "measured": False, "why_unmeasured": "checks.yml catalogue unreadable"}
+    t0 = time.time()
+    ran, failing, inherited, details = [], [], [], {}
+    for name, why in picked:
+        run = runs.get(name)
+        if run is None:
+            # A renamed catalogue step: say so rather than skip it quietly.
+            failing.append(name)
+            details[name] = "no catalogue step named this in checks.yml (CHECKS_LEG in land_gate.py names it)"
+            continue
+        ok, tail = run_check(tree, run)
+        ran.append({"name": name, "selected_by": why, "pass": ok})
+        if ok:
+            continue
+        base = catalogue_runs(base_tree_fn()) or {}
+        base_ok = base.get(name) is not None and run_check(base_tree_fn(), base[name])[0]
+        if base.get(name) is not None and not base_ok:
+            inherited.append(name)
+        else:
+            failing.append(name)
+            details[name] = tail
+    verdict = "checks_fail" if failing else "checks_pass"
+    log("verdict=%s ran=%d failing=%d inherited=%d" % (verdict, len(ran), len(failing), len(inherited)))
+    return {"verdict": verdict, "measured": True, "n_considered": len(picked), "ran": ran,
+            "failing": failing, "inherited": inherited, "details": details, "secs": round(time.time() - t0)}
+
+
 def wait_for_load():
     """The same pressure the resources boundary refuses heavy commands on:
     wait (bounded, said out loud) while load per core is over the limit, then
@@ -888,10 +973,13 @@ def gate(a):
     th.start()
     legs["rust"] = {"verdict": "rust_skipped", "why": a.no_rust} if a.no_rust else rust_leg(repo, tree, files, base_tree)
     legs["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
+    added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
+    legs["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
     th.join()
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
     blocking = {"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
-                "e2e_fail", "e2e_unmeasured", "review_blocking", "review_unmeasured"}
+                "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured",
+                "review_blocking", "review_unmeasured"}
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),
@@ -947,6 +1035,16 @@ def render(legs):
                        + v["base_unmeasured"][-300:])
         if v.get("detail") and v["verdict"].endswith("unmeasured"):
             out.append("  " + str(v["detail"])[-1500:])
+    ck = legs.get("checks") or {}
+    if ck:
+        out.append("checks: %s %s" % (ck["verdict"], " ".join("%s=%s" % (x["name"], "pass" if x["pass"] else "FAIL")
+                                                          for x in ck.get("ran", []))))
+        for n in ck.get("failing", []):
+            out.append("  FAIL      %s\n%s" % (n, "\n".join("    " + l for l in str(ck["details"].get(n, "")).splitlines()[-12:])))
+        for n in ck.get("inherited", []):
+            out.append("  inherited %s (also fails on origin/main, does not block)" % n)
+        if ck.get("why_unmeasured"):
+            out.append("  unmeasured: " + ck["why_unmeasured"])
     rv = legs["review"]
     if "round" in rv:
         out.append(land_review.render(rv))
