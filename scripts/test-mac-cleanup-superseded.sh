@@ -42,6 +42,8 @@ mk() {
   touch -t 202001010000 "$D/libmvs_shard-aaaaaaaaaaaaaaaa.rlib"
   : > "$D/mvs_shard-9999999999999999.mvs_shard.x-cgu.01.rcgu.o"; touch -t 202001010000 "$D/mvs_shard-9999999999999999.mvs_shard.x-cgu.01.rcgu.o"
   : > "$D/mvs_shard-8888888888888888.mvs_shard.x-cgu.02.rcgu.o"   # fresh: a compile in flight
+  : > "$D/mvs_shard-7777777777777777.temp-stream-0a0662"; touch -t 202001010000 "$D/mvs_shard-7777777777777777.temp-stream-0a0662"
+  : > "$D/mvs_shard-6666666666666666.temp-stream-1b1773"   # fresh: a link in flight
 }
 run() { prune_superseded_artifacts "$R" "${1:-3}" "${2:-60}" "${3:-0}" > "$FIX/out.txt"; }
 
@@ -83,6 +85,9 @@ check "newest kept"                 yes "$(ex "$D/mvs_shard-5555555555555555")"
 check "an rlib is never an executable target" yes "$(ex "$D/libmvs_shard-aaaaaaaaaaaaaaaa.rlib")"
 check "an old orphaned .rcgu.o pruned"        no  "$(ex "$D/mvs_shard-9999999999999999.mvs_shard.x-cgu.01.rcgu.o")"
 check "a fresh .rcgu.o (compile in flight) kept" yes "$(ex "$D/mvs_shard-8888888888888888.mvs_shard.x-cgu.02.rcgu.o")"
+check "an old unfinished link output pruned"   no  "$(ex "$D/mvs_shard-7777777777777777.temp-stream-0a0662")"
+check "a fresh link output (link in flight) kept" yes "$(ex "$D/mvs_shard-6666666666666666.temp-stream-1b1773")"
+check "the summary counts link outputs" yes "$(grep -q '+ 1 unfinished link output(s)' "$FIX/out.txt" && echo yes || echo no)"
 check "the summary counts them" yes "$(grep -q 'pruned 2 superseded executable(s) + 1 orphaned .rcgu.o' "$FIX/out.txt" && echo yes || echo no)"
 
 echo "1b. a shared target with no CACHEDIR.TAG is still pruned (disk RCA 20261025-190143)"

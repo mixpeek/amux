@@ -2276,6 +2276,11 @@ reap_idle_cargo_targets() { # <roots> <idle_hours> <dry:0|1>
 #    the one its current fingerprint names), with their .d and .dSYM;
 #  - *.rcgu.o codegen units, which rustc deletes after a link it finishes, so
 #    one older than the age floor was left by a compile that was killed.
+#  - <stem>-<hash>.temp-stream-<id>, the linker's half-written output, renamed
+#    over the executable when a link finishes; one older than the floor is a
+#    killed link (desktop disk RCA 20261211-191102: 21 of them, 5.6 GiB, in
+#    the shared target's debug/deps, each a 0.3 GiB test binary that never
+#    finished, and this arm's executable pattern does not match the suffix).
 # Never a file younger than the floor, and never one any process holds open.
 # OVER THE CARGO BUDGET, KEEP ONE FEWER (disk RCA 20261030-193722). The newest
 # 3 per stem is the healthy plateau of the shared target, 50-66 GiB, and
@@ -2354,7 +2359,7 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   # stat in batches, one awk pass that drops every candidate lsof shows open, and
   # a deadline (TARGET_BUDGET_S) checked between targets.
   local roots=$1 keep=$2 age=$3 dry=${4:-0} budget=${5:-$TARGET_BUDGET_S}
-  local cands lsofsnap stats picks open_out t d now cutoff deadline f n_targets=0 n_fail=0 k_open=0 k_recent=0 n_exe=0 n_obj=0 kb=0 complete=yes
+  local cands lsofsnap stats picks open_out t d now cutoff deadline f n_targets=0 n_fail=0 k_open=0 k_recent=0 n_exe=0 n_obj=0 n_tmp=0 kb=0 complete=yes
   SUPERSEDED_PRUNED=0; SUPERSEDED_PRUNED_KB=0
   if [ "${keep:-0}" -le 0 ]; then echo "mac-cleanup: superseded artifacts: off (AMUX_CLEANUP_SUPERSEDED_KEEP=0)"; return 0; fi
   deadline=$(( $(date +%s) + budget ))
@@ -2388,7 +2393,7 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
     for d in "$t"/*/deps "$t"/*/*/deps; do
       [ -d "$d" ] || continue
       # "<kind>\t<mtime>\t<size>\t<path>", every file in one stat batch per deps dir.
-      find "$d" -maxdepth 1 -type f \( -perm -u+x -name '*-????????????????' -o -name '*.rcgu.o' \) \
+      find "$d" -maxdepth 1 -type f \( -perm -u+x -name '*-????????????????' -o -name '*.rcgu.o' -o -name '*-????????????????.temp-stream-*' \) \
         -exec sh -c 'stat -c "%Y %s %n" "$@" 2>/dev/null || stat -f "%m %z %N" "$@" 2>/dev/null' sh {} + 2>/dev/null >> "$stats"
     done
   done < "$cands"
@@ -2398,11 +2403,12 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   awk -v keep="$keep" -v cutoff="$cutoff" '
     { f=$0; sub(/^[0-9]+ [0-9]+ /,"",f); mt=$1; sz=$2
       if (f ~ /\.rcgu\.o$/) { if (mt < cutoff) print "obj\t" sz "\t" f; next }
+      if (f ~ /\.temp-stream-[^\/]*$/) { if (mt < cutoff) print "tmp\t" sz "\t" f; next }
       if (f !~ /-[0-9a-f]{16}$/) next
       stem=f; sub(/-[0-9a-f]{16}$/,"",stem); print "exe\t" stem "\t" mt "\t" sz "\t" f }' "$stats" \
     | sort -t$'\t' -k1,1 -k2,2 -k3,3nr \
     | awk -F'\t' -v keep="$keep" -v cutoff="$cutoff" '
-      $1=="obj" { print "obj\t" $2 "\t" $3; next }
+      $1=="obj" || $1=="tmp" { print $1 "\t" $2 "\t" $3; next }
       { if ($2!=last) { last=$2; n=0 } n++; if (n<=keep) next
         if ($3 >= cutoff) { print "young\t0\t" $5; next }
         print "exe\t" $4 "\t" $5 }' > "$picks"
@@ -2420,13 +2426,14 @@ prune_superseded_artifacts() { # <roots> <keep_n> <min_age_min> <dry:0|1> [budge
   awk -F'\t' -v of="$open_out" 'BEGIN { while ((getline l < of) > 0) open[l]=1 } $1!="young" && !($3 in open)' "$picks" > "$stats"
   n_exe=$(awk -F'\t' '$1=="exe"' "$stats" | wc -l | tr -d ' ')
   n_obj=$(awk -F'\t' '$1=="obj"' "$stats" | wc -l | tr -d ' ')
+  n_tmp=$(awk -F'\t' '$1=="tmp"' "$stats" | wc -l | tr -d ' ')
   kb=$(awk -F'\t' '{ s += int($2/1024) } END { print s+0 }' "$stats")
   if [ "$dry" != 1 ] && [ -s "$stats" ]; then
     awk -F'\t' '{ print $3; if ($1=="exe") { print $3 ".d"; print $3 ".dSYM" } }' "$stats" | tr '\n' '\0' | xargs -0 rm -rf -- 2>/dev/null
     while IFS=$'\t' read -r _ _ f; do [ -e "$f" ] && n_fail=$((n_fail+1)); done < "$stats"
   fi
-  SUPERSEDED_PRUNED=$((n_exe+n_obj)); SUPERSEDED_PRUNED_KB=$kb
-  echo "mac-cleanup: superseded artifacts: targets ${n_targets} (${kept_added} shared without CACHEDIR.TAG), complete=${complete}, $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) ${n_exe} superseded executable(s) + ${n_obj} orphaned .rcgu.o ($(fmt_kb "$kb")), kept: newest ${keep} per stem, younger than ${age}m ${k_recent}, open ${k_open}, failed ${n_fail}, elapsed $(( $(date +%s) - now ))s"
+  SUPERSEDED_PRUNED=$((n_exe+n_obj+n_tmp)); SUPERSEDED_PRUNED_KB=$kb
+  echo "mac-cleanup: superseded artifacts: targets ${n_targets} (${kept_added} shared without CACHEDIR.TAG), complete=${complete}, $( [ "$dry" = 1 ] && echo 'would prune' || echo pruned ) ${n_exe} superseded executable(s) + ${n_obj} orphaned .rcgu.o + ${n_tmp} unfinished link output(s) ($(fmt_kb "$kb")), kept: newest ${keep} per stem, younger than ${age}m ${k_recent}, open ${k_open}, failed ${n_fail}, elapsed $(( $(date +%s) - now ))s"
   rm -f -- "${cands:?}" "${lsofsnap:?}" "${stats:?}" "${picks:?}" "${open_out:?}"
 }
 
