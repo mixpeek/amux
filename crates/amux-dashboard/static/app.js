@@ -2145,6 +2145,15 @@ function _writeUserStorage(key, value) {
 // window delivered it and its settled record has not arrived, the replay
 // carries the same msg_id and the server answers deduped.
 const _outboxOwned = new Map();
+// DELIVERED IS DELIVERED (Ethan, 2026-12-12 1:15 PM, "Bug": two copies of one
+// message to random sat "Saved on this device · waiting to sync" after the
+// server accepted it once at 13:15:24). Under outbox lock contention a
+// window's settled record arrives late or is lost to another window's write,
+// so the window that queued the entry kept restoring it, the restored copy
+// came back deduped, was removed, and was restored again. A message ID this
+// window has seen acknowledged (deduped included) is never restored: the
+// server holds it, so there is nothing left to deliver.
+const _outboxAckedMsgIds = new Set();
 const _OUTBOX_SETTLED_KEY = 'amux_outbox_settled', _OUTBOX_SETTLED_MAX = 500;
 function _outboxSettledRead() {
   try { const v = JSON.parse(localStorage.getItem(_OUTBOX_SETTLED_KEY) || '[]'); return Array.isArray(v) ? v : []; }
@@ -2158,6 +2167,12 @@ function _outboxRestoreOwned(current) {
   for (const [id, entry] of _outboxOwned) {
     if (settled.has(id)) { _outboxOwned.delete(id); continue; }
     if (have.has(id)) continue;
+    const mid = _outboxMessageId(entry);
+    if (mid && _outboxAckedMsgIds.has(mid)) {
+      _outboxOwned.delete(id);
+      _outboxDiagnostic('outbox_restore_skipped_acknowledged', {id, msg_id:mid});
+      continue;
+    }
     const copy = JSON.parse(JSON.stringify(entry));
     const at = current.findIndex(e => (e.timestamp || 0) > (copy.timestamp || 0));
     current.splice(at < 0 ? current.length : at, 0, copy);
@@ -2173,7 +2188,10 @@ function _outboxOwnedMissing() {
   const have = new Set(offlineQueue.map(e => e.id));
   const settled = new Set(_outboxSettledRead());
   let n = 0;
-  for (const id of _outboxOwned.keys()) if (!have.has(id) && !settled.has(id)) n++;
+  for (const [id, entry] of _outboxOwned) {
+    const mid = _outboxMessageId(entry);
+    if (!have.has(id) && !settled.has(id) && !(mid && _outboxAckedMsgIds.has(mid))) n++;
+  }
   return n;
 }
 async function _mutateQueue(change) {
@@ -5709,6 +5727,7 @@ async function _runSyncBanner(quiet = false, token = null) {
       if (/\/(send|steer)$/.test(q.url.split('?')[0])) {
         _validateMessageAcknowledgement(await r.clone().json(), q.url);
         _outboxMessageProgress(q, 'acknowledged', attemptStarted);
+        { const mid = _outboxMessageId(q); if (mid) _outboxAckedMsgIds.add(mid); }
       }
       await _interactionAcknowledge(interaction.id, r);
       await _mutateQueue(current => { const at = current.findIndex(entry => entry.id === q.id); if (at >= 0) current.splice(at, 1); });
