@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""The land gate builds only the test binaries a rerun names (Mac RCA
+20261212-061124). A base rerun of two amux-server integration tests ran
+`nextest run --workspace`, which compiled amux-server's unit-test harness
+beside its library: two ~10 GB rustc processes, 19.3 GB, over the 15% family
+share. Checks the target flags, the fallbacks, and the command and log line."""
+import os
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+import land_gate as g  # noqa: E402
+
+fails = 0
+
+
+def check(cond, label):
+    global fails
+    print(("ok   " if cond else "FAIL ") + label)
+    fails += 0 if cond else 1
+
+
+bs = g.build_scope
+two = g.by_test_expr(["amux-server::board_contract_filters a", "amux-server::rename_covers_every_session_table b"])
+check(bs(two) == ["-p", "amux-server", "--test", "board_contract_filters", "--test", "rename_covers_every_session_table"],
+      "two integration failures build those two binaries only, not the unit-test harness")
+check(bs(g.by_test_expr(["amux-server api::x::tests::y", "amux-server api::z::tests::w"])) == ["-p", "amux-server", "--lib"],
+      "unit-test failures build the library's harness once")
+check(bs(g.by_test_expr(["amux-cli::bin/amux t"])) == ["-p", "amux-cli", "--bin", "amux"], "a bin failure builds that bin")
+check(bs(g.by_test_expr(["amux-server::a t", "amux-core::b u"])) == ["--workspace"], "two packages fall back to the workspace")
+check(bs("(package(=amux-server) & kind(lib))") == ["--workspace"], "a first-pass filter keeps the workspace build")
+check(bs(two + " | (package(=amux-server) & kind(test))") == ["--workspace"],
+      "a filter it cannot read in full keeps the workspace build")
+
+LOGP = os.path.join(tempfile.mkdtemp(), "land.log")
+g.LOG = LOGP
+seen = []
+g.sh = lambda cmd, **kw: (seen.append(cmd), types.SimpleNamespace(
+    returncode=0, stdout="     Summary [   1.0s] 2 tests run: 2 passed\n", stderr=""))[1]
+g.nextest("tree", two)
+check("--workspace" not in seen[-1] and seen[-1][seen[-1].index("run") + 1:][:2] == ["-p", "amux-server"],
+      "the rerun command carries the scope in place of --workspace")
+check("verdict=rust_build_scoped targets=-p amux-server --test board_contract_filters" in open(LOGP).read(),
+      "the scoped build is logged with its verdict")
+g.nextest("tree", "(package(=amux-server) & kind(lib))")
+check("--workspace" in seen[-1], "the first pass still builds the workspace")
+
+print("%d failed" % fails)
+sys.exit(1 if fails else 0)

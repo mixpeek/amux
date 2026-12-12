@@ -474,11 +474,51 @@ NEXTEST_FAIL = re.compile(r"^\s+(?:FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[[^\]]*\] (?:\
 SAFE_CARGO = os.path.join(HERE, "safe-cargo.sh")
 
 
+BINARY_ID = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=[^)]*\)\)")
+
+
+def build_scope(expr):
+    """Cargo target flags that build only the test binaries `expr` names.
+
+    `nextest run --workspace` compiles every test target of every crate before
+    the filter picks what runs. For a rerun of named failures (by_test_expr)
+    that is waste, and for amux-server it is the memory peak: the library and
+    its unit-test harness are two ~10 GB rustc processes in parallel, 19.3 GB
+    together on 12-12 (Mac RCA 20261212-061124, family 20.1% of RAM against a
+    15% share), when the base rerun needed two integration binaries and only
+    the plain library under them. Returns ["--workspace"] for any expression it
+    cannot read in full, or one that spans packages."""
+    clauses = [c.strip() for c in expr.split(" | ")]
+    ids = [m.group(1) for c in clauses if (m := BINARY_ID.fullmatch(c))]
+    if not ids or len(ids) != len(clauses):
+        return ["--workspace"]
+    pkgs, flags = set(), []
+    for bid in ids:
+        pkg, _, target = bid.partition("::")
+        pkgs.add(pkg)
+        if not target:
+            flag = ("--lib",)
+        elif target.startswith("bin/"):
+            flag = ("--bin", target[4:])
+        elif "/" in target:
+            return ["--workspace"]
+        else:
+            flag = ("--test", target)
+        if flag not in flags:
+            flags.append(flag)
+    if len(pkgs) != 1:
+        return ["--workspace"]
+    return ["-p", pkgs.pop(), *[f for flag in flags for f in flag]]
+
+
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=os.path.expanduser(
         os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target")))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
-    cmd = [*cargo, "nextest", "run", "--workspace", "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
+    scope = build_scope(expr)
+    if scope != ["--workspace"]:
+        log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
+    cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
     t0 = time.time()
     try:
         r = sh(cmd, cwd=tree, env=env, timeout=timeout)
