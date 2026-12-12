@@ -12,7 +12,11 @@ how to dictate; dragging it to the left, right and bottom snaps it to that
 edge and remembers it; holding 🌐 dictates the words and letting go has the
 text in well under Wispr Flow's 0.6 s median; a quick 🌐 tap dictates nothing;
 a click starts a take and a second click ends it; the take is in Dictation
-history on the server. Needs macOS 26 (on-device speech).
+history on the server. With no network (the server stopped) and with the
+connection lost mid-take, the words still land, the takes wait on disk, and
+once the server is back each reaches history exactly once; a resend of a saved
+take is answered with the saved row (owner, 2026-12-12: offline and spotty
+networks lose nothing and duplicate nothing). Needs macOS 26 (on-device speech).
 """
 import json, os, re, signal, socket, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
@@ -22,6 +26,7 @@ BIN = os.path.join(APP, "Contents", "MacOS", "amux")
 TMP = tempfile.mkdtemp(prefix="amux-dictbar-e2e-")
 CFG, LOG, ST = (os.path.join(TMP, n) for n in ("config.json", "app.log", "state.json"))
 SPEECH = os.path.join(TMP, "take.aiff")
+OUTBOX = os.path.join(TMP, "outbox")
 SAID = "Ship the pricing page today and tell the research worker when it is live."
 WISPR_MEDIAN_MS = 600
 fails = 0
@@ -57,6 +62,30 @@ _env.update(AMUX_HOME=SHOME, AMUX_RS_PORT=str(PORT), AMUX_ISOLATED="1", AMUX_NO_
             AMUX_DASHBOARD_DIR=os.path.join(REPO, "crates", "amux-dashboard", "static"))
 SLOG = os.path.join(TMP, "server.log")
 server = subprocess.Popen([SERVER], env=_env, stdout=open(SLOG, "w"), stderr=subprocess.STDOUT)
+
+
+def server_up():
+    """The same server (port, home) started again: the connection coming back."""
+    global server
+    server = subprocess.Popen([SERVER], env=_env, stdout=open(SLOG, "a"), stderr=subprocess.STDOUT)
+    for _ in range(120):
+        try:
+            if urllib.request.urlopen(url + "/health", context=_ctx, timeout=2).status == 200:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def server_down():
+    server.terminate()
+    try:
+        server.wait(10)
+    except subprocess.TimeoutExpired:
+        server.kill()
+
+
 _ctx = ssl.create_default_context(); _ctx.check_hostname, _ctx.verify_mode = False, ssl.CERT_NONE
 
 
@@ -75,7 +104,8 @@ for _ in range(120):
 json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "cleanExit": True,
            "windows": [{"url": url + "/#view=board", "frame": "{{80, 80}, {1200, 800}}"}]}, open(CFG, "w"))
 p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
-                                     AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1"),
+                                     AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1",
+                                     AMUX_DICTATION_OUTBOX=OUTBOX),
                      stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
 
 
@@ -157,7 +187,10 @@ try:
     # Drag to each edge: it snaps there and the place is kept.
     for place, px, py in (("left", vf[0] + 30, vf[1] + vf[3] / 2 + 40), ("right", vf[0] + vf[2] - 30, vf[1] + vf[3] / 2 - 60),
                           ("bottom", vf[0] + vf[2] / 2 + 50, vf[1] + 40)):
-        st = bar("drag", x=px, y=py)
+        bar("drag", x=px, y=py)
+        # The state written with the drag is taken as the 0.14 s snap starts;
+        # read the frame again once it has settled.
+        st = bar("state", 0.5)
         x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
         at = {"left": abs(x - vf[0]) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
               "right": abs(x + w - (vf[0] + vf[2])) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
@@ -179,7 +212,7 @@ try:
     got = words(st.get("text", ""))
     want = words(SAID)
     hit = sum(1 for wd in want if wd in got)
-    check("letting go gives the words said", hit >= len(want) - 2, st.get("text"))
+    check("letting go gives the words said", hit >= len(words(SAID)) - 2, st.get("text"))
     ms = st.get("stop_to_text_ms", 99999)
     check(f"text in {ms} ms after letting go (Wispr Flow's median is {WISPR_MEDIAN_MS})", 0 < ms < WISPR_MEDIAN_MS, ms)
     check("the bar is back to idle", st.get("shows") in ("idle", "hover"), st)
@@ -222,6 +255,55 @@ try:
             break
         time.sleep(0.5)
     check("the take is in Dictation history", bool(hist) and any("pricing" in json.dumps(e).lower() for e in hist), str(hist)[:300])
+    # ── No network, and a connection lost mid-take ──
+    def history():
+        h = api("/api/dictation/history?limit=50")
+        return h.get("items", h) if isinstance(h, dict) else h
+
+    def queued():
+        return sorted(f for f in os.listdir(OUTBOX) if f.endswith(".json")) if os.path.isdir(OUTBOX) else []
+
+    def take(mid_drop=False):
+        done = log().count("verdict=global_dictation_done")
+        bar("down", 0)
+        time.sleep(1.5)
+        if mid_drop:
+            server_down()
+        time.sleep(2.5)
+        bar("up", 0)
+        end = time.time() + 15
+        while time.time() < end and log().count("verdict=global_dictation_done") == done:
+            time.sleep(0.2)
+        return bar("state", 0)
+
+    before = len(history())
+    server_down()
+    st = take()
+    check("with no network the words still land at the cursor", len(words(st.get("text", ""))) >= len(words(SAID)) - 2, st.get("text"))
+    time.sleep(2)
+    check("and the take waits on disk", len(queued()) == 1 and "verdict=global_dictation_save_queued" in log(), queued())
+    check("the connection is back", server_up())
+    st = take(mid_drop=True)
+    check("a connection lost mid-take still gives the words", len(words(st.get("text", ""))) >= len(words(SAID)) - 2, st.get("text"))
+    time.sleep(2)
+    check("and that take waits on disk too", len(queued()) == 2, queued())
+    check("the connection is back again", server_up())
+    end = time.time() + 45   # the outbox retries every 30 s
+    while time.time() < end and queued():
+        time.sleep(1)
+    check("once it is back the queue empties", not queued(), queued())
+    after = history()
+    check("each queued take reached history exactly once", len(after) == before + 2, "%d -> %d" % (before, len(after)))
+    saved = re.findall(r"verdict=global_dictation_saved clip=(\w+)", log())
+    if saved:
+        body = {"text": "resent", "engine": "apple", "dur_ms": 1000, "session": "", "source": "mac_global"}
+        req = urllib.request.Request(url + "/api/dictate?clip=" + saved[-1], data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        again = json.load(urllib.request.urlopen(req, context=_ctx, timeout=10))
+        check("a resend of a saved take gets the saved row back", again.get("replayed") is True and again.get("text") != "resent", again)
+        check("and adds no row", len(history()) == before + 2, len(history()))
+    else:
+        check("the app logged the saved clip ids", False, log()[-400:])
     for line in log().splitlines():
         if "verdict=global_dictation_started" in line or "verdict=global_dictation_done" in line:
             print("   ", line.strip()[-200:])

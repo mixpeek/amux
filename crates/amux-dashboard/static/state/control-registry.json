@@ -1776,6 +1776,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictReleaseMic": {
+      "kind": "command._dictReleaseMic",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictRender": {
       "kind": "command._dictRender",
       "feedback_required": true,

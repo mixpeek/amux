@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import WebKit
 import os.log
@@ -10,7 +11,7 @@ private let logger = Logger(subsystem: "io.amux.app", category: "MediaBridge")
 /// `save` adds it to the library, then deletes the temp file.
 ///
 /// Ops: begin {name} -> id, chunk {id, data} -> bytes written,
-/// save {id} -> true, abort {id}. A failure rejects the page's promise with
+/// save {id} -> true, abort {id}, mic_released -> what happened to the audio session. A failure rejects the page's promise with
 /// a sentence the dashboard shows as-is.
 final class MediaBridge: NSObject, WKScriptMessageHandlerWithReply {
     private var files: [String: (url: URL, handle: FileHandle)] = [:]
@@ -60,8 +61,38 @@ final class MediaBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "abort":
             discard(id)
             replyHandler(true, nil)
+        case "mic_released":
+            releaseAudio(attempt: 0, replyHandler: replyHandler)
         default:
             replyHandler(nil, "Unknown op \(op)")
+        }
+    }
+
+    /// Dictation let go of the microphone (app.js `_dictReleaseMic`). Ends the
+    /// app's audio session with notifyOthersOnDeactivation, which is what tells
+    /// iOS to resume the Music or podcast the take paused, as Wispr Flow does
+    /// (owner, 2026-12-12). Left alone while the native recorder or a voice call
+    /// holds the session. WebKit can take a moment to stop its capture, so a
+    /// busy session is retried a few times. Reply: released, kept_recorder,
+    /// kept_call, or failed: <why>; the page logs it as dict_mic_released.
+    private func releaseAudio(attempt: Int, replyHandler: @escaping (Any?, String?) -> Void) {
+        if ["recording", "paused", "recovering"].contains(NativeRecorder.shared.state) {
+            replyHandler("kept_recorder", nil); return
+        }
+        if ConverseBridge.shared.isActive { replyHandler("kept_call", nil); return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            logger.info("dict_mic_released verdict=released attempt=\(attempt)")
+            replyHandler("released", nil)
+        } catch {
+            if attempt < 4 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.releaseAudio(attempt: attempt + 1, replyHandler: replyHandler)
+                }
+                return
+            }
+            logger.warning("dict_mic_released verdict=failed error=\(error.localizedDescription, privacy: .public)")
+            replyHandler("failed: " + error.localizedDescription, nil)
         }
     }
 

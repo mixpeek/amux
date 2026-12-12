@@ -42,6 +42,8 @@ final class ConverseBridge: NSObject {
     private var socket: URLSessionWebSocketTask?
     private var socketGen = 0
     private var active = false
+    /// A call holds the audio session; dictation's release leaves it alone.
+    var isActive: Bool { active }
     private var lastError = ""
     private var rev = 0
     private var saveScheduled = false

@@ -33142,7 +33142,7 @@ async function _dictStartRec() {
   _dictLiveClear();
   const take = ++_dictTake;
   _dictRecorder.ondataavailable = e => { if (e.data && e.data.size) { const first = !_dictChunks.length; _dictChunks.push(e.data); _dictLiveSave(e.data, take, first); } };
-  _dictRecorder.onstop = () => { _dictStopMeter(); if (_dictCancelled) { _dictChunks = []; _dictLiveClear(); _dictStatus('Cancelled'); } else _dictUpload(); };
+  _dictRecorder.onstop = () => { _dictStopMeter(); if (_dictLetGoMic()) _dictReleaseMic('take_end'); if (_dictCancelled) { _dictChunks = []; _dictLiveClear(); _dictStatus('Cancelled'); } else _dictUpload(); };
   // 1 s slices: each second reaches IndexedDB as it is spoken (see _dictLiveSave).
   _dictRecorder.start(1000);
   _dictRecording = true; _dictStartedAt = Date.now();
@@ -33212,6 +33212,8 @@ function _dictStopRec() {
   document.getElementById('dict-popup')?.classList.add('dict-busy');
   if (_dictNative) { _dictTell({ op: 'native_take', on: false }); _dictNativeStop(); return; }
   try { _dictRecorder && _dictRecorder.state !== 'inactive' && _dictRecorder.stop(); } catch(e) {}
+  // A phone lets go at once (the recorder's onstop, after the last slice).
+  if (_dictLetGoMic()) return;
   // Keep the mic warm for a short window so a follow-up take is instant, then
   // release it — an indefinitely open mic leaves the browser's recording
   // indicator lit, which is alarming and not worth the saved millisecond.
@@ -33220,6 +33222,27 @@ function _dictStopRec() {
     try { (_dictStream?.getTracks() || []).forEach(t => t.stop()); } catch(e) {}
     _dictStream = null; _dictWarmTimer = 0;
   }, _DICT_WARM_MS);
+}
+// On a phone the mic is let go the moment a take ends, as Wispr Flow does
+// (owner, 2026-12-12: "when it stops the mic should stop ... and resume whatever
+// the iphone was playing"). iOS pauses Music or a podcast while any app holds
+// the microphone, and the warm mic held it 45 s after every take, with the
+// orange dot lit. A desktop keeps the warm mic: nothing pauses there.
+function _dictLetGoMic() {
+  return /\bAmuxApp\b/.test(navigator.userAgent || '') || !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+}
+function _dictReleaseMic(why) {
+  if (_dictWarmTimer) { clearTimeout(_dictWarmTimer); _dictWarmTimer = 0; }
+  const had = !!_dictStream;
+  try { (_dictStream?.getTracks() || []).forEach(t => t.stop()); } catch(e) {}
+  _dictStream = null;
+  // In the iOS app the app ends its audio session and tells iOS so, and what
+  // was playing resumes; Safari does the same itself once the track stops.
+  const h = window.webkit?.messageHandlers?.amuxMedia;
+  if (!h) { _dictBeacon('dict_mic_released', { why, had, app: false }); return; }
+  Promise.resolve().then(() => h.postMessage({ op: 'mic_released' }))
+    .then(v => _dictBeacon('dict_mic_released', { why, had, app: true, session: String(v || '') }))
+    .catch(e => _dictBeacon('dict_mic_released', { why, had, app: true, session: 'error: ' + String(e && e.message || e).slice(0, 80) }));
 }
 // The tab's status line says every step; the pill only what you must know
 // (an error, or why it waits), so a take that works shows no words at all.
@@ -33507,8 +33530,19 @@ async function _dictRecoverLive() {
   try { live = await _idb.get('dict_live'); } catch(e) { return; }
   if (!live || !live.chunks || !live.chunks.length || _dictRecording) return;
   const blob = new Blob(live.chunks, {type: live.mime || 'audio/webm'});
-  await _dictLiveClear();
-  if (blob.size < 1200) return;
+  if (blob.size < 1200) { await _dictLiveClear(); return; }
+  // READ THE AUDIO BEFORE THE LIVE COPY IS CLEARED. On WebKit a Blob read from
+  // IndexedDB points into that record, and clearing it first made the read fail
+  // ("The object can not be found here."): every take cut off by a reload on an
+  // iPhone was lost (found in the simulator, 2026-12-12, dict_live_recover_failed
+  // stage=read). The live copy goes only once the outbox holds the take.
+  let bytes;
+  try { bytes = await blob.arrayBuffer(); }
+  catch (e) {
+    _dictBeacon('dict_live_recover_failed', { stage: 'read', error: String((e && e.message) || e).slice(0, 120), bytes: blob.size });
+    await _dictLiveClear();
+    return;
+  }
   // RECOVERED ONCE, NOT ONCE PER WINDOW OR PER LOAD (AF-1361). Every window of
   // the Mac app ran this on load, and a clear that timed out left the take to
   // be recovered again on the next one: one take became clips in ten workers,
@@ -33519,13 +33553,12 @@ async function _dictRecoverLive() {
   const key = 'amux_dict_recovered';
   let seen = [];
   try { seen = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { seen = []; }
-  if (started && seen.includes(started)) { _dictBeacon('dict_live_recovered_again', { age_ms: Date.now() - started, where: 'device' }); return; }
+  if (started && seen.includes(started)) { await _dictLiveClear(); _dictBeacon('dict_live_recovered_again', { age_ms: Date.now() - started, where: 'device' }); return; }
   try { localStorage.setItem(key, JSON.stringify(seen.concat([started]).slice(-20))); } catch (e) { console.warn('dictation: could not note the recovered take', e); }
   const ms = Math.max(0, (live.last || (started + live.chunks.length * 1000)) - started);
   const id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   let dup = false;
   try {
-    const bytes = await blob.arrayBuffer();
     await _dictUpdate(q => {
       dup = !!started && q.some(x => x.live_started === started);
       return dup ? q : q.concat([{ id, bytes, mime: (live.mime || 'audio/webm').split(';')[0], ms, ts: Date.now(),
@@ -33534,9 +33567,12 @@ async function _dictRecoverLive() {
     });
   } catch (e) {
     if (e && e.message === 'dict_write_timeout') _dictStoreHung('dict_write_timeout');
-    _dictBeacon('dict_live_recover_failed', { error: String((e && e.message) || e).slice(0, 120), bytes: blob.size });
+    _dictBeacon('dict_live_recover_failed', { stage: 'write', error: String((e && e.message) || e).slice(0, 120), bytes: blob.size });
+    // The live copy stays for the next load to try again.
+    try { localStorage.setItem(key, JSON.stringify(seen.filter(x => x !== started))); } catch (_) {}
     return;
   }
+  await _dictLiveClear();
   if (dup) { _dictBeacon('dict_live_recovered_again', { age_ms: Date.now() - started, where: 'outbox' }); return; }
   showToast('A dictation interrupted by a reload was saved; it will be transcribed');
   setTimeout(_dictFlushOffline, 1500);
@@ -33722,8 +33758,10 @@ async function _dictTrySendOnce(id, interactive) {
   }
   if (interactive) _dictStatus('Transcribing… (' + _dictKB(it.blob.size) + ')');
   if (_peekTab === 'dictation') _dictRender();
+  // The clip's id: a resend after a lost answer gets the saved take back,
+  // never a second transcription (dictation.rs clip_id).
   const url = API + '/api/dictate?session=' + encodeURIComponent(it.session || peekSession || '')
-    + '&dur_ms=' + (it.ms || 0) + '&mime=' + encodeURIComponent(it.mime || 'audio/webm');
+    + '&dur_ms=' + (it.ms || 0) + '&mime=' + encodeURIComponent(it.mime || 'audio/webm') + '&clip=' + encodeURIComponent(id);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 120000);   // slow links need room
   try {

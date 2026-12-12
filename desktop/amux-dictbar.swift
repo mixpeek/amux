@@ -64,6 +64,8 @@ final class GlobalDictation {
         b.onClick = { [weak self] in self?.clicked() }
         bar = b
         if !UserDefaults.standard.bool(forKey: "dictationBarHidden") { b.show() }
+        // Takes saved while the server could not be reached go now, then every 30 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.flushOutbox() }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { [weak self] e in self?.globalEvent(e) }) {
             monitors.append(m)
         }
@@ -344,13 +346,81 @@ final class GlobalDictation {
     }
 
     /// Kept on the server like a page's take, so Dictation history has it.
+    // ── History saves survive no network ──
+    // The text is pasted on the Mac with or without a connection; the take's
+    // history row and audio go to the server. A save that cannot reach it used
+    // to be dropped (owner, 2026-12-12: offline and spotty networks lose nothing
+    // and duplicate nothing). Each take is written to this folder first, sent
+    // with its clip id, and removed once the server has it; the server returns
+    // the saved row for a clip it already has (dictation.rs clip_id), so a
+    // resend after a lost answer is never a second row.
+    static var outboxDir: URL {
+        if let p = ProcessInfo.processInfo.environment["AMUX_DICTATION_OUTBOX"], !p.isEmpty { return URL(fileURLWithPath: p) }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+        return base.appendingPathComponent("Amux/DictationOutbox")
+    }
+    private var sending = Set<String>()
+    private var flushTimer: Timer?
+
     private func save(_ r: DictationResult, ms: Int) {
         var body: [String: Any] = ["text": r.text, "engine": "apple", "mime": "audio/mp4", "dur_ms": ms,
                                    "session": "", "source": "mac_global", "app": target?.localizedName ?? ""]
         if let a = r.audio { body["audio"] = a.base64EncodedString() }
-        (NSApp.delegate as? AppDelegate)?.api("/api/dictate", method: "POST", body: body) { obj in
-            if obj == nil { dlog("verdict=global_dictation_save_failed") }
+        let clip = "m" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
+        let dir = Self.outboxDir
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: body).write(to: dir.appendingPathComponent(clip + ".json"), options: .atomic)
+        } catch {
+            // No disk: send it once from memory, as before.
+            dlog("verdict=global_dictation_outbox_write_failed error=\(error.localizedDescription)")
+            (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body) { obj in
+                if obj == nil { dlog("verdict=global_dictation_save_failed queued=0") }
+            }
+            return
         }
+        send(clip)
+    }
+
+    /// Sends one queued take. Kept on any failure; dropped only when the
+    /// server has it, or refused its audio as unreadable (a resend sends the
+    /// same bytes and is refused again).
+    private func send(_ clip: String) {
+        guard !sending.contains(clip) else { return }
+        let file = Self.outboxDir.appendingPathComponent(clip + ".json")
+        guard let data = try? Data(contentsOf: file), let body = try? JSONSerialization.jsonObject(with: data) else { return }
+        sending.insert(clip)
+        (NSApp.delegate as? AppDelegate)?.api("/api/dictate?clip=" + clip, method: "POST", body: body) { [weak self] obj in
+            guard let self else { return }
+            self.sending.remove(clip)
+            let o = obj as? [String: Any]
+            if o?["text"] != nil || (o?["code"] as? String) == "audio_unreadable" {
+                try? FileManager.default.removeItem(at: file)
+                dlog("verdict=global_dictation_saved clip=\(clip) replayed=\((o?["replayed"] as? Bool) == true ? 1 : 0) refused=\(o?["text"] == nil ? 1 : 0)")
+                self.flushOutbox()
+            } else {
+                dlog("verdict=global_dictation_save_queued clip=\(clip) error=\((o?["error"] as? String ?? "no answer").prefix(80))")
+                self.scheduleFlush()
+            }
+        }
+    }
+
+    /// Every queued take, oldest first. Runs at start, after each save that
+    /// reached the server, and every 30 s while anything waits.
+    func flushOutbox() {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: Self.outboxDir, includingPropertiesForKeys: [.creationDateKey])) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .sorted { ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)
+                    < ((try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) }
+        if files.isEmpty { flushTimer?.invalidate(); flushTimer = nil; return }
+        dlog("verdict=global_dictation_outbox_flush waiting=\(files.count)")
+        for f in files { send(f.deletingPathExtension().lastPathComponent) }
+    }
+
+    private func scheduleFlush() {
+        guard flushTimer == nil else { return }
+        flushTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.flushOutbox() }
     }
 
     private func chime(_ name: String) {
@@ -481,7 +551,11 @@ final class DictationBar {
         if shows == .message { pill = .zero }
         view.pillRect = pill
         view.labelRect = lab
-        if animated {
+        // A test copy places the bar at once: a window animation advances only on
+        // display refresh, so with the Mac's displays asleep the snap never
+        // finished and the bar stayed where it was dropped (2026-12-12, two
+        // displays asleep at night; the same build passed that morning).
+        if animated && !desktopTestMode {
             NSAnimationContext.runAnimationGroup { c in
                 c.duration = 0.14
                 c.timingFunction = CAMediaTimingFunction(name: .easeOut)
