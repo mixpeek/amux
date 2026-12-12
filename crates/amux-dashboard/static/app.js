@@ -12068,6 +12068,16 @@ function toggleTabCustomizer() {
   }
 }
 
+// AN X CLOSES EITHER TAB LIST (Ethan, 2026-12-12). On a phone the list is a
+// bottom sheet that covers the page, and the only way out was the ⊞ that opened
+// it or a tap outside, neither obvious. The X sits beside the filter, which is
+// sticky, so it stays in reach however far the list scrolls.
+function _tabCustCloseHtml(onclick) {
+  return '<button type="button" class="modal-close tab-cust-close" aria-label="Close tab list" onclick="' + onclick + '">&times;</button>';
+}
+function closeTabCustomizer() { if (_tabCustomizerOpen) toggleTabCustomizer(); }
+function closePeekTabCustomizer() { if (_peekTabCustomizerOpen) togglePeekTabCustomizer(); }
+
 // Keep the open menu inside the viewport (AC-403).
 //
 // The desktop rule had no max-height and no overflow, so 21 rows rendered 680px
@@ -12113,7 +12123,8 @@ function _renderTabCustomizerMenu() {
   const orderedTabs = tabOrder.map(id => ALL_TABS.find(t => t.id === id)).filter(Boolean);
   let html = '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
     + '<input type="text" id="tab-cust-search" class="input" placeholder="Filter tabs…" '
-    + 'style="width:100%;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterTabCustomizer(this.value)">'
+    + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterTabCustomizer(this.value)">'
+    + _tabCustCloseHtml('closeTabCustomizer()')
     + '</div>';
   html += orderedTabs.map(t => {
     const checked = !hiddenTabs.has(t.id);
@@ -12626,7 +12637,8 @@ function _renderPeekTabCustomizer() {
   const ordered = peekTabOrder.map(id => PEEK_TABS.find(t => t.id === id)).filter(Boolean);
   let html = '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
     + '<input type="text" id="peek-tab-cust-search" class="input" placeholder="Filter tabs\u2026" '
-    + 'style="width:100%;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterPeekTabCustomizer(this.value)">'
+    + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterPeekTabCustomizer(this.value)">'
+    + _tabCustCloseHtml('closePeekTabCustomizer()')
     + '</div>';
   html += '<div class="tab-customizer-item required" onclick="event.stopPropagation()" style="opacity:0.7;">'
     + '<span style="padding:0 var(--space-1) 0 0;color:var(--dim);">\uD83D\uDCCC</span><input type="checkbox" checked disabled> Terminal (pinned)</div>';

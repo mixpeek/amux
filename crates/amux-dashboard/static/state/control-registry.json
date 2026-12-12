@@ -7704,6 +7704,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "closePeekTabCustomizer": {
+      "kind": "command.closePeekTabCustomizer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "closeTabCustomizer": {
+      "kind": "command.closeTabCustomizer",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "closeVault": {
       "kind": "command.closeVault",
       "feedback_required": true,

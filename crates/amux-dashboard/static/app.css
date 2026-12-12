@@ -4405,7 +4405,9 @@
   #peek-tab-customizer-menu { position: fixed; z-index: 300; }
   .tab-cust-search-wrap {
     padding: var(--space-1-5) var(--space-2-5) var(--space-1); position: sticky; top: 0; background: var(--card); z-index: 1;
+    display: flex; align-items: center; gap: var(--space-1);
   }
+  .tab-cust-search-wrap .tab-cust-close { flex-shrink: 0; min-height: 44px; padding: 0; }
   .tab-customizer-item {
     display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1-5) var(--space-3-5);
     font-size: var(--fs-md); cursor: pointer; color: var(--text); user-select: none;

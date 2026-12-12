@@ -213,3 +213,28 @@ for (const zoom of [90, 120, 150]) {
     expect(Math.abs(mt - g.b[3]), `menu not directly under ⊞: ${JSON.stringify(g)}`).toBeLessThan(12);
   });
 }
+
+// Ethan, 2026-12-12: "add an X to these tab list drop downs on home and worker
+// details page". Both lists close from their own X, and reopen from the ⊞ after.
+test('an X closes the worker tab list and the home tab list', async ({ page }) => {
+  await openPeek(page);
+  const peekMenu = page.locator('#peek-tab-customizer-menu');
+  await page.locator('#peek-tab-customize').click();
+  await expect(peekMenu).toBeVisible();
+  await peekMenu.getByRole('button', { name: 'Close tab list' }).click();
+  await expect(peekMenu, 'the X left the worker tab list open').toBeHidden();
+  await page.locator('#peek-tab-customize').click();
+  await expect(peekMenu, 'the ⊞ did not reopen the list after the X').toBeVisible();
+  await peekMenu.getByRole('button', { name: 'Close tab list' }).click();
+  await expect(peekMenu).toBeHidden();
+
+  await page.evaluate(() => (window as any).closePeek && (window as any).closePeek());
+  const homeBtn = page.locator('.tab-customize-wrap > .tab-customize-btn');
+  const homeMenu = page.locator('#tab-customizer-menu');
+  await homeBtn.click();
+  await expect(homeMenu).toBeVisible();
+  await homeMenu.getByRole('button', { name: 'Close tab list' }).click();
+  await expect(homeMenu, 'the X left the home tab list open').toBeHidden();
+  await homeBtn.click();
+  await expect(homeMenu, 'the ⊞ did not reopen the list after the X').toBeVisible();
+});
