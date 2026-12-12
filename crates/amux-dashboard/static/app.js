@@ -88397,13 +88397,23 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
   if (cx.editing === ref) body.body = cx.editText;
   if (it.kind !== 'email') {
     // A message amux sends itself: the approval carries the time and any edit.
-    const err = await _obDecideOne(it, 'approve', '', body, where);
+    let err = await _obDecideOne(it, 'approve', '', body, where);
+    if (err && err.repeat) {
+      // A repeat is scheduled the way it is approved: only on the owner's Send anyway.
+      err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
+        ? await _obDecideOne(it, 'approve', '', { ...body, override_duplicate: true }, where)
+        : { why: 'it repeats an earlier send; left waiting' };
+    }
     if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
     else showToast('Not scheduled: ' + (err.why || err));
     await _obLoad(false, where);
     return;
   }
-  const r = await _obEmailRelease(it.id, body);
+  let r = await _obEmailRelease(it.id, body);
+  if (!r.ok && r.d && r.d.code === 'repeat_needs_override'
+      && await showConfirm(_obRepeatText({ repeat: r.d.repeats || [], why: r.d.error }), 'Send anyway', true)) {
+    r = await _obEmailRelease(it.id, { ...body, override_duplicate: true });
+  }
   if (r.ok && r.d.scheduled) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(r.d.send_at)); }
   else showToast('Not scheduled: ' + (r.d.error || ('HTTP ' + r.status)));
   await _obLoad(false, where);
