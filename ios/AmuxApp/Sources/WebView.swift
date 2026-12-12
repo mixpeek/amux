@@ -646,7 +646,21 @@ struct WebView: UIViewRepresentable {
                     stopReconnectProbe()
                     parent.offline = nil
                 }
+                reportPendingTermination(webView)
             }
+            lastFinishAt = Date()
+        }
+
+        /// Send the killed page's beacon from the page that replaced it.
+        private func reportPendingTermination(_ webView: WKWebView) {
+            guard let beacon = pendingTermination,
+                  let data = try? JSONSerialization.data(withJSONObject: beacon),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            pendingTermination = nil
+            let js = "(function(){try{fetch((typeof API!=='undefined'?API:'')+'/api/client-debug',{method:'POST',"
+                + "headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify(\(json))})"
+                + ".catch(function(){});}catch(e){}})()"
+            webView.evaluateJavaScript(js)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -678,8 +692,19 @@ struct WebView: UIViewRepresentable {
             logger.debug("Server redirect → \(webView.url?.absoluteString ?? "nil")")
         }
 
+        /// A page whose process iOS killed (usually memory) cannot report
+        /// itself; the next page load does. Owner, 2026-12-12: "when i scroll
+        /// to the right on the board the ios app just breaks", which left no
+        /// trace on the server until this beacon.
+        private var pendingTermination: [String: Any]?
+        private var lastFinishAt: Date?
+
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             logger.fault("WebContent process terminated — reloading")
+            pendingTermination = ["kind": "ios-webcontent-terminated", "verdict": "page_process_killed",
+                                  "view": webView.url?.fragment ?? "",
+                                  "page_up_s": lastFinishAt.map { Int(Date().timeIntervalSince($0)) } ?? -1,
+                                  "measured": true, "n_considered": 1]
             // The page is gone, so an offline reload falls back to the saved
             // copy instead of keeping a page that no longer exists.
             showingDashboard = false

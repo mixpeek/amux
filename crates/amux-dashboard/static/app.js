@@ -19396,7 +19396,7 @@ function _renderPeekIssuesBody() {
   const allScope = _peekIssuesAllSessions;
   // The per-session panel shows the lane's FULL record including archived, so
   // it is the second consumer that needs the lazy set (AMUX-2271).
-  if (!allScope) _ensureArchived();
+  if (!allScope) _ensureArchived({session: peekSession});
   const scoped = _bqHideDiscarded(_bqHideArchived(
     // Per-session panel shows the FULL record — every column, archived
     // included (Ethan: "all columns visible when I click each session").
@@ -49592,18 +49592,46 @@ function _renderBoardArchivedSection(container) {
   container.appendChild(wrap);
 }
 
-async function _ensureArchived() {
-  // One in-flight fetch at a time; refresh at most once a minute, since the
-  // age-archive sweep only moves cards every few hours.
+// NEVER THE WHOLE ARCHIVE (Ethan, 2026-12-12: "when i scroll to the right on
+// the board the ios app just breaks"). This fetched every archived card with
+// every description and log, 91 MB of JSON for 11k cards, on every render of
+// a worker's Board panel and on any id search. The iPhone app's page reloaded
+// five seconds after each such pull (board_full_dump, then chrome-tab-restore,
+// twice). Now: a worker's panel loads that worker's archive (0.16 MB for one
+// lane), an id loads that card, words go to the server's matcher, and an
+// unscoped view loads the same bounded slice the Archived section shows. Each
+// load merges into what is held, keyed by scope, so one scope never wipes
+// another's cards.
+const _archivedScopesAt = new Map();
+function _archivedFetchUrl(opts) {
+  const o = opts || {};
+  const q = String(o.q || boardSearchQuery || '');
+  const sess = o.session || _archivedScope();
+  if (sess) return {key: 'session:' + sess, url: '/api/board?archived=1&session=' + encodeURIComponent(sess) + '&done_limit=0&full=1'};
+  const id = (q.match(_BQ_ID_RE) || [])[0];
+  if (id) return {key: 'id:' + id.toUpperCase(), url: '/api/board?ids=' + encodeURIComponent(id.toUpperCase()) + '&full=1'};
+  const words = (_bqParse(q).text || []).filter(t => !t.neg).map(t => t.t).join(' ').trim();
+  if (words) return {key: 'match:' + words.toLowerCase(), url: '/api/board?archived=1&match=' + encodeURIComponent(words) + '&done_limit=0&full=1&limit=' + _ARCHIVED_SLICE};
+  return {key: 'slice', url: '/api/board?archived=1&done_limit=0&full=1&limit=' + _ARCHIVED_SLICE};
+}
+async function _ensureArchived(opts) {
+  // One in-flight fetch at a time; a scope refreshes at most once a minute,
+  // since the age-archive sweep only moves cards every few hours.
   if (_archivedLoading) return _archivedLoading;
-  if (boardArchived.length && (Date.now() - _archivedAt) < 60000) return;
+  const want = _archivedFetchUrl(opts);
+  if (Date.now() - (_archivedScopesAt.get(want.key) || 0) < 60000) return;
   _archivedLoading = (async () => {
     try {
-      const r = await fetch(API + '/api/board?archived=1&done_limit=0&full=1');
+      const r = await fetch(API + want.url);
       const d = await r.json();
       if (Array.isArray(d)) {
-        boardArchived = d.filter(i => i.archived);
+        const got = d.filter(i => i.archived);
+        const byId = new Map(boardArchived.map(i => [i.id, i]));
+        got.forEach(i => byId.set(i.id, i));
+        boardArchived = [...byId.values()];
+        _archivedScopesAt.set(want.key, Date.now());
         _archivedAt = Date.now();
+        try { window._clientDebug?.('board-archived-load', {scope: want.key.split(':')[0], rows: got.length, held: boardArchived.length, measured: true, n_considered: d.length}); } catch (_) {}
         boardItems = _mergeArchived(boardItems.filter(i => !i.archived));
         renderBoard();
         if (typeof renderPeekIssues === 'function' && document.getElementById('peek-issues-list')) {
@@ -58298,7 +58326,7 @@ function _bqHideArchived(items, q) {
   // it; the fetch re-renders when it lands. Hooking the trigger anywhere else
   // would be a second mechanism, which is exactly how the owner-filter and the
   // query ended up disagreeing.
-  _ensureArchived();
+  _ensureArchived({q});
   return items;
 }
 
@@ -59762,8 +59790,14 @@ function _renderBoardColumnsInto(host, items, scope) {
         const _g = Array.isArray(stObj.gate) ? stObj.gate : [];
         const _explicit = (stObj.mode || 'implicit') === 'explicit';
         if (_g.length || _explicit) {
-          html += '<div class="col-gate-crit">';
-          html += '<div class="col-gate-crit-h">To move a card <b>into ' + esc(stObj.label) + '</b>:</div>';
+          // FOLDED ON A PHONE (Ethan, 2026-12-12: "fix the ux of board view").
+          // Open, the box took 130px at the top of every column and pushed the
+          // first card ~590px down a 812px screen. A phone shows the one-line
+          // summary and opens it on a tap; a wider screen keeps it open.
+          const _critOpen = !(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
+          html += '<details class="col-gate-crit"' + (_critOpen ? ' open' : '') + '>';
+          html += '<summary class="col-gate-crit-h">To move a card <b>into ' + esc(stObj.label) + '</b>'
+               + (_critOpen ? ':' : ' (' + (_g.length || 'no') + ' rule' + (_g.length === 1 ? '' : 's') + ')') + '</summary>';
           if (_g.length) {
             html += '<ul class="col-gate-crit-l">'
                   + _g.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>';
@@ -59773,7 +59807,7 @@ function _renderBoardColumnsInto(host, items, scope) {
           html += '<div class="col-gate-crit-f">column default'
                + (_explicit ? ' &middot; <span class="col-gate-optin">opt-in only</span>' : '')
                + ' &middot; a card&rsquo;s type may require different criteria</div>';
-          html += '</div>';
+          html += '</details>';
         }
       }
     }
@@ -59927,16 +59961,25 @@ let _boardRenderPending = false;
 // (AMUX-2291/2292's complaint, AMUX-2425). When a text term is present, fetch
 // the FULL board once (cached 60s) and let the same matcher scan all of it —
 // FTS by widening the corpus, not by forking the query language.
-let _boardFullTs = 0, _boardFullLoading = false;
+let _boardFullTs = 0, _boardFullLoading = false, _boardFullWords = '';
 function _boardEnsureFull() {
   const q = (boardSearchQuery || '').trim();
   const hasText = q && _bqParse(q).text.length > 0;
-  if (!hasText || _boardFullLoading || Date.now() - _boardFullTs < 60000) return;
+  // Each set of words is its own server search, so the minute's cache is per
+  // words: a new search loads at once, the same one at most once a minute.
+  const wordsNow = hasText ? _bqParse(q).text.filter(t => !t.neg).map(t => t.t).join(' ').toLowerCase() : '';
+  if (!hasText || !wordsNow || _boardFullLoading || (wordsNow === _boardFullWords && Date.now() - _boardFullTs < 60000)) return;
   _boardFullLoading = true;
   // The full set replaces the list, so it must not land over an edit, move
   // or create made while it loaded (it wiped them until the next refresh).
   const epoch = _boardSnapshotEpoch;
-  fetch(API + '/api/board?done_limit=0&full=1', { headers: _authHeaders() })
+  // THE SERVER MATCHES, NOT THE PHONE (2026-12-12). This pulled the whole
+  // board with every desc and log to search it here, hundreds of MB on a
+  // phone. `match=` runs the same every-word test over id, title and desc on
+  // the server; the hits are bounded and MERGED into what the board holds,
+  // never replacing it, so a search cannot drop cards the board showed.
+  const words = _bqParse(q).text.filter(t => !t.neg).map(t => t.t).join(' ');
+  fetch(API + '/api/board?match=' + encodeURIComponent(words) + '&done_limit=0&full=1&limit=500', { headers: _authHeaders() })
     .then(r => r.json())
     .then(d => {
       if (!Array.isArray(d)) return;
@@ -59945,7 +59988,10 @@ function _boardEnsureFull() {
         try { window._clientDebug?.('board-race', {verdict: 'board_full_load_superseded', measured: true, n_considered: d.length}); } catch (_) {}
         return;
       }
-      boardItems = d; _boardFullTs = Date.now(); renderBoard(); _nudgeWorkersOnBoardChange();
+      const byId = new Map((boardItems || []).map(i => [i.id, i]));
+      d.forEach(i => byId.set(i.id, i));
+      boardItems = [...byId.values()]; _boardFullTs = Date.now(); _boardFullWords = wordsNow; renderBoard(); _nudgeWorkersOnBoardChange();
+      try { window._clientDebug?.('board-search-load', {rows: d.length, held: boardItems.length, measured: true, n_considered: d.length}); } catch (_) {}
     })
     .catch(() => {})
     .finally(() => { _boardFullLoading = false; });
