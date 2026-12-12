@@ -621,5 +621,7 @@ mod tests {
         assert_eq!(capture_skip_reason(CaptureFacts { peer_coordination: true, ..ok }), "peer_coordination");
         assert_eq!(capture_skip_reason(CaptureFacts { informational: true, ..ok }), "informational_query");
         assert_eq!(capture_skip_reason(CaptureFacts { titled_or_qualifier: false, ..ok }), "control_prompt");
+        // Both fail: the reason follows capture_pending's own order, title first.
+        assert_eq!(capture_skip_reason(CaptureFacts { titled_or_qualifier: false, informational: true, ..ok }), "control_prompt");
     }
 }

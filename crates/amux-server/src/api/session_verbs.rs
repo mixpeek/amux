@@ -9267,10 +9267,10 @@ pub(crate) fn capture_skip_reason(f: CaptureFacts) -> &'static str {
         "not_landed"
     } else if f.peer_coordination {
         "peer_coordination"
-    } else if f.informational {
-        "informational_query"
     } else if !f.titled_or_qualifier {
         "control_prompt"
+    } else if f.informational {
+        "informational_query"
     } else {
         "unclassified"
     }
