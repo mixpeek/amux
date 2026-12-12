@@ -7296,6 +7296,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_wkNameLinkClick": {
+      "kind": "command._wkNameLinkClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_workFrontierFor": {
       "kind": "command._workFrontierFor",
       "feedback_required": true,

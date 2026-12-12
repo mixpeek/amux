@@ -20779,7 +20779,7 @@ function _chatReconnect() {
 // linkifier, click handler and cwd (the chat runs in its worker's peek
 // overlay), so a path behaves the same in both tabs.
 function _chatLinkify(html) {
-  return _linkifyPaths(html);
+  return _linkifyWorkerNames(_linkifyPaths(html));
 }
 
 // Markdown file links need the worker's cwd just like plain output paths.
@@ -23849,6 +23849,7 @@ let _peekModePainted = null;
 const PEEK_STEPS = {
   'ansi-to-html': { what: 'Escape the text as HTML; terminal colours become styled spans; URLs and terminal hyperlinks become links', fn: s => ansiToHtml(s) },
   'link-paths': { what: 'File and folder paths become links that open in the viewer, resolved against the worker folder', fn: s => _linkifyPaths(s) },
+  'link-workers': { what: 'Worker names become links that open that worker (@name always; a bare name when it has a -, _ or digit)', fn: s => _linkifyWorkerNames(s) },
   'tag-prompts': { what: 'Wrap each prompt as a navigable message labelled with who sent it (Human, Harness, a peer), for the filters and up/down keys. Prompt marker per provider: Claude ❯, Codex ›, Gemini >; the Codex composer (workspace/sandbox/model line) is recognised here', fn: s => highlightPrompts(s) },
   'tag-prompts-thin': { what: 'Thin mode: label each prompt with its sender, leaving the text exactly as the terminal drew it', fn: s => highlightPrompts(s, { thin: true }) },
   'collapse-tool-calls': { what: 'Claude Code: each tool call (⏺ Bash(…), ⏺ Read(…)) becomes a collapsed accordion; replies stay open', fn: s => _wrapToolCalls(s) },
@@ -23865,13 +23866,13 @@ const PEEK_STEPS = {
 // before this list existed). `composer` names how the live screen's input box
 // is found: 'claude' (❯ between rules, then the footer) or 'none' (the
 // provider's composer is recognised inside tag-prompts, or it has none).
-const _PEEK_FULL = ['ansi-to-html', 'link-paths', 'tag-prompts', 'collapse-tool-calls', 'fit-rules', 'scroll-box-blocks', 'hang-indent'];
+const _PEEK_FULL = ['ansi-to-html', 'link-paths', 'link-workers', 'tag-prompts', 'collapse-tool-calls', 'fit-rules', 'scroll-box-blocks', 'hang-indent'];
 const _PEEK_FULL_NO_CALLS = _PEEK_FULL.filter(id => id !== 'collapse-tool-calls');
 // Thin keeps tables in their own sideways scroller too (Ethan, 2026-10-11,
 // gtm-engine's 173-column "Inbound audit" table): the peek wraps any line wider
 // than the view, and a wrapped table breaks every border and cell mid-row.
 // Last, after prompt tagging, the same order as the full pipeline.
-const _PEEK_COMMON = { thin: ['ansi-to-html', 'link-paths', 'fit-rules', 'tag-prompts-thin', 'scroll-box-blocks'], 'thin-composer': ['ansi-to-html', 'link-paths', 'fit-rules'], footer: ['ansi-to-html'] };
+const _PEEK_COMMON = { thin: ['ansi-to-html', 'link-paths', 'link-workers', 'fit-rules', 'tag-prompts-thin', 'scroll-box-blocks'], 'thin-composer': ['ansi-to-html', 'link-paths', 'fit-rules'], footer: ['ansi-to-html'] };
 const PEEK_PIPELINES = {
   claude: Object.assign({ full: _PEEK_FULL, composer: 'claude' }, _PEEK_COMMON),
   codex: Object.assign({ full: _PEEK_FULL_NO_CALLS, composer: 'none' }, _PEEK_COMMON),
@@ -31448,6 +31449,94 @@ function _linkifyCardIds(safeHtml) {
   } catch (e) { return safeHtml; }
 }
 
+// WORKER NAMES ARE LINKS (owner, 2026-12-10: "anytime a worker references
+// another worker by name, that name is a link"). Runs on ALREADY-BUILT html: a
+// name amux knows (the live worker list, plus any worker the post itself
+// @-mentions) becomes the same .md-worker-link a markdown @worker is, so the
+// hover card and status dot come with it, and a click opens the worker.
+// `@name` always links. A bare name links only when it cannot be an ordinary
+// word (it has a -, _ or digit: `amux-trial-sync`), so a worker called `amux`
+// does not turn every "amux" in prose into a link. Text inside a link, a code
+// block or a person mention, and a name inside a path (`/x/name/`,
+// `name.md`) stay text.
+let _wkNameRe = null, _wkNameReKey = '';
+function _wkNameRegex(names) {
+  const key = names.join('\n');
+  if (key !== _wkNameReKey) {
+    _wkNameReKey = key;
+    const alt = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    _wkNameRe = alt ? new RegExp('(?<![\\w.\\/@-])(@?)(' + alt + ')(?![\\w-]|\\.\\w|\\/)', 'g') : null;
+  }
+  return _wkNameRe;
+}
+function _linkifyWorkerNames(html, extra) {
+  try {
+    if (!html) return html;
+    const set = new Set();
+    (typeof sessions !== 'undefined' && Array.isArray(sessions) ? sessions : []).forEach(s => { if (s && s.name) set.add(String(s.name)); });
+    (extra || []).forEach(n => { if (n) set.add(String(n)); });
+    // Longest first, so `amux-a-b` wins over `amux-a`.
+    const re = _wkNameRegex([...set].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)));
+    if (!re) return html;
+    re.lastIndex = 0;
+    if (!re.test(html)) return html;   // the common case: no name, nothing to do
+    // A string pass, not a DOM parse: the terminal view runs this on every
+    // frame of a long scrollback. Text between tags is checked; text inside
+    // a link, a code block, a button, a textarea or a person mention chip is
+    // not (a stack of open skip tags, spans counted so a chip's close is found).
+    const parts = String(html).split(/(<[^>]*>)/);
+    const skip = [];      // open skip elements: 'a', 'pre', 'button', 'textarea', or 'span'
+    const spans = [];     // per open span: true when it is a person chip
+    let made = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p) continue;
+      if (p[0] === '<') {
+        const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(p);
+        if (!m) continue;
+        const tag = m[2].toLowerCase(), close = !!m[1];
+        if (tag === 'span') {
+          if (close) { if (spans.pop()) skip.pop(); }
+          else if (!/\/>$/.test(p)) { const chip = /\bclass="[^"]*\bcv-mention\b/.test(p); spans.push(chip); if (chip) skip.push('span'); }
+        } else if (tag === 'a' || tag === 'pre' || tag === 'button' || tag === 'textarea') {
+          if (close) { const at = skip.lastIndexOf(tag); if (at >= 0) skip.splice(at, 1); }
+          else skip.push(tag);
+        }
+        continue;
+      }
+      if (skip.length) continue;
+      re.lastIndex = 0;
+      parts[i] = p.replace(re, (all, at, name) => {
+        if (!at && !/[-_\d]/.test(name)) return all;
+        made++;
+        return '<a class="md-worker-link wk-name-link" href="#peek=' + encodeURIComponent(name) + '" data-worker="' + esc(name)
+          + '" title="Open ' + esc(name) + '" onclick="return _wkNameLinkClick(event,this)">'
+          + '<span class="md-worker-dot" data-status="' + esc(typeof _mdWorkerDotStatus === 'function' ? _mdWorkerDotStatus(name) : 'none') + '" aria-hidden="true"></span>'
+          + at + esc(name) + '</a>';
+      });
+    }
+    return made ? parts.join('') : html;
+  } catch (e) { console.warn('worker-name links skipped', e); return html; }
+}
+// A plain click opens the worker; ⌘/Ctrl/middle click keeps the browser's own
+// new-tab behaviour (the href is the worker's #peek= deep link). The row or
+// post the link sits in never sees the click.
+function _wkNameLinkClick(e, a) {
+  e.stopPropagation();
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return true;
+  e.preventDefault();
+  const name = a.dataset.worker || '';
+  const known = _mdWorkerKnown(name);
+  fetch(API + '/api/client-debug', { method: 'POST', _skipOutbox: true, keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'worker-name-link', verdict: known ? 'opened' : 'unknown-worker', measured: true, n_considered: 1, ver: APP_VER }) })
+    .catch(err => console.warn('worker-name-link beacon failed', err));
+  _wkHoverHide();
+  if (!known) { showToast('No worker named ' + name + ' is running here'); return false; }
+  openPeek(name);
+  if (typeof _navSoon === 'function') _navSoon();
+  return false;
+}
+
 // Schedule ids in Messages are navigation, not inert provenance. Scheduler
 // deliveries already stamp `[SCHED-N]` into origin; leaving that token as plain
 // text forced the reader to copy it, change tabs, and search manually. Load the
@@ -31889,7 +31978,7 @@ function _cmdHistItemHTML(e, ctx) {
   const _matches = _mq && safe.toLowerCase().includes(_mq.trim().toLowerCase());
   const _collapsed = _msgCollapsed.has(_pk) && !_matches;
   const caret = `<button class="msg-caret" aria-expanded="${!_collapsed}" title="${_collapsed ? 'Expand message' : 'Collapse message'}" onclick="_msgToggleCollapse(this,&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? '&#9656;' : '&#9662;'}</button>`;
-  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyScheduleIds(_linkifyCardIds(safe)), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${esc(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && kind === 'human' ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
+  return `<div class="${ctx.rowClass||''}" data-msg-key="${esc(_pk)}" onclick="${ctx.onOpen ? ctx.onOpen(e, enc) : `_pickCmdHistory(decodeURIComponent('${enc}'))`}" title="${esc(ctx.title || 'Click to insert into the composer')}" style="cursor:pointer;padding:var(--space-2) var(--space-3);background:${km.bg};border:1px solid var(--border);border-left:3px solid ${km.color};border-radius:var(--radius-md);font-size:var(--fs-lg);color:var(--text);transition:border-color 0.15s;display:flex;gap:var(--space-1-5);align-items:flex-start;position:relative;" onmouseenter="this.style.borderColor='${km.color}'" onmouseleave="this.style.borderColor='var(--border)'"><input type="checkbox" class="pm-check" ${_psel?"checked":""} onclick="${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)" title="Select for bulk resend">${caret}<div style="flex:1;min-width:0;">${meta?`<div style="margin-bottom:var(--space-1);">${meta}</div>`:''}${(ctx.taskChip !== false && session && e.ts) ? `<span class="msg-task-chip" data-task-at="${esc(session + '@' + Math.floor(e.ts / 1000))}" hidden></span>` : ''}<div class="msg-body${_collapsed?' collapsed':''}" style="white-space:pre-wrap;word-break:break-word;line-height:1.45;">${_hlSearch(_linkifyWorkerNames(_linkifyScheduleIds(_linkifyCardIds(safe))), _mq)}</div></div><div class="pm-actions"><button class="btn pm-dots" onclick="_msgMenu(this,event)" title="Actions">&#x22ef;</button><div class="msg-menu">${ctx.ownTab && _mid ? `<button class="pm-menu-pin" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_pmPin(${Number(_mid)},${!_pmPinned(_mid)})">${_pmPinned(_mid) ? 'Unpin' : 'Pin'}</button>` : ''}${ctx.ownTab ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');${ctx.toggle}(&#39;${escJs(_pk)}&#39;,event)">${_psel ? 'Unselect' : 'Select'}</button><button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgToggleCollapse(this.closest('[data-msg-key]').querySelector('.msg-caret'),&#39;${escJs(_pk)}&#39;,event)">${_collapsed ? 'Expand' : 'Collapse'}</button>${_mid ? `<button class="pm-menu-phone" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_copyMsgId('${esc(_mid)}')">Copy MSG-${esc(_mid)}</button>` : ''}` : ''}${_mid && kind === 'human' ? `<button class="msg-menu-answer" onclick="event.stopPropagation();this.closest('.msg-menu').classList.remove('open');_msgShowAnswer(${Number(_mid)})">Show answer</button>` : ''}<button onclick="event.stopPropagation();${ctx.resend}([&#39;${escJs(_pk)}&#39;])">Resend to ${esc(_target || 'session')}</button><button onclick="event.stopPropagation();_msgCopyBtn(this,&#39;${enc}&#39;)">Copy text</button><button onclick="event.stopPropagation();_ttsSpeak(decodeURIComponent(&#39;${enc}&#39;),this)">Read aloud</button>${locSess ? `<button onclick="event.stopPropagation();_msgLocate(&#39;${escJs(locSess)}&#39;,&#39;${enc}&#39;)" title="Open that worker's peek and scroll to where this was sent">Find in ${esc(locSess)}</button>` : ''}</div></div></div>`;
 }
 // What the worker answered, read from its transcript, so an answer that scrolled
 // away or sat behind a compact can be read from the message that asked for it.
@@ -81412,8 +81501,13 @@ function _cvBodyHtml(p) {
   const body = String(p.body || '');
   let h = _cvLinkPaths(renderMarkdown(body, ''));
   const me = _cvMeKey();
+  // A worker named in the post, with or without @, is a link to that worker
+  // (_linkifyWorkerNames); a worker it @-mentions links even when it is not in
+  // the live list yet. People stay highlighted spans.
+  const mentionedWorkers = (p.mentions || []).filter(k => k.indexOf('worker:') === 0).map(k => k.slice(7));
+  h = _linkifyWorkerNames(h, mentionedWorkers);
   const names = {};
-  (p.mentions || []).forEach(k => { const n = k.replace(/^(person|worker):/, ''); names[n.split('@')[0].toLowerCase()] = k; });
+  (p.mentions || []).forEach(k => { if (k.indexOf('person:') !== 0) return; const n = k.slice(7); names[n.split('@')[0].toLowerCase()] = k; });
   ((_cv.info && _cv.info.people) || []).forEach(pp => { if ((p.mentions || []).includes(pp.key)) names[pp.name.toLowerCase()] = pp.key; });
   h = h.replace(/(^|[^\w.])@([\w.\-]+)(?![^<]*>)/g, (m, pre, tok) => {
     const k = names[tok.replace(/\.$/, '').toLowerCase()];
