@@ -1,0 +1,202 @@
+"""Dictation into any app from the floating bar (owner, 2026-12-12: "make it
+as smooth as" Athena's, "across the entire Mac experience").
+
+    desktop/test/dictbar-e2e.py [path/to/Amux.app]
+
+A quiet copy of the app with the bar on (AMUX_DESKTOP_TEST_DICTBAR=1). The
+microphone is a spoken file, and the copy records the text it would paste
+instead of touching the owner's clipboard and keys. Drives amux://test/dictbar.
+
+Checks: the bar sits docked at the bottom centre of the screen; hovering says
+how to dictate; dragging it to the left, right and bottom snaps it to that
+edge and remembers it; holding 🌐 dictates the words and letting go has the
+text in well under Wispr Flow's 0.6 s median; a quick 🌐 tap dictates nothing;
+a click starts a take and a second click ends it; the take is in Dictation
+history on the server. Needs macOS 26 (on-device speech).
+"""
+import json, os, re, signal, socket, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "Amux.app")
+BIN = os.path.join(APP, "Contents", "MacOS", "amux")
+TMP = tempfile.mkdtemp(prefix="amux-dictbar-e2e-")
+CFG, LOG, ST = (os.path.join(TMP, n) for n in ("config.json", "app.log", "state.json"))
+SPEECH = os.path.join(TMP, "take.aiff")
+SAID = "Ship the pricing page today and tell the research worker when it is live."
+WISPR_MEDIAN_MS = 600
+fails = 0
+
+
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True)
+
+
+def check(label, ok, detail=""):
+    global fails
+    print(("  ok   " if ok else "  FAIL ") + label + ("" if ok else f": {detail}"))
+    fails += 0 if ok else 1
+
+
+def log():
+    return open(LOG, errors="replace").read() if os.path.exists(LOG) else ""
+
+
+# `say` run from an Intel python under Rosetta writes an empty file; arm64 first.
+if sh("arch", "-arm64", "say", "-o", SPEECH, SAID).returncode != 0:
+    sh("say", "-o", SPEECH, SAID)
+assert os.path.getsize(SPEECH) > 50000, "say wrote no speech"
+WSCTL = os.path.join(TMP, "wsctl")
+assert sh("xcrun", "swiftc", "-O", "-o", WSCTL, os.path.join(HERE, "wsctl.swift")).returncode == 0
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+SERVER = os.environ.get("AMUX_E2E_SERVER_BIN") or os.path.expanduser("~/.local/bin/amux-server-rs")
+_s = socket.socket(); _s.bind(("127.0.0.1", 0)); PORT = _s.getsockname()[1]; _s.close()
+url = f"https://localhost:{PORT}"
+SHOME = os.path.join(TMP, "home"); os.makedirs(os.path.join(SHOME, "tmux"))
+_env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+_env.update(AMUX_HOME=SHOME, AMUX_RS_PORT=str(PORT), AMUX_ISOLATED="1", AMUX_NO_SELF_ADOPT="1", TMUX_TMPDIR=os.path.join(SHOME, "tmux"),
+            AMUX_DASHBOARD_DIR=os.path.join(REPO, "crates", "amux-dashboard", "static"))
+SLOG = os.path.join(TMP, "server.log")
+server = subprocess.Popen([SERVER], env=_env, stdout=open(SLOG, "w"), stderr=subprocess.STDOUT)
+_ctx = ssl.create_default_context(); _ctx.check_hostname, _ctx.verify_mode = False, ssl.CERT_NONE
+
+
+def api(path):
+    return json.load(urllib.request.urlopen(url + path, context=_ctx, timeout=10))
+
+
+for _ in range(120):
+    try:
+        if urllib.request.urlopen(url + "/health", context=_ctx, timeout=2).status == 200:
+            break
+    except OSError:
+        pass
+    time.sleep(0.5)
+
+json.dump({"connections": [{"name": "localhost", "url": url}], "lastUrl": url, "cleanExit": True,
+           "windows": [{"url": url + "/#view=board", "frame": "{{80, 80}, {1200, 800}}"}]}, open(CFG, "w"))
+p = subprocess.Popen([BIN], env=dict(os.environ, AMUX_DESKTOP_CONFIG=CFG, AMUX_DESKTOP_TEST="1", AMUX_DESKTOP_TEST_STATE=ST,
+                                     AMUX_DESKTOP_DICTATION_FILE=SPEECH, AMUX_DESKTOP_TEST_DICTBAR="1"),
+                     stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
+
+
+def hook(h, wait=0.6):
+    sh(WSCTL, "send", str(p.pid), "amux://test/" + h)
+    time.sleep(wait)
+
+
+def js(code, timeout=15):
+    out = ST + ".js"
+    if os.path.exists(out):
+        os.remove(out)
+    hook("js-pane?i=0&code=" + urllib.parse.quote(code), 0)
+    end = time.time() + timeout
+    while time.time() < end and not os.path.exists(out):
+        time.sleep(0.05)
+    return open(out).read() if os.path.exists(out) else "no answer"
+
+
+
+def bar(op=None, wait=0.6, **kw):
+    if op:
+        hook("dictbar?" + urllib.parse.urlencode(dict(op=op, **kw)), wait)
+    for _ in range(40):
+        if os.path.exists(ST + ".dictbar"):
+            try:
+                return json.load(open(ST + ".dictbar"))
+            except ValueError:
+                pass
+        time.sleep(0.1)
+    return {}
+
+
+def rect(s):
+    x, y, w, h = map(float, re.findall(r"-?[0-9.]+", s))
+    return x, y, w, h
+
+
+def words(s):
+    return re.findall(r"[a-z]+", s.lower())
+
+
+def wait_text(prev):
+    end = time.time() + 15
+    while time.time() < end:
+        st = bar("state", 0.2)
+        if st.get("text") and st.get("text") != prev and not st.get("running"):
+            return st
+    return bar("state", 0)
+
+
+try:
+    time.sleep(4)
+    st = bar("state")
+    check("the bar shows at launch", st.get("visible") is True, st)
+    vf = json.loads(sh("osascript", "-l", "JavaScript", "-e",
+                       "ObjC.import('AppKit'); var f = $.NSScreen.mainScreen.visibleFrame;"
+                       " JSON.stringify([f.origin.x, f.origin.y, f.size.width, f.size.height])").stdout or "[0,0,0,0]")
+    x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
+    check("docked at the bottom centre", st.get("place") == "bottom" and abs((x + w / 2) - (vf[0] + vf[2] / 2)) < 2 and y - vf[1] < 12,
+          (st, vf))
+    st = bar("hover", on="1")
+    check("hovering says how to dictate", "dictate" in st.get("label", "").lower(), st)
+    bar("hover", on="0")
+    # Drag to each edge: it snaps there and the place is kept.
+    for place, px, py in (("left", vf[0] + 30, vf[1] + vf[3] / 2 + 40), ("right", vf[0] + vf[2] - 30, vf[1] + vf[3] / 2 - 60),
+                          ("bottom", vf[0] + vf[2] / 2 + 50, vf[1] + 40)):
+        st = bar("drag", x=px, y=py)
+        x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
+        at = {"left": abs(x - vf[0]) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
+              "right": abs(x + w - (vf[0] + vf[2])) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
+              "bottom": abs(y - vf[1]) < 12 and abs(x + w / 2 - (vf[0] + vf[2] / 2)) < 2}[place]
+        check(f"dragged to the {place}, it snaps to that edge", st.get("place") == place and at, st)
+    # Hold 🌐 for as long as the sentence takes to say, then let go.
+    bar("down", 0)
+    time.sleep(0.5)
+    st = bar("state", 0)
+    check("holding 🌐 shows the recording pill", st.get("shows") == "recording" and st.get("running"), st)
+    time.sleep(4.0)
+    bar("up", 0)
+    st = wait_text("")
+    got = words(st.get("text", ""))
+    want = words(SAID)
+    hit = sum(1 for wd in want if wd in got)
+    check("letting go gives the words said", hit >= len(want) - 2, st.get("text"))
+    ms = st.get("stop_to_text_ms", 99999)
+    check(f"text in {ms} ms after letting go (Wispr Flow's median is {WISPR_MEDIAN_MS})", 0 < ms < WISPR_MEDIAN_MS, ms)
+    check("the bar is back to idle", st.get("shows") in ("idle", "hover"), st)
+    first = st.get("text")
+    # A quick tap is not dictation.
+    before = log().count("verdict=global_dictation_started")
+    st = bar("tap", 0.8)
+    check("a quick 🌐 tap dictates nothing", not st.get("running") and log().count("verdict=global_dictation_started") == before, st)
+    # Click to start, click to stop.
+    st = bar("click", 1.0)
+    check("a click starts a take", st.get("running") and st.get("shows") == "recording", st)
+    time.sleep(3.5)
+    bar("click", 0)
+    st = wait_text(None)
+    check("a second click ends it with the words", hit >= 1 and len(words(st.get("text", ""))) >= len(want) - 2 and not st.get("running"), st)
+    # The server kept the take.
+    hist = []
+    for _ in range(20):
+        try:
+            hist = api("/api/dictation/history?limit=3")
+        except OSError:
+            hist = []
+        hist = hist.get("items", hist) if isinstance(hist, dict) else hist
+        if hist:
+            break
+        time.sleep(0.5)
+    check("the take is in Dictation history", bool(hist) and any("pricing" in json.dumps(e).lower() for e in hist), str(hist)[:300])
+    for line in log().splitlines():
+        if "verdict=global_dictation_started" in line or "verdict=global_dictation_done" in line:
+            print("   ", line.strip()[-200:])
+finally:
+    p.terminate()
+    server.terminate()
+    try:
+        p.wait(5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+print("dictbar-e2e:", "PASS" if fails == 0 else f"{fails} FAILED", "log:", LOG)
+sys.exit(1 if fails else 0)

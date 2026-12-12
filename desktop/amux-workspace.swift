@@ -1091,6 +1091,7 @@ extension AppDelegate {
                 }
             }
             w.changed()
+        case "/dictbar": GlobalDictation.shared.test(q.first { $0.name == "op" }?.value ?? "", q)
         case "/globe":
             if let n = Int(q.first { $0.name == "tap" }?.value ?? "") {
                 for _ in 0..<n { globeChanged(down: true); globeChanged(down: false) }

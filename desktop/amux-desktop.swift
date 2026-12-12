@@ -1254,6 +1254,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
         startWorkspaceTracking()
         startTabDragTracking()
         startGlobeKey()
+        GlobalDictation.shared.start()
         applyOpenAtLogin()
         hotKeyHandler = { [weak self] in self?.toggleVisible() }
         registerHotKey()

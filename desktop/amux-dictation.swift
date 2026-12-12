@@ -53,7 +53,11 @@ final class NativeDictation {
     func message(_ d: [String: Any], from c: DashboardWindowController) {
         let tag = (d["take"] as? String) ?? ""
         switch d["op"] as? String {
-        case "start": start(hints: (d["hints"] as? [String]) ?? [], input: (d["input"] as? String) ?? "", tag: tag, page: c)
+        case "start":
+            // Dictation into other apps uses the same words and microphone (amux-dictbar.swift).
+            GlobalDictation.shared.hints = (d["hints"] as? [String]) ?? []
+            GlobalDictation.shared.input = (d["input"] as? String) ?? ""
+            start(hints: (d["hints"] as? [String]) ?? [], input: (d["input"] as? String) ?? "", tag: tag, page: c)
         case "stop": if let s = session(tag, c) { stop(s) }
         case "cancel": if let s = session(tag, c) { cancel(s) }
         default: break
