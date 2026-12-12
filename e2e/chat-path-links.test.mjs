@@ -14,7 +14,7 @@ vm.runInContext("var peekSessionDir = '/Users/ethan/Dev/amux';"
   + "function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}"
   + "function escJs(s){return String(s).replace(/\\\\/g,'\\\\\\\\').replace(/'/g,\"\\\\'\");}", ctx);
 vm.runInContext('var _outputHrefCache = new Map();', ctx);
-for (const n of ['_isOutputFolderPath', '_resolveOutputPath', '_encodeHashPath', '_outputFileHref', '_outputFileLink', '_linkifyPaths', '_chatLinkify']) vm.runInContext(fn(n), ctx);
+for (const n of ['_isOutputFolderPath', '_resolveOutputPath', '_encodeHashPath', '_outputFileHref', '_outputFileLink', '_linkifyPaths', '_wkNameRegex', '_linkifyWorkerNames', '_chatLinkify']) vm.runInContext(fn(n), ctx);
 // A linked path is an <a> that opens through _openLinkedPath (2026-11-21: a
 // real link, so a middle click opens a tab). The path it opens is data-path.
 const links = h => [...h.matchAll(/<a class="(?:file|md)-link"([^>]*)onclick="_openLinkedPath\(this,event\)">/g)].map(m => m[1]);
