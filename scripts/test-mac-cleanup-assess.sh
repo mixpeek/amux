@@ -121,8 +121,14 @@ check "the niced share is summed from nice >= 10 only"  "1100" "$(niced_cpu_pct)
 check "load 29.4 on 28 less 11 niced cores is not over"  "no"  "$(cpu_over_after_niced 29.4 28 1100 && echo yes || echo no)"
 check "control: the same load with nothing niced is over" "yes" "$(cpu_over_after_niced 29.4 28 0 && echo yes || echo no)"
 check "an unmeasured niced share leaves the verdict"      "yes" "$(cpu_over_after_niced 29.4 28 -1 && echo yes || echo no)"
+echo "2b. queued niced work over the cores is not contention while normal work has room (cpu RCA 20261212-101111)"
+check "the normal share is summed from nice < 10 only"   "300" "$(normal_cpu_pct)"
+check "load 36.5 less 9 niced cores, normal 11 of 28 cores: not over" "no" "$(cpu_over_after_niced 36.5 28 900 1100 && echo yes || echo no)"
+check "control: the same load with normal at 24 of 28 cores is over"  "yes" "$(cpu_over_after_niced 36.5 28 900 2400 && echo yes || echo no)"
+check "an unmeasured normal share keeps the verdict"     "yes" "$(cpu_over_after_niced 36.5 28 900 -1 && echo yes || echo no)"
 NICED_PS_CMD=false
 check "a failed ps reads unmeasured, never zero"          "-1"  "$(niced_cpu_pct)"
+check "a failed ps reads the normal share unmeasured"    "-1"  "$(normal_cpu_pct)"
 NICED_PS_CMD="ps -axo nice=,%cpu="
 
 echo "2b. swap_total=0 means no swapfile was ever created, not exhaustion (MO-3629/MO-3638, 3 escalations in one day: swap_free=0.00MB, pressure=1/normal, >=90% memory free every time)"
