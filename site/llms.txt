@@ -271,7 +271,7 @@ Short silent clips of each amux feature, recorded from a real amux server on a l
 - [Skills](https://amux.io/demos/skills/): Reusable instructions any agent can run by name, with how often each is used.
 - [Map](https://amux.io/demos/map/): Pin places and lists on a map, share a list, and let agents look up and add places.
 - [Tabs and workspaces](https://amux.io/demos/tabs-workspaces/): Keep a tab per team or project, each remembering its own view, like a browser for your agents.
-- [Dictation](https://amux.io/demos/dictation/): Speak instead of typing, with a dictionary that spells your names and terms right.
+- [Dictation](https://amux.io/demos/dictation/): Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.
 - [Hotkeys](https://amux.io/demos/hotkeys/): Keyboard shortcuts and text triggers for every action, on every device.
 - [Cost](https://amux.io/demos/cost/): See what each worker, task and model costs, and what the spend produced.
 - [Metrics](https://amux.io/demos/metrics/): CPU, memory, disk and load per worker and for the whole machine.

@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- The source of /demos/dictation/demo.mp4: an animation of amux dictation on
+     a Mac, recorded at 1280x720 by scripts in the commit that added it.
+     Open it in a browser to watch it play once. ?t=<seconds> starts later. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>amux dictation</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1280px; height: 720px; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  body { background: radial-gradient(1200px 700px at 30% 20%, #3b4a6b, #1b2235 60%, #10141f); position: relative; color: #1d1d1f; }
+  .menubar { position: absolute; inset: 0 0 auto 0; height: 26px; background: rgba(255,255,255,.18); backdrop-filter: blur(20px); color: #fff; font-size: 13px; display: flex; align-items: center; gap: 18px; padding: 0 16px; }
+  .menubar b { font-weight: 600; }
+  .win { position: absolute; background: #fff; border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,.45); overflow: hidden; transition: opacity .4s, transform .4s; }
+  .titlebar { height: 38px; background: #f3f3f5; border-bottom: 1px solid #e3e3e8; display: flex; align-items: center; padding: 0 14px; gap: 8px; font-size: 13px; color: #555; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .title { margin-left: 12px; font-weight: 600; color: #333; }
+  #mail { left: 170px; top: 80px; width: 820px; height: 470px; }
+  .field { margin: 20px 26px; font-size: 22px; line-height: 1.5; min-height: 200px; color: #1d1d1f; white-space: pre-wrap; }
+  .meta { margin: 18px 26px 0; color: #888; font-size: 15px; border-bottom: 1px solid #eee; padding-bottom: 12px; }
+  .caret { display: inline-block; width: 2px; height: 26px; background: #0a84ff; vertical-align: -5px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .sel { background: #b4d5fe; }
+  #chat { left: 300px; top: 120px; width: 760px; height: 430px; opacity: 0; transform: translateY(20px); }
+  .msgs { padding: 20px 26px; font-size: 18px; color: #333; }
+  .msg { margin-bottom: 14px; } .msg b { color: #111; }
+  .composer { position: absolute; left: 20px; right: 20px; bottom: 20px; border: 1.5px solid #ddd; border-radius: 10px; padding: 14px 16px; font-size: 20px; min-height: 56px; }
+  /* The bar */
+  #bar { position: absolute; left: 618px; top: 698px; width: 44px; height: 10px; border-radius: 99px; background: rgba(20,20,20,.55); border: 1px solid rgba(255,255,255,.4);
+    transition: all .16s ease-out; display: flex; align-items: center; gap: 6px; padding: 0 12px; overflow: hidden; }
+  #bar.rec { left: 565px; top: 670px; width: 150px; height: 34px; background: rgba(15,15,15,.9); }
+  #bar.left { left: 6px; top: 316px; width: 10px; height: 44px; padding: 0; }
+  #bar.left.rec { left: 6px; top: 283px; width: 34px; height: 110px; flex-direction: column; justify-content: center; padding: 10px 0; gap: 8px; }
+  #bar.left.rec .bars { flex-direction: column; height: auto; width: 20px; }
+  #bar.left.rec .bars i { height: 3px; }
+  #bar.left.rec .time { display: none; }
+  .cursor.drag { transition: none; }
+  #bar .red { width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; flex: none; opacity: 0; }
+  #bar.rec .red { opacity: 1; }
+  #bar .bars { display: flex; gap: 2.5px; align-items: center; height: 20px; opacity: 0; }
+  #bar.rec .bars { opacity: 1; }
+  #bar .bars i { width: 3px; height: 4px; background: #fff; border-radius: 2px; transition: height .08s; }
+  #bar .time { color: rgba(255,255,255,.85); font: 500 12px ui-monospace, Menlo, monospace; margin-left: auto; opacity: 0; }
+  #bar.rec .time { opacity: 1; }
+  #bar .stop { width: 10px; height: 10px; border-radius: 2px; background: #fff; flex: none; opacity: 0; }
+  #bar.rec .stop { opacity: .9; }
+  .toast { position: absolute; left: 50%; top: 630px; transform: translateX(-50%) translateY(8px); background: rgba(15,15,15,.92); color: #fff; padding: 9px 16px; border-radius: 99px; font-size: 15px; opacity: 0; transition: all .2s; white-space: nowrap; }
+  .toast.show { opacity: 1; transform: translateX(-50%); }
+  .zones span { position: absolute; border: 2px dashed rgba(255,255,255,.75); background: rgba(0,0,0,.2); border-radius: 99px; opacity: 0; transition: opacity .15s, background .15s; }
+  .zones.show span { opacity: 1; }
+  .zones span.hot { border-color: #0a84ff; background: rgba(10,132,255,.35); }
+  #zb { left: 520px; top: 660px; width: 240px; height: 44px; } #zl { left: 8px; top: 218px; width: 44px; height: 240px; } #zr { left: 1228px; top: 218px; width: 44px; height: 240px; }
+  .key { position: absolute; left: 70px; top: 600px; width: 74px; height: 64px; border-radius: 12px; background: #f5f5f7; box-shadow: 0 4px 0 #b9b9bf, 0 10px 30px rgba(0,0,0,.4);
+    font-size: 16px; color: #333; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 8px 10px; opacity: 0; transition: all .12s; }
+  .key.show { opacity: 1; } .key.down { transform: translateY(4px); box-shadow: 0 0 0 #b9b9bf, 0 6px 20px rgba(0,0,0,.4); background: #e6e6ea; }
+  .cap { position: absolute; left: 0; right: 0; top: 572px; text-align: center; color: #fff; font-size: 30px; font-weight: 650; letter-spacing: -.01em; text-shadow: 0 2px 20px rgba(0,0,0,.5); opacity: 0; transition: opacity .3s; }
+  .cap.show { opacity: 1; }
+  .said { position: absolute; left: 0; right: 0; top: 618px; text-align: center; color: rgba(255,255,255,.75); font-size: 20px; font-style: italic; opacity: 0; transition: opacity .25s; }
+  .said.show { opacity: 1; }
+  .cursor { position: absolute; width: 22px; height: 22px; left: 900px; top: 400px; transition: left .6s ease-in-out, top .6s ease-in-out; z-index: 20; }
+  .end { position: absolute; inset: 0; background: #10141f; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; transition: opacity .5s; }
+  .end.show { opacity: 1; }
+  .end h1 { font-size: 54px; margin: 0 0 14px; letter-spacing: -.02em; } .end p { font-size: 24px; color: #aab; margin: 0; }
+</style>
+</head>
+<body>
+<div class="menubar"><b></b><b>Mail</b><span>File</span><span>Edit</span><span>View</span><span>Message</span><span style="margin-left:auto">Fri 9:41 AM</span></div>
+
+<div class="win" id="mail">
+  <div class="titlebar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="title">New Message</span></div>
+  <div class="meta">To: Dana &nbsp;·&nbsp; Subject: Pricing page</div>
+  <div class="field" id="field"><span class="caret"></span></div>
+</div>
+
+<div class="win" id="chat">
+  <div class="titlebar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="title"># launch</span></div>
+  <div class="msgs"><div class="msg"><b>Dana</b> &nbsp;Pricing page is up on staging.</div><div class="msg"><b>Sam</b> &nbsp;Looks good to me.</div></div>
+  <div class="composer" id="composer"><span class="caret"></span></div>
+</div>
+
+<div class="zones" id="zones"><span id="zb"></span><span id="zl"></span><span id="zr"></span></div>
+<div id="bar"><span class="red"></span><span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="time" id="time">0:00</span><span class="stop"></span></div>
+<div class="toast" id="toast"></div>
+<div class="key" id="key"><span style="font-size:13px">fn</span><span>🌐</span></div>
+<div class="cap" id="cap"></div>
+<div class="said" id="said"></div>
+<svg class="cursor" id="cursor" viewBox="0 0 22 22"><path d="M3 2 L3 18 L7.5 14 L10.5 20.5 L13 19.4 L10 13 L16 13 Z" fill="#000" stroke="#fff" stroke-width="1.4"/></svg>
+<div class="end" id="end"><h1>Dictate into any app</h1><p>amux on the Mac, in the browser and on iPhone. It learns the words you fix.</p></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let levelTimer = 0, clock = 0;
+function cap(t) { const c = $('cap'); if (!t) { c.classList.remove('show'); return; } c.textContent = t; c.classList.add('show'); }
+function said(t) { const s = $('said'); if (!t) { s.classList.remove('show'); return; } s.textContent = '“' + t + '”'; s.classList.add('show'); }
+function rec(on) {
+  $('bar').classList.toggle('rec', on);
+  clearInterval(levelTimer); clearInterval(clock);
+  if (on) {
+    let t0 = Date.now();
+    const up = $('bar').classList.contains('left');
+    levelTimer = setInterval(() => document.querySelectorAll('#bars i').forEach(i => { const v = (4 + Math.random() * 16) + 'px'; if (up) { i.style.width = v; i.style.height = '3px'; } else { i.style.height = v; } }), 90);
+    clock = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('time').textContent = '0:0' + s; }, 250);
+  }
+}
+function setField(el, html) { el.innerHTML = html + '<span class="caret"></span>'; }
+function toast(t) { const e = $('toast'); if (!t) { e.classList.remove('show'); return; } e.textContent = t; e.classList.add('show'); }
+function cursorTo(x, y) { $('cursor').style.left = x + 'px'; $('cursor').style.top = y + 'px'; }
+
+async function run() {
+  await sleep(600);
+  cap('Hold fn in any app');
+  $('key').classList.add('show');
+  await sleep(1300);
+  $('key').classList.add('down');
+  await sleep(200);
+  rec(true);
+  await sleep(500);
+  said('Hi Dana, can you ping mix peak about the pricing page today?');
+  await sleep(3400);
+  $('key').classList.remove('down');
+  rec(false);
+  said('');
+  // The text arrives at the caret as the key comes up.
+  await sleep(120);
+  setField($('field'), 'Hi Dana, can you ping mix peak about the pricing page today?');
+  cap('Text at your cursor in a tenth of a second');
+  await sleep(2400);
+  $('key').classList.remove('show');
+  cap('Fix a word once');
+  cursorTo(430, 150);
+  await sleep(800);
+  setField($('field'), 'Hi Dana, can you ping <span class="sel">mix peak</span> about the pricing page today?');
+  await sleep(700);
+  for (const part of ['M', 'Mi', 'Mix', 'Mixp', 'Mixpe', 'Mixpee', 'Mixpeek']) { setField($('field'), 'Hi Dana, can you ping ' + part + ' about the pricing page today?'); await sleep(110); }
+  await sleep(500);
+  cap('amux learns it');
+  toast('Learned “Mixpeek” · click to undo');
+  await sleep(2600);
+  toast('');
+  cap('Drag the bar to any edge');
+  cursorTo(640, 700);
+  await sleep(900);
+  $('zones').classList.add('show');
+  $('zb').classList.add('hot');
+  const bar = $('bar');
+  bar.style.transition = 'none';
+  $('cursor').classList.add('drag');
+  const path = [[640, 700], [500, 600], [300, 480], [140, 400], [40, 345]];
+  for (const [x, y] of path) {
+    cursorTo(x, y);
+    bar.style.left = (x - 22) + 'px'; bar.style.top = (y - 5) + 'px';
+    $('zb').classList.toggle('hot', y > 560); $('zl').classList.toggle('hot', y <= 560);
+    await sleep(260);
+  }
+  await sleep(300);
+  $('cursor').classList.remove('drag');
+  bar.style.transition = ''; bar.style.left = ''; bar.style.top = '';
+  bar.classList.add('left');
+  $('zones').classList.remove('show');
+  await sleep(1500);
+  // Another app: the word comes out right.
+  cap('Next time it is right, everywhere');
+  $('chat').style.opacity = 1; $('chat').style.transform = 'none';
+  cursorTo(980, 300);
+  await sleep(1000);
+  $('key').classList.add('show', 'down');
+  rec(true);
+  said('Ask Mixpeek for the launch deck.');
+  await sleep(2200);
+  $('key').classList.remove('down'); rec(false); said('');
+  await sleep(120);
+  setField($('composer'), 'Ask Mixpeek for the launch deck.');
+  await sleep(2200);
+  $('key').classList.remove('show');
+  cap('');
+  $('end').classList.add('show');
+  await sleep(3000);
+  document.title = 'done';
+}
+run();
+</script>
+</body>
+</html>

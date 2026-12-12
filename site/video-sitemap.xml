@@ -191,10 +191,10 @@
   <url>
     <loc>https://amux.io/demos/dictation/</loc>
     <video:video>
-      <video:thumbnail_loc>https://amux.io/demos/dictation/poster.jpg?v=7923cca3</video:thumbnail_loc>
+      <video:thumbnail_loc>https://amux.io/demos/dictation/poster.jpg?v=d1c7a7e1</video:thumbnail_loc>
       <video:title>Dictation | amux demo</video:title>
-      <video:description>Speak instead of typing, with a dictionary that spells your names and terms right.</video:description>
-      <video:content_loc>https://amux.io/demos/dictation/demo.mp4?v=7923cca3</video:content_loc>
+      <video:description>Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.</video:description>
+      <video:content_loc>https://amux.io/demos/dictation/demo.mp4?v=d1c7a7e1</video:content_loc>
       <video:publication_date>2026-12-12</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>

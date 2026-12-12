@@ -4,15 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dictation | amux demo</title>
-<meta name="description" content="Speak instead of typing, with a dictionary that spells your names and terms right.">
+<meta name="description" content="Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.">
   <link rel="canonical" href="https://amux.io/demos/dictation/">
   <meta property="og:title" content="Dictation | amux demo">
-  <meta property="og:description" content="Speak instead of typing, with a dictionary that spells your names and terms right.">
+  <meta property="og:description" content="Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.">
   <meta property="og:image" content="https://amux.io/og/demos-dictation.jpg">
   <meta property="og:image:alt" content="Dictation">
   <meta property="og:image:height" content="630">
   <meta property="og:image:width" content="1200">
-  <meta property="og:video" content="https://amux.io/demos/dictation/demo.mp4?v=7923cca3">
+  <meta property="og:video" content="https://amux.io/demos/dictation/demo.mp4?v=d1c7a7e1">
   <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -21,13 +21,13 @@
   <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/lightbox.css?v=1633c243">
   <script defer src="/lightbox.js?v=1633c243"></script>
-  <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Dictation | amux demo", "description": "Speak instead of typing, with a dictionary that spells your names and terms right.", "thumbnailUrl": "https://amux.io/demos/dictation/poster.jpg?v=7923cca3", "contentUrl": "https://amux.io/demos/dictation/demo.mp4?v=7923cca3", "uploadDate": "2026-12-12", "url": "https://amux.io/demos/dictation/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
+  <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Dictation | amux demo", "description": "Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.", "thumbnailUrl": "https://amux.io/demos/dictation/poster.jpg?v=d1c7a7e1", "contentUrl": "https://amux.io/demos/dictation/demo.mp4?v=d1c7a7e1", "uploadDate": "2026-12-12", "url": "https://amux.io/demos/dictation/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
   <meta property="og:url" content="https://amux.io/demos/dictation/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/demos-dictation.jpg">
   <meta name="twitter:title" content="Dictation | amux demo">
-  <meta name="twitter:description" content="Speak instead of typing, with a dictionary that spells your names and terms right.">
+  <meta name="twitter:description" content="Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.">
   <script src="/site.js?v=20261212"></script>
 </head>
 <body>
@@ -67,15 +67,17 @@
 <div class="wrap">
 <div class="breadcrumb"><a href="/demos/">Demos</a> → Dictation</div>
 <h1>Dictation</h1>
-<p class="desc">Speak instead of typing, with a dictionary that spells your names and terms right.</p>
+<p class="desc">Hold fn in any Mac app and talk; the text lands at your cursor about a tenth of a second after you let go. A small bar docks to the bottom or a side of the screen and drags to any edge. Fix a misheard name once and amux learns it, with Undo.</p>
 <div class="gif-wrap">
-  <video style="display:block;width:100%;max-width:960px;margin:0 auto;border:1px solid var(--line, var(--line));border-radius:12px" data-lightbox src="demo.mp4?v=7923cca3" poster="poster.jpg?v=7923cca3" autoplay loop muted playsinline title="The amux Dictation feature"></video>
+  <video style="display:block;width:100%;max-width:960px;margin:0 auto;border:1px solid var(--line, var(--line));border-radius:12px" data-lightbox src="demo.mp4?v=d1c7a7e1" poster="poster.jpg?v=d1c7a7e1" autoplay loop muted playsinline title="amux dictation: hold fn in a Mail window, the text lands at the cursor, a fixed name is learned, the bar is dragged to the left edge, and the next take in a chat app spells the name right"></video>
 </div>
-<p class="desc video-credit">Silent clip, recorded on a demo amux server with a made-up company and made-up workers. Waiting is sped up.</p>
+<p class="desc video-credit">Silent animation of the Mac app. The take, the fix and the apps are made up.</p>
 <ol class="steps">
-  <li>The Dictation tab holds the words dictation should always spell correctly.</li>
-  <li>Add a new word, such as a customer&#x27;s name.</li>
-  <li>Dictation also knows your worker names and, if you choose, your CRM contacts.</li>
+  <li>Hold fn (🌐) in any app: Mail, Slack, a browser, your editor. The bar turns into a recording pill with your level and the time. A click on the bar works too.</li>
+  <li>Let go and the words are pasted at your cursor. Speech is recognized on the Mac as you talk, so only the last word is left when you let go: 0.1 to 0.5 s in tests, against Wispr Flow's 0.6 s median. Your clipboard is put back.</li>
+  <li>Fix a misheard word and press Return or Tab, or leave the field. If what you typed looks like what was heard and is a name or a term, amux adds it to your dictionary and says so, with Undo. Everyday words, possessives and number edits are never learned, and your configured model has the last word.</li>
+  <li>Drag the bar and three drop zones appear: bottom, left and right. It snaps to the nearest and stays there. It never takes focus from the app you are typing in.</li>
+  <li>The Dictation tab still holds the words dictation should always spell right, and dictation knows your worker names. In a desktop browser the same pill docks in the amux window; on iPhone, dictation is in the composer and learns your fixes the same way.</li>
 </ol>
 <div class="related">
   <a href="/demos/recorder/">Recorder</a>
