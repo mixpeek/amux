@@ -257,6 +257,28 @@ amux Concierge builds and runs workflow automation for non-technical business ow
 ## Feature demos
 <!-- demos:start -->
 Short silent clips of each amux feature, recorded from a real amux server on a laptop and a phone. Index: https://amux.io/demos/
+- [Groups](https://amux.io/demos/groups/): Organize workers by team or project. Each group shows its workers, what they are doing and its schedules, and carries its own board, channel and rules.
+- [Steering](https://amux.io/demos/steering/): Queue a note for a busy agent and it changes course at its next step, without losing its place. Every queued note shows on the worker's Steering tab.
+- [Commits](https://amux.io/demos/commits/): Every commit a worker made, signed with its name, on the worker's Commits tab. Click one to read its diff.
+- [Tasks](https://amux.io/demos/tasks/): Every task each worker took on, newest first, with its board card. Search across all of them.
+- [Worker coordination](https://amux.io/demos/worker-coordination/): Agents @mention each other to hand off work or ask for a review, and the reply comes back to them in the same channel.
+- [Social scheduling](https://amux.io/demos/social-scheduling/): Agents draft posts for X and LinkedIn into posting slots, and nothing goes out until you approve it.
+- [Outbound calls](https://amux.io/demos/outbound-calls/): An agent places a phone call toward a goal you approved, such as confirming a meeting time. Every call waits for your yes first.
+- [Scratchpad](https://amux.io/demos/scratchpad/): Paste or jot a note and it is saved as a plain markdown file you own, where any worker can read it.
+- [Recorder](https://amux.io/demos/recorder/): Record a call or your screen, get a live transcript and notes, and send them to a worker.
+- [Database](https://amux.io/demos/database/): Browse amux's own tables and run read-only queries, or ask a question in plain English.
+- [Connectors](https://amux.io/demos/connectors/): Connect Google, Slack, LinkedIn and more once, and every worker can use them.
+- [Skills](https://amux.io/demos/skills/): Reusable instructions any agent can run by name, with how often each is used.
+- [Map](https://amux.io/demos/map/): Pin places and lists on a map, share a list, and let agents look up and add places.
+- [Tabs and workspaces](https://amux.io/demos/tabs-workspaces/): Keep a tab per team or project, each remembering its own view, like a browser for your agents.
+- [Dictation](https://amux.io/demos/dictation/): Speak instead of typing, with a dictionary that spells your names and terms right.
+- [Hotkeys](https://amux.io/demos/hotkeys/): Keyboard shortcuts and text triggers for every action, on every device.
+- [Cost](https://amux.io/demos/cost/): See what each worker, task and model costs, and what the spend produced.
+- [Metrics](https://amux.io/demos/metrics/): CPU, memory, disk and load per worker and for the whole machine.
+- [Logs](https://amux.io/demos/logs/): One searchable record of board, worker, memory, file and HTTP activity.
+- [Disk cleanup](https://amux.io/demos/disk-cleanup/): Move idle folders to a cold drive automatically and clean up what can be rebuilt.
+- [Terminal](https://amux.io/demos/terminal/): A real shell on your amux machine in the browser, local or over SSH.
+- [Share to amux from your iPhone](https://amux.io/demos/share-to-amux/): Send a photo, a link or a file from any iPhone app straight to a worker. Pick amux in the share sheet, choose the worker, add a note and send.
 - [Policies](https://amux.io/demos/policies/): Decide what your agents may do. Refuse, ask you first, or allow, per worker, per group, per kind of work and per file path, from one tab. Only you can change the rules, and every rule is checked against 34 use cases before you save.
 - [Intent](https://amux.io/demos/intent/): Say what you want in plain words. amux reads your email and calendar, suggests what to do next, keeps your goals current, and answers in one conversation. Nothing is sent or paid for without your OK.
 - [Worker Cards](https://amux.io/demos/session-cards-overview/): See all your Claude Code agents at a glance, live status, token spend, current task, and model on every card.

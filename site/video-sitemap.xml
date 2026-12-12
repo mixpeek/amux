@@ -35,6 +35,248 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/groups/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/groups/poster.jpg?v=032e35ea</video:thumbnail_loc>
+      <video:title>Groups | amux demo</video:title>
+      <video:description>Organize workers by team or project. Each group shows its workers, what they are doing and its schedules, and carries its own board, channel and rules.</video:description>
+      <video:content_loc>https://amux.io/demos/groups/demo.mp4?v=032e35ea</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/steering/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/steering/poster.jpg?v=db6d6a28</video:thumbnail_loc>
+      <video:title>Steering | amux demo</video:title>
+      <video:description>Queue a note for a busy agent and it changes course at its next step, without losing its place. Every queued note shows on the worker&#x27;s Steering tab.</video:description>
+      <video:content_loc>https://amux.io/demos/steering/demo.mp4?v=db6d6a28</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/commits/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/commits/poster.jpg?v=575eb5a6</video:thumbnail_loc>
+      <video:title>Commits | amux demo</video:title>
+      <video:description>Every commit a worker made, signed with its name, on the worker&#x27;s Commits tab. Click one to read its diff.</video:description>
+      <video:content_loc>https://amux.io/demos/commits/demo.mp4?v=575eb5a6</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/tasks/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/tasks/poster.jpg?v=76bdba23</video:thumbnail_loc>
+      <video:title>Tasks | amux demo</video:title>
+      <video:description>Every task each worker took on, newest first, with its board card. Search across all of them.</video:description>
+      <video:content_loc>https://amux.io/demos/tasks/demo.mp4?v=76bdba23</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/worker-coordination/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/worker-coordination/poster.jpg?v=cd900d5b</video:thumbnail_loc>
+      <video:title>Worker coordination | amux demo</video:title>
+      <video:description>Agents @mention each other to hand off work or ask for a review, and the reply comes back to them in the same channel.</video:description>
+      <video:content_loc>https://amux.io/demos/worker-coordination/demo.mp4?v=cd900d5b</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/social-scheduling/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/social-scheduling/poster.jpg?v=4b6b6227</video:thumbnail_loc>
+      <video:title>Social scheduling | amux demo</video:title>
+      <video:description>Agents draft posts for X and LinkedIn into posting slots, and nothing goes out until you approve it.</video:description>
+      <video:content_loc>https://amux.io/demos/social-scheduling/demo.mp4?v=4b6b6227</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/outbound-calls/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/outbound-calls/poster.jpg?v=3198866e</video:thumbnail_loc>
+      <video:title>Outbound calls | amux demo</video:title>
+      <video:description>An agent places a phone call toward a goal you approved, such as confirming a meeting time. Every call waits for your yes first.</video:description>
+      <video:content_loc>https://amux.io/demos/outbound-calls/demo.mp4?v=3198866e</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/scratchpad/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/scratchpad/poster.jpg?v=cb4321dd</video:thumbnail_loc>
+      <video:title>Scratchpad | amux demo</video:title>
+      <video:description>Paste or jot a note and it is saved as a plain markdown file you own, where any worker can read it.</video:description>
+      <video:content_loc>https://amux.io/demos/scratchpad/demo.mp4?v=cb4321dd</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/recorder/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/recorder/poster.jpg?v=d6cda71e</video:thumbnail_loc>
+      <video:title>Recorder | amux demo</video:title>
+      <video:description>Record a call or your screen, get a live transcript and notes, and send them to a worker.</video:description>
+      <video:content_loc>https://amux.io/demos/recorder/demo.mp4?v=d6cda71e</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/database/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/database/poster.jpg?v=787bb663</video:thumbnail_loc>
+      <video:title>Database | amux demo</video:title>
+      <video:description>Browse amux&#x27;s own tables and run read-only queries, or ask a question in plain English.</video:description>
+      <video:content_loc>https://amux.io/demos/database/demo.mp4?v=787bb663</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/connectors/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/connectors/poster.jpg?v=1c56450d</video:thumbnail_loc>
+      <video:title>Connectors | amux demo</video:title>
+      <video:description>Connect Google, Slack, LinkedIn and more once, and every worker can use them.</video:description>
+      <video:content_loc>https://amux.io/demos/connectors/demo.mp4?v=1c56450d</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/skills/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/skills/poster.jpg?v=fa3e30f4</video:thumbnail_loc>
+      <video:title>Skills | amux demo</video:title>
+      <video:description>Reusable instructions any agent can run by name, with how often each is used.</video:description>
+      <video:content_loc>https://amux.io/demos/skills/demo.mp4?v=fa3e30f4</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/map/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/map/poster.jpg?v=1b6d4134</video:thumbnail_loc>
+      <video:title>Map | amux demo</video:title>
+      <video:description>Pin places and lists on a map, share a list, and let agents look up and add places.</video:description>
+      <video:content_loc>https://amux.io/demos/map/demo.mp4?v=1b6d4134</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/tabs-workspaces/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/tabs-workspaces/poster.jpg?v=fb041313</video:thumbnail_loc>
+      <video:title>Tabs and workspaces | amux demo</video:title>
+      <video:description>Keep a tab per team or project, each remembering its own view, like a browser for your agents.</video:description>
+      <video:content_loc>https://amux.io/demos/tabs-workspaces/demo.mp4?v=fb041313</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/dictation/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/dictation/poster.jpg?v=7923cca3</video:thumbnail_loc>
+      <video:title>Dictation | amux demo</video:title>
+      <video:description>Speak instead of typing, with a dictionary that spells your names and terms right.</video:description>
+      <video:content_loc>https://amux.io/demos/dictation/demo.mp4?v=7923cca3</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/hotkeys/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/hotkeys/poster.jpg?v=dadebf21</video:thumbnail_loc>
+      <video:title>Hotkeys | amux demo</video:title>
+      <video:description>Keyboard shortcuts and text triggers for every action, on every device.</video:description>
+      <video:content_loc>https://amux.io/demos/hotkeys/demo.mp4?v=dadebf21</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/cost/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/cost/poster.jpg?v=83aa30c0</video:thumbnail_loc>
+      <video:title>Cost | amux demo</video:title>
+      <video:description>See what each worker, task and model costs, and what the spend produced.</video:description>
+      <video:content_loc>https://amux.io/demos/cost/demo.mp4?v=83aa30c0</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/metrics/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/metrics/poster.jpg?v=f76e41c4</video:thumbnail_loc>
+      <video:title>Metrics | amux demo</video:title>
+      <video:description>CPU, memory, disk and load per worker and for the whole machine.</video:description>
+      <video:content_loc>https://amux.io/demos/metrics/demo.mp4?v=f76e41c4</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/logs/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/logs/poster.jpg?v=b681906a</video:thumbnail_loc>
+      <video:title>Logs | amux demo</video:title>
+      <video:description>One searchable record of board, worker, memory, file and HTTP activity.</video:description>
+      <video:content_loc>https://amux.io/demos/logs/demo.mp4?v=b681906a</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/disk-cleanup/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/disk-cleanup/poster.jpg?v=5d6f16c6</video:thumbnail_loc>
+      <video:title>Disk cleanup | amux demo</video:title>
+      <video:description>Move idle folders to a cold drive automatically and clean up what can be rebuilt.</video:description>
+      <video:content_loc>https://amux.io/demos/disk-cleanup/demo.mp4?v=5d6f16c6</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/terminal/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/terminal/poster.jpg?v=ed23df1f</video:thumbnail_loc>
+      <video:title>Terminal | amux demo</video:title>
+      <video:description>A real shell on your amux machine in the browser, local or over SSH.</video:description>
+      <video:content_loc>https://amux.io/demos/terminal/demo.mp4?v=ed23df1f</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://amux.io/demos/share-to-amux/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/share-to-amux/poster.jpg?v=2ddc40d9</video:thumbnail_loc>
+      <video:title>Share to amux from your iPhone | amux demo</video:title>
+      <video:description>Send a photo, a link or a file from any iPhone app straight to a worker. Pick amux in the share sheet, choose the worker, add a note and send.</video:description>
+      <video:content_loc>https://amux.io/demos/share-to-amux/demo.mp4?v=2ddc40d9</video:content_loc>
+      <video:publication_date>2026-12-12</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/policies/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/policies/poster.jpg?v=1633c243</video:thumbnail_loc>
