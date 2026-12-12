@@ -1758,6 +1758,12 @@ async fn get_contract(
                         this view (archived, deleted, out of scope). x-amux-ids-asked says the \
                         filter ran. The dashboard's change feed patches changed cards with it \
                         in one read instead of one GET per card",
+                "match": "words = cards whose id, title or desc contain every word, \
+                          case-insensitive, over all cards (no terminal cap). x-amux-match and \
+                          x-amux-match-considered say it ran (AF-1789)",
+                "q": "alias of match",
+                "query": "alias of match",
+                "search": "alias of match",
             },
             // NOT a filter — descriptive metadata about what `slim` DROPS, so it
             // lives outside `filters`. It sat inside `filters` from 64a9cb7d until

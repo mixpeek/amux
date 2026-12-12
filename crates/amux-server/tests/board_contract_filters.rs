@@ -58,16 +58,23 @@ fn list_params_fields() -> Vec<String> {
     let decl = "pub struct ListParams {";
     let start = src.find(decl).expect("ListParams exists") + decl.len();
     let end = start + src[start..].find("\n}\n").expect("struct closes");
-    src[start..end]
-        .lines()
-        .filter_map(|l| {
-            let t = l.trim();
-            t.strip_prefix("pub ")
-                .and_then(|r| r.split(':').next())
-                .map(|n| n.trim().to_string())
-                .filter(|n| !n.is_empty())
-        })
-        .collect()
+    // A field's query name is its serde rename when it has one
+    // (`#[serde(rename = "match")] pub match_text`), else the field name.
+    let mut rename: Option<String> = None;
+    let mut names = Vec::new();
+    for l in src[start..end].lines() {
+        let t = l.trim();
+        if t.starts_with("#[serde(") {
+            rename = t.split("rename = \"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string);
+            continue;
+        }
+        if let Some(n) = t.strip_prefix("pub ").and_then(|r| r.split(':').next()).map(|n| n.trim().to_string()) {
+            if !n.is_empty() {
+                names.push(rename.take().unwrap_or(n));
+            }
+        }
+    }
+    names
 }
 
 #[tokio::test]
@@ -75,9 +82,11 @@ async fn the_contract_documents_every_real_list_filter() {
     let c = contract().await;
     let list = c.get("list").expect("contract documents the list endpoint");
     let filters = list["filters"].as_object().expect("filters object");
-    let refused = list["not_a_filter"]
-        .as_object()
-        .expect("refused params named too");
+    // Params the list refuses by name. Empty since AF-1789 made q, query and
+    // search aliases of `match`, which `filters` documents; the block returns
+    // when a param is refused again.
+    let no_refusals = serde_json::Map::new();
+    let refused = list["not_a_filter"].as_object().unwrap_or(&no_refusals);
 
     // Every entry in `filters` must be name -> DESCRIPTION. This is what keeps
     // the two assertions below meaningful: they treat each key as a real query

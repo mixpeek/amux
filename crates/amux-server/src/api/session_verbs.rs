@@ -4198,6 +4198,8 @@ pub const SESSION_SCOPED_FIELDS: &[(&str, RenameDisposition)] = &[
     // reaper reclaims it.
     ("issues.lease_owner", RenameDisposition::Migrate),
     ("schedules", RenameDisposition::Migrate),
+    // 0199: a pin made for a worker is that worker's; it follows the rename.
+    ("pinned_notes", RenameDisposition::Migrate),
     ("session_gates", RenameDisposition::Migrate),
     ("saved_messages", RenameDisposition::Migrate),
     ("steering_queue", RenameDisposition::Migrate),

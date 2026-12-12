@@ -3802,6 +3802,32 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/crm/sequences/{id}/preview",
         methods: &["GET"],
     },
+    // crm_seq_approval.rs (0198): the owner's sequence approval and the
+    // per-touch hold and browser window.
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/approval",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/approve",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/pause",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/sequences/{id}/resume",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/touches/{id}/hold",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/crm/touches/{id}/window",
+        methods: &["POST"],
+    },
     RouteEntry {
         path: "/api/crm/sequences/{id}/progress",
         methods: &["GET"],
