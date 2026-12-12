@@ -3,7 +3,7 @@ import XCTest
 /// Switching between two servers the way a person does it, on real servers: the Mac's own
 /// amux (https://localhost:8824, which the simulator reaches) and the sandbox host.
 ///
-/// Opens the first from the server picker, adds the second from the switcher (long press),
+/// Opens the first from the server picker, adds the second from the switcher (two-finger tap),
 /// switches back with one tap, and opens a server from the Home Screen quick action. A switch
 /// back to a server already open must show its page at once (ServerPanes.swift).
 ///
@@ -34,8 +34,8 @@ final class ServerSwitchUITests: XCTestCase {
     }
 
     private func openSwitcher(_ app: XCUIApplication) {
-        app.webViews.firstMatch.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Add Server"].waitForExistence(timeout: 5), "the switcher opens on a long press")
+        app.webViews.firstMatch.twoFingerTap()
+        XCTAssertTrue(app.buttons["Add Server"].waitForExistence(timeout: 5), "the switcher opens on a two-finger tap")
     }
 
     func testSwitchBetweenTwoServers() throws {

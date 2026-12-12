@@ -21,7 +21,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: serverManager.panes.active?.key)
-        // The Settings long-press lives on the web view as a UIKit recognizer
+        // The Settings gesture (a two-finger tap) lives on the web view as a UIKit recognizer
         // (WebView.makeUIView). A SwiftUI LongPressGesture here sat over the
         // whole WKWebView and, on iPad, swallowed the page's taps: "I cant
         // navigate the amux app on my ipad ... nothing clicks" (MSG-90700).
@@ -70,7 +70,7 @@ struct ServerPaneView: View {
                     offline: $offline,
                     onWebView: { webViewRef = $0 },
                     onNavigationAction: handleNavigation,
-                    onLongPress: { showSettings = true },
+                    onSettingsGesture: { showSettings = true },
                     onAppBridge: { _ in showSettings = true }
                 )
                 .id(webViewId)

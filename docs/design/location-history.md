@@ -253,7 +253,7 @@ Store, these are the answers.
 need Info.plist keys, not an App ID capability or entitlement.
 
 **On the phone, after installing the TestFlight build:**
-1. Open amux, open Settings (long-press the screen or "Switch Server"), turn on
+1. Open amux, open Settings (two-finger tap on the screen, or "Switch Server"), turn on
    **Location history**.
 2. Allow location **While Using**, then **Change to Always Allow** when iOS
    asks.

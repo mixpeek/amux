@@ -36,9 +36,9 @@ final class DashboardTapUITests: XCTestCase {
         } else {
             let web0 = app.webViews.firstMatch
             XCTAssertTrue(web0.waitForExistence(timeout: 10), "the app shows either the picker or a web view")
-            web0.press(forDuration: 0.8)
+            web0.twoFingerTap()
             let add = app.buttons["Add Server"]
-            XCTAssertTrue(add.waitForExistence(timeout: 10), "a long press opens Settings")
+            XCTAssertTrue(add.waitForExistence(timeout: 10), "a two-finger tap opens Settings")
             add.tap()
             let u = byPlaceholder("URL (e.g. https://amux.tail-xxxx.ts.net:8824)")
             XCTAssertTrue(u.waitForExistence(timeout: 10))

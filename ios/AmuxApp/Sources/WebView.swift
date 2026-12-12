@@ -23,7 +23,7 @@ struct WebView: UIViewRepresentable {
     /// Hands ContentView the web view, for its back button.
     var onWebView: (WKWebView) -> Void = { _ in }
     let onNavigationAction: (WKNavigationAction) -> WKNavigationActionPolicy
-    var onLongPress: () -> Void = {}
+    var onSettingsGesture: () -> Void = {}
     /// The dashboard asked the app for something (`amuxApp` bridge, app.js `_appBridge`):
     /// "switch-server" or "settings".
     var onAppBridge: (String) -> Void = { _ in }
@@ -56,16 +56,21 @@ struct WebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = UIColor(red: 0.051, green: 0.067, blue: 0.09, alpha: 1) // #0d1117
 
-        // Long-press opens Settings. It must never take a touch from the page:
-        // cancelsTouchesInView and delaysTouchesBegan stay false, and it
-        // recognizes alongside WebKit's own recognizers.
-        let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
-        press.minimumPressDuration = 0.6
-        press.cancelsTouchesInView = false
-        press.delaysTouchesBegan = false
-        press.delaysTouchesEnded = false
-        press.delegate = context.coordinator
-        webView.addGestureRecognizer(press)
+        // A TWO-FINGER TAP opens Settings. It was a one-finger long press, which
+        // is also how iOS starts a text selection, so selecting any text opened
+        // the Settings sheet over it (owner, 2026-12-12: "whenever i highlight
+        // text in ios this pops up"). A one-finger press now belongs to the
+        // page. The dashboard's Switch server button, the error screen and the
+        // offline strip still open Settings too. It must never take a touch
+        // from the page: cancelsTouchesInView and delaysTouchesBegan stay
+        // false, and it recognizes alongside WebKit's own recognizers.
+        let twoFinger = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTwoFingerTap(_:)))
+        twoFinger.numberOfTouchesRequired = 2
+        twoFinger.cancelsTouchesInView = false
+        twoFinger.delaysTouchesBegan = false
+        twoFinger.delaysTouchesEnded = false
+        twoFinger.delegate = context.coordinator
+        webView.addGestureRecognizer(twoFinger)
 
         // Pull-to-refresh
         let refresh = UIRefreshControl()
@@ -671,10 +676,10 @@ struct WebView: UIViewRepresentable {
             armWatchdog(host: webView.url?.host ?? parent.url.host)
         }
 
-        @objc func handleLongPress(_ sender: UILongPressGestureRecognizer) {
-            guard sender.state == .began else { return }
-            logger.info("long-press: opening Settings")
-            parent.onLongPress()
+        @objc func handleTwoFingerTap(_ sender: UITapGestureRecognizer) {
+            guard sender.state == .ended else { return }
+            logger.info("two-finger tap: opening Settings")
+            parent.onSettingsGesture()
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
