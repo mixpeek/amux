@@ -37,7 +37,7 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.dataDetectorTypes = []
 
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = AmuxWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
@@ -121,6 +121,11 @@ struct WebView: UIViewRepresentable {
         // The page called this bridge for weeks before the app registered it, so in the app
         // both buttons were hidden or did nothing.
         config.userContentController.add(context.coordinator, name: "amuxApp")
+        // Whether the selection is plain page text or inside something the
+        // owner edits (AmuxWebView below).
+        config.userContentController.add(context.coordinator, name: "amuxEditMenu")
+        config.userContentController.addUserScript(WKUserScript(source: AmuxWebView.selectionScript,
+                                                                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addUserScript(script)
 
         context.coordinator.requestedURL = url
@@ -408,6 +413,11 @@ struct WebView: UIViewRepresentable {
 
         // JS console → os_log bridge
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "amuxEditMenu" {
+                let editing = (message.body as? [String: Any])?["editing"] as? Bool ?? true
+                (webView as? AmuxWebView)?.systemMenuWanted = editing
+                return
+            }
             if message.name == "amuxApp" {
                 let op = (message.body as? [String: Any])?["op"] as? String ?? ""
                 logger.info("ios_app_bridge op=\(op, privacy: .public) active=\(self.parent.isActive)")
@@ -713,4 +723,58 @@ final class SelfHostedTrust: NSObject, URLSessionDelegate {
 extension WebView {
     static func goBack(in webView: WKWebView?) { webView?.goBack() }
     static func goForward(in webView: WKWebView?) { webView?.goForward() }
+}
+
+
+/// The dashboard's web view. Selecting page text drew iOS's Copy / Look Up /
+/// Translate bar on top of amux's own selection toolbar (Look up, Copy, Read
+/// aloud, Pin), which already covers those (owner, 2026-12-12: "get rid of
+/// this default thing in ios too"). The system menu is dropped while the
+/// selection is page text and kept for anything the owner edits, where it
+/// carries Paste. Unknown state keeps it.
+final class AmuxWebView: WKWebView {
+    var systemMenuWanted = true {
+        didSet {
+            if oldValue != systemMenuWanted {
+                logger.debug("edit_menu verdict=\(self.systemMenuWanted ? "system" : "amux_only", privacy: .public)")
+            }
+        }
+    }
+
+    /// Posts `editing: false` only for a non-empty selection of page text with
+    /// no editable element focused, and `true` otherwise.
+    static let selectionScript = """
+    (function(){
+      var last = null;
+      function editable(el){ return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); }
+      function state(){
+        if (editable(document.activeElement)) return true;
+        var s = document.getSelection();
+        if (!s || !s.rangeCount || s.isCollapsed) return true;
+        var n = s.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+        return !el || !!el.closest('input,textarea,[contenteditable]:not([contenteditable="false"])');
+      }
+      function post(){
+        var e = state();
+        if (e === last) return;
+        last = e;
+        try { window.webkit.messageHandlers.amuxEditMenu.postMessage({editing: e}); } catch (x) {}
+      }
+      document.addEventListener('selectionchange', post, true);
+      document.addEventListener('focusin', post, true);
+      document.addEventListener('focusout', function(){ setTimeout(post, 0); }, true);
+    })();
+    """
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        systemMenuWanted ? super.canPerformAction(action, withSender: sender) : false
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard !systemMenuWanted else { return }
+        for menu: UIMenu.Identifier in [.standardEdit, .lookup, .share, .learn, .replace, .format, .speech] {
+            builder.remove(menu: menu)
+        }
+    }
 }
