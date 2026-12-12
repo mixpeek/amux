@@ -1668,6 +1668,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dictLearnedToast": {
+      "kind": "command._dictLearnedToast",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_dictLiveClear": {
       "kind": "command._dictLiveClear",
       "feedback_required": true,

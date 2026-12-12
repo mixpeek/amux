@@ -277,6 +277,7 @@ final class GlobalDictation {
                     return
                 }
                 let pasted = self.paste(r.text)
+                if pasted { self.watchEdits(of: r.text) }
                 self.lastStopToTextMs = Int(Date().timeIntervalSince(stopAt) * 1000)
                 let words = r.text.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
                 let ms = Int(stopAt.timeIntervalSince(self.pressedAt) * 1000)
@@ -294,7 +295,7 @@ final class GlobalDictation {
     /// The text goes in at the caret of the app in front: through the
     /// clipboard and ⌘V (as Athena and Wispr Flow do), then the clipboard is
     /// put back. Without Accessibility the text stays on the clipboard.
-    private(set) var lastText = ""
+    var lastText = ""
     private(set) var lastStopToTextMs = 0
 
     private func paste(_ text: String) -> Bool {
@@ -443,7 +444,7 @@ final class DictationBar {
         switch shows {
         case .idle: return NSSize(width: 44, height: 10)
         case .hover: return NSSize(width: 64, height: 26)
-        case .recording: return NSSize(width: vertical ? 96 : 132, height: 32)
+        case .recording: return NSSize(width: vertical ? 110 : 150, height: 32)
         case .message: return NSSize(width: 0, height: 0)
         }
     }
@@ -535,21 +536,23 @@ final class DictationBar {
         view.needsDisplay = true
     }
 
-    func say(_ text: String) {
+    func say(_ text: String, seconds: Double = 3, action: (() -> Void)? = nil) {
         messageWork?.cancel()
+        messageAction = action
         if !panel.isVisible { panel.orderFrontRegardless() }
         view.message = text
         shows = .message
         layout(animated: true)
         let w = DispatchWorkItem { [weak self] in
             guard let self = self, self.shows == .message else { return }
+            self.messageAction = nil
             self.view.message = ""
             self.shows = self.view.mouseInside ? .hover : .idle
             self.layout(animated: true)
             if UserDefaults.standard.bool(forKey: "dictationBarHidden") { self.hide() }
         }
         messageWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }
 
     // ── Dragging: the bar follows the pointer 1:1, the three drop zones show,
@@ -578,7 +581,19 @@ final class DictationBar {
         updateZones(at: m)
     }
 
+    /// What a click on a message does (Undo after a learned word).
+    var messageAction: (() -> Void)?
+
     func released() {
+        if !dragging, shows == .message, let a = messageAction {
+            messageAction = nil
+            messageWork?.cancel()
+            view.message = ""
+            shows = view.mouseInside ? .hover : .idle
+            layout(animated: true)
+            a()
+            return
+        }
         if !dragging { onClick?(); return }
         dragging = false
         let scr = screen()
@@ -827,6 +842,10 @@ extension GlobalDictation {
         case "down": globeChanged(down: true)
         case "up": globeChanged(down: false)
         case "tap": globeChanged(down: true); globeChanged(down: false)
+        case "fix":
+            // The correction rules on (dictated, before, after): what would be learned.
+            let c = dictCorrections(dictated: v("d") ?? "", before: v("b") ?? "", after: v("a") ?? "")
+            lastText = c.first.map { dictTaught(from: $0.0, to: $0.1) ? "\($0.0)->\($0.1)" : "untaught:\($0.0)->\($0.1)" } ?? "none"
         case "click": bar?.onClick?()
         case "hover": bar?.hover(v("on") != "0")
         case "dock": if let p = DictBarPlace(rawValue: v("place") ?? "") { bar?.dock(p) }
@@ -846,4 +865,137 @@ extension GlobalDictation {
                                  "stop_to_text_ms": lastStopToTextMs, "label": b.label]
         if let d = try? JSONSerialization.data(withJSONObject: st) { try? d.write(to: URL(fileURLWithPath: path + ".dictbar")) }
     }
+}
+
+// ── Learning from corrections in any app (owner, 2026-12-12: do what Wispr
+// Flow does). After a paste, the field it went into is read through
+// Accessibility. Fixing a dictated word there (it must look like what was
+// heard, and be a name, a casing or a term, as in app.js _dictTaught) adds
+// heard -> typed to the dictionary at once, and the bar says so; a click on
+// it undoes. At most 3 a dictation; a password field is never read.
+// Logs: verdict=global_dictation_learned / _learn_undone / _edit_watch_*.
+extension GlobalDictation {
+    private static var watch: (el: AXUIElement, dictated: String, base: String, until: Date, last: String, changedAt: Date, learned: Int)?
+    private static var watchTimer: Timer?
+
+    static func axValue(_ el: AXUIElement) -> String? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success else { return nil }
+        return v as? String
+    }
+
+    static func focusedField() -> AXUIElement? {
+        let sys = AXUIElementCreateSystemWide()
+        var f: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &f) == .success, let el = f else { return nil }
+        let e = el as! AXUIElement
+        var sub: CFTypeRef?
+        if AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub) == .success, (sub as? String) == (kAXSecureTextFieldSubrole as String) { return nil }
+        return e
+    }
+
+    fileprivate func watchEdits(of dictated: String) {
+        // The app reads the paste a moment after ⌘V.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard let el = GlobalDictation.focusedField(), let base = GlobalDictation.axValue(el), base.contains(dictated.prefix(12)) else {
+                dlog("verdict=global_dictation_edit_watch_unavailable")
+                return
+            }
+            GlobalDictation.watch = (el, dictated, base, Date().addingTimeInterval(120), base, Date(), 0)
+            GlobalDictation.watchTimer?.invalidate()
+            GlobalDictation.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { _ in GlobalDictation.shared.watchTick() }
+            dlog("verdict=global_dictation_edit_watch_started chars=\(base.count)")
+        }
+    }
+
+    private func endWatch(_ why: String) {
+        GlobalDictation.watchTimer?.invalidate()
+        GlobalDictation.watchTimer = nil
+        GlobalDictation.watch = nil
+        dlog("verdict=global_dictation_edit_watch_ended why=\(why)")
+    }
+
+    fileprivate func watchTick() {
+        guard var w = GlobalDictation.watch else { return endWatch("none") }
+        if Date() > w.until { return endWatch("timeout") }
+        guard let now = GlobalDictation.axValue(w.el) else { return endWatch("field_gone") }
+        if now != w.last { w.last = now; w.changedAt = Date(); GlobalDictation.watch = w }
+        // A word is finished: a space or punctuation after it, or a pause.
+        let ended = now.last.map { " .,;:!?)\n".contains($0) } ?? false
+        guard now != w.base, Date().timeIntervalSince(w.changedAt) > (ended ? 0.3 : 2.0) else { return }
+        let fixes = dictCorrections(dictated: w.dictated, before: w.base, after: now)
+        w.base = now
+        GlobalDictation.watch = w
+        guard let f = fixes.first, dictTaught(from: f.0, to: f.1) else { return }
+        learn(from: f.0, to: f.1)
+        w.learned += 1
+        GlobalDictation.watch = w
+        if w.learned >= 3 { endWatch("max_learned") }
+    }
+
+    private var declined: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "dictationDeclinedFixes") ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.suffix(200)), forKey: "dictationDeclinedFixes") }
+    }
+
+    private func learn(from: String, to: String) {
+        let key = from.lowercased() + "\u{2192}" + to.lowercased()
+        guard !declined.contains(key), let app = NSApp.delegate as? AppDelegate else { return }
+        app.api("/api/dictation/dict", method: "POST", body: ["word": from, "correct": to]) { [weak self] obj in
+            guard let self = self, let d = obj as? [String: Any] else { dlog("verdict=global_dictation_learn_failed"); return }
+            if d["already"] as? Bool == true { return }
+            let id = (d["id"] as? Int).map(String.init) ?? ""
+            dlog("verdict=global_dictation_learned words=\(from.split(separator: " ").count)")
+            self.bar?.say("Learned \u{201C}\(to)\u{201D} \u{00B7} click to undo", seconds: 6) { [weak self] in
+                self?.declined.append(key)
+                guard !id.isEmpty else { return }
+                app.api("/api/dictation/dict/" + id, method: "DELETE") { r in
+                    dlog("verdict=global_dictation_learn_\(r == nil ? "undo_failed" : "undone")")
+                    self?.bar?.say(r == nil ? "Could not undo" : "Removed \u{201C}\(to)\u{201D}")
+                }
+            }
+        }
+    }
+}
+
+private func dictWordKey(_ w: Substring) -> String {
+    var s = String(w)
+    let lead = CharacterSet(charactersIn: " \"'([{"), trail = CharacterSet(charactersIn: " \"'.,;:!?)]}")
+    while let c = s.unicodeScalars.first, lead.contains(c) { s.removeFirst() }
+    while let c = s.unicodeScalars.last, trail.contains(c) { s.removeLast() }
+    return s
+}
+
+/// The words an edit replaced in dictated text, as app.js _dictCorrections.
+func dictCorrections(dictated: String, before: String, after: String) -> [(String, String)] {
+    let a = before.split(whereSeparator: { $0.isWhitespace }), b = after.split(whereSeparator: { $0.isWhitespace })
+    var i = 0
+    while i < a.count && i < b.count && a[i] == b[i] { i += 1 }
+    var ja = a.count, jb = b.count
+    while ja > i && jb > i && a[ja - 1] == b[jb - 1] { ja -= 1; jb -= 1 }
+    let from = a[i..<ja].map(dictWordKey).filter { !$0.isEmpty }, to = b[i..<jb].map(dictWordKey).filter { !$0.isEmpty }
+    if from.isEmpty || to.isEmpty || from.count > 3 || to.count > 3 { return [] }
+    if i == 0 && ja == a.count && a.count > 1 { return [] }
+    let heard = Set(dictated.split(whereSeparator: { $0.isWhitespace }).map { dictWordKey($0).lowercased() })
+    if !from.allSatisfy({ heard.contains($0.lowercased()) }) { return [] }
+    let f = from.joined(separator: " "), t = to.joined(separator: " ")
+    return f == t ? [] : [(f, t)]
+}
+
+/// Whether heard -> typed teaches the dictionary, as app.js _dictTaught.
+func dictTaught(from: String, to: String) -> Bool {
+    let t = to.trimmingCharacters(in: .whitespaces)
+    if t.isEmpty || t == from.trimmingCharacters(in: .whitespaces) { return false }
+    func norm(_ s: String) -> [Character] { Array(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+    let x = norm(from), y = norm(t)
+    guard !x.isEmpty, !y.isEmpty else { return false }
+    var prev = Array(0...y.count)
+    for i in 1...x.count {
+        var cur = [i] + Array(repeating: 0, count: y.count)
+        for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
+        prev = cur
+    }
+    if 1 - Double(prev[y.count]) / Double(max(x.count, y.count)) < 0.4 { return false }
+    return t.rangeOfCharacter(from: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&+#@._-")) != nil
+        || t.filter { !$0.isWhitespace }.count >= 6
 }

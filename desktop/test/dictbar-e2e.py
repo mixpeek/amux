@@ -98,7 +98,7 @@ def js(code, timeout=15):
 
 def bar(op=None, wait=0.6, **kw):
     if op:
-        hook("dictbar?" + urllib.parse.urlencode(dict(op=op, **kw)), wait)
+        hook("dictbar?" + urllib.parse.urlencode(dict(op=op, **kw), quote_via=urllib.parse.quote), wait)
     for _ in range(40):
         if os.path.exists(ST + ".dictbar"):
             try:
@@ -116,6 +116,18 @@ def rect(s):
 
 def words(s):
     return re.findall(r"[a-z]+", s.lower())
+
+
+SHOTS = os.environ.get("AMUX_DICTBAR_SHOTS")   # a folder: screenshots of the bar itself
+
+
+def shot(name, st):
+    if not SHOTS:
+        return
+    x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
+    top = json.loads(sh("osascript", "-l", "JavaScript", "-e", "ObjC.import('AppKit'); $.NSScreen.screens.objectAtIndex(0).frame.size.height").stdout or "0")
+    os.makedirs(SHOTS, exist_ok=True)
+    sh("/usr/sbin/screencapture", "-x", "-R%d,%d,%d,%d" % (x - 24, top - (y + h) - 24, w + 48, h + 48), os.path.join(SHOTS, name + ".png"))
 
 
 def wait_text(prev):
@@ -137,7 +149,9 @@ try:
     x, y, w, h = rect(st.get("frame", "{{0,0},{0,0}}"))
     check("docked at the bottom centre", st.get("place") == "bottom" and abs((x + w / 2) - (vf[0] + vf[2] / 2)) < 2 and y - vf[1] < 12,
           (st, vf))
+    shot("1-idle", st)
     st = bar("hover", on="1")
+    shot("2-hover", st)
     check("hovering says how to dictate", "dictate" in st.get("label", "").lower(), st)
     bar("hover", on="0")
     # Drag to each edge: it snaps there and the place is kept.
@@ -148,11 +162,16 @@ try:
         at = {"left": abs(x - vf[0]) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
               "right": abs(x + w - (vf[0] + vf[2])) < 12 and abs(y + h / 2 - (vf[1] + vf[3] / 2)) < 2,
               "bottom": abs(y - vf[1]) < 12 and abs(x + w / 2 - (vf[0] + vf[2] / 2)) < 2}[place]
+        if place == "left":
+            shot("4-left", st)
+            shot("5-left-hover", bar("hover", on="1"))
+            bar("hover", on="0")
         check(f"dragged to the {place}, it snaps to that edge", st.get("place") == place and at, st)
     # Hold 🌐 for as long as the sentence takes to say, then let go.
     bar("down", 0)
     time.sleep(0.5)
     st = bar("state", 0)
+    shot("3-recording", st)
     check("holding 🌐 shows the recording pill", st.get("shows") == "recording" and st.get("running"), st)
     time.sleep(4.0)
     bar("up", 0)
@@ -176,6 +195,13 @@ try:
     bar("click", 0)
     st = wait_text(None)
     check("a second click ends it with the words", hit >= 1 and len(words(st.get("text", ""))) >= len(want) - 2 and not st.get("running"), st)
+    # What a correction in another app teaches (the rules app.js uses too).
+    for d, b, a, want in (("ping mix peak about pricing", "ping mix peak about pricing", "ping Mixpeek about pricing", "mix peak->Mixpeek"),
+                          ("call ethan", "Hi, call ethan.", "Hi, call Ethan.", "ethan->Ethan"),
+                          ("meet with hours team", "meet with hours team", "meet with ours team", "untaught:hours->ours"),
+                          ("send it now", "send it now", "send now", "none")):
+        st = bar("fix", 0.4, d=d, b=b, a=a)
+        check(f"correcting {b!r} to {a!r} teaches {want}", st.get("text") == want, st.get("text"))
     # The server kept the take.
     hist = []
     for _ in range(20):

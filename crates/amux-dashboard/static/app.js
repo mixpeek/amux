@@ -34023,29 +34023,76 @@ async function _dictOfferCorrection(el) {
   w.base = now;
   if (fixes.length) await _dictAskFix(fixes[0], el);
 }
+// A correction is learned the way Wispr Flow and Athena do it (owner,
+// 2026-12-12: "figure out what they do, and then incorporate that"): no
+// question in the way of your typing. A real fix is added to the dictionary at
+// once and a toast says so, with Undo. Rules from Athena's bundle: what you
+// typed must look like what was heard (a rewrite is not a mishearing), and an
+// everyday lowercase word is not learned; at most 3 per dictation.
+function _dictLikeness(a, b) {
+  a = String(a || '').toLowerCase().replace(/[^a-z0-9]/g, ''); b = String(b || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length, n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+// Whether heard -> typed teaches the dictionary something: a name, a casing,
+// a term (capitals, digits, symbols), or a long word that sounds alike.
+function _dictTaught(from, to) {
+  const t = String(to || '').trim();
+  if (!t || t === String(from || '').trim()) return false;
+  if (_dictLikeness(from, t) < 0.4) return false;
+  return /[A-Z0-9&+#@._-]/.test(t) || t.replace(/\s/g, '').length >= 6;
+}
 async function _dictAskFix({ from, to }, el) {
   const key = from.toLowerCase() + '\u2192' + to.toLowerCase();
   let declined = [];
   try { declined = JSON.parse(localStorage.getItem('amux_dict_declined') || '[]'); } catch (e) { console.warn('dictation: unreadable declined list', e); }
   if (declined.includes(key)) return;
+  if (!_dictTaught(from, to)) { _dictBeacon('dict_correction_not_taught', { words: from.split(' ').length }); return; }
   try {
     const d = await fetch(API + '/api/dictation/dict', { headers: _authHeaders() }).then(r => r.json());
     const words = Array.isArray(d) ? d : (d.words || []);
     if (words.some(x => String(x.word || '').toLowerCase() === from.toLowerCase())) return;
-  } catch (e) { console.warn('dictation: could not read the dictionary; offering the fix anyway', e); }
-  _dictBeacon('dict_correction_offered', { words: from.split(' ').length });
-  const ok = await showConfirm('You changed \u201c' + from + '\u201d to \u201c' + to + '\u201d. Add it to your dictionary so dictation gets it right next time?', 'Add to dictionary');
-  if (!ok) {
+  } catch (e) { console.warn('dictation: could not read the dictionary; learning the fix anyway', e); }
+  const r = await fetch(API + '/api/dictation/dict', { method: 'POST',
+    headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ word: from, correct: to }) }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => ({})) : null;
+  _dictBeacon(d ? 'dict_correction_learned' : 'dict_correction_add_failed', { words: from.split(' ').length });
+  if (!d) { showToast('Could not add \u201c' + to + '\u201d to the dictionary'); return; }
+  _dictLearnedToast(from, to, d.id, key);
+}
+// "Learned Mixpeek · Undo", out of the way, for 6 s. Undo takes the word out
+// and it is never learned again.
+function _dictLearnedToast(from, to, id, key) {
+  document.getElementById('dict-learned')?.remove();
+  const el = document.createElement('div');
+  el.id = 'dict-learned';
+  el.className = 'dict-learned';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<span class="dict-learned-msg">Learned <b></b> <span class="dict-learned-was"></span></span>'
+    + '<button type="button" class="btn dict-learned-undo">Undo</button>';
+  el.querySelector('b').textContent = to;
+  el.querySelector('.dict-learned-was').textContent = '(heard \u201c' + from + '\u201d)';
+  const done = () => { clearTimeout(el._t); el.remove(); };
+  el.querySelector('.dict-learned-undo').onclick = async () => {
+    done();
+    let declined = [];
+    try { declined = JSON.parse(localStorage.getItem('amux_dict_declined') || '[]'); } catch (e) { console.warn('dictation: unreadable declined list', e); }
     declined.push(key);
     try { localStorage.setItem('amux_dict_declined', JSON.stringify(declined.slice(-200))); } catch (e) { console.warn('dictation: could not save the declined fix', e); }
-    _dictBeacon('dict_correction_declined', {});
-  } else {
-    const r = await fetch(API + '/api/dictation/dict', { method: 'POST',
-      headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ word: from, correct: to }) }).catch(() => null);
-    _dictBeacon(r && r.ok ? 'dict_correction_added' : 'dict_correction_add_failed', {});
-    showToast(r && r.ok ? 'Added to dictionary' : 'Could not add it to the dictionary');
-  }
-  try { if (document.contains(el)) el.focus(); } catch (e) { console.warn('dictation: could not refocus the field', e); }
+    const r = id ? await fetch(API + '/api/dictation/dict/' + id, { method: 'DELETE', headers: _authHeaders() }).catch(() => null) : null;
+    _dictBeacon(r && r.ok ? 'dict_correction_undone' : 'dict_correction_undo_failed', {});
+    showToast(r && r.ok ? 'Removed \u201c' + to + '\u201d from the dictionary' : 'Could not remove it from the dictionary');
+  };
+  document.body.appendChild(el);
+  el._t = setTimeout(done, 6000);
 }
 
 // ── History ──

@@ -12531,3 +12531,13 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   cursor: pointer;
   border-radius: var(--radius-md);
 }
+
+/* Dictation learned a correction (app.js _dictLearnedToast). */
+.dict-learned { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 10050;
+  display: flex; align-items: center; gap: var(--space-2); max-width: calc(100vw - 24px); padding: var(--space-1-5) var(--space-1-5) var(--space-1-5) var(--space-3);
+  background: var(--surface, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-round);
+  box-shadow: 0 6px 24px rgba(0,0,0,.25); font-size: var(--fs-sm); }
+.dict-learned-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dict-learned-was { color: var(--dim); }
+.dict-learned-undo { flex-shrink: 0; }
+@media (max-width: 600px) { .dict-learned-undo { min-height: 44px; min-width: 44px; } .dict-learned-was { display: none; } }
