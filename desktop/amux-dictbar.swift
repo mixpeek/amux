@@ -845,6 +845,7 @@ extension GlobalDictation {
         case "fix":
             // The correction rules on (dictated, before, after): what would be learned.
             let c = dictCorrections(dictated: v("d") ?? "", before: v("b") ?? "", after: v("a") ?? "")
+            if let n = v("now") { lastText = dictRewritten(before: v("b") ?? "", now: n) ? "rewrite" : "edit"; break }
             lastText = c.first.map { dictTaught(from: $0.0, to: $0.1) ? "\($0.0)->\($0.1)" : "untaught:\($0.0)->\($0.1)" } ?? "none"
         case "click": bar?.onClick?()
         case "hover": bar?.hover(v("on") != "0")
@@ -869,13 +870,16 @@ extension GlobalDictation {
 
 // ── Learning from corrections in any app (owner, 2026-12-12: do what Wispr
 // Flow does). After a paste, the field it went into is read through
-// Accessibility. Fixing a dictated word there (it must look like what was
-// heard, and be a name, a casing or a term, as in app.js _dictTaught) adds
-// heard -> typed to the dictionary at once, and the bar says so; a click on
-// it undoes. At most 3 a dictation; a password field is never read.
-// Logs: verdict=global_dictation_learned / _learn_undone / _edit_watch_*.
+// Accessibility for 60 s. A fix of a dictated word is learned when the text
+// SETTLES: Return (a new line, or a chat field emptied by its send, read from
+// the last text seen), focus leaving the field (Tab or a click away), or the
+// next dictation. Never on a pause: a timer learned half-typed words in Wispr
+// Flow and TypeWhisper. Rewrites end the watch (Wispr Flow's guard), and the
+// word must pass dictTaught and the server's meta model. A password field is
+// never read. Logs: verdict=global_dictation_learned / _learn_undone /
+// _learn_asked / _edit_watch_{started,ended why=}.
 extension GlobalDictation {
-    private static var watch: (el: AXUIElement, dictated: String, base: String, until: Date, last: String, changedAt: Date, learned: Int)?
+    private static var watch: (el: AXUIElement, dictated: String, base: String, until: Date, last: String)?
     private static var watchTimer: Timer?
 
     static func axValue(_ el: AXUIElement) -> String? {
@@ -895,15 +899,17 @@ extension GlobalDictation {
     }
 
     fileprivate func watchEdits(of dictated: String) {
+        // The next dictation settles the last one's field first.
+        if let w = GlobalDictation.watch { settle(w, why: "next_dictation") }
         // The app reads the paste a moment after ⌘V.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard let el = GlobalDictation.focusedField(), let base = GlobalDictation.axValue(el), base.contains(dictated.prefix(12)) else {
                 dlog("verdict=global_dictation_edit_watch_unavailable")
                 return
             }
-            GlobalDictation.watch = (el, dictated, base, Date().addingTimeInterval(120), base, Date(), 0)
+            GlobalDictation.watch = (el, dictated, base, Date().addingTimeInterval(60), base)
             GlobalDictation.watchTimer?.invalidate()
-            GlobalDictation.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { _ in GlobalDictation.shared.watchTick() }
+            GlobalDictation.watchTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in GlobalDictation.shared.watchTick() }
             dlog("verdict=global_dictation_edit_watch_started chars=\(base.count)")
         }
     }
@@ -915,23 +921,36 @@ extension GlobalDictation {
         dlog("verdict=global_dictation_edit_watch_ended why=\(why)")
     }
 
+    /// The text has settled at `w.last`: learn what was fixed, then stop.
+    private func settle(_ w: (el: AXUIElement, dictated: String, base: String, until: Date, last: String), why: String) {
+        endWatch(why)
+        let now = w.last
+        guard now != w.base, !dictRewritten(before: w.base, now: now),
+              let f = dictCorrections(dictated: w.dictated, before: w.base, after: now).first, dictTaught(from: f.0, to: f.1) else { return }
+        learn(from: f.0, to: f.1)
+    }
+
     fileprivate func watchTick() {
         guard var w = GlobalDictation.watch else { return endWatch("none") }
-        if Date() > w.until { return endWatch("timeout") }
-        guard let now = GlobalDictation.axValue(w.el) else { return endWatch("field_gone") }
-        if now != w.last { w.last = now; w.changedAt = Date(); GlobalDictation.watch = w }
-        // A word is finished: a space or punctuation after it, or a pause.
-        let ended = now.last.map { " .,;:!?)\n".contains($0) } ?? false
-        guard now != w.base, Date().timeIntervalSince(w.changedAt) > (ended ? 0.3 : 2.0) else { return }
-        let fixes = dictCorrections(dictated: w.dictated, before: w.base, after: now)
-        w.base = now
-        GlobalDictation.watch = w
-        guard let f = fixes.first, dictTaught(from: f.0, to: f.1) else { return }
-        learn(from: f.0, to: f.1)
-        w.learned += 1
-        GlobalDictation.watch = w
-        if w.learned >= 3 { endWatch("max_learned") }
+        if Date() > w.until { return endWatch("timeout") }   // unsettled: nothing is learned
+        // Focus left the field (Tab, a click elsewhere, another app).
+        if let f = GlobalDictation.focusedField(), !CFEqual(f, w.el) { return settle(w, why: "focus") }
+        guard let now = GlobalDictation.axValue(w.el) else { return settle(w, why: "field_gone") }
+        // A chat field emptied by its send: Return, read from the last text seen.
+        if now.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return settle(w, why: "sent") }
+        if dictRewritten(before: w.base, now: now) { return endWatch("rewrite") }
+        let returned = now.count > w.last.count && now.hasSuffix("\n") && !w.last.hasSuffix("\n")
+        if returned { w.last = String(now.dropLast()); return settle(w, why: "return") }
+        if now != w.last { w.last = now; GlobalDictation.watch = w }
     }
+
+    /// The last ten learned words, 1 for undone. Half undone (a bilingual
+    /// TypeWhisper user undid about 95%) turns learning into a question.
+    private var learnLog: [Int] {
+        get { (UserDefaults.standard.array(forKey: "dictationLearnLog") as? [Int]) ?? [] }
+        set { UserDefaults.standard.set(Array(newValue.suffix(10)), forKey: "dictationLearnLog") }
+    }
+    private var askFirst: Bool { let l = learnLog; return l.count >= 4 && Double(l.reduce(0, +)) / Double(l.count) >= 0.5 }
 
     private var declined: [String] {
         get { UserDefaults.standard.stringArray(forKey: "dictationDeclinedFixes") ?? [] }
@@ -941,13 +960,27 @@ extension GlobalDictation {
     private func learn(from: String, to: String) {
         let key = from.lowercased() + "\u{2192}" + to.lowercased()
         guard !declined.contains(key), let app = NSApp.delegate as? AppDelegate else { return }
-        app.api("/api/dictation/dict", method: "POST", body: ["word": from, "correct": to]) { [weak self] obj in
+        if askFirst {
+            dlog("verdict=global_dictation_learn_asked")
+            bar?.say("Add \u{201C}\(to)\u{201D} to the dictionary? Click to add", seconds: 8) { [weak self] in
+                app.api("/api/dictation/dict", method: "POST", body: ["word": from, "correct": to]) { r in
+                    self?.learnLog.append(0)
+                    self?.bar?.say(r == nil ? "Could not add it" : "Added \u{201C}\(to)\u{201D}")
+                }
+            }
+            return
+        }
+        app.api("/api/dictation/dict", method: "POST", body: ["word": from, "correct": to, "learned": true]) { [weak self] obj in
             guard let self = self, let d = obj as? [String: Any] else { dlog("verdict=global_dictation_learn_failed"); return }
             if d["already"] as? Bool == true { return }
+            // The server's meta model judged it an everyday word.
+            if d["added"] as? Bool == false { dlog("verdict=global_dictation_learn_judged_skip"); return }
             let id = (d["id"] as? Int).map(String.init) ?? ""
             dlog("verdict=global_dictation_learned words=\(from.split(separator: " ").count)")
+            self.learnLog.append(0)
             self.bar?.say("Learned \u{201C}\(to)\u{201D} \u{00B7} click to undo", seconds: 6) { [weak self] in
                 self?.declined.append(key)
+                if var l = self?.learnLog, !l.isEmpty { l[l.count - 1] = 1; self?.learnLog = l }
                 guard !id.isEmpty else { return }
                 app.api("/api/dictation/dict/" + id, method: "DELETE") { r in
                     dlog("verdict=global_dictation_learn_\(r == nil ? "undo_failed" : "undone")")
@@ -982,20 +1015,37 @@ func dictCorrections(dictated: String, before: String, after: String) -> [(Strin
     return f == t ? [] : [(f, t)]
 }
 
-/// Whether heard -> typed teaches the dictionary, as app.js _dictTaught.
-func dictTaught(from: String, to: String) -> Bool {
-    let t = to.trimmingCharacters(in: .whitespaces)
-    if t.isEmpty || t == from.trimmingCharacters(in: .whitespaces) { return false }
+/// 0 to 1: how alike two texts are (letters and digits, any case), as app.js _dictLikeness.
+func dictLikeness(_ a: String, _ b: String) -> Double {
     func norm(_ s: String) -> [Character] { Array(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
-    let x = norm(from), y = norm(t)
-    guard !x.isEmpty, !y.isEmpty else { return false }
+    let x = norm(a), y = norm(b)
+    guard !x.isEmpty, !y.isEmpty else { return 0 }
+    if x == y { return 1 }
     var prev = Array(0...y.count)
     for i in 1...x.count {
         var cur = [i] + Array(repeating: 0, count: y.count)
         for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
         prev = cur
     }
-    if 1 - Double(prev[y.count]) / Double(max(x.count, y.count)) < 0.4 { return false }
+    return 1 - Double(prev[y.count]) / Double(max(x.count, y.count))
+}
+
+/// Wispr Flow's rewrite guard, as app.js _dictRewritten.
+func dictRewritten(before: String, now: String) -> Bool {
+    if before.count > 4000 || now.count > 4000 { return false }
+    return 1 - dictLikeness(before, now) > 0.2 + 0.4 / (1 + Double(before.count) / 30)
+}
+
+/// Whether heard -> typed teaches the dictionary, as app.js _dictTaught.
+func dictTaught(from: String, to: String) -> Bool {
+    let t = to.trimmingCharacters(in: .whitespaces)
+    if t.isEmpty || t == from.trimmingCharacters(in: .whitespaces) { return false }
+    if t.hasSuffix("'s") || t.hasSuffix("\u{2019}s") { return false }   // a possessive is never learned
+    // A number edit ("90%" to "95%") is a change of mind, not a mishearing (TypeWhisper refuses them).
+    let digit = CharacterSet.decimalDigits
+    if t.rangeOfCharacter(from: digit) != nil,
+       from.rangeOfCharacter(from: digit) != nil || t.unicodeScalars.allSatisfy({ digit.contains($0) || " .,%$:+-".unicodeScalars.contains($0) }) { return false }
+    if dictLikeness(from, t) < 0.4 { return false }
     return t.rangeOfCharacter(from: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&+#@._-")) != nil
         || t.filter { !$0.isWhitespace }.count >= 6
 }

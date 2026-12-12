@@ -12541,3 +12541,30 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .dict-learned-was { color: var(--dim); }
 .dict-learned-undo { flex-shrink: 0; }
 @media (max-width: 600px) { .dict-learned-undo { min-height: 44px; min-width: 44px; } .dict-learned-was { display: none; } }
+
+/* The dictation dock (app.js _dockInit): a pill at the bottom, left or right edge. */
+.dict-dock { position: fixed; z-index: 2900; display: flex; align-items: center; gap: var(--space-1-5); cursor: pointer;
+  user-select: none; touch-action: none; transition: translate .14s ease-out; }
+.dict-dock.dragging { transition: none; cursor: grabbing; }
+.dict-dock.dock-bottom { left: 50%; bottom: calc(6px + env(safe-area-inset-bottom)); transform: translateX(-50%); flex-direction: column-reverse; }
+.dict-dock.dock-left { left: 6px; top: 50%; transform: translateY(-50%); }
+.dict-dock.dock-right { right: 6px; top: 50%; transform: translateY(-50%); flex-direction: row-reverse; }
+.dict-dock-pill { display: flex; align-items: center; justify-content: center; width: 44px; height: 10px; border-radius: var(--radius-round);
+  background: rgba(20,20,20,.55); border: 1px solid rgba(255,255,255,.35); transition: width .14s ease-out, height .14s ease-out, background .14s; }
+.dict-dock.dock-left .dict-dock-pill, .dict-dock.dock-right .dict-dock-pill { width: 10px; height: 44px; }
+.dict-dock:hover .dict-dock-pill, .dict-dock:focus-visible .dict-dock-pill, .dict-dock.recording .dict-dock-pill { width: 64px; height: 26px; background: rgba(20,20,20,.9); }
+.dict-dock.dock-left:hover .dict-dock-pill, .dict-dock.dock-right:hover .dict-dock-pill,
+.dict-dock.dock-left.recording .dict-dock-pill, .dict-dock.dock-right.recording .dict-dock-pill { width: 26px; height: 64px; }
+.dict-dock-mic { display: none; width: 12px; height: 14px; background: #fff;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Crect x='3' y='0' width='6' height='10' rx='3'/%3E%3Cpath d='M1 7a5 5 0 0 0 10 0' fill='none' stroke='black' stroke-width='1.6'/%3E%3Crect x='5.2' y='12' width='1.6' height='4'/%3E%3C/svg%3E") center / contain no-repeat; }
+.dict-dock:hover .dict-dock-mic, .dict-dock:focus-visible .dict-dock-mic { display: block; }
+.dict-dock.recording .dict-dock-mic { display: block; background: var(--red); }
+.dict-dock-hint { display: none; padding: var(--space-1) var(--space-2-5); border-radius: var(--radius-round); background: rgba(20,20,20,.9);
+  color: #fff; font-size: var(--fs-sm); white-space: nowrap; }
+.dict-dock:hover:not(.dragging):not(.recording) .dict-dock-hint { display: block; }
+.dict-dock-zones span { position: fixed; z-index: 2899; border: 1.5px dashed rgba(255,255,255,.7); background: rgba(0,0,0,.18);
+  border-radius: var(--radius-round); pointer-events: none; }
+.dict-dock-zones span.hot { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.dict-dock-zones span[data-p="bottom"] { left: calc(50% - 120px); bottom: 8px; width: 240px; height: 44px; }
+.dict-dock-zones span[data-p="left"] { left: 8px; top: calc(50% - 120px); width: 44px; height: 240px; }
+.dict-dock-zones span[data-p="right"] { right: 8px; top: calc(50% - 120px); width: 44px; height: 240px; }

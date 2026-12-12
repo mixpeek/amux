@@ -35,6 +35,8 @@ async function dictateThenEdit(page: Page, dictated: string, edited: string) {
     document.body.appendChild(t);
     t.value = d; (window as any)._dictWatchField(t, d);
     t.value = e; t.dispatchEvent(new Event('input', { bubbles: true }));
+    // Return settles the text.
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   }, [dictated, edited]);
 }
 
@@ -54,28 +56,52 @@ test('the word pairs a correction yields', async ({ page }) => {
   expect(await taught('cooper netties', 'Kubernetes'), 'a term that sounds alike').toBe(true);
   expect(await taught('hours', 'ours'), 'an everyday word').toBe(false);
   expect(await taught('budget', 'Thursday'), 'a different word is a rewrite').toBe(false);
+  expect(await taught('mixpeek', "Mixpeek's"), 'a possessive').toBe(false);
+  expect(await taught('90%', '95%'), 'a number edit').toBe(false);
+  expect(await taught('ninety', '90'), 'a number').toBe(false);
+  expect(await taught('gpt four', 'GPT-4'), 'a term with a digit').toBe(true);
+  const rew = (b: string, a: string) => page.evaluate(([b, a]) => (window as any)._dictRewritten(b, a), [b, a]);
+  expect(await rew('ship the pricing page today', 'ship the pricing page tomorrow'), 'a one-word fix').toBe(false);
+  expect(await rew('ship the pricing page today', 'I think we should wait on that'), "Wispr Flow's rewrite guard").toBe(true);
 });
 
 const learned = (page: Page) => page.locator('#dict-learned');
 
-test('the fix is learned as soon as the corrected word ends, with no question', async ({ page }) => {
+test('a pause or a space learns nothing; Return, Tab or leaving the field learns, with no question', async ({ page }) => {
   const posted = await setup(page);
   await page.evaluate(() => {
     const t = document.createElement('textarea');
     t.id = 'dict-fix-box';
     t.style.cssText = 'position:fixed;top:120px;left:40px;width:300px;height:80px;z-index:99999';
     document.body.appendChild(t);
+    t.focus();
     t.value = 'ping mix peak about pricing'; (window as any)._dictWatchField(t, 'ping mix peak about pricing', '');
+    t.value = 'ping Mixpe about pricing';
+    t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'e' }));
     t.value = 'ping Mixpeek  about pricing';
     t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ' ' }));
   });
-  await expect(learned(page)).toContainText('Mixpeek', { timeout: 1500 });
+  await page.waitForTimeout(3500);
+  expect(posted, 'a half-typed word is never learned on a timer').toEqual([]);
+  await page.locator('#dict-fix-box').press('Tab');
+  await expect(learned(page)).toContainText('Mixpeek', { timeout: 3000 });
   await expect(page.locator('#modal-msg')).not.toBeVisible();
-  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek' });
+  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek', learned: true });
   const box = await learned(page).boundingBox();
   const vw = page.viewportSize()!.width;
   expect(box!.x >= 0 && box!.x + box!.width <= vw, 'the toast fits the screen').toBe(true);
   await expect(learned(page)).toBeHidden({ timeout: 8000 });
+});
+
+test('after many undos it asks instead, and Add saves', async ({ page }) => {
+  const posted = await setup(page);
+  await page.evaluate(() => localStorage.setItem('amux_dict_learn_log', JSON.stringify([1, 1, 0, 1, 0, 1])));
+  await dictateThenEdit(page, 'ping mix peak about pricing', 'ping Mixpeek about pricing');
+  await expect(learned(page)).toContainText('Add Mixpeek to the dictionary?', { timeout: 6000 });
+  expect(posted).toEqual([]);
+  await learned(page).getByRole('button', { name: 'Add' }).click();
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek' });
 });
 
 test('Undo takes the word out, and it is not learned again', async ({ page }) => {
@@ -110,9 +136,10 @@ test('a word from an earlier dictation into the same field is still learned', as
     t.value = 'ping mix peak'; (window as any)._dictWatchField(t, 'ping mix peak');
     t.value = 'ping mix peak about pricing'; (window as any)._dictWatchField(t, 'about pricing');
     t.value = 'ping Mixpeek about pricing'; t.dispatchEvent(new Event('input', { bubbles: true }));
+    t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   await expect(learned(page)).toContainText('Mixpeek', { timeout: 6000 });
-  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek' });
+  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek', learned: true });
 });
 
 test('a correction made just before a second dictation is still learned', async ({ page }) => {
@@ -128,5 +155,5 @@ test('a correction made just before a second dictation is still learned', async 
     const before = t.value; t.value = before + ' about pricing'; (window as any)._dictWatchField(t, 'about pricing', before);
   });
   await expect(learned(page)).toContainText('Mixpeek', { timeout: 6000 });
-  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek' });
+  expect(posted[0]).toEqual({ word: 'mix peak', correct: 'Mixpeek', learned: true });
 });

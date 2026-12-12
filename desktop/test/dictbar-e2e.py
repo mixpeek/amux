@@ -199,9 +199,16 @@ try:
     for d, b, a, want in (("ping mix peak about pricing", "ping mix peak about pricing", "ping Mixpeek about pricing", "mix peak->Mixpeek"),
                           ("call ethan", "Hi, call ethan.", "Hi, call Ethan.", "ethan->Ethan"),
                           ("meet with hours team", "meet with hours team", "meet with ours team", "untaught:hours->ours"),
-                          ("send it now", "send it now", "send now", "none")):
+                          ("send it now", "send it now", "send now", "none"),
+                          ("ping mixpeek", "ping mixpeek", "ping Mixpeek's", "untaught:mixpeek->Mixpeek's"),
+                          ("we hit 90% today", "we hit 90% today", "we hit 95% today", "untaught:90%->95%"),
+                          ("ask gpt four", "ask gpt four", "ask GPT-4", "gpt four->GPT-4")):
         st = bar("fix", 0.4, d=d, b=b, a=a)
         check(f"correcting {b!r} to {a!r} teaches {want}", st.get("text") == want, st.get("text"))
+    st = bar("fix", 0.4, b="ship the pricing page today", now="ship the pricing page tomorrow")
+    check("a one-word fix is an edit", st.get("text") == "edit", st.get("text"))
+    st = bar("fix", 0.4, b="ship the pricing page today", now="I think we should wait on that")
+    check("a rewritten sentence ends the watch (Wispr Flow's rewrite guard)", st.get("text") == "rewrite", st.get("text"))
     # The server kept the take.
     hist = []
     for _ in range(20):

@@ -1896,6 +1896,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_dockClick": {
+      "kind": "command._dockClick",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_dockInit": {
+      "kind": "command._dockInit",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_downloadFileBytes": {
       "kind": "command._downloadFileBytes",
       "feedback_required": true,

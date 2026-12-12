@@ -928,6 +928,92 @@ pub async fn list_dict(State(state): State<AppState>) -> Response {
 }
 
 /// Insert outcome carried out of the write closure.
+enum LearnJudgement {
+    Added,
+    Refused(String),
+}
+
+fn learn_judge_timeout_s() -> u64 {
+    std::env::var("AMUX_DICTATION_LEARN_JUDGE_TIMEOUT_S").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6)
+}
+
+fn learn_judge_prompt(term: &str) -> String {
+    format!(
+        "Someone corrected a dictated word to the text below. A dictation dictionary holds words a speech \
+         recognizer gets wrong: names of people, companies, products and places, brands, acronyms, technical \
+         terms, jargon and unusual spellings. It must not hold everyday words in any language (the speaker may use \
+         more than one), common phrases, numbers, typos, or a sentence fragment.\n\nText: {term}\n\nAnswer with exactly one word: ADD if it belongs in the \
+         dictionary, SKIP if it does not."
+    )
+}
+
+/// ADD is Some(true), SKIP Some(false), anything else None.
+fn judge_answer(answer: &str) -> Option<bool> {
+    let a = answer.trim().trim_matches(|c: char| !c.is_ascii_alphabetic()).to_ascii_uppercase();
+    if a.starts_with("SKIP") {
+        Some(false)
+    } else if a.starts_with("ADD") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod learn_judge_tests {
+    use super::*;
+    #[test]
+    fn the_judges_answer_reads_add_skip_or_unclear() {
+        assert_eq!(judge_answer("ADD"), Some(true));
+        assert_eq!(judge_answer(" **Skip**.\n"), Some(false));
+        assert_eq!(judge_answer("add"), Some(true));
+        assert_eq!(judge_answer("I think so"), None);
+        assert!(learn_judge_prompt("Mixpeek").contains("Text: Mixpeek"));
+    }
+}
+
+/// The meta-task model's yes or no on a learned word. A model that is off
+/// (AMUX_DICTATION_LEARN_JUDGE_TIMEOUT_S=0), slow, failed or unclear leaves the
+/// client's local rules as the decision, and the log says which.
+async fn judge_learned_word(term: &str) -> LearnJudgement {
+    let secs = learn_judge_timeout_s();
+    if secs == 0 {
+        tracing::info!(measured = false, n_considered = 1, why_unmeasured = "judge off", verdict = "dictation_learn_judge_off",
+            "[dictation] learned word added on the local rules alone (AMUX_DICTATION_LEARN_JUDGE_TIMEOUT_S=0)");
+        return LearnJudgement::Added;
+    }
+    let started = std::time::Instant::now();
+    let got = tokio::time::timeout(std::time::Duration::from_secs(secs), super::lookup::helper_answer(&learn_judge_prompt(term))).await;
+    let ms = started.elapsed().as_millis() as u64;
+    let (model, answer) = match got {
+        Ok(Ok(v)) => v,
+        Ok(Err((_, why))) => {
+            tracing::warn!(ms, error = %truncate_chars(&why, 200), measured = false, n_considered = 1, why_unmeasured = "model failed",
+                verdict = "dictation_learn_judge_failed", "[dictation] the meta-task model did not judge a learned word; the local rules decide");
+            return LearnJudgement::Added;
+        }
+        Err(_) => {
+            tracing::warn!(ms, limit_s = secs, measured = false, n_considered = 1, why_unmeasured = "model slow",
+                verdict = "dictation_learn_judge_slow", "[dictation] the meta-task model was slow to judge a learned word; the local rules decide");
+            return LearnJudgement::Added;
+        }
+    };
+    let verdict = judge_answer(&answer);
+    if verdict == Some(false) {
+        tracing::info!(ms, model = %model, measured = true, n_considered = 1, verdict = "dictation_learn_judged_skip",
+            "[dictation] the meta-task model judged a learned word an everyday word; not added");
+        return LearnJudgement::Refused("the meta model judged it an everyday word".into());
+    }
+    if verdict.is_none() {
+        tracing::warn!(ms, model = %model, answer = %truncate_chars(&answer, 80), measured = false, n_considered = 1,
+            why_unmeasured = "unclear answer", verdict = "dictation_learn_judge_unclear", "[dictation] the meta-task model's answer was neither ADD nor SKIP; the local rules decide");
+        return LearnJudgement::Added;
+    }
+    tracing::info!(ms, model = %model, measured = true, n_considered = 1, verdict = "dictation_learn_judged_add",
+        "[dictation] the meta-task model judged a learned word worth adding");
+    LearnJudgement::Added
+}
+
 enum DictInsert {
     Created(i64),
     Already,
@@ -950,6 +1036,15 @@ pub async fn add_dict(State(state): State<AppState>, Json(body): Json<Value>) ->
     );
     if word.is_empty() {
         return err(StatusCode::BAD_REQUEST, json!({ "error": "word required" }));
+    }
+    // A word learned from a correction (the client's local rules already
+    // passed it) is judged by the meta-task model first, as Wispr Flow asks
+    // its server: only the typed word goes, never the sentence or the audio.
+    if body.get("learned").and_then(Value::as_bool) == Some(true) {
+        let term = if correct.is_empty() { word.clone() } else { correct.clone() };
+        if let LearnJudgement::Refused(why) = judge_learned_word(&term).await {
+            return Json(json!({ "ok": true, "added": false, "why": why })).into_response();
+        }
     }
     let slot: Arc<Mutex<Option<DictInsert>>> = Arc::new(Mutex::new(None));
     let slot_w = slot.clone();

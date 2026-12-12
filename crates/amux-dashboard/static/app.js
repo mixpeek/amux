@@ -33958,7 +33958,14 @@ function _dictInsert(text) {
 // "<heard> -> <typed>" for the dictionary, through the shared confirm. A fix you
 // decline is not offered again; a fix already in the dictionary is not offered.
 const _dictWatched = new WeakMap();
-const _DICT_WATCH_MS = 10 * 60 * 1000;
+// 60 s, as Wispr Flow follows a paste (v1.6, owner's notes 2026-12-12).
+const _DICT_WATCH_MS = 60 * 1000;
+// Wispr Flow's rewrite guard: once the text has moved this far from what was
+// there (normalized edit distance), it is a rewrite, not a fix, and the watch ends.
+function _dictRewritten(before, now) {
+  if (before.length > 4000 || now.length > 4000) return false;
+  return 1 - _dictLikeness(before, now) > 0.2 + 0.4 / (1 + before.length / 30);
+}
 function _dictWatchField(el, dictated, before) {
   if (!el || !dictated) return;
   // A second dictation into a watched field adds to it: its first words can
@@ -33967,31 +33974,34 @@ function _dictWatchField(el, dictated, before) {
   // text, or the new snapshot would swallow it.
   const prev = _dictWatched.get(el), live = prev && Date.now() <= prev.until;
   if (live) {
-    clearTimeout(prev.timer);
     const fix = _dictCorrections(prev.dictated, prev.base, before ?? prev.base)[0];
     if (fix) _dictAskFix(fix, el);
   }
   const w = { base: el.value, dictated: (live ? prev.dictated + ' ' : '') + String(dictated),
-    until: Date.now() + _DICT_WATCH_MS, timer: 0 };
+    until: Date.now() + _DICT_WATCH_MS };
   _dictWatched.set(el, w);
   if (el._dictWatchBound) return;
   el._dictWatchBound = true;
-  // Asked as soon as the corrected word is finished (owner, 2026-11-17: "once
-  // I edit the word, it should immediately show that prompt"): a space,
-  // punctuation or a line break ends the word, and so does leaving the field.
-  // A pause of 2.5 s is the fallback for an edit with no word end.
-  el.addEventListener('input', e => {
+  // Learned when the text SETTLES: Return, Tab, leaving the field, or the
+  // next dictation (above). Never on a pause or a space: a timer learned
+  // half-typed words in Wispr Flow ("mobile-app-react-n") and TypeWhisper,
+  // which now learns only on Return, Tab or a focus change (owner's research,
+  // 2026-12-12). Return is read on keydown, before a composer's send clears it.
+  el.addEventListener('keydown', e => {
+    if ((e.key !== 'Enter' && e.key !== 'Tab') || e.isComposing) return;
+    const cur = _dictWatched.get(el);
+    if (!cur || cur.base === el.value) return;
+    _dictOfferCorrection(el);
+    if (e.key === 'Enter') _dictWatched.delete(el);
+  }, true);
+  el.addEventListener('input', () => {
     const cur = _dictWatched.get(el);
     if (!cur) return;
-    clearTimeout(cur.timer);
-    if (Date.now() > cur.until || !el.value.trim()) { _dictWatched.delete(el); return; }
-    const ended = e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || /[\s.,;:!?)]$/.test(e.data || '');
-    cur.timer = setTimeout(() => _dictOfferCorrection(el), ended ? 150 : 2500);
+    if (Date.now() > cur.until || !el.value.trim()) _dictWatched.delete(el);
   });
   el.addEventListener('blur', () => {
     const cur = _dictWatched.get(el);
     if (!cur || cur.base === el.value) return;
-    clearTimeout(cur.timer);
     _dictOfferCorrection(el);
   });
 }
@@ -34019,6 +34029,7 @@ async function _dictOfferCorrection(el) {
   const w = _dictWatched.get(el);
   if (!w || !document.contains(el)) return;
   const now = el.value;
+  if (_dictRewritten(w.base, now)) { _dictWatched.delete(el); _dictBeacon('dict_watch_rewrite', {}); return; }
   const fixes = _dictCorrections(w.dictated, w.base, now);
   w.base = now;
   if (fixes.length) await _dictAskFix(fixes[0], el);
@@ -34045,8 +34056,13 @@ function _dictLikeness(a, b) {
 // Whether heard -> typed teaches the dictionary something: a name, a casing,
 // a term (capitals, digits, symbols), or a long word that sounds alike.
 function _dictTaught(from, to) {
+  const poss = x => String(x || '').trim().replace(/['\u2019]s$/i, '');
   const t = String(to || '').trim();
   if (!t || t === String(from || '').trim()) return false;
+  // A number edit ("90%" to "95%") is a change of mind, not a mishearing (TypeWhisper refuses them).
+  if (/\d/.test(t) && (/\d/.test(String(from || '')) || /^[\d\s.,%$:+-]+$/.test(t))) return false;
+  // A possessive is never learned (Wispr Flow drops them too).
+  if (/['\u2019]s$/i.test(t) || poss(t).toLowerCase() === poss(from).toLowerCase() && poss(t) === poss(from)) return false;
   if (_dictLikeness(from, t) < 0.4) return false;
   return /[A-Z0-9&+#@._-]/.test(t) || t.replace(/\s/g, '').length >= 6;
 }
@@ -34061,28 +34077,64 @@ async function _dictAskFix({ from, to }, el) {
     const words = Array.isArray(d) ? d : (d.words || []);
     if (words.some(x => String(x.word || '').toLowerCase() === from.toLowerCase())) return;
   } catch (e) { console.warn('dictation: could not read the dictionary; learning the fix anyway', e); }
+  // Undoing half of the last ten learned words (a bilingual TypeWhisper user
+  // undid about 95%) turns learning into a question until that settles.
+  if (_dictLearnUndoRate() >= 0.5) {
+    _dictBeacon('dict_correction_asked', { undo_rate: _dictLearnUndoRate() });
+    _dictLearnedToast(from, to, 0, key, true);
+    return;
+  }
   const r = await fetch(API + '/api/dictation/dict', { method: 'POST',
-    headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ word: from, correct: to }) }).catch(() => null);
+    headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ word: from, correct: to, learned: true }) }).catch(() => null);
   const d = r && r.ok ? await r.json().catch(() => ({})) : null;
+  // The server's meta model can judge it an everyday word: nothing is added and nothing is said.
+  if (d && d.added === false) { _dictBeacon('dict_correction_judged_skip', { words: from.split(' ').length }); return; }
+  if (d && d.already) return;
   _dictBeacon(d ? 'dict_correction_learned' : 'dict_correction_add_failed', { words: from.split(' ').length });
   if (!d) { showToast('Could not add \u201c' + to + '\u201d to the dictionary'); return; }
   _dictLearnedToast(from, to, d.id, key);
 }
 // "Learned Mixpeek · Undo", out of the way, for 6 s. Undo takes the word out
 // and it is never learned again.
-function _dictLearnedToast(from, to, id, key) {
+// The last ten learned words: 1 undone, 0 kept.
+function _dictLearnLog(v) {
+  let l = [];
+  try { l = JSON.parse(localStorage.getItem('amux_dict_learn_log') || '[]'); } catch (e) { console.warn('dictation: unreadable learn log', e); }
+  if (v === undefined) return l;
+  l = l.concat([v]).slice(-10);
+  try { localStorage.setItem('amux_dict_learn_log', JSON.stringify(l)); } catch (e) { console.warn('dictation: could not save the learn log', e); }
+  return l;
+}
+function _dictLearnUndoRate() { const l = _dictLearnLog(); return l.length >= 4 ? l.reduce((a, b) => a + b, 0) / l.length : 0; }
+// ask: the question form, "Add X?" with Add, used while undos run high.
+function _dictLearnedToast(from, to, id, key, ask) {
   document.getElementById('dict-learned')?.remove();
   const el = document.createElement('div');
   el.id = 'dict-learned';
   el.className = 'dict-learned';
   el.setAttribute('role', 'status');
-  el.innerHTML = '<span class="dict-learned-msg">Learned <b></b> <span class="dict-learned-was"></span></span>'
-    + '<button type="button" class="btn dict-learned-undo">Undo</button>';
+  el.innerHTML = '<span class="dict-learned-msg">' + (ask ? 'Add <b></b> to the dictionary?' : 'Learned <b></b>') + ' <span class="dict-learned-was"></span></span>'
+    + '<button type="button" class="btn dict-learned-undo">' + (ask ? 'Add' : 'Undo') + '</button>';
   el.querySelector('b').textContent = to;
   el.querySelector('.dict-learned-was').textContent = '(heard \u201c' + from + '\u201d)';
   const done = () => { clearTimeout(el._t); el.remove(); };
+  if (ask) {
+    el.querySelector('.dict-learned-undo').onclick = async () => {
+      done();
+      const r = await fetch(API + '/api/dictation/dict', { method: 'POST',
+        headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ word: from, correct: to }) }).catch(() => null);
+      _dictLearnLog(0);
+      _dictBeacon(r && r.ok ? 'dict_correction_added' : 'dict_correction_add_failed', {});
+      showToast(r && r.ok ? 'Added \u201c' + to + '\u201d' : 'Could not add it to the dictionary');
+    };
+    document.body.appendChild(el);
+    el._t = setTimeout(done, 8000);
+    return;
+  }
+  _dictLearnLog(0);
   el.querySelector('.dict-learned-undo').onclick = async () => {
     done();
+    const l = _dictLearnLog(); if (l.length) { l[l.length - 1] = 1; try { localStorage.setItem('amux_dict_learn_log', JSON.stringify(l)); } catch (e) { console.warn('dictation: could not save the learn log', e); } }
     let declined = [];
     try { declined = JSON.parse(localStorage.getItem('amux_dict_declined') || '[]'); } catch (e) { console.warn('dictation: unreadable declined list', e); }
     declined.push(key);
@@ -34094,6 +34146,93 @@ function _dictLearnedToast(from, to, id, key) {
   document.body.appendChild(el);
   el._t = setTimeout(done, 6000);
 }
+
+// ── The dictation dock (owner, 2026-12-12: dictation "as smooth as" Athena's) ──
+// In a desktop browser, a small pill docked at the bottom, left or right edge
+// of the window, as Athena's bar sits on the Mac screen: hovering says how to
+// dictate, a click dictates into the box you were last typing in (the
+// composer when there is none) and a second click ends it. Dragging it shows
+// the three drop zones and it snaps to the nearest; the place is kept. The Mac
+// app has its own bar over every app (desktop/amux-dictbar.swift), and a phone
+// gets no floating control (one row above and below the content), so neither
+// shows this one. localStorage amux_dict_dock: bottom | left | right | off.
+let _dockTarget = null;
+function _dockOn() {
+  if (window.webkit?.messageHandlers?.amuxDictation) return false;
+  if (matchMedia('(max-width: 600px), (pointer: coarse)').matches) return false;
+  return (localStorage.getItem('amux_dict_dock') || 'bottom') !== 'off';
+}
+function _dockPlace() { const p = localStorage.getItem('amux_dict_dock'); return p === 'left' || p === 'right' ? p : 'bottom'; }
+function _dockInit() {
+  document.getElementById('dict-dock')?.remove();
+  if (!_dockOn()) return;
+  const el = document.createElement('div');
+  el.id = 'dict-dock';
+  el.className = 'dict-dock dock-' + _dockPlace();
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('aria-label', 'Dictate');
+  el.innerHTML = '<span class="dict-dock-pill"><span class="dict-dock-mic" aria-hidden="true"></span></span><span class="dict-dock-hint">Dictate</span>';
+  document.body.appendChild(el);
+  // The box the text goes into: the last one typed in, outside the dock.
+  if (!window._dockFocusBound) {
+    window._dockFocusBound = true;
+    document.addEventListener('focusin', e => {
+      const t = e.target;
+      if (t && t.matches && t.matches('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=""], [contenteditable=true]')) _dockTarget = t;
+    });
+  }
+  el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _dockClick(); } });
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();   // the box you were typing in keeps its focus and caret
+    const x0 = e.clientX, y0 = e.clientY;
+    let dragging = false, zones = null;
+    const move = ev => {
+      const dx = ev.clientX - x0, dy = ev.clientY - y0;
+      if (!dragging && Math.hypot(dx, dy) < 4) return;
+      if (!dragging) {
+        dragging = true;
+        el.classList.add('dragging');
+        zones = document.createElement('div');
+        zones.className = 'dict-dock-zones';
+        zones.innerHTML = '<span data-p="bottom"></span><span data-p="left"></span><span data-p="right"></span>';
+        document.body.appendChild(zones);
+      }
+      el.style.translate = dx + 'px ' + dy + 'px';
+      let best = 'bottom', bd = Infinity;
+      zones.querySelectorAll('span').forEach(z => {
+        const r = z.getBoundingClientRect(), d = Math.hypot(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2));
+        if (d < bd) { bd = d; best = z.dataset.p; }
+      });
+      zones.querySelectorAll('span').forEach(z => z.classList.toggle('hot', z.dataset.p === best));
+      zones.dataset.best = best;
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      if (!dragging) { _dockClick(); return; }
+      const best = zones?.dataset.best || _dockPlace();
+      zones?.remove();
+      localStorage.setItem('amux_dict_dock', best);
+      el.classList.remove('dragging', 'dock-bottom', 'dock-left', 'dock-right');
+      el.style.translate = '';
+      el.classList.add('dock-' + best);
+      _dictBeacon('dict_dock_moved', { place: best });
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  });
+}
+function _dockClick() {
+  if (_dictRecording || _dictNative) { _dictStopRec(); return; }
+  const t = _dockTarget && document.contains(_dockTarget) && _dockTarget.offsetParent !== null ? _dockTarget : null;
+  _dictBeacon('dict_dock_click', { target: t ? (t.id || t.tagName.toLowerCase()) : 'composer' });
+  try { _hkDictate(t); } catch (e) { console.warn('dictation dock: could not start', e); showToast('Dictation is unavailable here'); }
+}
+// Recording shows on the dock too.
+setInterval(() => { document.getElementById('dict-dock')?.classList.toggle('recording', !!(_dictRecording || _dictNative)); }, 250);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _dockInit); else setTimeout(_dockInit, 0);
 
 // ── History ──
 function _dictRenderHistory() {
