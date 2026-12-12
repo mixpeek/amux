@@ -32,7 +32,9 @@ test('an absolute path in inline code is a link', () => {
 });
 test('the four chat render sites go through the linkifier', () => {
   const chat = source.slice(source.indexOf('function _chatBubble('), source.indexOf('function _chatRender('))
-    + source.slice(source.indexOf('function _chatRender('), source.indexOf('function _chatRender(') + 12000);
+    // Through the end of _chatPaintLive, not a fixed character count: a fixed
+    // window failed when code above the last site pushed it 33 characters out.
+    + source.slice(source.indexOf('function _chatRender('), source.indexOf('\nfunction ', source.indexOf('function _chatPaintLive(') + 10));
   assert.equal((chat.match(/_chatMarkdown\(/g) || []).length, 4);
   assert.equal((chat.match(/[^(]renderMarkdown\(/g) || []).length, 0, 'no chat site renders markdown without it');
 });
