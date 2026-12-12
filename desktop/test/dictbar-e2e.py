@@ -201,6 +201,7 @@ try:
                           ("meet with hours team", "meet with hours team", "meet with ours team", "untaught:hours->ours"),
                           ("send it now", "send it now", "send now", "none"),
                           ("ping mixpeek", "ping mixpeek", "ping Mixpeek's", "untaught:mixpeek->Mixpeek's"),
+                          ("ping Mixpeek's deck", "ping Mixpeek's deck", "ping Mixpeek deck", "untaught:Mixpeek's->Mixpeek"),
                           ("we hit 90% today", "we hit 90% today", "we hit 95% today", "untaught:90%->95%"),
                           ("ask gpt four", "ask gpt four", "ask GPT-4", "gpt four->GPT-4")):
         st = bar("fix", 0.4, d=d, b=b, a=a)

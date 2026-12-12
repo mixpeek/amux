@@ -1040,7 +1040,13 @@ func dictRewritten(before: String, now: String) -> Bool {
 func dictTaught(from: String, to: String) -> Bool {
     let t = to.trimmingCharacters(in: .whitespaces)
     if t.isEmpty || t == from.trimmingCharacters(in: .whitespaces) { return false }
-    if t.hasSuffix("'s") || t.hasSuffix("\u{2019}s") { return false }   // a possessive is never learned
+    // A possessive is never learned, added or taken off (as app.js _dictTaught).
+    func poss(_ x: String) -> String {
+        var y = x.trimmingCharacters(in: .whitespaces)
+        for suf in ["'s", "\u{2019}s", "'S", "\u{2019}S"] where y.hasSuffix(suf) { y.removeLast(2) }
+        return y
+    }
+    if t.hasSuffix("'s") || t.hasSuffix("\u{2019}s") || poss(t) == poss(from) { return false }
     // A number edit ("90%" to "95%") is a change of mind, not a mishearing (TypeWhisper refuses them).
     let digit = CharacterSet.decimalDigits
     if t.rangeOfCharacter(from: digit) != nil,
