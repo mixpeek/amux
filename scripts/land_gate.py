@@ -399,6 +399,10 @@ def rust_filter(files, pkgs, tree=None):
     templates) also runs the tests in other crates that read that directory,
     found by scanning `tree`. Returns (filterset, skipped binary names)."""
     clauses, crates, edited = set(), set(), set()
+    # Per crate, the module names its changed src files declare, or None when
+    # a change reaches the whole crate (a root, Cargo, a build script, an
+    # asset nothing includes): then every integration binary runs, as before.
+    stems = {}
     for f in files:
         m = re.match(r"^crates/([^/]+)/(.*)$", f)
         if not m or m.group(1) not in pkgs:
@@ -406,6 +410,11 @@ def rust_filter(files, pkgs, tree=None):
         pkg, rest = pkgs[m.group(1)], m.group(2)
         crates.add(pkg)
         sm = re.match(r"^src/(.*)\.rs$", rest)
+        if sm and sm.group(1).split("/")[-1] not in ("mod", "lib", "main") and sm.group(1).split("/")[:1] != ["bin"]:
+            if stems.get(pkg, set()) is not None:
+                stems.setdefault(pkg, set()).add(sm.group(1).split("/")[-1])
+        elif not rest.endswith(".md") and not re.match(r"^tests/", rest):
+            stems[pkg] = None
         tm = re.match(r"^tests/([^/.]+)", rest)
         if sm:
             parts = sm.group(1).split("/")
@@ -434,9 +443,60 @@ def rust_filter(files, pkgs, tree=None):
                 clauses |= readers(tree, pkgs, m.group(1), rest.split("/", 1)[0])
     skipped = sorted(b for b in SLOW_BINARIES if b not in edited)
     not_slow = "".join(" & !binary(=%s)" % b for b in skipped)
+    dirs = {v: k for k, v in pkgs.items()}
     for pkg in crates:
-        clauses.add("(package(=%s) & kind(test)%s)" % (pkg, not_slow))
+        picked = integration_binaries(tree, dirs.get(pkg), stems.get(pkg)) if tree and stems.get(pkg) else None
+        if picked is None:
+            clauses.add("(package(=%s) & kind(test)%s)" % (pkg, not_slow))
+            continue
+        for b in sorted(set(picked) - set(skipped)):
+            clauses.add("(package(=%s) & binary(=%s))" % (pkg, b))
     return " | ".join(sorted(clauses)), (skipped if crates else [])
+
+
+# Integration binaries that guard the whole tree (they read source files or
+# check every route), run for any change to their crate: they are what
+# reddens main from an unrelated file, and each runs in about a second.
+CONTRACT_BINARY = re.compile(os.environ.get(
+    "AMUX_LAND_GATE_CONTRACT_BINARIES",
+    r"guard|audit|contract|completeness|declared|exist|allowlist|route_table|legacy|dashboard_|schema_fixtures|inv_tags|"
+    r"public_identifiers|dockerfile|method_not_allowed|trailing_slash|health_alias|timestamp_units"))
+
+
+def integration_binaries(tree, crate_dir, stems):
+    """The integration test binaries of one crate a change to the modules
+    `stems` can reach: the contract binaries, and every binary whose source
+    names one of the modules (as a word, an `api::` path or a `/api/` route).
+    None when the crate has no tests/ dir. The Rust leg compiled and ran all
+    127 of amux-server's for any change to it, 1100 tests in 20 min on
+    2026-12-12 (owner, same day: "speed up the cicd"); CI on main runs them
+    all, and the gate names how many it left to CI."""
+    tdir = os.path.join(tree, "crates", crate_dir or "", "tests")
+    if not crate_dir or not os.path.isdir(tdir):
+        return None
+    words = [w for w in stems if len(w) >= 4]
+    pat = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(w) for w in words)) if words else None
+    picked, total = [], 0
+    for fn in sorted(os.listdir(tdir)):
+        if not fn.endswith(".rs"):
+            continue
+        total += 1
+        name = fn[:-3]
+        if CONTRACT_BINARY.search(name):
+            picked.append(name)
+            continue
+        if pat is None:
+            continue
+        try:
+            with open(os.path.join(tdir, fn), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if pat.search(text) or pat.search(name):
+            picked.append(name)
+    log("verdict=rust_integration_scoped crate=%s modules=%s ran=%d of=%d left_to_ci=%d" % (
+        crate_dir, ",".join(sorted(stems)), len(picked), total, total - len(picked)))
+    return picked
 
 
 def includers(tree, crate_dir, rest):

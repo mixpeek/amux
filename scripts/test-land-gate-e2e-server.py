@@ -76,5 +76,25 @@ i_join = src.find("ts.join()")
 check(0 < i_side < i_rust < i_join, "the e2e leg starts before the Rust leg runs and is joined after it")
 check("with base_lock:" in src, "the base tree both legs may ask for is made under a lock")
 
+# The Rust leg runs the integration binaries a change can reach, not all of them.
+rt = tempfile.mkdtemp()
+os.makedirs(os.path.join(rt, "crates", "srv", "src", "api"))
+os.makedirs(os.path.join(rt, "crates", "srv", "tests"))
+for name, body in (("speech", "fn t() { let _ = \"/api/dictation/dict\"; }"), ("boards", "fn t() { board(); }"),
+                   ("route_table", "fn t() {}"), ("raw_status_write_guard", "fn t() {}")):
+    open(os.path.join(rt, "crates", "srv", "tests", name + ".rs"), "w").write(body)
+pk = {"srv": "amux-server"}
+expr, _ = g.rust_filter(["crates/srv/src/api/dictation.rs"], pk, rt)
+sel = set(c for c in expr.split(" | "))
+check("(package(=amux-server) & binary(=speech))" in sel, "a binary naming the changed module runs: " + expr)
+check("(package(=amux-server) & binary(=route_table))" in sel and "(package(=amux-server) & binary(=raw_status_write_guard))" in sel,
+      "the contract binaries run")
+check("(package(=amux-server) & binary(=boards))" not in sel and "kind(test)" not in expr, "an unrelated binary is left to CI")
+for whole in ("crates/srv/src/api/mod.rs", "crates/srv/Cargo.toml", "crates/srv/build.rs"):
+    expr, _ = g.rust_filter([whole], pk, rt)
+    check("(package(=amux-server) & kind(test)" in expr, "%s runs every integration binary" % whole)
+expr, _ = g.rust_filter(["crates/srv/src/api/dictation.rs", "crates/srv/tests/boards.rs"], pk, rt)
+check("(package(=amux-server) & binary(=boards))" in expr, "a changed test file always runs")
+
 print("test-land-gate-e2e-server:", "PASS" if not fails else "%d FAILED" % fails)
 sys.exit(1 if fails else 0)
