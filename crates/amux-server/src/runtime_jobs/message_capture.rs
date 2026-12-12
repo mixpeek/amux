@@ -598,7 +598,9 @@ mod tests {
         };
         assert_eq!(ids.len(), 2);
         let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
-        for (id, reason) in ids.iter().zip(["informational_query", "not_landed"]) {
+        // "status?" carries no title, so control_prompt names it: capture_pending
+        // checks that clause before the informational one (1d08d230a).
+        for (id, reason) in ids.iter().zip(["control_prompt", "not_landed"]) {
             assert!(
                 log.lines().any(|l| l.contains("verdict=\"message_capture_skipped\"")
                     && l.contains(&format!("message_id={id} "))
