@@ -2596,6 +2596,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/email/approvals/{id}",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/email/approvals/{id}/edit",
         methods: &["POST"],
     },

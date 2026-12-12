@@ -453,9 +453,36 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
     } else {
         outbound_host(&target).map(str::to_string).or_else(|| host_of(&target)).unwrap_or_default()
     };
-    let ctx = context(&channel, &action, &s("account"), &to, &target, "", &text, &worker, &extra);
+    let mut ctx = context(&channel, &action, &s("account"), &to, &target, "", &text, &worker, &extra);
     let touch = s("crm_touch");
     let at = now();
+    // WHAT THIS PERSON WAS ALREADY SENT, ON EVERY CHANNEL (AF-1812, owner
+    // 2026-12-11: "so nothing goes out twice"). The same channel and action
+    // to the same person inside the window is a repeat: refused, or with a
+    // resend_reason parked as one, which only the owner's override_duplicate
+    // releases (decide below).
+    let history = {
+        let conn = state.store.read().ok();
+        let who: Vec<String> = [to.clone(), target.clone()].into_iter().filter(|w| !w.is_empty()).collect();
+        super::recipient_history::sends(&crate::config::amux_home(), conn.as_deref(), &who, super::recipient_history::DAYS)
+    };
+    let repeats = super::recipient_history::near_duplicate(&history, &channel, &action, &text, super::recipient_history::WINDOW_H, at);
+    let resend_reason = s("resend_reason");
+    if !repeats.is_empty() && resend_reason.is_empty() {
+        tracing::warn!(worker = %worker, channel = %channel, action = %action, measured = true, n_considered = repeats.len(),
+            verdict = "outbound_repeat_refused", "outbound: a request repeats a send to the same person; refused (AF-1812)");
+        return (StatusCode::CONFLICT, Json(json!({
+            "ok": false, "code": "outbound_already_sent",
+            "error": format!("this person already got a {channel} {action} in the last {} hours", super::recipient_history::WINDOW_H),
+            "already_sent": repeats, "sent_elsewhere": history,
+            "next": "If it is deliberate, ask again with \"resend_reason\". That parks it as a repeat the owner must override; it does not send it.",
+        }))).into_response();
+    }
+    ctx["sent_elsewhere"] = history;
+    if !repeats.is_empty() {
+        ctx["repeats"] = json!(repeats);
+        ctx["resend_reason"] = json!(resend_reason);
+    }
     // Pacing (api/outbound_pace.rs): past the account's daily limit for this
     // kind of message, the worker hears when the next one may go instead of
     // queuing another the owner would approve into a burst.
@@ -582,6 +609,8 @@ pub struct Edit {
     /// refused (`draft_edited_since_viewed`) so nothing goes out under the
     /// owner's approval that they did not see.
     pub seen: Option<String>,
+    /// The owner sends a request parked as a repeat anyway (AF-1812).
+    pub override_duplicate: bool,
 }
 
 impl Edit {
@@ -590,6 +619,7 @@ impl Edit {
             body: b.get("body").and_then(Value::as_str).map(str::to_string),
             send_at: b.get("send_at").and_then(Value::as_f64).map(|v| v as i64),
             seen: b.get("seen").and_then(Value::as_str).map(str::to_string),
+            override_duplicate: b.get("override_duplicate").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -631,6 +661,16 @@ pub async fn decide_with(state: &AppState, headers: &HeaderMap, id: &str, approv
                 "error": "the worker changed this message after you opened it; read the new text, then decide again",
                 "text": cur}))).into_response();
         }
+    }
+    // A request parked as a repeat (create, AF-1812) goes out only on the
+    // owner's explicit override; a plain approve is refused and says why.
+    let repeats = current.as_ref().and_then(|r| r["context"]["repeats"].as_array().cloned()).unwrap_or_default();
+    if approve && !repeats.is_empty() && !edit.override_duplicate {
+        tracing::warn!(id = %id, measured = true, n_considered = repeats.len(), verdict = "outbound_approve_repeat_needs_override",
+            "outbound: approve refused: the request repeats a send, and the approve did not override it (AF-1812)");
+        return (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "repeat_needs_override", "id": id,
+            "error": "this repeats a send that already went to the same person; nothing was sent",
+            "repeats": repeats, "how": "approve again with override_duplicate: true to send it anyway"}))).into_response();
     }
     let new_body = edit.body.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
     if new_body.as_ref().is_some_and(|b| b.chars().count() > MAX_TEXT) {
@@ -1178,6 +1218,38 @@ mod tests {
         (st, serde_json::from_slice(&b).unwrap_or(Value::Null))
     }
 
+    /// AF-1812: a message to someone who already got the same kind on the same
+    /// channel is refused; a resend_reason only parks it as a repeat, which a
+    /// plain approve refuses and the owner's override sends.
+    #[tokio::test]
+    async fn a_repeat_to_the_same_person_needs_the_owners_override() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let at = now();
+        st.store.write(move |c| {
+            c.execute("INSERT INTO outbound_requests (worker, channel, action, account, recipient, target_url, host, body, context, state, created_at, decided_at, done_at)
+                       VALUES ('gtm','imessage','message','','+15550102000','','imessage:15550102000','Following up on the pilot','{}','sent',?1,?1,?1)",
+                      [at - 3600])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let body = json!({"channel": "imessage", "action": "message", "to": "+1 555 010 2000", "text": "following up on the pilot!", "reason": "sequence step 3"});
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(body.clone())).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("outbound_already_sent")), "{v}");
+        assert_eq!(v["already_sent"].as_array().map(Vec::len), Some(1), "{v}");
+        let mut again = body.clone();
+        again["resend_reason"] = json!("he asked for it twice");
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(again)).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
+        assert_eq!(row["context"]["repeats"].as_array().map(Vec::len), Some(1), "{row}");
+        let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("repeat_needs_override")), "{v}");
+        let over = Edit { override_duplicate: true, ..Default::default() };
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, over).await).await;
+        assert_eq!(code, StatusCode::OK, "the owner's override goes through: {v}");
+    }
+
     /// The whole flow: a worker's X reply is held with its context, the
     /// browser refuses its typing on x.com, the owner approves, the browser
     /// lets it type there (and nowhere else), and its report closes the window.
@@ -1291,7 +1363,7 @@ mod tests {
         assert!(v["next"].as_str().unwrap_or("").contains("amux sends it itself"), "{v}");
         let id = v["id"].as_str().unwrap().to_string();
         let at = now() + 3600;
-        let edit = Edit { body: Some("Running 10 minutes late, sorry!".into()), send_at: Some(at), seen: None };
+        let edit = Edit { body: Some("Running 10 minutes late, sorry!".into()), send_at: Some(at), seen: None, ..Default::default() };
         let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &id, true, None, edit).await).await;
         assert_eq!((code, v["state"].as_str(), v["edited"].as_bool()), (StatusCode::OK, Some("scheduled"), Some(true)), "{v}");
         let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
@@ -1313,9 +1385,9 @@ mod tests {
         let xid = v["id"].as_str().unwrap().to_string();
         // A browser-typed message takes the owner's words but not a time
         // (AF-1661): the worker posts it inside the approval window.
-        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: Some(now() + 60), seen: None }).await).await;
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("other".into()), send_at: Some(now() + 60), seen: None, ..Default::default() }).await).await;
         assert_eq!((code, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_schedulable")), "{v}");
-        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("Hi Jane, thanks for the intro".into()), send_at: None, seen: None }).await).await;
+        let (code, v) = json_of(decide_with(&st, &HeaderMap::new(), &xid, true, None, Edit { body: Some("Hi Jane, thanks for the intro".into()), send_at: None, seen: None, ..Default::default() }).await).await;
         assert_eq!((code, v["state"].as_str(), v["edited"].as_bool()), (StatusCode::OK, Some("approved"), Some(true)), "{v}");
         let row = get_in(&st.store.read().unwrap(), parse_id(&xid).unwrap()).unwrap().unwrap();
         assert_eq!((row["text"].as_str(), row["draft_body"].as_str()), (Some("Hi Jane, thanks for the intro"), Some("hi")));
@@ -1400,8 +1472,11 @@ mod tests {
         assert_eq!((code, v["allowed"].as_bool(), v["id"].as_str()), (StatusCode::OK, Some(true), Some(id.as_str())), "{v}");
         let row = get_in(&st.store.read().unwrap(), parse_id(&id).unwrap()).unwrap().unwrap();
         assert_eq!(row["state"], "sent", "one approval sends one text");
-        let (code, _) = json_of(gate(msg).await).await;
-        assert_eq!(code, StatusCode::FORBIDDEN, "a spent approval does not send it twice");
+        let (code, v) = json_of(gate(msg).await).await;
+        // AF-1812: the same words to the same person again are a repeat now,
+        // refused outright rather than held for a second approval.
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("outbound_already_sent")),
+            "a spent approval does not send it twice: {v}");
 
         // Two sends at once on one approval: exactly one goes.
         let twice = json!({"channel": "sms", "to": "+14155550102", "text": "Running late"});

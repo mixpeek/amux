@@ -88399,7 +88399,7 @@ async function _obScheduleConfirm(ref, btn, where = 'main') {
     // A message amux sends itself: the approval carries the time and any edit.
     const err = await _obDecideOne(it, 'approve', '', body, where);
     if (!err) { cx.editing = ''; showToast('Scheduled: sends ' + _apprWhenText(body.send_at)); }
-    else showToast('Not scheduled: ' + err);
+    else showToast('Not scheduled: ' + (err.why || err));
     await _obLoad(false, where);
     return;
   }
@@ -88445,7 +88445,9 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   }
   if (it.kind === 'email') {
     if (verb === 'approve') {
-      const r = await _obEmailRelease(it.id, _obEditing === it.ref ? { body: _obEditText } : null);
+      const rel = { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...((extra && extra.override_duplicate) ? { override_duplicate: true } : {}) };
+      const r = await _obEmailRelease(it.id, Object.keys(rel).length ? rel : null);
+      if (!r.ok && r.d && r.d.code === 'repeat_needs_override') return { repeat: r.d.repeats || [], why: r.d.error };
       return r.ok ? '' : (r.d.error || ('HTTP ' + r.status));
     }
     const r = await fetch(API + '/api/email/reject/' + encodeURIComponent(it.id), {
@@ -88458,6 +88460,8 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
   // A message amux sends itself takes the owner's edit (and a time, from
   // Schedule) with the approval; outbound.rs decide_with applies them.
   const edit = verb === 'approve' && it.editable ? { ...(_obEditing === it.ref ? { body: _obEditText } : {}), ...(extra || {}) } : {};
+  // The owner's override of a repeat travels whatever the channel (AF-1812).
+  if (verb === 'approve' && extra && extra.override_duplicate) edit.override_duplicate = true;
   // The words the owner was shown: a worker may rewrite a held message, and
   // the server refuses an approve made on older words (draft_edited_since_viewed).
   if (verb === 'approve' && String(it.ref || '').startsWith('outbound:') && typeof it.text === 'string') edit.seen = it.text;
@@ -88467,7 +88471,20 @@ async function _obDecideOne(it, verb, reason, extra, where = 'main') {
     body: JSON.stringify({ approval_ref: it.ref, decision: verb, reason: reason || undefined, body: Object.keys(edit).length ? edit : undefined }),
   });
   const d = await r.json().catch(() => ({}));
+  if (!r.ok && d.code === 'repeat_needs_override') return { repeat: d.repeats || [], why: d.error };
   return r.ok && d.ok !== false ? '' : (d.error || d.code || ('HTTP ' + r.status));
+}
+
+// A REPEAT IS THE OWNER'S CALL (AF-1812, owner 2026-12-11: "nothing goes out
+// twice"). The server refuses to release a draft that repeats a send to the
+// same person; this names what went out before and asks before overriding.
+function _obRepeatText(rep) {
+  const lines = (rep.repeat || []).slice(0, 6).map(s => {
+    const at = typeof s.at === 'number' ? new Date(s.at * 1000) : new Date(s.at || s.ts || 0);
+    const when = isNaN(at) ? '' : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return '- ' + [s.channel || 'email', s.action || s.endpoint || '', when, s.subject || ''].filter(Boolean).join(' · ');
+  });
+  return 'This repeats what already went to this person:\n' + lines.join('\n') + '\n\nSend it anyway?';
 }
 
 // After a decision the next message opens with its Approve button where the
@@ -88488,7 +88505,14 @@ async function _obDecide(ref, verb, where = 'main') {
     reason = String(r).trim();
   }
   _obBusy.add(ref); _obRenderDetail(where);
-  const err = await _obDecideOne(it, verb, reason, undefined, where);
+  let err = await _obDecideOne(it, verb, reason, undefined, where);
+  if (err && err.repeat) {
+    _interactionDiagnostic({ verdict: 'outbound_repeat_override_asked', action: verb, measured: true, n_considered: err.repeat.length });
+    err = (await showConfirm(_obRepeatText(err), 'Send anyway', true))
+      ? await _obDecideOne(it, verb, reason, { override_duplicate: true }, where)
+      : 'it repeats an earlier send; left waiting';
+    if (err && err.repeat) err = err.why || 'it repeats an earlier send';
+  }
   _obBusy.delete(ref);
   if (err) showToast((verb === 'approve' ? 'Not approved: ' : 'Not discarded: ') + err);
   else {

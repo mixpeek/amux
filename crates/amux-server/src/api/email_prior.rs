@@ -157,7 +157,7 @@ pub fn refusal(prior: &Prior, lane: &str, endpoint: &str, subject: &str, resend_
         if !prior.repeats.is_empty() {
             tracing::info!(session = %lane, endpoint, n_considered = prior.repeats.len(), measured = true,
                 verdict = "email_resend_with_reason",
-                "a draft repeats a recent send on its thread and gave a reason; held for the owner with both");
+                "a draft repeats a recent send on its thread and gave a reason; parked as a repeat that only the owner can override (AF-1812)");
         }
         return None;
     }
@@ -170,7 +170,7 @@ pub fn refusal(prior: &Prior, lane: &str, endpoint: &str, subject: &str, resend_
             prior.window_h, prior.repeats.len(), thread_subject(subject)),
         "code": "email_already_sent",
         "already_sent": prior.repeats,
-        "next": "If this is a deliberate follow-up, send it again with \"resend_reason\": \"<why another email now>\"; the owner sees the reason and the earlier sends beside the draft.",
+        "next": "If this is a deliberate follow-up, send it again with \"resend_reason\": \"<why another email now>\". That only parks it as a REPEAT: the owner sees the reason and the earlier sends on every channel, and it goes out only if the owner overrides it (AF-1812). Do not tell the owner it is waiting until you have parked it.",
     }))
 }
 

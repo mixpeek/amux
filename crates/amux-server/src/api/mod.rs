@@ -188,6 +188,7 @@ pub mod policy;
 pub mod boxes;
 pub mod prefs;
 pub mod py_proxy;
+pub mod recipient_history;
 pub mod reclaim;
 pub(crate) mod reclaim_owner;
 pub mod tiering;

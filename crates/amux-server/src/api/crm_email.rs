@@ -29,6 +29,12 @@ use std::sync::OnceLock;
 
 static STORE: OnceLock<crate::db::SharedStore> = OnceLock::new();
 
+/// The CRM store this process registered, for readers outside this file
+/// (recipient_history.rs via email.rs, AF-1812).
+pub(crate) fn store() -> Option<crate::db::SharedStore> {
+    STORE.get().cloned()
+}
+
 pub fn install_store(store: crate::db::SharedStore) {
     if STORE.set(store).is_err() {
         tracing::debug!("crm_email store already installed; keeping the first");
