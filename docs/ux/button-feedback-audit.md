@@ -1343,6 +1343,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `` | onclick |
 | app.js | Close | `` | onclick |
 | app.js | Close connection history | `` | onclick |
+| app.js | Close tab list | `` | onclick |
 | app.js | Commit  | `` | onclick |
 | app.js | Drag to move | `` | onclick |
 | app.js | Import… | `` | onclick |
