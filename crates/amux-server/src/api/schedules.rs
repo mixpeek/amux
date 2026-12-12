@@ -1013,8 +1013,10 @@ pub struct ScheduleBody {
     /// Exit 0 delivers the prompt; exit 1 skips the fire. Any other exit or a
     /// timeout skips it too and counts as a broken check (the owner is told
     /// after six in a row). `null` or ""
-    /// clears it.
-    #[serde(default, deserialize_with = "de_present")]
+    /// clears it. `when_check` (the stored column's name, and what the fleet's
+    /// CLAUDE.md taught) is accepted as the same field: it used to answer 422
+    /// unknown field (2026-12-12, SCHED-4243).
+    #[serde(default, deserialize_with = "de_present", alias = "when_check")]
     pub when: Option<Option<String>>,
     /// With `when`: disable the schedule after the first fire whose check
     /// passed and that delivered (default true). False keeps it firing every
@@ -1190,7 +1192,7 @@ pub(crate) fn practice_notes(kind: &str, expr: &str, when_check: &str, cooldown_
     let per_day = ScheduleExpr::parse(expr).ok().and_then(|p| crate::runtime_jobs::scheduler::fires_per_day(&p));
     if kind != "shell" && when_check.trim().is_empty() && per_day.is_some_and(|d| d > MODEL_FIRES_ADVICE_PER_DAY) {
         out.push(format!(
-            "wakes a model ~{:.0} times a day with no when_check: put the check in a shell command that exits 0 only when \
+            "wakes a model ~{:.0} times a day with no `when` check: set `when` to a shell command that exits 0 only when \
              there is something to do (exit 1 skips the fire for free), or use kind:'shell' if no judgment is needed",
             per_day.unwrap_or(0.0)));
     }
@@ -3330,6 +3332,10 @@ mod tests {
         let gated = json!({ "title": "rare", "command": "look", "schedule_expr": "every 2m", "session": "lane", "when": "true", "critical": true });
         let (st, c) = send(&app, "POST", "/api/schedules", Some(gated), &SES).await;
         assert_eq!((st, c["critical"].clone()), (StatusCode::CREATED, json!(1)), "{c}");
+        // `when_check`, the stored name, is the same field (it was a 422).
+        let aliased = json!({ "title": "rare2", "command": "look", "schedule_expr": "every 2m", "session": "lane", "when_check": "true" });
+        let (st, c) = send(&app, "POST", "/api/schedules", Some(aliased), &SES).await;
+        assert_eq!((st, c["when"].clone()), (StatusCode::CREATED, json!("true")), "{c}");
     }
 
     /// `when` (0141): validated like a pass check, refused on a shell
@@ -3692,7 +3698,7 @@ mod tests {
         let no = |_: &str| false;
         let n = super::practice_notes("tmux", "every 15m", "", 120, "check things", &yes);
         assert_eq!(n.len(), 1, "{n:?}");
-        assert!(n[0].contains("when_check"), "{n:?}");
+        assert!(n[0].contains("set `when`"), "names the field the API takes: {n:?}");
         assert!(super::practice_notes("tmux", "every 15m", "bash check.sh", 120, "x", &yes).is_empty(), "gated");
         assert!(super::practice_notes("tmux", "daily at 9am", "", 120, "x", &yes).is_empty(), "once a day is fine");
         let ev = super::practice_notes("tmux", "0 0 1 1 *", "", 120, "event run", &yes);
