@@ -597,17 +597,26 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
         server = loadingServer
         loading = nil
         show(v)
-        if old !== v { old.navigationDelegate = nil; old.uiDelegate = nil; old.removeFromSuperview() }
+        if old !== v { retire(old) }
         dlog("verdict=settings_window_swapped ms=\(Int(Date().timeIntervalSince(loadingSince) * 1000))")
     }
+
+    /// A view this window no longer uses: it stops, and nothing it does later reaches us.
+    private func retire(_ v: WKWebView) {
+        v.stopLoading()
+        v.navigationDelegate = nil
+        v.uiDelegate = nil
+        v.removeFromSuperview()
+    }
+
+    /// Only the view on show and the one loading may report (land review F1/F2).
+    private func current(_ v: WKWebView) -> Bool { v === webView || v === loading }
 
     private func dropLoading(_ why: String) {
         guard let v = loading else { return }
         loading = nil
         loadingServer = nil
-        v.navigationDelegate = nil
-        v.uiDelegate = nil
-        v.removeFromSuperview()
+        retire(v)
         dlog("verdict=settings_window_shown source=app reason=\(why)")
         runAfterLoad()
     }
@@ -631,6 +640,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     /// Run once the page has loaded (a test click must not land on the page a reload is replacing).
     var afterLoad: [() -> Void] = []
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard current(webView) else { return }
         if webView === loading {
             webView.evaluateJavaScript("typeof _settingsWindowMode === 'function' && _settingsWindowMode()") { [weak self] r, _ in
                 guard let self = self, webView === self.loading else { return }
@@ -685,6 +695,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     /// A load another load replaced (-999) or our own cancel of a link out
     /// (WebKit 102) is not a failure: the page that replaced it reports itself.
     private func loadFailed(_ error: Error, in v: WKWebView) {
+        guard current(v) else { return }
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         if v === loading { dropLoading("load_failed error=\(e.code)"); return }
@@ -692,6 +703,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard current(webView) else { return }
         if webView === loading { dropLoading("process_gone"); return }
         dlog("verdict=settings_window_process_gone")
         server = nil
@@ -724,7 +736,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             if server == nil, webView.url == nil || !(webView.url.map(isSettingsPage) ?? false) {
                 webView.loadHTMLString(settingsHTML(app), baseURL: nil)
             }
-            loading?.removeFromSuperview()
+            if let old = loading { retire(old) }
             let v = makeWebView()
             loading = v
             loadingServer = base
@@ -734,7 +746,7 @@ final class SettingsWindowController: NSWindowController, WKScriptMessageHandler
             dlog("verdict=settings_window_loading_server")
             return
         }
-        if let v = loading { loading = nil; loadingServer = nil; v.navigationDelegate = nil; v.removeFromSuperview() }
+        if let v = loading { loading = nil; loadingServer = nil; retire(v) }
         server = nil
         webView.loadHTMLString(settingsHTML(app), baseURL: nil)
     }
