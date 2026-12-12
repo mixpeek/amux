@@ -19,12 +19,12 @@
   --on-accent: #212121;
   /* fixed by amux */
   --fg: #EEEEEE;
-  --fg-dim: #A0A0A0;
+  --fg-dim: #B0B0B0;
   --line: #3F3F3F;
   --line-strong: #707070;
   --ok: #4ADE80;
   --warn: #FBBF24;
-  --err: #F87171;
+  --err: #FF8A8A;
   --info: #93C5FD;
   --terminal: #171717;
   --shadow: 0 8px 28px rgba(0,0,0,.45);
@@ -283,11 +283,11 @@ td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   <table>
     <tr><th>Pair</th><th>Dark</th><th>Light</th><th>Need</th></tr>
     <tr><td>Text on ground</td><td class="num">13.9 : 1</td><td class="num">15.4 : 1</td><td class="num">4.5</td></tr>
-    <tr><td>Dim text on ground</td><td class="num">6.2 : 1</td><td class="num">6.6 : 1</td><td class="num">4.5</td></tr>
-    <tr><td>Dim text on surface</td><td class="num">4.9 : 1</td><td class="num">6.9 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>Dim text on ground</td><td class="num">7.4 : 1</td><td class="num">6.6 : 1</td><td class="num">4.5</td></tr>
+    <tr><td>Dim text on surface</td><td class="num">5.9 : 1</td><td class="num">6.9 : 1</td><td class="num">4.5</td></tr>
     <tr><td>Accent on ground</td><td class="num">12.7 : 1</td><td class="num">5.4 : 1</td><td class="num">3.0</td></tr>
     <tr><td>Text on accent fill</td><td class="num">12.7 : 1</td><td class="num">5.6 : 1</td><td class="num">4.5</td></tr>
-    <tr><td>OK · Warn · Error on ground</td><td class="num">9.2 · 9.6 · 5.8</td><td class="num">4.8 · 4.8 · 6.2</td><td class="num">4.5</td></tr>
+    <tr><td>OK · Warn · Error on ground</td><td class="num">9.2 · 9.6 · 7.1</td><td class="num">4.8 · 4.8 · 6.2</td><td class="num">4.5</td></tr>
     <tr><td>Input border on ground</td><td class="num">3.3 : 1</td><td class="num">3.3 : 1</td><td class="num">3.0</td></tr>
   </table>
 
@@ -484,8 +484,8 @@ verdict=bsp_build_ok answer_key=22/22 open_violations=200
 
 <script>
 const T = {
-  dark: { core: [['Ground','--bg','#212121'],['Surface','--surface','#323232'],['Raised','--raised','#3A3A3A'],['Line','--line','#3F3F3F'],['Text','--fg','#EEEEEE'],['Text dim','--fg-dim','#A0A0A0'],['Accent','--accent','#14FFEC'],['Terminal','--terminal','#171717']],
-          status: [['OK · Done','--ok','#4ADE80'],['Warn · Needs you','--warn','#FBBF24'],['Error · Failed','--err','#F87171'],['Info','--info','#93C5FD']] },
+  dark: { core: [['Ground','--bg','#212121'],['Surface','--surface','#323232'],['Raised','--raised','#3A3A3A'],['Line','--line','#3F3F3F'],['Text','--fg','#EEEEEE'],['Text dim','--fg-dim','#B0B0B0'],['Accent','--accent','#14FFEC'],['Terminal','--terminal','#171717']],
+          status: [['OK · Done','--ok','#4ADE80'],['Warn · Needs you','--warn','#FBBF24'],['Error · Failed','--err','#FF8A8A'],['Info','--info','#93C5FD']] },
   light: { core: [['Ground','--bg','#FAFAFA'],['Surface','--surface','#FFFFFF'],['Raised','--raised','#F1F1F1'],['Line','--line','#DCDCDC'],['Text','--fg','#212121'],['Text dim','--fg-dim','#5A5A5A'],['Accent','--accent','#0D7377'],['Terminal','--terminal','#212121']],
           status: [['OK · Done','--ok','#15803D'],['Warn · Needs you','--warn','#B45309'],['Error · Failed','--err','#B91C1C'],['Info','--info','#1D4ED8']] }
 };
