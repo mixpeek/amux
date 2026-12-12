@@ -3138,6 +3138,11 @@ struct FireDispatch {
     /// against it either: twelve critical runs held "all 4 shell slots" on
     /// 12-12 while only four ordinary ones could ever start.
     critical: std::collections::HashSet<tokio::task::Id>,
+    /// Runs admitted as one-offs. They fill the ONE_OFF_RESERVE first, so they
+    /// take an ordinary slot only when the reserve is full (land review F1:
+    /// counting them in the ordinary pool held a recurring run back while an
+    /// ordinary slot stood free).
+    one_off: std::collections::HashSet<tokio::task::Id>,
 }
 
 impl FireDispatch {
@@ -3148,6 +3153,7 @@ impl FireDispatch {
                 Err(e) => (e.id(), Err(anyhow::anyhow!(e))),
             };
             self.critical.remove(&id);
+            self.one_off.remove(&id);
             let schedule = self.active.remove(&id).map(|(id, _)| id).unwrap_or_default();
             match verdict {
                 Ok(verdict) => tracing::info!(schedule, verdict, measured = true, n_considered = 1,
@@ -3176,10 +3182,15 @@ impl FireDispatch {
         let busy: Vec<&str> = self.active.iter()
             .filter(|(task, (_, kind))| *kind == shell && !self.critical.contains(*task))
             .map(|(_, (i, _))| i.as_str()).collect();
-        let cap = DISPATCH_SLOTS + if one_off { ONE_OFF_RESERVE } else { 0 };
-        if busy.len() < cap || (shell && critical) {
+        let one_offs = self.active.iter()
+            .filter(|(task, (_, kind))| *kind == shell && self.one_off.contains(*task) && !self.critical.contains(*task))
+            .count();
+        // Ordinary slots in use: recurring runs, plus one-offs past the reserve.
+        let ordinary = busy.len() - one_offs + one_offs.saturating_sub(ONE_OFF_RESERVE);
+        if shell && critical || ordinary < DISPATCH_SLOTS || (one_off && one_offs < ONE_OFF_RESERVE) {
             return None;
         }
+        let cap = DISPATCH_SLOTS + if one_off { ONE_OFF_RESERVE } else { 0 };
         Some(format!("all {cap} {} slots{} are running: {}", if shell { "shell" } else { "prompt" },
             if one_off { " (with the one-off reserve)" } else { "" }, busy.join(", ")))
     }
@@ -3392,6 +3403,8 @@ async fn scheduler_tick_inner(
             });
             if shell && critical {
                 queue.critical.insert(task.id());
+            } else if one_off {
+                queue.one_off.insert(task.id());
             }
             queue.active.insert(task.id(), (id.clone(), shell));
             report.dispatched += 1;
@@ -5120,10 +5133,17 @@ mod tests {
         assert_eq!(queue.admit_why("ONCE-1", true, false, true), None, "a one-off takes the reserve");
         for i in 0..ONE_OFF_RESERVE {
             let h = queue.tasks.spawn(long());
+            queue.one_off.insert(h.id());
             queue.active.insert(h.id(), (format!("ONCE-{i}"), true));
         }
-        let why = queue.admit_why("ONCE-9", true, false, true).expect("a full reserve waits too");
+        let why = queue.admit_why("ONCE-9", true, false, true).expect("a full reserve and full slots wait too");
         assert!(why.contains("one-off reserve"), "{why}");
+        // Land review F1: one-offs in the reserve leave the ordinary slots to
+        // recurring runs. Free one ordinary slot: a recurring run takes it.
+        let gone = queue.active.iter().find(|(_, (i, _))| i == "EVERY-3").map(|(t, _)| *t).unwrap();
+        queue.active.remove(&gone);
+        assert_eq!(queue.admit_why("EVERY-9", true, false, false), None,
+            "three ordinary runs and two one-offs in the reserve leave an ordinary slot");
         queue.tasks.abort_all();
     }
 
