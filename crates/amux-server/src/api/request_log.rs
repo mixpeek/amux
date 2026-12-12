@@ -614,6 +614,9 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
             if let Some(w) = &i.worker {
                 meta.insert("caller_inferred".into(), json!(w));
             }
+            if let Some(l) = &i.lineage {
+                meta.insert("caller_lineage".into(), json!(truncate_chars(l, 120)));
+            }
         }
         if full_dump {
             // AF-1789: one line per whole-board read, naming who made it.
@@ -623,6 +626,7 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
                 caller_session = %amux_session,
                 caller_inferred = %inferred.as_ref().and_then(|i| i.worker.as_deref()).unwrap_or(""),
                 caller_infer = inferred.as_ref().map(|i| i.verdict).unwrap_or("not_needed"),
+                caller_lineage = %inferred.as_ref().and_then(|i| i.lineage.as_deref()).unwrap_or(""),
                 caller_ua = %user_agent,
                 resp_bytes = resp_bytes.unwrap_or(-1),
                 latency_ms = latency_ms as u64,
@@ -721,11 +725,14 @@ pub(crate) struct InferredCaller {
     pub verdict: &'static str,
     pub pid: Option<u32>,
     pub worker: Option<String>,
+    /// The process and its parents, `curl<bash<python3`, so a caller that
+    /// carries no AMUX_SESSION (a script, a shell schedule) is still named.
+    pub lineage: Option<String>,
 }
 
 impl InferredCaller {
     fn verdict(v: &'static str) -> Self {
-        Self { verdict: v, pid: None, worker: None }
+        Self { verdict: v, pid: None, worker: None, lineage: None }
     }
 }
 
@@ -782,10 +789,49 @@ pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
     let Some(&pid) = pids.first() else {
         return InferredCaller::verdict("no_process");
     };
-    match process_env(pid).as_deref().and_then(session_from_env) {
-        Some(w) => InferredCaller { verdict: "resolved", pid: Some(pid), worker: Some(w) },
-        None => InferredCaller { verdict: "no_session", pid: Some(pid), worker: None },
+    caller_of_pid(pid)
+}
+
+/// The parent pid and short command name of `pid`, from `ps`.
+fn parent_and_comm(pid: u32) -> Option<(u32, String)> {
+    let args = ["-o".to_string(), "ppid=,comm=".into(), "-p".into(), pid.to_string()];
+    let out = ["/bin/ps", "/usr/bin/ps", "ps"].iter().find_map(|b| std::process::Command::new(b).args(&args).output().ok())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (ppid, comm) = text.trim().split_once(char::is_whitespace)?;
+    let comm = comm.trim().rsplit('/').next().unwrap_or("").to_string();
+    Some((ppid.trim().parse().ok()?, comm))
+}
+
+/// How far up the parents a lookup walks for an AMUX_SESSION.
+const LINEAGE_DEPTH: usize = 4;
+
+/// Name the worker behind `pid`: its own AMUX_SESSION, else the nearest of up
+/// to LINEAGE_DEPTH parents that has one. Measured 2026-12-12: every
+/// full-board dump that found its process read `no_session`. On macOS `ps -E`
+/// shows no environment for Apple's own binaries (/usr/bin/curl, /bin/bash,
+/// /bin/sh), so a worker's `curl` never shows its AMUX_SESSION; the agent
+/// process two levels up does. The process and its parents are recorded either
+/// way, so a caller with no worker anywhere above it is still named.
+fn caller_of_pid(pid: u32) -> InferredCaller {
+    let mut chain: Vec<String> = Vec::new();
+    let mut at = pid;
+    for depth in 0..=LINEAGE_DEPTH {
+        let up = parent_and_comm(at);
+        if let Some((_, comm)) = &up {
+            chain.push(comm.clone());
+        }
+        if let Some(w) = process_env(at).as_deref().and_then(session_from_env) {
+            return InferredCaller {
+                verdict: if depth == 0 { "resolved" } else { "resolved_parent" },
+                pid: Some(pid), worker: Some(w), lineage: Some(chain.join("<")),
+            };
+        }
+        match up {
+            Some((ppid, _)) if ppid > 1 && ppid != std::process::id() && depth < LINEAGE_DEPTH => at = ppid,
+            _ => break,
+        }
     }
+    InferredCaller { verdict: "no_session", pid: Some(pid), worker: None, lineage: (!chain.is_empty()).then(|| chain.join("<")) }
 }
 
 // ---------------------------------------------------------------------------
@@ -9571,5 +9617,50 @@ mod caller_infer_tests {
         assert_eq!(got.verdict, "resolved", "{got:?}");
         assert_eq!(got.worker.as_deref(), Some("af1790-worker"));
         assert_eq!(got.pid, Some(child.id()));
+        assert!(got.lineage.as_deref().is_some_and(|l| l.to_lowercase().starts_with("python")), "{got:?}");
+    }
+
+    /// A script that runs its client with a scrubbed environment: the client
+    /// has no AMUX_SESSION, its parent shell does. The lookup names the
+    /// parent's worker and records the chain; with no worker anywhere up the
+    /// chain it still records the chain.
+    #[test]
+    fn a_client_without_a_session_is_named_from_its_parent_and_its_lineage_kept() {
+        // The parent must be a process whose environment `ps -E` can read on
+        // macOS (not an Apple binary such as /bin/sh), as a worker's agent is.
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", "import os,subprocess; e=dict(os.environ); e.pop('AMUX_SESSION',None); subprocess.run(['/bin/sleep','30'],env=e)"])
+            .env("AMUX_SESSION", "af1790-parent")
+            .spawn()
+            .expect("python3 runs");
+        let sh = child.id();
+        // The sleep is sh's child; wait for it to exist.
+        let mut sleeper = None;
+        for _ in 0..100 {
+            let out = std::process::Command::new("/usr/bin/pgrep").args(["-P", &sh.to_string()]).output();
+            if let Some(p) = out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().ok()) {
+                sleeper = Some(p);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let sleeper = sleeper.expect("sleep started");
+        let got = caller_of_pid(sleeper);
+        let lone = {
+            let mut c = std::process::Command::new("/bin/sleep").arg("30").env_remove("AMUX_SESSION").spawn().unwrap();
+            let r = caller_of_pid(c.id());
+            let _ = c.kill();
+            let _ = c.wait();
+            r
+        };
+        let _ = std::process::Command::new("/bin/kill").arg(sleeper.to_string()).status();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(got.verdict, "resolved_parent", "{got:?}");
+        assert_eq!(got.worker.as_deref(), Some("af1790-parent"));
+        assert!(got.lineage.as_deref().is_some_and(|l| l.starts_with("sleep<")), "{got:?}");
+        // A lone sleep under this test process: no worker unless the test
+        // itself runs inside one, and the chain is kept either way.
+        assert!(lone.lineage.as_deref().is_some_and(|l| l.starts_with("sleep")), "{lone:?}");
     }
 }
