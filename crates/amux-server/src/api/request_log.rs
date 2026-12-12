@@ -683,6 +683,10 @@ pub async fn middleware(State(logger): State<RequestLogger>, req: Request, next:
 // INFER_MAX_IN_FLIGHT lookups at once: one lsof is ~60 ms, and every unnamed
 // request (143k a day, mostly /api/computer) would be hours of CPU.
 
+/// Where lsof is: macOS keeps it in /usr/sbin, Linux usually /usr/bin; the bare
+/// name last, for anywhere else.
+const LSOF_PATHS: &[&str] = &["/usr/sbin/lsof", "/usr/bin/lsof", "lsof"];
+
 /// Longest the log row waits for a lookup before recording `timeout`.
 const INFER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// Concurrent lookups allowed; past it the row records `busy`.
@@ -758,22 +762,21 @@ fn process_env(pid: u32) -> Option<String> {
     if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
         return Some(String::from_utf8_lossy(&bytes).into_owned());
     }
-    let out = std::process::Command::new("ps")
-        .args(["-E", "-ww", "-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+    let args = ["-E".to_string(), "-ww".into(), "-o".into(), "command=".into(), "-p".into(), pid.to_string()];
+    let out = ["/bin/ps", "/usr/bin/ps", "ps"].iter().find_map(|b| std::process::Command::new(b).args(&args).output().ok())?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The worker whose process holds the client end of a local TCP connection
 /// from `peer_port`. Blocking: run it off the runtime.
 pub(crate) fn infer_local_caller(peer_port: u16) -> InferredCaller {
-    let out = match std::process::Command::new("lsof")
-        .args(["-nP", &format!("-iTCP:{peer_port}"), "-sTCP:ESTABLISHED", "-Fp"])
-        .output()
-    {
-        Ok(o) => o,
-        Err(_) => return InferredCaller::verdict("unavailable"),
+    // By path first: the server runs under launchd with a PATH that has no
+    // /usr/sbin, where macOS keeps lsof, so the bare name failed in production
+    // (every lookup read `unavailable`, 2026-12-11) while the test, run from a
+    // shell, passed.
+    let args = ["-nP".to_string(), format!("-iTCP:{peer_port}"), "-sTCP:ESTABLISHED".into(), "-Fp".into()];
+    let Some(out) = LSOF_PATHS.iter().find_map(|bin| std::process::Command::new(bin).args(&args).output().ok()) else {
+        return InferredCaller::verdict("unavailable");
     };
     let pids = pids_from_lsof(&String::from_utf8_lossy(&out.stdout), std::process::id());
     let Some(&pid) = pids.first() else {
@@ -9518,7 +9521,12 @@ mod caller_infer_tests {
             .spawn()
             .expect("python3 runs");
         let (_conn, peer) = listener.accept().unwrap();
+        // With the server's launchd PATH, which has no /usr/sbin: the lookup
+        // must not depend on PATH (it read `unavailable` in production).
+        let path = std::env::var_os("PATH");
+        std::env::set_var("PATH", "/nonexistent");
         let got = infer_local_caller(peer.port());
+        if let Some(p) = path { std::env::set_var("PATH", p); }
         let _ = child.kill();
         let _ = child.wait();
         if got.verdict == "unavailable" {
