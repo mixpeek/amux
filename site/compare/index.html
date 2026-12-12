@@ -21,15 +21,15 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-    <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+    <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare.jpg">
   <meta name="twitter:title" content="Comparisons | amux">
   <meta name="twitter:description" content="See how amux compares to other AI coding tools and frameworks.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Comparisons | amux", "description": "See how amux compares to other AI coding tools and frameworks.", "url": "https://amux.io/compare/", "image": "https://amux.io/og/compare.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -62,7 +62,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -72,20 +72,20 @@
     <!-- EXP-017: best-multiplexers callout on compare index -->
 
     <!-- EXP-012: Freelancer CTA on compare index -->
-    <div style="background:rgba(99,102,241,.06);border:1px solid rgba(99,102,241,.25);border-radius:8px;padding:16px 20px;margin:20px 0;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 6%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:16px 20px;margin:20px 0;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:180px">
         <div style="font-weight:600;font-size:.95rem;margin-bottom:3px">Freelancer? Run 5× the client work with parallel AI agents.</div>
         <div style="color:var(--muted);font-size:.85rem">amux lets you run separate Claude Code sessions per client: isolated worktrees, no context bleed, one dashboard.</div>
       </div>
       <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
-        <a href="/for/freelancers/" onclick="posthog&&posthog.capture('exp012_freelancer_cta_click',{destination:'for-freelancers',page:window.location.pathname})" style="background:rgba(99,102,241,.15);color:var(--text);border:1px solid rgba(99,102,241,.4);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.9rem;white-space:nowrap">How it works</a>
-        <a href="/concierge/" onclick="posthog&&posthog.capture('exp012_freelancer_cta_click',{destination:'concierge',page:window.location.pathname})" style="background:#6366f1;color:#fff;padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.9rem;white-space:nowrap">Get set up →</a>
+        <a href="/for/freelancers/" onclick="posthog&&posthog.capture('exp012_freelancer_cta_click',{destination:'for-freelancers',page:window.location.pathname})" style="background:color-mix(in srgb, var(--accent) 15%, transparent);color:var(--text);border:1px solid color-mix(in srgb, var(--accent) 40%, transparent);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.9rem;white-space:nowrap">How it works</a>
+        <a href="/concierge/" onclick="posthog&&posthog.capture('exp012_freelancer_cta_click',{destination:'concierge',page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.9rem;white-space:nowrap">Get set up →</a>
       </div>
     </div>
 
-    <ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/compare/amux-vs-hermes-agent/" style="font-weight:500;color:var(--green);">NEW: amux vs Hermes Agent</a><br><span style="color:var(--muted);font-size:0.85rem">NousResearch's self-improving personal AI daemon vs amux's parallel coding fleet. One agent with deep memory vs 10-50 agents coordinated by a shared kanban board.</span></li>
-<li style="margin-bottom:1rem"><a href="/compare/amux-vs-cowork/" style="font-weight:500;color:var(--green);">NEW: amux vs Cowork</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Cowork (single computer-use agent, Anthropic) vs amux (parallel coding fleet, source-available). Different scale, different model, different price.</span></li>
-<li style="margin-bottom:1rem"><a href="/compare/amux-vs-openclaw/" style="font-weight:500;color:var(--green);">NEW: amux vs OpenClaw</a><br><span style="color:var(--muted);font-size:0.85rem">OpenClaw (messaging-native personal assistant, 347k GitHub stars) vs amux (developer fleet dashboard). Different audiences, different interfaces, complementary tools.</span></li>
+    <ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/compare/amux-vs-hermes-agent/" style="font-weight:500;color:var(--accent);">NEW: amux vs Hermes Agent</a><br><span style="color:var(--muted);font-size:0.85rem">NousResearch's self-improving personal AI daemon vs amux's parallel coding fleet. One agent with deep memory vs 10-50 agents coordinated by a shared kanban board.</span></li>
+<li style="margin-bottom:1rem"><a href="/compare/amux-vs-cowork/" style="font-weight:500;color:var(--accent);">NEW: amux vs Cowork</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Cowork (single computer-use agent, Anthropic) vs amux (parallel coding fleet, source-available). Different scale, different model, different price.</span></li>
+<li style="margin-bottom:1rem"><a href="/compare/amux-vs-openclaw/" style="font-weight:500;color:var(--accent);">NEW: amux vs OpenClaw</a><br><span style="color:var(--muted);font-size:0.85rem">OpenClaw (messaging-native personal assistant, 347k GitHub stars) vs amux (developer fleet dashboard). Different audiences, different interfaces, complementary tools.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-symphony/" style="font-weight:500">amux vs OpenAI Symphony</a><br><span style="color:var(--muted);font-size:0.85rem">OpenAI released Symphony, a ticket-driven Codex orchestrator. Developer-driven dashboard vs autonomous pipeline. Claude Code vs Codex. Built-in kanban vs Linear dependency.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-conductor/" style="font-weight:500">amux vs Conductor</a><br><span style="color:var(--muted);font-size:0.85rem">Mac app for parallel agents in git worktrees vs a free-to-self-host AI engineering team on Mac or Linux with a shared board, schedules and a free phone app.</span></li>
 <li style="margin-bottom:1rem"><a href="/compare/amux-vs-vibe-kanban/" style="font-weight:500">amux vs Vibe Kanban</a><br><span style="color:var(--muted);font-size:0.85rem">Vibe Kanban went community maintained and local only in 2026. How it compares with an agent-driven board, messages, schedules and a free phone app.</span></li>
@@ -184,6 +184,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

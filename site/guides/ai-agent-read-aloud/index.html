@@ -24,8 +24,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -166,9 +166,9 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -201,16 +201,16 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">›</span> <a href="/guides/">Guides</a> <span class="sep">›</span> <span>AI Agent Read Aloud</span></div>
 
     <!-- EXP-018: top-of-page CTA — 2026-08-03 -->
-    <div style="background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);border-radius:8px;padding:.9rem 1.25rem;margin-bottom:1.5rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
+    <div style="background:color-mix(in srgb, var(--accent) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent) 35%, transparent);border-radius:8px;padding:.9rem 1.25rem;margin-bottom:1.5rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
       <span style="color:var(--c-green);font-weight:600;font-size:.95rem;">amux is the self-hosted AI engineering team platform</span>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:#047857;color:#fff;border-radius:5px;padding:.35rem .9rem;font-size:.85rem;font-weight:600;text-decoration:none;white-space:nowrap;">Get started free →</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:var(--accent);color:var(--on-accent);border-radius:5px;padding:.35rem .9rem;font-size:.85rem;font-weight:600;text-decoration:none;white-space:nowrap;">Get started free →</a>
     </div>
 
     <h1>AI Agent Read Aloud</h1>
@@ -442,6 +442,6 @@ amux serve  # → https://localhost:8824</code></pre>
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

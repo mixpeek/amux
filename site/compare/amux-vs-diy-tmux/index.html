@@ -21,17 +21,17 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs DIY tmux Scripts","item":"https://amux.io/compare/amux-vs-diy-tmux/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs DIY tmux Scripts — Why Not Just Use tmux for Claude Code? (2026)","description":"amux vs rolling your own tmux scripts for Claude Code in 2026. Usage-limit and reboot recovery, web dashboard, approval memory, mobile access vs bash scripts.","url":"https://amux.io/compare/amux-vs-diy-tmux/","datePublished":"2026-04-01","dateModified":"2026-09-29","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Why use amux instead of DIY tmux scripts for Claude Code?","acceptedAnswer":{"@type":"Answer","text":"DIY tmux works for 1-2 agents in an interactive session. amux adds what scripts cannot: recovery (usage-limit resume, macOS reboot recovery, stall detection and alerts), a web dashboard with live peek output, a native iOS app for remote control, atomic SQLite task claiming across agents, approval memory that persists across sessions, and token spend tracking. The maintenance cost of custom scripts grows with each agent you add; amux's cost is constant."}},{"@type":"Question","name":"Can I run Claude Code in tmux without amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. tmux new-session -d -s myagent 'claude' starts a session, tmux send-keys sends prompts, tmux capture-pane reads output. This works for 1-2 interactive sessions. Problems emerge at scale: sessions crash and nobody is told, you can't monitor from your phone, agents race on the same task, context overflows silently, and every approval interruption wakes you even if you approved the same action last week."}},{"@type":"Question","name":"How does amux install compared to custom tmux scripts?","acceptedAnswer":{"@type":"Answer","text":"amux installs in one command: curl -fsSL https://amux.io/install.sh | bash. Custom tmux scripts require writing and maintaining bash, wiring up restart logic, building a status parser for Claude Code's ANSI output, and debugging race conditions. amux ships all of that as a tested binary under MIT + Commons Clause."}},{"@type":"Question","name":"Does amux still use tmux under the hood?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages tmux sessions as its terminal backend. The Rust server controls tmux panes, sends prompts, captures output, and parses ANSI state. You get all of tmux's reliability as the terminal layer, with amux's fleet coordination, dashboard, and recovery layer on top."}},{"@type":"Question","name":"What is the hardest part of rolling your own Claude Code session manager?","acceptedAnswer":{"@type":"Answer","text":"Recovery is the hardest part. Claude Code sessions fail in at least four ways: context overflow (the session exits to a shell prompt silently), usage limit (the session waits for you to press Enter), stuck prompts (Claude is waiting for confirmation you never saw), and crashes (the process exits). Writing reliable detection and recovery for all four, across 10+ concurrent sessions, is weeks of work. amux ships usage-limit resume, macOS reboot recovery and stall alerts tested and maintained; restarting a crashed agent process is not built into the amux server today (an optional macOS script, scripts/tmux-watchdog.sh, not installed by default, restarts crashed Claude Code workers)."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-diy-tmux.jpg">
   <meta name="twitter:title" content="amux vs DIY tmux Scripts — Why Not Just Use tmux for Claude Code? (2026)">
   <meta name="twitter:description" content="Rolling your own tmux scripts for Claude Code works for 1-2 agents. At 5+ agents, overnight runs, and mobile access, amux pays for the migration immediately.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -228,6 +228,6 @@ amux serve  # → https://localhost:8824</code></pre>
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

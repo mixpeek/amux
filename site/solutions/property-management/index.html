@@ -19,16 +19,16 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/concierge/kit.css">
   <style>
     .sol main { max-width: 860px; }
     .sol-eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 .75rem; }
     .sol h1 { font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.1; letter-spacing: -.03em; margin: 0 0 1rem; }
     .sol-lede { font-size: 1.12rem; line-height: 1.65; color: var(--fg-dim); max-width: 640px; margin: 0 0 1.75rem; }
-    .sol-btn { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; padding: 0 1.4rem; border-radius: 999px; background: var(--fg); color: var(--bg); font-weight: 600; text-decoration: none; }
+    .sol-btn { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; padding: 0 1.4rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
     .sol-btn:hover { opacity: .88; }
     .sol-alt { font-size: .9rem; color: var(--fg-dim); margin: .75rem 0 0; }
     .sol-alt a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
@@ -87,11 +87,11 @@
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Weekly delinquency pass, run by amux workers (sample)", "description": "A property manager's weekly delinquency pass in amux: aging report from Yardi, late notices drafted, sent through the resident portal only after the owner approves.", "thumbnailUrl": "https://amux.io/solutions/property-management/workflow-desktop.jpg", "contentUrl": "https://amux.io/solutions/property-management/workflow-desktop.mp4", "uploadDate": "2026-12-05", "duration": "PT39S"}</script>
   <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
   <script defer src="/lightbox.js?v=224481c0"></script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/solutions-property-management.jpg">
   <meta name="twitter:title" content="AI automation for property management, done for you | amux Concierge">
   <meta name="twitter:description" content="amux Concierge sets up a coordinator and one worker per area for property managers: collections, work orders, renewals and turns, leasing, payables, controller support and investor reporting. Workers draft and track; nothing reaches a tenant or vendor, or moves money, without your approval.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body class="sol">
   <header class="site-header">
@@ -124,7 +124,7 @@
         </div>
       </div>
       <a href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=nav&amp;utm_campaign=property-management" class="nav-cta nav-cta-primary" target="_blank" rel="noopener">Book a call</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -254,7 +254,7 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 <script src="/solutions/stage.js?v=2"></script>
 <script src="/solutions/share.js?v=1"></script>
 </body>

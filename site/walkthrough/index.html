@@ -59,8 +59,8 @@
   <link rel="canonical" href="https://amux.io/walkthrough/">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"amux: a full tour of a setup running up to 24 Claude Code agents","description":"A 23-minute tour from the person who built amux: workers, boards with gates, files, multiplayer, connectors, the amux browser and the phone app.","thumbnailUrl":"https://amux.io/demos/video/founder-setup.jpg","uploadDate":"2026-10-15T05:16:27-07:00","duration":"PT23M37S","embedUrl":"https://www.youtube.com/embed/kn7Cw1bMBRQ","url":"https://amux.io/walkthrough/","publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"}}</script>
 <style>
 .wt-video{width:100%;display:block;border-radius:12px;background:#000;border:1px solid var(--border,#2a2d35)}
@@ -68,15 +68,14 @@
 .wt-phone{max-width:380px;margin:1rem auto 2rem}
 .wt-shorts{display:grid;grid-template-columns:2fr 1fr;gap:1.25rem;align-items:start;margin:1rem 0 2rem}
 .wt-short figcaption{font-size:.85rem;color:var(--text-dim,#9aa0aa);margin-top:.5rem}
-.wt-install{font-family:'JetBrains Mono',monospace;background:var(--surface,#16181d);border:1px solid var(--border,#2a2d35);border-radius:10px;padding:.9rem 1.1rem;overflow-x:auto;margin:1rem 0}
+.wt-install{font-family:'IBM Plex Mono',monospace;background:var(--surface,#16181d);border:1px solid var(--border,#2a2d35);border-radius:10px;padding:.9rem 1.1rem;overflow-x:auto;margin:1rem 0}
 .wt-transcript h3{margin-top:1.4rem;font-size:1rem}
 .wt-transcript p{margin:.35rem 0;color:var(--text-dim,#c4c8d0)}
 @media (max-width:600px){.wt-shorts{grid-template-columns:1fr}}
 </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/demos/video/facade.css">
   <script defer src="/demos/video/facade.js"></script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:description" content="Watch amux end to end: start one coding agent, run a team in parallel, approve from your phone, and track every task on a shared board.">
   <meta property="og:url" content="https://amux.io/walkthrough/">
   <meta property="og:site_name" content="amux">
@@ -84,6 +83,7 @@
   <meta name="twitter:image" content="https://amux.io/og/walkthrough.jpg">
   <meta name="twitter:title" content="amux walkthrough">
   <meta name="twitter:description" content="Watch amux end to end: start one coding agent, run a team in parallel, approve from your phone, and track every task on a shared board.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 <header class="site-header">
@@ -116,7 +116,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 <div class="wrap">
@@ -196,6 +196,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

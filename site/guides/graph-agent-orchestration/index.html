@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -137,7 +137,7 @@
       align-items: start;
     }
     .node-badge {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'IBM Plex Mono', monospace;
       font-size: 0.72rem;
       font-weight: 600;
       padding: 0.25rem 0.6rem;
@@ -145,13 +145,13 @@
       white-space: nowrap;
       margin-top: 0.1rem;
     }
-    .node-badge.worker   { background: rgba(110,231,183,0.15); color: var(--c-green); }
-    .node-badge.work     { background: rgba(96,165,250,0.15);  color: var(--c-blue); }
-    .node-badge.trigger  { background: rgba(251,191,36,0.15);  color: var(--c-amber); }
-    .node-badge.context  { background: rgba(167,139,250,0.15); color: light-dark(oklch(0.48 0.150 293.5), #a78bfa); }
-    .node-badge.topology { background: rgba(251,113,133,0.15); color: light-dark(oklch(0.48 0.150 13.4), #fb7185); }
+    .node-badge.worker   { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+    .node-badge.work     { background: color-mix(in srgb, var(--c-blue) 15%, transparent);  color: var(--c-blue); }
+    .node-badge.trigger  { background: color-mix(in srgb, var(--c-amber) 15%, transparent);  color: var(--c-amber); }
+    .node-badge.context  { background: color-mix(in srgb, var(--c-blue) 15%, transparent); color: var(--c-blue); }
+    .node-badge.topology { background: color-mix(in srgb, var(--c-red) 15%, transparent); color: var(--c-red); }
     .node-content h3 { margin: 0 0 0.3rem; font-size: 1rem; }
-    .node-content p  { margin: 0; font-size: 0.88rem; color: var(--muted, #9ca3af); line-height: 1.5; }
+    .node-content p  { margin: 0; font-size: 0.88rem; color: var(--muted, var(--fg-dim)); line-height: 1.5; }
     .stat-row { display: flex; gap: 1.5rem; flex-wrap: wrap; margin: 1.5rem 0; }
     .stat-box {
       flex: 1; min-width: 160px;
@@ -161,22 +161,22 @@
       padding: 1rem 1.25rem;
       text-align: center;
     }
-    .stat-box .num { font-family: 'JetBrains Mono', monospace; font-size: 1.6rem; font-weight: 700; color: var(--c-green); display: block; }
-    .stat-box .lbl { font-size: 0.78rem; color: var(--muted, #9ca3af); margin-top: 0.2rem; display: block; }
+    .stat-box .num { font-family: 'IBM Plex Mono', monospace; font-size: 1.6rem; font-weight: 700; color: var(--c-green); display: block; }
+    .stat-box .lbl { font-size: 0.78rem; color: var(--muted, var(--fg-dim)); margin-top: 0.2rem; display: block; }
     .compare-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin: 1.25rem 0; }
-    .compare-table th { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 2px solid var(--border, var(--rule)); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted, #9ca3af); }
+    .compare-table th { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 2px solid var(--border, var(--rule)); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted, var(--fg-dim)); }
     .compare-table td { padding: 0.65rem 0.8rem; border-bottom: 1px solid var(--border, var(--rule)); vertical-align: top; }
     .compare-table td:first-child { font-weight: 600; white-space: nowrap; }
     .check { color: var(--c-green); }
-    .dash  { color: var(--muted, #9ca3af); }
-    .ascii-graph { font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; line-height: 1.65; background: var(--surface-2, var(--panel)); border: 1px solid var(--border, var(--rule)); border-radius: 8px; padding: 1.25rem 1.5rem; overflow-x: auto; color: light-dark(oklch(0.40 0.012 250), #e5e7eb); white-space: pre; }
+    .dash  { color: var(--muted, var(--fg-dim)); }
+    .ascii-graph { font-family: 'IBM Plex Mono', monospace; font-size: 0.78rem; line-height: 1.65; background: var(--surface-2, var(--panel)); border: 1px solid var(--border, var(--rule)); border-radius: 8px; padding: 1.25rem 1.5rem; overflow-x: auto; color: light-dark(oklch(0.40 0.012 250), #e5e7eb); white-space: pre; }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-graph-agent-orchestration.jpg">
   <meta name="twitter:title" content="Graph Agent Orchestration: Why Graphs Are Taking Over AI Agent Architecture">
   <meta name="twitter:description" content="Graph-based architecture is now the dominant pattern for production AI agent systems. What a graph agent is, why it wins, and how amux implements the pattern as a control plane.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -209,7 +209,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -218,11 +218,11 @@
     <h1>Graph Agent Orchestration</h1>
     <p class="subtitle">Graph-based architecture has become the dominant pattern for production AI agent systems. This guide explains what a graph agent is, why graphs beat chains and trees, and how amux implements the full graph as a control plane for AI agent fleets. August 2026.</p>
 
-    <div style="background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25);border-radius:8px;padding:14px 20px;margin:20px 0;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:14px 20px;margin:20px 0;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px;font-size:.9rem">
         <strong>amux is a graph control plane for AI agent fleets.</strong> <span style="color:var(--muted)">Workers, board issues, schedules, groups, and shared notes form a live, mutable graph your agents traverse and extend at runtime — open source, zero external dependencies.</span>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:rgba(16,185,129,.15);color:var(--text);border:1px solid rgba(16,185,129,.4);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.88rem;white-space:nowrap;flex-shrink:0">View on GitHub ★</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="background:color-mix(in srgb, var(--accent) 15%, transparent);color:var(--text);border:1px solid color-mix(in srgb, var(--accent) 40%, transparent);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.88rem;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <h2>The shift to graph-based agent architecture</h2>
@@ -433,7 +433,7 @@ WORKER ──reads/writes──▶ NOTE             (context; shared durable kno
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1.5rem 0">
       <div style="background:var(--bg-card,var(--panel-2));border:1px solid var(--tint);border-radius:8px;padding:1.25rem">
         <strong style="display:block;margin-bottom:0.75rem;color:var(--c-green);font-size:0.85rem;letter-spacing:0.04em">COORDINATION STATE</strong>
-        <ul style="margin:0;padding-left:1.2rem;font-size:0.88rem;color:var(--muted,#9ca3af);line-height:1.7">
+        <ul style="margin:0;padding-left:1.2rem;font-size:0.88rem;color:var(--muted,var(--fg-dim));line-height:1.7">
           <li>Board issues and their edges</li>
           <li>Task ownership and lifecycle</li>
           <li>Group membership</li>
@@ -444,7 +444,7 @@ WORKER ──reads/writes──▶ NOTE             (context; shared durable kno
       </div>
       <div style="background:var(--bg-card,var(--panel-2));border:1px solid var(--tint);border-radius:8px;padding:1.25rem">
         <strong style="display:block;margin-bottom:0.75rem;color:var(--c-blue);font-size:0.85rem;letter-spacing:0.04em">EXECUTION STATE</strong>
-        <ul style="margin:0;padding-left:1.2rem;font-size:0.88rem;color:var(--muted,#9ca3af);line-height:1.7">
+        <ul style="margin:0;padding-left:1.2rem;font-size:0.88rem;color:var(--muted,var(--fg-dim));line-height:1.7">
           <li>Running tmux process</li>
           <li>Terminal history and output</li>
           <li>Agent context window</li>

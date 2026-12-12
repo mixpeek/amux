@@ -21,25 +21,25 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"AI Agent Resource Limits","item":"https://amux.io/guides/ai-agent-resource-limits/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"AI Agent Resource Limits: Worker Boundaries for Claude Code Fleets (2026)","description":"How to set CPU, memory, and filesystem resource limits for AI coding agents. Covers amux boundaries.toml, the amux resources and amux boundaries commands, and why declarative resource governance prevents runaway agents.","url":"https://amux.io/guides/ai-agent-resource-limits/","datePublished":"2026-10-17","dateModified":"2026-10-17","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"Set Resource Limits for AI Coding Agents with amux","description":"How to declare CPU, memory, and filesystem limits per worker in an amux agent fleet using boundaries.toml.","step":[{"@type":"HowToStep","position":1,"name":"Create boundaries.toml","text":"Add a boundaries.toml file to your amux project root. Declare limits per worker or set fleet-wide defaults."},{"@type":"HowToStep","position":2,"name":"Run amux resources to view current usage","text":"Run amux resources to see real-time CPU, memory, and disk consumption across all workers. Identify which agents are running hot before setting limits."},{"@type":"HowToStep","position":3,"name":"Set per-worker limits with amux boundaries","text":"Run amux boundaries to inspect and update per-worker limits interactively, or edit boundaries.toml directly. Changes apply on the next agent cycle."},{"@type":"HowToStep","position":4,"name":"Verify limits with amux resources","text":"Re-run amux resources to confirm the limits are applied. Workers that hit a boundary are paused and logged rather than terminated."}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What are AI agent resource limits?","acceptedAnswer":{"@type":"Answer","text":"AI agent resource limits define the maximum CPU, memory, filesystem, and network usage each agent worker is allowed. Without them, one runaway agent can starve the rest of the fleet — consuming all available RAM or saturating disk I/O on a shared machine. Declarative limits, defined in boundaries.toml, let the orchestrator enforce an execution envelope per worker independent of what the agent tries to do."}},{"@type":"Question","name":"How do I set resource limits for Claude Code agents?","acceptedAnswer":{"@type":"Answer","text":"With amux, create a boundaries.toml in your project root and declare limits per worker or as fleet defaults. Use amux resources to view current usage and amux boundaries to inspect and update limits interactively. The harness enforces these from outside the agent process — the agent itself does not need to be aware of them."}},{"@type":"Question","name":"What happens when an agent hits its resource limit in amux?","acceptedAnswer":{"@type":"Answer","text":"When a worker hits a boundary, amux pauses the worker and logs the event rather than hard-killing the process. The operator sees the breach on the dashboard and can raise the limit, terminate the worker, or investigate. This is deliberate: a killed worker loses context; a paused one can be inspected and resumed."}},{"@type":"Question","name":"What is boundaries.toml in amux?","acceptedAnswer":{"@type":"Answer","text":"boundaries.toml is the declarative resource-governance file for an amux fleet. Each entry names a worker and its allowed resource envelope: CPU cores, memory ceiling, disk usage, and optionally network bandwidth. Default values apply to any worker not explicitly listed. The file lives in the project root alongside amux.toml and is committed to version control so limit policies are auditable."}},{"@type":"Question","name":"Do resource limits apply to isolated workers in amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. As of October 2026, amux boundaries apply to isolated workers too. Isolated workers run with a direct owner-to-CLI transport and no harness routing, but the boundaries registry still enforces their resource envelope from the outside."}},{"@type":"Question","name":"What is the difference between amux resources and amux boundaries?","acceptedAnswer":{"@type":"Answer","text":"amux resources is a read command: it shows real-time CPU, memory, and disk consumption across all active workers. amux boundaries is a read-write command: it lets you inspect the declared limits and update them interactively. Use amux resources to observe, amux boundaries to govern."}}]}</script>
   <style>
     .step-card { background: var(--bg-2, var(--panel-2)); border: 1px solid var(--tint); border-radius: 10px; padding: 1.4rem 1.6rem; margin-bottom: 1.25rem; }
-    .step-card .step-num { font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; font-weight: 700; color: var(--c-green); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.4rem; }
+    .step-card .step-num { font-family: 'IBM Plex Mono', monospace; font-size: 0.75rem; font-weight: 700; color: var(--c-green); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.4rem; }
     .step-card h3 { margin: 0 0 0.6rem; font-size: 1.05rem; }
     .step-card p { margin: 0; font-size: 0.9rem; line-height: 1.65; color: var(--fg-dim, #c8cfdd); }
-    .cmd-block { background: var(--bg-2, var(--panel-2)); border-radius: 8px; padding: 1rem 1.25rem; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; line-height: 1.6; overflow-x: auto; margin: 1rem 0; }
-    .key-point { background: rgba(110,231,183,0.07); border: 1px solid rgba(110,231,183,0.2); border-radius: 8px; padding: 1.1rem 1.4rem; margin: 1.5rem 0; }
+    .cmd-block { background: var(--bg-2, var(--panel-2)); border-radius: 8px; padding: 1rem 1.25rem; font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem; line-height: 1.6; overflow-x: auto; margin: 1rem 0; }
+    .key-point { background: color-mix(in srgb, var(--accent) 7%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 8px; padding: 1.1rem 1.4rem; margin: 1.5rem 0; }
     .key-point strong { color: var(--c-green); }
     .comparison-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .comparison-grid .cg-card { background: var(--bg-2, var(--panel-2)); border-radius: 10px; padding: 1.2rem; border: 1px solid var(--tint); }
     .comparison-grid .cg-card h4 { margin: 0 0 0.5rem; font-size: 0.9rem; }
-    .comparison-grid .cg-card.bad { border-color: rgba(239,68,68,0.25); }
-    .comparison-grid .cg-card.good { border-color: rgba(110,231,183,0.3); }
+    .comparison-grid .cg-card.bad { border-color: color-mix(in srgb, var(--c-red) 25%, transparent); }
+    .comparison-grid .cg-card.good { border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
     .comparison-grid .cg-card .cg-label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 0.4rem; }
     .comparison-grid .cg-card.bad .cg-label { color: var(--c-red); }
     .comparison-grid .cg-card.good .cg-label { color: var(--c-green); }
@@ -55,12 +55,12 @@
     [data-theme="light"] .comparison-grid .cg-card.good .cg-label { color: var(--ok); }
     [data-theme="light"] .step-num { color: var(--ok); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-resource-limits.jpg">
   <meta name="twitter:title" content="AI Agent Resource Limits: Worker Boundaries for Claude Code Fleets (2026)">
   <meta name="twitter:description" content="How to set CPU, memory, and filesystem resource limits for AI coding agents with amux boundaries.toml. One misbehaving agent shouldn&#x27;t exhaust your whole fleet.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -93,7 +93,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -204,7 +204,7 @@ gainz               2%     0.4 GB  0.3 GB</div>
 
     <table style="width:100%;border-collapse:collapse;margin:1.25rem 0;font-size:0.9rem;">
       <thead>
-        <tr style="border-bottom:2px solid rgba(255,255,255,0.1);">
+        <tr style="border-bottom:2px solid var(--line);">
           <th style="padding:0.6rem 0.75rem;text-align:left;font-weight:600;">Command</th>
           <th style="padding:0.6rem 0.75rem;text-align:left;font-weight:600;">What it does</th>
           <th style="padding:0.6rem 0.75rem;text-align:left;font-weight:600;">When to use it</th>
@@ -293,6 +293,6 @@ amux serve  # &rarr; https://localhost:8824</code></pre><a class="btn btn-primar
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

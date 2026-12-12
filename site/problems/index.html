@@ -19,15 +19,15 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/problems.jpg">
   <meta name="twitter:title" content="Problems we fix: what they cost and how long they take | amux">
   <meta name="twitter:description" content="The problems amux Concierge fixes most, in the words owners used before they called us: what fixed looks like, the steps, how long it takes, what it costs, and a measured result.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Problems we fix: what they cost and how long they take | amux", "description": "The problems amux Concierge fixes most, in the words owners used before they called us: what fixed looks like, the steps, how long it takes, what it costs, and a measured result.", "url": "https://amux.io/problems/", "image": "https://amux.io/og/problems.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -60,7 +60,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -70,8 +70,8 @@
 
     <style>
       .pb-jump{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.25rem 0 2rem;padding:0;list-style:none}
-      .pb-jump a{display:inline-block;border:1px solid var(--border,#d9d6cc);border-radius:999px;padding:.35rem .8rem;font-size:.85rem;text-decoration:none}
-      .pb{border:1px solid var(--border,#d9d6cc);border-radius:12px;padding:1.25rem 1.25rem .5rem;margin:0 0 1.75rem;background:var(--card,transparent)}
+      .pb-jump a{display:inline-block;border:1px solid var(--border,var(--line));border-radius:999px;padding:.35rem .8rem;font-size:.85rem;text-decoration:none}
+      .pb{border:1px solid var(--border,var(--line));border-radius:12px;padding:1.25rem 1.25rem .5rem;margin:0 0 1.75rem;background:var(--card,transparent)}
       .pb-n{font-size:.75rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.65}
       .pb h2{margin:.35rem 0 1rem;font-size:1.35rem;line-height:1.3}
       .pb h3{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;opacity:.7;margin:1.1rem 0 .4rem}
@@ -82,7 +82,7 @@
       .pb dl{display:grid;grid-template-columns:8rem 1fr;gap:.4rem 1rem;margin:.4rem 0}
       .pb dt{font-weight:600}
       .pb dd{margin:0}
-      .pb-result{border-left:3px solid var(--accent,#e8b400);padding:.5rem .9rem;margin:.4rem 0 1rem}
+      .pb-result{border-left:3px solid var(--accent,var(--c-amber));padding:.5rem .9rem;margin:.4rem 0 1rem}
       @media (max-width:600px){.pb dl{grid-template-columns:1fr}.pb dt{margin-top:.4rem}}
     </style>
 
@@ -185,6 +185,6 @@
   </div>
 </footer>
   
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

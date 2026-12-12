@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{
     "@context": "https://schema.org",
@@ -182,12 +182,12 @@
   ]
 }
 </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-run-ai-engineering-team.jpg">
   <meta name="twitter:title" content="How to Run an AI Engineering Team — The 2026 Guide">
   <meta name="twitter:description" content="How to run an AI engineering team in 2026: choosing your agent runtimes, setting up a control plane, distributing tasks, enabling overnight operation, and managing everything from your phone.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -220,7 +220,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -357,7 +357,7 @@
 
     <p>The control plane is what transforms a collection of terminal sessions into an actual team. Without it, you're manually watching tmux windows and hoping nothing crashes. With it, you have a real-time view of every agent, stall alerts, and a shared task board.</p>
 
-    <p><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> is the leading self-hosted control plane for AI agent fleets (541★, open source, one Rust binary plus SQLite):</p>
+    <p><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> is the leading self-hosted control plane for AI agent fleets (541 stars, open source, one Rust binary plus SQLite):</p>
 
     <pre><code><span class="dim"># Install amux</span>
 curl -fsSL https://amux.io/install.sh | bash
@@ -507,12 +507,12 @@ git worktree add ../agent-2 main
     <p>The <a href="/guides/mobile-management-pwa/">amux mobile dashboard</a> is designed for one-handed use on a 375px screen. Every core action — peek, send, move a card, check status — works with one tap. The <a href="/guides/ai-agent-offline-review/">offline scrollback cache</a> means you're never flying blind: your agents' recent output is always available locally, even without internet.</p>
 
     <!-- EXP-014 GitHub CTA -->
-    <div style="background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.3);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
-        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux — the self-hosted control plane for AI engineering teams (440★ GitHub)</div>
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux — the self-hosted control plane for AI engineering teams (440 stars GitHub)</div>
         <div style="color:var(--muted);font-size:.9rem">Launch and monitor your Claude Code, Codex, or Antigravity CLI fleet, with resume after usage limits. Shared kanban board, mobile PWA, offline scrollback, voice dictation. MIT + Commons Clause, single Rust binary, zero external dependencies.</div>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:#6366f1;color:#fff;padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub ★</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
@@ -643,6 +643,6 @@ git worktree add ../agent-2 main
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

@@ -1,97 +1,99 @@
 /* amux — terminal-native design system
- * Dark-first · oklch · JetBrains Mono display · Inter body
+ * Dark-first · graphite + teal · IBM Plex Sans and Plex Mono (see /brand/)
  * ─────────────────────────────────────────────────────────── */
 
 :root {
-  --bg:         oklch(0.17 0.012 250);
-  --bg-2:       oklch(0.21 0.014 250);
-  --bg-3:       oklch(0.24 0.015 250);
-  --line:       oklch(0.30 0.015 250);
-  --line-2:     oklch(0.36 0.017 250);
-  --fg:         oklch(0.96 0.01 90);
-  --fg-dim:     oklch(0.72 0.012 90);
-  --fg-mute:    oklch(0.62 0.012 90);
-  --accent:     oklch(0.82 0.17 85);
-  --accent-dim: oklch(0.82 0.17 85 / .18);
-  --ok:         oklch(0.80 0.18 145);
-  --warn:       oklch(0.80 0.18 65);
-  --err:        oklch(0.72 0.20 25);
-  --blue:       oklch(0.72 0.14 240);
-  --font-display: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-body:    "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono:    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --bg:         #212121;
+  --bg-2:       #323232;
+  --bg-3:       #3A3A3A;
+  --line:       #3F3F3F;
+  --line-2:     #707070;
+  --fg:         #EEEEEE;
+  --fg-dim:     #B0B0B0;
+  --fg-mute:    #ABABAB;
+  --accent:     #14FFEC;
+  --accent-dim: rgba(20, 255, 236, 0.16);
+  --on-accent:  #212121;
+  --ok:         #4ADE80;
+  --warn:       #FBBF24;
+  --err:        #FF8A8A;
+  --blue:       #93C5FD;
+  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-body:    "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius: 6px;
   --maxw: 1180px;
 
   /* Legacy compat vars used in subpages */
-  --surface:    oklch(0.21 0.014 250);
-  --surface-2:  oklch(0.24 0.015 250);
-  --border:     oklch(0.30 0.015 250);
-  --border-dim: oklch(0.27 0.014 250);
-  --text:       oklch(0.96 0.01 90);
-  --dim:        oklch(0.72 0.012 90);
-  --muted:      oklch(0.62 0.012 90);
-  --green:      oklch(0.80 0.18 145);
-  --green-dim:  oklch(0.72 0.16 145);
-  --green-glow: oklch(0.80 0.18 145 / .12);
-  --amber:      oklch(0.82 0.17 85);
-  --red:        oklch(0.72 0.20 25);
-  --bg-card:    oklch(0.21 0.014 250);
-  --text-muted: oklch(0.62 0.012 90);
-  --sans:       "Inter", ui-sans-serif, system-ui, sans-serif;
-  --mono:       "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --nav-bg:     color-mix(in oklab, oklch(0.17 0.012 250) 85%, transparent);
+  --surface:    #323232;
+  --surface-2:  #3A3A3A;
+  --border:     #3F3F3F;
+  --border-dim: #383838;
+  --text:       #EEEEEE;
+  --dim:        #B0B0B0;
+  --muted:      #ABABAB;
+  --green:      #4ADE80;
+  --green-dim:  #3CC06E;
+  --green-glow: rgba(74, 222, 128, 0.12);
+  --amber:      #FBBF24;
+  --red:        #FF8A8A;
+  --bg-card:    #323232;
+  --text-muted: #ABABAB;
+  --sans:       "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono:       "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --nav-bg:     rgba(33, 33, 33, 0.86);
 }
 
 /* Page-level accents. Pages used to hardcode these hex values, tuned for a
    dark background; they now read these so light mode gets legible versions. */
 :root {
-  --c-green: #6ee7b7; --c-red: #f87171; --c-amber: #fbbf24; --c-blue: #60a5fa;
-  --c-green-bg: #112211; --tint: rgba(255,255,255,0.06); --tint-2: rgba(255,255,255,0.08);
-  --panel: #1a1f2e; --panel-2: #232838; --panel-3: #2a3040; --code-bg: #0d1117; --code-fg: #e6edf3;
-  --code-dim: #8b949e; --rule: #333;
+  --c-green: #4ADE80; --c-red: #FF8A8A; --c-amber: #FBBF24; --c-blue: #93C5FD;
+  --c-green-bg: #17301F; --tint: rgba(255,255,255,0.06); --tint-2: rgba(255,255,255,0.09);
+  --panel: #323232; --panel-2: #3A3A3A; --panel-3: #444444; --code-bg: #171717; --code-fg: #E6E6E6;
+  --code-dim: #A0A0A0; --rule: #3F3F3F;
   /* aliases some pages reference */
   --text-secondary: var(--fg-dim); --text-dim: var(--fg-mute); --bg-alt: var(--bg-2);
 }
 [data-theme="light"] {
-  --c-green: oklch(0.47 0.12 160); --c-red: oklch(0.52 0.19 25); --c-amber: oklch(0.52 0.13 70); --c-blue: oklch(0.50 0.15 250);
-  --c-green-bg: oklch(0.95 0.035 150); --tint: rgba(20,25,35,0.04); --tint-2: rgba(20,25,35,0.06);
-  --panel: oklch(0.95 0.005 90); --panel-2: oklch(0.93 0.006 90); --panel-3: oklch(0.90 0.007 90); --code-bg: oklch(0.95 0.005 90); --code-fg: oklch(0.22 0.012 250);
-  --code-dim: oklch(0.45 0.012 250); --rule: oklch(0.82 0.008 90);
+  --c-green: #137333; --c-red: #B91C1C; --c-amber: #9A4A06; --c-blue: #1D4ED8;
+  --c-green-bg: #E6F4EA; --tint: rgba(33,33,33,0.04); --tint-2: rgba(33,33,33,0.07);
+  --panel: #F1F1F1; --panel-2: #E8E8E8; --panel-3: #DEDEDE; --code-bg: #F1F1F1; --code-fg: #212121;
+  --code-dim: #5A5A5A; --rule: #DCDCDC;
 }
 
 [data-theme="light"] {
-  --bg:         oklch(0.97 0.004 90);
-  --bg-2:       oklch(0.93 0.006 90);
-  --bg-3:       oklch(0.88 0.007 90);
-  --line:       oklch(0.80 0.008 90);
-  --line-2:     oklch(0.72 0.010 90);
-  --fg:         oklch(0.18 0.012 250);
-  --fg-dim:     oklch(0.38 0.014 250);
-  --fg-mute:    oklch(0.44 0.010 250);
-  --accent:     oklch(0.52 0.14 70);
-  --accent-dim: oklch(0.52 0.14 70 / .14);
-  --ok:         oklch(0.36 0.18 145);
-  --warn:       oklch(0.44 0.18 65);
-  --err:        oklch(0.44 0.20 25);
-  --blue:       oklch(0.38 0.18 240);
+  --bg:         #FAFAFA;
+  --bg-2:       #F1F1F1;
+  --bg-3:       #E8E8E8;
+  --line:       #DCDCDC;
+  --line-2:     #8A8A8A;
+  --fg:         #212121;
+  --fg-dim:     #4D4D4D;
+  --fg-mute:    #5A5A5A;
+  --accent:     #0D7377;
+  --accent-dim: rgba(13, 115, 119, 0.12);
+  --on-accent:  #FFFFFF;
+  --ok:         #137333;
+  --warn:       #9A4A06;
+  --err:        #B91C1C;
+  --blue:       #1D4ED8;
 
   /* Legacy compat */
-  --surface:    oklch(0.93 0.006 90);
-  --surface-2:  oklch(0.88 0.007 90);
-  --border:     oklch(0.80 0.008 90);
-  --border-dim: oklch(0.84 0.007 90);
-  --text:       oklch(0.18 0.012 250);
-  --dim:        oklch(0.38 0.014 250);
-  --muted:      oklch(0.44 0.010 250);
-  --bg-card:    oklch(0.93 0.006 90);
-  --text-muted: oklch(0.44 0.010 250);
-  --green:      oklch(0.36 0.18 145);
-  --green-dim:  oklch(0.32 0.16 145);
-  --green-glow: oklch(0.36 0.18 145 / .15);
-  --amber:      oklch(0.52 0.14 70);
-  --red:        oklch(0.44 0.20 25);
-  --nav-bg:     color-mix(in oklab, oklch(0.97 0.004 90) 90%, transparent);
+  --surface:    #F1F1F1;
+  --surface-2:  #E8E8E8;
+  --border:     #DCDCDC;
+  --border-dim: #E3E3E3;
+  --text:       #212121;
+  --dim:        #4D4D4D;
+  --muted:      #5A5A5A;
+  --bg-card:    #FFFFFF;
+  --text-muted: #5A5A5A;
+  --green:      #137333;
+  --green-dim:  #0F5F2A;
+  --green-glow: rgba(19, 115, 51, 0.12);
+  --amber:      #9A4A06;
+  --red:        #B91C1C;
+  --nav-bg:     rgba(250, 250, 250, 0.9);
 }
 
 /* Light-mode: docs TOC */
@@ -215,7 +217,7 @@ pre {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.7;
-  box-shadow: 0 1px 0 0 oklch(1 0 0 / 0.03) inset, 0 24px 48px -24px oklch(0 0 0 / 0.3);
+  box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.3);
 }
 
 pre code {
@@ -690,11 +692,11 @@ footer, .site-footer {
   flex-shrink: 0;
 }
 
-.type-feat    { background: oklch(0.72 0.14 240 / .12); color: var(--blue); }
-.type-fix     { background: oklch(0.72 0.20 25 / .12);  color: var(--err); }
-.type-docs    { background: oklch(0.55 0.012 90 / .15); color: var(--fg-dim); }
+.type-feat    { background: color-mix(in srgb, var(--blue) 14%, transparent); color: var(--blue); }
+.type-fix     { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+.type-docs    { background: var(--bg-3); color: var(--fg-dim); }
 .type-chore   { background: var(--bg-3); color: var(--fg-mute); }
-.type-refactor { background: oklch(0.82 0.17 85 / .12); color: var(--amber); }
+.type-refactor { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 
 /* ────────────────── MOBILE ────────────────── */
 @media (max-width: 900px) {
@@ -745,3 +747,12 @@ video, img { max-width: 100%; height: auto; }
   .copy-wrap pre { padding-right: 18px; }
   .copy-btn { position: static; transform: none; display: block; margin-top: 8px; min-height: 44px; min-width: 88px; }
 }
+
+/* Icons (Lucide, brand page: Icons). Inline SVGs draw in currentColor. */
+.ic { width: 18px; height: 18px; vertical-align: -3px; flex: none; }
+.ic-yes { color: var(--ok); }
+.ic-no { color: var(--err); }
+.feature-icon .ic-feature { width: 28px; height: 28px; color: var(--accent); vertical-align: middle; }
+.ic-warn { color: var(--warn); }
+.ic-star, .ic-pic { color: currentColor; }
+.cat-icon .ic, .biz-icon .ic { width: 24px; height: 24px; color: var(--accent); vertical-align: middle; }

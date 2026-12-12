@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Legacy Code Modernization with AI Agents","item":"https://amux.io/guides/legacy-code-modernization-ai-agents/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"AI Agents for Legacy Code Modernization: The Developer's Week-by-Week DIY Guide (2026)","description":"Week-by-week playbook for modernizing legacy codebases with AI coding agents. Map dependencies, generate test coverage, refactor module by module, and ship — with parallel agent workflows and real cost estimates.","url":"https://amux.io/guides/legacy-code-modernization-ai-agents/","datePublished":"2026-05-24","dateModified":"2026-10-28","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to Modernize a Legacy Codebase with AI Coding Agents","description":"A four-week plan for using parallel AI coding agents to map, test, refactor, and ship a legacy codebase modernization.","totalTime":"P28D","estimatedCost":{"@type":"MonetaryCost","currency":"USD","value":"400-1600"},"step":[{"@type":"HowToStep","name":"Week 1: Map the codebase","text":"Use AI agents to generate dependency graphs, identify dead code, catalog technical debt, and produce an architectural inventory of the legacy system."},{"@type":"HowToStep","name":"Week 2: Generate test coverage","text":"Run parallel agents to write integration tests, unit tests, and characterization tests that capture the current behavior of the legacy system before any changes."},{"@type":"HowToStep","name":"Week 3: Refactor module by module","text":"Apply the Strangler Fig pattern with parallel agents — each agent refactors one module in its own git worktree while tests from Week 2 verify correctness."},{"@type":"HowToStep","name":"Week 4: Integrate, validate, and ship","text":"Merge refactored modules, run the full test suite, perform security scanning, update documentation, and deploy the modernized codebase."}]}</script>
@@ -32,23 +32,23 @@
     .week-card h3 { margin-top: 0; font-size: 1.15rem; }
     .week-card .week-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; margin-bottom: 0.3rem; }
     .week-card .week-label.w1 { color: var(--c-blue); }
-    .week-card .week-label.w2 { color: light-dark(oklch(0.48 0.150 293.5), #a78bfa); }
+    .week-card .week-label.w2 { color: light-dark(oklch(0.48 0.150 293.5), var(--accent)); }
     .week-card .week-label.w3 { color: var(--c-green); }
     .week-card .week-label.w4 { color: var(--c-amber); }
     .week-card .agents { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--tint); }
-    .week-card .agents strong { color: var(--dim, #c5cad8); }
+    .week-card .agents strong { color: var(--dim, var(--fg-dim)); }
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .stat-grid .stat-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); text-align: center; }
-    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--c-green); }
+    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'IBM Plex Mono', monospace; color: var(--c-green); }
     .stat-grid .stat-card .stat-num.amber { color: var(--c-amber); }
     .stat-grid .stat-card .stat-num.blue { color: var(--c-blue); }
     .stat-grid .stat-card .stat-label { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.4rem; }
     .stat-grid .stat-card .stat-source { font-size: 0.72rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.3rem; opacity: 0.7; }
     .stat-grid .stat-card .stat-source a { color: inherit; }
     @media (max-width: 600px) { .stat-grid { grid-template-columns: 1fr; } }
-    .key-insight { background: rgba(110,231,183,0.08); border: 1px solid rgba(110,231,183,0.2); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .key-insight { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .key-insight strong { color: var(--c-green); }
-    .warning-box { background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .warning-box { background: color-mix(in srgb, var(--c-red) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 25%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .warning-box strong { color: var(--c-red); }
     .phase-card { background: var(--bg-card, var(--panel-2)); border-left: 3px solid var(--c-green); border-radius: 0 12px 12px 0; padding: 1.5rem; margin: 1.25rem 0; }
     .phase-card h4 { margin-top: 0; color: var(--c-green); font-size: 1.05rem; }
@@ -56,13 +56,13 @@
     .phase-card.danger h4 { color: var(--c-red); }
     .phase-card.amber { border-left-color: var(--c-amber); }
     .phase-card.amber h4 { color: var(--c-amber); }
-    .quote-block { border-left: 3px solid rgba(110,231,183,0.4); padding: 1rem 1.25rem; margin: 1.5rem 0; background: rgba(110,231,183,0.04); border-radius: 0 8px 8px 0; }
-    .quote-block .quote-text { font-style: italic; font-size: 1.05rem; line-height: 1.6; color: var(--dim, #c5cad8); }
+    .quote-block { border-left: 3px solid color-mix(in srgb, var(--accent) 40%, transparent); padding: 1rem 1.25rem; margin: 1.5rem 0; background: color-mix(in srgb, var(--accent) 4%, transparent); border-radius: 0 8px 8px 0; }
+    .quote-block .quote-text { font-style: italic; font-size: 1.05rem; line-height: 1.6; color: var(--dim, var(--fg-dim)); }
     .quote-block .quote-attr { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.5rem; }
     .tool-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.86rem; }
     .tool-table th, .tool-table td { padding: 0.6rem 0.75rem; text-align: left; border-bottom: 1px solid var(--tint-2); }
     .tool-table th { font-weight: 600; white-space: nowrap; }
-    .tool-table a { color: var(--c-green); }
+    .tool-table a { color: var(--accent); }
     .tool-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 1.5rem 0; border: 1px solid var(--tint); border-radius: 12px; }
     .tool-wrap .tool-table { margin: 0; }
     .cost-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
@@ -71,11 +71,11 @@
     .cost-row .cost-card .cost-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; margin-bottom: 0.3rem; }
     .cost-row .cost-card .cost-label.diy { color: var(--c-green); }
     .cost-row .cost-card .cost-label.consult { color: var(--c-red); }
-    .cost-row .cost-card .cost-amount { font-family: 'JetBrains Mono', monospace; font-size: 1.3rem; font-weight: 700; margin: 0.5rem 0; }
+    .cost-row .cost-card .cost-amount { font-family: 'IBM Plex Mono', monospace; font-size: 1.3rem; font-weight: 700; margin: 0.5rem 0; }
     @media (max-width: 600px) { .cost-row { grid-template-columns: 1fr; } }
     .checklist { list-style: none; padding: 0; margin: 1rem 0; }
     .checklist li { padding: 0.4rem 0 0.4rem 1.75rem; position: relative; font-size: 0.9rem; }
-    .checklist li::before { content: ''; position: absolute; left: 0; top: 0.65rem; width: 14px; height: 14px; border-radius: 3px; border: 2px solid rgba(110,231,183,0.4); }
+    .checklist li::before { content: ''; position: absolute; left: 0; top: 0.65rem; width: 14px; height: 14px; border-radius: 3px; border: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
   [data-theme="light"] .week-card { border-color: var(--border); }
   [data-theme="light"] .week-card .week-label.w1 { color: var(--blue); }
   [data-theme="light"] .week-card .week-label.w2 { color: oklch(0.38 0.15 300); }
@@ -89,12 +89,12 @@
   [data-theme="light"] .cmp-table th,
   [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-legacy-code-modernization-ai-agents.jpg">
   <meta name="twitter:title" content="AI Agents for Legacy Code Modernization: The Developer&#x27;s Week-by-Week DIY Guide (2026)">
   <meta name="twitter:description" content="Stop hiring consultancies. Modernize your legacy codebase yourself with AI coding agents. Week-by-week playbook with real commands, parallel workflows, and cost estimates.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -127,7 +127,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -760,6 +760,6 @@ Each agent:
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

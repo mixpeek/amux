@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -150,12 +150,12 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-kanban-board-for-agents.jpg">
   <meta name="twitter:title" content="Kanban Board for AI Agents — Atomic Task Coordination">
   <meta name="twitter:description" content="How amux&#x27;s SQLite-backed kanban board coordinates parallel AI agents without duplicated work — atomic claiming, status lifecycle, iCal sync, and REST API reference.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -188,7 +188,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -199,7 +199,7 @@
 
     <p>When you run 10 or 20 parallel AI coding agents, the hardest coordination problem isn't launching them — it's ensuring no two agents pick up the same task. amux solves this with a SQLite-backed kanban board and a single atomic endpoint: <code>POST /api/board/:id/claim</code>. You post tasks; agents claim them atomically; the board shows who has what in real time, on your phone or browser. This is the coordination layer that turns a fleet of independent agents into a functioning AI engineering team.</p>
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>Core mechanism:</strong> The claim endpoint is an atomic SQLite compare-and-swap. Even with 20 agents racing for the same queue, each task is assigned exactly once. If a task is already claimed, the call returns 409 and the agent moves to the next available task. No Redis, no external coordination service.
     </div>
 
@@ -392,7 +392,7 @@ curl -sk -X POST -H 'Content-Type: application/json' \
 
     <p>This means overnight agent runs are self-organizing: the orchestrator sends a multi-task prompt, the board fills with individual cards, agents claim them atomically, and the board reflects real progress (not a single "sprint" card that's forever in progress).</p>
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>Why one card per task matters:</strong> At 451 tasks folded into a single card, the board cannot tell you what's done and what isn't. Gates can't govern it, and no model can reason about a card that contains half a sprint. The decomposition hook prevents accumulation from the start.
     </div>
 
@@ -524,6 +524,6 @@ amux board add "First task"  # post work for your agents</code></pre>
   </div>
 </footer>
 
-  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

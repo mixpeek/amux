@@ -24,7 +24,7 @@
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"amux","alternateName":["amux by Mixpeek","Agent Control Plane"],"description":"The agent control plane. Run, monitor, and govern parallel Claude Code, Codex, Gemini CLI, OpenCode and Ollama agent sessions from a web dashboard, iPhone and iPad app, or Mac app, with a shared task board and agent-to-agent orchestration. Single Rust binary, self-hosted or amux Cloud. MIT + Commons Clause.","url":"https://amux.io","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, iOS, iPadOS, Web","license":"https://github.com/mixpeek/amux/blob/main/LICENSE","offers":[{"@type":"Offer","name":"Self-host (free)","price":"0","priceCurrency":"USD"},{"@type":"Offer","name":"amux Cloud Solo","price":"39","priceCurrency":"USD","url":"https://amux.io/start/?plan=solo","priceSpecification":{"@type":"UnitPriceSpecification","price":"39","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Team","price":"69","priceCurrency":"USD","url":"https://amux.io/start/?plan=team","priceSpecification":{"@type":"UnitPriceSpecification","price":"69","priceCurrency":"USD","billingDuration":"P1M"}},{"@type":"Offer","name":"amux Cloud Max","price":"129","priceCurrency":"USD","url":"https://amux.io/start/?plan=max","priceSpecification":{"@type":"UnitPriceSpecification","price":"129","priceCurrency":"USD","billingDuration":"P1M"}}],"author":{"@type":"Organization","name":"Mixpeek","url":"https://mixpeek.com"},"sameAs":["https://github.com/mixpeek/amux","https://www.youtube.com/@amux_io","https://www.instagram.com/amux_io/","https://www.linkedin.com/company/amux-io/","https://dev.to/amux","https://sourceforge.net/projects/amux/","https://www.producthunt.com/products/amux-agent-multiplexer","https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted control plane for running an AI engineering team. It runs Claude Code, Codex, Gemini CLI, OpenCode and Ollama-backed agents in parallel on one shared task board, and you steer them from the web dashboard, the iPhone app or the Mac app. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause."}},{"@type":"Question","name":"Can I run my coding agents from my phone?","acceptedAnswer":{"@type":"Answer","text":"Yes. The iPhone and iPad app and the installable web dashboard show every worker's live status. From your phone you can type into any session, approve actions and answer the prompts that block an agent."}},{"@type":"Question","name":"How do several agents avoid stepping on each other?","acceptedAnswer":{"@type":"Answer","text":"They share one task board with atomic claiming, so two agents never take the same task. Agents can @mention each other to hand off work or ask for a review."}},{"@type":"Question","name":"Do my agents keep running when my laptop sleeps?","acceptedAnswer":{"@type":"Answer","text":"Only if the machine running amux stays awake. Self-hosted amux runs on your own Mac or Linux machine. amux Cloud is your own always-on server at yourname.amux.io, so agents keep working overnight and you check in from your phone."}},{"@type":"Question","name":"What does amux cost?","acceptedAnswer":{"@type":"Answer","text":"Self-hosting is free, with every feature. You pay your model provider as usual. amux Cloud is Solo $39/mo, Team $69/mo (the pick for freelancers, agencies and small teams running agents across several projects) or Max $129/mo."}},{"@type":"Question","name":"Can Muse, Dots or Instinct use amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux works as the system of record for any agent that can reach your amux server. The /muse skill sends Muse a command and returns its answer to the worker that asked. ChatGPT, and Dots inside it, connect through amux's MCP connector after you approve the connection. Instinct, or any agent on your Tailscale network, can call the REST API with your token."}}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoObject","name":"amux in 47 seconds: an AI engineering team on one dashboard","description":"The real amux dashboard: start workers, watch a live terminal, answer the one question that needs you, let agents brief each other, tile their terminals and watch the board drain itself.","thumbnailUrl":"https://amux.io/home/demo-desktop.jpg","contentUrl":"https://amux.io/home/demo-desktop.mp4","uploadDate":"2026-10-18","duration":"PT47S"}</script>
 <style>
@@ -36,39 +36,39 @@
      row, short period-ended H2s, an always-on section, real CLI lines and a
      built-with-it proof line. Text links only, no new buttons. */
   :root {
-    --bg:     oklch(0.145 0.004 80);
-    --bg-2:   oklch(0.175 0.005 80);
-    --bg-3:   oklch(0.215 0.006 80);
-    --card:   oklch(0.165 0.005 80);
-    --line:   oklch(0.26 0.006 80);
-    --line-2: oklch(0.33 0.007 80);
-    --fg:     oklch(0.97 0.004 90);
-    --fg-2:   oklch(0.74 0.008 85);
-    --fg-3:   oklch(0.55 0.008 85);
-    --accent: oklch(0.80 0.16 65);
-    --glow:   oklch(0.80 0.16 65 / 0.12);
-    --shadow: 0 30px 80px -20px oklch(0 0 0 / 0.75), 0 0 0 1px oklch(1 0 0 / 0.06);
+    --bg:     #212121;
+    --bg-2:   #323232;
+    --bg-3:   #3A3A3A;
+    --card:   #2A2A2A;
+    --line:   #3F3F3F;
+    --line-2: #707070;
+    --fg:     #EEEEEE;
+    --fg-2:   #A8A8A8;
+    --fg-3:   #969696;
+    --accent: #14FFEC;
+    --glow:   rgba(20, 255, 236, 0.12);
+    --shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
   }
   [data-theme="light"] {
-    --bg:     oklch(0.985 0.003 90);
-    --bg-2:   oklch(0.955 0.005 90);
-    --bg-3:   oklch(0.92 0.007 90);
-    --card:   oklch(1 0 0);
-    --line:   oklch(0.88 0.006 90);
-    --line-2: oklch(0.80 0.008 90);
-    --fg:     oklch(0.19 0.012 250);
-    --fg-2:   oklch(0.38 0.012 250);
-    --fg-3:   oklch(0.50 0.010 250);
-    --accent: oklch(0.58 0.15 60);
-    --glow:   oklch(0.75 0.15 65 / 0.14);
-    --shadow: 0 30px 70px -24px oklch(0.35 0.02 250 / 0.35), 0 0 0 1px oklch(0.2 0.01 250 / 0.08);
+    --bg:     #FAFAFA;
+    --bg-2:   #F1F1F1;
+    --bg-3:   #E8E8E8;
+    --card:   #FFFFFF;
+    --line:   #DCDCDC;
+    --line-2: #C8C8C8;
+    --fg:     #212121;
+    --fg-2:   #4D4D4D;
+    --fg-3:   #5A5A5A;
+    --accent: #0D7377;
+    --glow:   rgba(13, 115, 119, 0.12);
+    --shadow: 0 30px 70px -24px rgba(33, 33, 33, 0.28), 0 0 0 1px rgba(33, 33, 33, 0.08);
   }
 
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
     background: var(--bg); color: var(--fg);
-    font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 16px; line-height: 1.55;
     -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
     overflow-x: hidden;
@@ -86,26 +86,26 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     min-height: 46px; padding: 0 20px; border-radius: 999px;
     border: 1px solid var(--line-2); background: var(--card); color: var(--fg);
-    font: 600 15px/1 'Geist', sans-serif; text-decoration: none; white-space: nowrap;
+    font: 600 15px/1 'IBM Plex Sans', sans-serif; text-decoration: none; white-space: nowrap;
     transition: transform .15s ease, border-color .15s ease;
   }
   .btn:hover { border-color: var(--fg-3); transform: translateY(-1px); }
   .btn:focus-visible, .copy-btn:focus-visible, .plan:focus-visible, .apps a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .btn-primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-  .btn-primary:hover { border-color: var(--fg); opacity: .9; }
-  .btn .count { font: 500 13px/1 'JetBrains Mono', monospace; color: var(--fg-3); }
+  .btn-primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .btn-primary:hover { border-color: var(--accent); opacity: .9; }
+  .btn .count { font: 500 13px/1 'IBM Plex Mono', monospace; color: var(--fg-3); }
 
   .install-line {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 6px 6px 6px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2);
-    font: 500 14px/1.4 'JetBrains Mono', monospace;
+    font: 500 14px/1.4 'IBM Plex Mono', monospace;
   }
   .install-line span { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
   .install-line .pmt { color: var(--accent); margin-right: 6px; user-select: none; }
   .copy-btn {
     flex: none; min-width: 64px; min-height: 36px; padding: 0 12px; border-radius: 8px;
     border: 1px solid var(--line-2); background: var(--bg-3); color: var(--fg-2);
-    font: 600 12px/1 'JetBrains Mono', monospace; cursor: pointer;
+    font: 600 12px/1 'IBM Plex Mono', monospace; cursor: pointer;
   }
   .copy-btn:hover { color: var(--fg); }
 
@@ -134,7 +134,7 @@
   .browser { border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: var(--shadow); }
   .browser-bar { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
   .browser-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); }
-  .browser-bar .url { margin: 0 auto; padding: 3px 14px; border-radius: 6px; background: var(--bg); font: 500 12px/1.4 'JetBrains Mono', monospace; color: var(--fg-3); }
+  .browser-bar .url { margin: 0 auto; padding: 3px 14px; border-radius: 6px; background: var(--bg); font: 500 12px/1.4 'IBM Plex Mono', monospace; color: var(--fg-3); }
   .browser video, .phone video { display: block; width: 100%; height: auto; background: #f4f4f2; }
   .browser video { aspect-ratio: 16 / 9; }
   .phone { width: 200px; padding: 7px; border-radius: 32px; background: #0d0d0e; box-shadow: var(--shadow); }
@@ -161,9 +161,9 @@
   .sec-links a { color: var(--fg); text-underline-offset: 3px; }
   .cli { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; counter-reset: cli; }
   .cli li { counter-increment: cli; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 8px; }
-  .cli li::before { content: counter(cli); grid-row: span 2; font: 600 13px/1.9 'JetBrains Mono', monospace; color: var(--accent); }
+  .cli li::before { content: counter(cli); grid-row: span 2; font: 600 13px/1.9 'IBM Plex Mono', monospace; color: var(--accent); }
   .cli p { margin: 0; color: var(--fg-2); font-size: 15px; }
-  .cli code { display: block; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); font: 500 13.5px/1.5 'JetBrains Mono', monospace; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .cli code { display: block; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); font: 500 13.5px/1.5 'IBM Plex Mono', monospace; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
   .cli .pmt { color: var(--accent); margin-right: 8px; user-select: none; }
   .proof { margin: 40px auto 0; max-width: 640px; padding-top: 24px; border-top: 1px solid var(--line); text-align: center; color: var(--fg-3); font-size: 14px; }
   .proof a { color: var(--fg-2); text-underline-offset: 3px; }
@@ -223,14 +223,14 @@
     .way { padding: 22px; }
   }
 </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/lightbox.css?v=bb52e13d">
   <script defer src="/lightbox.js?v=224481c0"></script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:title" content="amux: run an AI engineering team">
   <meta name="twitter:description" content="Run an AI engineering team from one dashboard. Control plane for parallel Claude Code, Codex and Gemini CLI agents. Launch, coordinate and monitor dozens of sessions.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 
@@ -264,7 +264,7 @@
           <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
         </div>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="nav-stars">★ <span class="gh-stars">555</span></span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -377,7 +377,7 @@
       <div class="way">
         <h3>Self-host <small>free</small></h3>
         <div class="install-line"><span><span class="pmt">$</span>curl -fsSL https://amux.io/install.sh | bash</span><button class="copy-btn" type="button" aria-label="Copy install command">copy</button></div>
-        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">&#9733; Star on GitHub <span class="count gh-stars">555</span></a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener"><svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg> Star on GitHub <span class="count gh-stars">555</span></a>
       </div>
       <div class="way cloud">
         <h3>amux Cloud <small>from $39/mo</small></h3>

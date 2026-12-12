@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -69,19 +69,19 @@
   <style>
     .bu-step { border:1px solid var(--line,var(--panel-3)); border-radius:10px; padding:1.1rem 1.3rem; margin:1.2rem 0; }
     .bu-step h3 { margin-top:0; }
-    .bu-comp { display:inline-block; background:var(--surface-2); border:1px solid var(--line,var(--panel-3)); border-radius:6px; padding:.15rem .55rem; font-family:'JetBrains Mono',monospace; font-size:.78rem; margin:.15rem .25rem .15rem 0; }
-    .bu-why { border-left:3px solid var(--accent,#c75b2e); padding:.6rem 1rem; margin-top:.8rem; background:var(--surface-2); border-radius:0 6px 6px 0; font-size:.92rem; }
+    .bu-comp { display:inline-block; background:var(--surface-2); border:1px solid var(--line,var(--panel-3)); border-radius:6px; padding:.15rem .55rem; font-family:'IBM Plex Mono',monospace; font-size:.78rem; margin:.15rem .25rem .15rem 0; }
+    .bu-why { border-left:3px solid var(--accent,var(--accent)); padding:.6rem 1rem; margin-top:.8rem; background:var(--surface-2); border-radius:0 6px 6px 0; font-size:.92rem; }
     .bu-q { color:var(--muted,#8b94a7); font-style:italic; margin:.2rem 0 .8rem; }
     /* No colors here: the site's `pre` rule is theme-safe (var(--bg-2) +
        var(--line-2)); a hardcoded dark hex made light mode dark-on-dark. */
     pre.bu-code { padding: .8rem 1rem; font-size: .82rem; }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-fleet-build-up.jpg">
   <meta name="twitter:title" content="The amux Build-Up: From One Repo to a Coordinated Agent Fleet">
   <meta name="twitter:description" content="Nine sequential steps from a single session to a self-coordinating fleet, each step tied to the amux component that makes it work for every session you spin up afterward.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -114,7 +114,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 

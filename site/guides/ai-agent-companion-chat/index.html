@@ -24,8 +24,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -139,9 +139,9 @@
   }
   </script>
 
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -174,7 +174,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -313,7 +313,7 @@
 
       <div class="code-block" style="margin:1.5rem 0">
         <div class="cb-header">companion chat — agent: coverage-worker</div>
-        <pre style="padding:1.25rem;font-size:0.82rem;line-height:1.6"><code><span style="color:var(--fg-3,#64748b)">You (11:42pm)</span>
+        <pre style="padding:1.25rem;font-size:0.82rem;line-height:1.6"><code><span style="color:var(--fg-3,var(--fg-dim))">You (11:42pm)</span>
 What are you working on right now?
 
 <span style="color:var(--accent,#e5a76a)">coverage-worker</span>
@@ -324,7 +324,7 @@ AUTH-14) about 20 minutes ago. Before that I finished AUTH-11 through
 AUTH-13 (the happy path and the two common error states). AUTH-14 is taking
 longer because the test needs a mock of the retry interceptor.
 
-<span style="color:var(--fg-3,#64748b)">You (11:44pm)</span>
+<span style="color:var(--fg-3,var(--fg-dim))">You (11:44pm)</span>
 Are you stuck anywhere?
 
 <span style="color:var(--accent,#e5a76a)">coverage-worker</span>
@@ -333,7 +333,7 @@ expose the retry count, so I'm writing a thin wrapper. Should have it in the
 next few turns. If the approach doesn't work I'll move on and flag AUTH-14
 as needs-review.
 
-<span style="color:var(--fg-3,#64748b)">You (11:45pm)</span>
+<span style="color:var(--fg-3,var(--fg-dim))">You (11:45pm)</span>
 Good, carry on. Wake me if you get stuck for more than 30 minutes.
 
 <span style="color:var(--accent,#e5a76a)">coverage-worker</span>
@@ -441,6 +441,6 @@ amux serve  # → https://localhost:8824</code></pre>
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

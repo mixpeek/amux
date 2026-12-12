@@ -21,15 +21,15 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-    <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+    <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides.jpg">
   <meta name="twitter:title" content="Guides — amux">
   <meta name="twitter:description" content="Step-by-step guides for getting the most out of amux.">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Guides — amux", "description": "Step-by-step guides for getting the most out of amux.", "url": "https://amux.io/guides/", "image": "https://amux.io/og/guides.jpg", "isPartOf": {"@type": "WebSite", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "Mixpeek", "url": "https://mixpeek.com"}}</script>
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -62,7 +62,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -72,13 +72,13 @@
   <p style="margin:0;"><strong>Run the agents in these guides without keeping a laptop open.</strong> amux Cloud gives you your own server at <code>yourname.amux.io</code>, from $39/mo, and you steer it from your phone. Team is $69/mo with twice the room, for teams and client work. Or self-host amux free (MIT + Commons Clause).</p>
   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
     <a class="btn btn-primary" href="/start/?source=guides-index-top">Start amux Cloud</a>
-    <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="typeof posthog!=='undefined'&&posthog.capture('exp034_guides_index_topofpage_cta_click')">View amux on GitHub ★</a>
+    <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="typeof posthog!=='undefined'&&posthog.capture('exp034_guides_index_topofpage_cta_click')">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
   </div>
 </div>
-<ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/guides/ai-agent-groups/" style="font-weight:500;color:var(--green);">NEW: AI Agent Groups &mdash; Organize Your Agent Team into Namespaced Sub-Teams</a><br><span style="color:var(--muted);font-size:0.85rem">Organize your AI coding agents into named groups &mdash; each group gets shared memory, environment variables, an isolated board view, and a live summary dashboard. Run specialized sub-teams (frontend, infra, gtm, customers) and switch between them in one tap. amux groups from first principles with a worked example and quick-start.</span></li>
-<li style="margin-bottom:1rem"><a href="/guides/fleet-build-up/" style="font-weight:500;color:var(--green);">NEW: The amux Build-Up &mdash; From One Repo to a Coordinated Agent Fleet</a><br><span style="color:var(--muted);font-size:0.85rem">Where do instructions live so every future session inherits them? How does work move from todo to doing to done? Nine sequential steps &mdash; instruction files, sessions, the board, gates, messaging, dependency edges, autonomy, schedules, observability &mdash; each mapped to the component that implements it.</span></li>
+<ul style="list-style:none;margin-left:0"><li style="margin-bottom:1rem"><a href="/guides/ai-agent-groups/" style="font-weight:500;color:var(--accent);">NEW: AI Agent Groups &mdash; Organize Your Agent Team into Namespaced Sub-Teams</a><br><span style="color:var(--muted);font-size:0.85rem">Organize your AI coding agents into named groups &mdash; each group gets shared memory, environment variables, an isolated board view, and a live summary dashboard. Run specialized sub-teams (frontend, infra, gtm, customers) and switch between them in one tap. amux groups from first principles with a worked example and quick-start.</span></li>
+<li style="margin-bottom:1rem"><a href="/guides/fleet-build-up/" style="font-weight:500;color:var(--accent);">NEW: The amux Build-Up &mdash; From One Repo to a Coordinated Agent Fleet</a><br><span style="color:var(--muted);font-size:0.85rem">Where do instructions live so every future session inherits them? How does work move from todo to doing to done? Nine sequential steps &mdash; instruction files, sessions, the board, gates, messaging, dependency edges, autonomy, schedules, observability &mdash; each mapped to the component that implements it.</span></li>
 <li style="margin-bottom:1rem"><a href="/guides/amux-mental-model/" style="font-weight:500">The amux Mental Model &mdash; Every Surface Mapped to How You Already Work</a><br><span style="color:var(--muted);font-size:0.85rem">Sessions are employees. The board is the task tracker. Steering is a note on someone&rsquo;s desk. Skills are playbooks. The Cost tab is payroll. Every amux surface explained through knowledge-work analogies &mdash; with a definition, a UI mock, and a comparison table of all 21 surfaces.</span></li>
-<li style="margin-bottom:1rem"><a href="/guides/anthropic-agentic-billing-june-2026/" style="font-weight:500;color:var(--green);">NEW: Anthropic Agentic Billing Change June 15, 2026 &mdash; What Every Developer Must Know</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Agent SDK, <code>claude -p</code>, and Claude Code GitHub Actions move to a separate credit pool on June 15. Complete breakdown: which tools are affected, new credit tiers (Pro $20, Max 5x $100, Max 20x $200), cost math with real examples, pre-deadline checklist, and how to track spend with amux.</span></li>
+<li style="margin-bottom:1rem"><a href="/guides/anthropic-agentic-billing-june-2026/" style="font-weight:500;color:var(--accent);">NEW: Anthropic Agentic Billing Change June 15, 2026 &mdash; What Every Developer Must Know</a><br><span style="color:var(--muted);font-size:0.85rem">Claude Agent SDK, <code>claude -p</code>, and Claude Code GitHub Actions move to a separate credit pool on June 15. Complete breakdown: which tools are affected, new credit tiers (Pro $20, Max 5x $100, Max 20x $200), cost math with real examples, pre-deadline checklist, and how to track spend with amux.</span></li>
 <li style="margin-bottom:1rem"><a href="/guides/gemini-cli-to-antigravity-cli/" style="font-weight:500;">Gemini CLI Is Ending June 18 &mdash; Complete Migration Guide to Antigravity CLI</a><br><span style="color:var(--muted);font-size:0.85rem">Gemini CLI stops serving requests June 18, 2026. Step-by-step migration to Antigravity CLI (<code>agy</code>): what changes, what stays the same, how to update scripts and Extensions&rarr;Plugins, pricing changes, and how to run Antigravity sessions alongside Claude Code with amux.</span></li>
 <li style="margin-bottom:1rem"><a href="/guides/best-ai-coding-agent-dashboards-2026/" style="font-weight:500;">Best AI Coding Agent Dashboards 2026: 9 Tools Compared</a><br><span style="color:var(--muted);font-size:0.85rem">amux, Claude Code agent view, Conductor, Emdash, Orca, Nimbalyst, Agent of Empires, CloudCLI and Vibe Kanban compared on interface, phone access, task boards, hosting and price.</span></li>
 <li style="margin-bottom:1rem"><a href="/guides/best-claude-code-session-managers-2026/" style="font-weight:500;">Best Claude Code Session Managers 2026 &mdash; 8 Tools Compared</a><br><span style="color:var(--muted);font-size:0.85rem">The definitive 2026 guide to managing parallel Claude Code sessions. Compare amux, Claude Squad, Nimbalyst, Opcode, Claude Code Agent Teams, DIY tmux, Agent Deck, and CCManager across dashboard, recovery, cost tracking, mobile access, inter-agent messaging, and more &mdash; with a full feature matrix, billing analysis, and decision framework.</span></li>
@@ -164,6 +164,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

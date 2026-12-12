@@ -32,7 +32,7 @@
 <meta name="author" content="amux">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600;6..72,700&family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
 <!-- Structured data: Service + Offer -->
 <script type="application/ld+json">
@@ -69,20 +69,20 @@
 
 <style>
   :root{
-    --bg:#faf8f3; --bg-soft:#f4efe4; --bg-soft2:#ece6d8;
-    --ink:#1b1813; --ink-2:#55503f; --ink-3:#6b6558; --mute:#6b6558;
-    --line:#e6e0d3; --line-2:#ddd5c2;
-    --brand:#b64e24;                 /* terracotta brand accent */
-    --accent:#b64e24; --accent-2:#a84a24; --accent-soft:#f6e3d6;
-    --ok:#5f8a4a; --ok-soft:#e9efdf;
-    --dark:#1b1813; --dark-2:#211d14; --dark-3:#2a2519;  /* dark contrast bands + consoles */
-    --cream:#f4efe4; --cream-dim:#c3b9a3;
+    --bg:#FAFAFA; --bg-soft:#F1F1F1; --bg-soft2:#E8E8E8;
+    --ink:#212121; --ink-2:#4D4D4D; --ink-3:#5A5A5A; --mute:#5A5A5A;
+    --line:#DCDCDC; --line-2:#C8C8C8;
+    --brand:#0D7377;                 /* teal signal (brand page) */
+    --accent:#0D7377; --accent-2:#0A5C5F; --accent-soft:#E0F2F1;
+    --ok:#137333; --ok-soft:#E6F4EA;
+    --dark:#212121; --dark-2:#2A2A2A; --dark-3:#323232;  /* dark contrast bands + consoles */
+    --cream:#F1F1F1; --cream-dim:#A8A8A8;
     --radius:14px; --maxw:1080px;
-    --serif:"Newsreader", Georgia, "Times New Roman", serif;
-    --sans:"Instrument Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --serif:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
     --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-    --shadow:0 1px 2px rgba(27,24,19,.04), 0 12px 32px -16px rgba(27,24,19,.14);
-    --d-bg:#fbf7ee; --d-rule:#e6e0d3; --d-cap:#6b6558; --d-dim:#6b6558; --d-tx:#2f2a20; --d-ok:#3f6b2e;   /* workflow consoles */
+    --shadow:0 1px 2px rgba(33,33,33,.04), 0 12px 32px -16px rgba(33,33,33,.14);
+    --d-bg:#F7F7F7; --d-rule:#DCDCDC; --d-cap:#5A5A5A; --d-dim:#5A5A5A; --d-tx:#2B2B2B; --d-ok:#137333;   /* workflow consoles */
     --dg-node:#ffffff; --dg-soft:#f1f5f9; --dg-soft2:#f8fafc; --dg-line:#e2e8f0; --dg-tx:#0f172a; --dg-tx2:#334155; --dg-dim:#64748b; --dg-dim2:#475569;   /* diagrams */
   }
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -109,7 +109,7 @@
   .logo{display:flex; align-items:center; gap:10px; font-family:var(--mono); font-weight:700; font-size:18px; color:var(--ink); letter-spacing:-.02em}
   .logo .mark{
     display:grid; place-items:center; width:26px; height:26px; border-radius:6px;
-    background:#fff7ed; border:1px solid #fed7aa; color:var(--brand); font-size:14px; font-weight:700;
+    background:#E0F2F1; border:1px solid #B2DFDB; color:var(--brand); font-size:14px; font-weight:700;
   }
   header.site nav{display:flex; align-items:center; gap:20px}
   header.site nav a.txt{font-size:14px; color:var(--ink-3); font-weight:500}
@@ -121,7 +121,7 @@
     min-height:46px; transition:transform .04s ease, background .15s ease, box-shadow .15s ease;
   }
   .btn:active{transform:translateY(1px)}
-  .btn-primary{background:var(--accent); color:#fff; box-shadow:0 8px 20px -10px rgba(199,91,46,.7)}
+  .btn-primary{background:var(--accent); color:#fff; box-shadow:0 8px 20px -10px rgba(20,255,236,.7)}
   .btn-primary:hover{background:var(--accent-2); color:#fff}
   .btn-ghost{background:#fff; color:var(--ink); border-color:var(--line-2)}
   .btn-ghost:hover{border-color:var(--accent); color:var(--accent)}
@@ -130,12 +130,12 @@
 
   /* ── HERO ── */
   .hero{padding:76px 0 40px; background:
-     radial-gradient(60% 55% at 50% -10%, #f6e3d6 0%, rgba(246,227,214,0) 70%), var(--bg);}
+     radial-gradient(60% 55% at 50% -10%, #E0F2F1 0%, rgba(246,227,214,0) 70%), var(--bg);}
   .hero h1{
     font-size:clamp(2.1rem,5.4vw,3.6rem); line-height:1.06; letter-spacing:-.03em;
     font-weight:800; max-width:16ch; margin:16px 0 0;
   }
-  .hero h1 .grad{background:linear-gradient(100deg,#b64e24,#b8691f); -webkit-background-clip:text; background-clip:text; color:transparent}
+  .hero h1 .grad{background:linear-gradient(100deg,#0D7377,#0FB8AD); -webkit-background-clip:text; background-clip:text; color:transparent}
   .hero .lead{font-size:clamp(1.05rem,2.2vw,1.3rem); color:var(--ink-3); max-width:62ch; margin:22px 0 0}
   .hero .cta-row{display:flex; flex-wrap:wrap; gap:12px; margin-top:32px}
   .trust{display:flex; flex-wrap:wrap; gap:8px 22px; margin-top:30px; font-size:14px; color:var(--ink-3)}
@@ -185,10 +185,10 @@
   .sys-list{display:flex; flex-wrap:wrap; gap:7px; margin-top:6px}
   .chip{font-family:var(--mono); font-size:12px; font-weight:600; color:var(--ink-2); background:var(--bg-soft2); border:1px solid var(--line); border-radius:7px; padding:5px 9px}
   .safe{
-    margin-top:18px; background:var(--accent-soft); border:1px solid #e6c3ad; border-radius:10px;
-    padding:14px 16px; font-size:14px; color:#7a3a1e; line-height:1.55;
+    margin-top:18px; background:var(--accent-soft); border:1px solid #B2DFDB; border-radius:10px;
+    padding:14px 16px; font-size:14px; color:#0A5C5F; line-height:1.55;
   }
-  .safe strong{color:#7a3a1e}
+  .safe strong{color:#0A5C5F}
   .stat{margin-top:20px}
   .stat .big{font-size:1.05rem; color:var(--ink); font-weight:600; line-height:1.45}
   .stat .cite{font-size:12.5px; color:var(--mute); margin-top:6px}
@@ -196,7 +196,7 @@
   /* ── STEPS ── */
   .steps{display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:34px}
   .step{background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:22px; box-shadow:var(--shadow)}
-  .step .n{font-family:var(--mono); font-weight:700; font-size:14px; color:var(--accent); width:30px; height:30px; display:grid; place-items:center; border:1px solid #e6c3ad; background:var(--accent-soft); border-radius:8px}
+  .step .n{font-family:var(--mono); font-weight:700; font-size:14px; color:var(--accent); width:30px; height:30px; display:grid; place-items:center; border:1px solid #B2DFDB; background:var(--accent-soft); border-radius:8px}
   .step h3{font-size:1.05rem; font-weight:700; margin:14px 0 6px; letter-spacing:-.01em}
   .step p{font-size:14.5px; color:var(--ink-3)}
 
@@ -210,7 +210,7 @@
 
   /* ── PRICING ── */
   .price-wrap{display:grid; grid-template-columns:1.1fr .9fr; gap:22px; margin-top:32px; align-items:start}
-  .price-card{background:#fff; border:2px solid var(--accent); border-radius:18px; padding:30px; box-shadow:0 24px 60px -30px rgba(199,91,46,.45)}
+  .price-card{background:#fff; border:2px solid var(--accent); border-radius:18px; padding:30px; box-shadow:0 24px 60px -30px rgba(20,255,236,.45)}
   .price-row{display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:16px 0; border-bottom:1px dashed var(--line)}
   .price-row:last-of-type{border-bottom:none}
   .price-row .label{font-weight:600; color:var(--ink)}
@@ -263,7 +263,7 @@
 
   /* ── FUTURE-PROOF / AI AGE ── */
   .future-viz{background:#fff; border:1px solid var(--line); border-radius:var(--radius); padding:22px; box-shadow:var(--shadow); margin-top:30px}
-  .const-bar{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; background:linear-gradient(90deg,var(--accent-soft),var(--bg-soft)); border:1px solid #e6c3ad; border-radius:10px; padding:14px 18px}
+  .const-bar{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; background:linear-gradient(90deg,var(--accent-soft),var(--bg-soft)); border:1px solid #B2DFDB; border-radius:10px; padding:14px 18px}
   .const-bar strong{font-size:1.05rem; color:var(--ink)}
   .const-bar span{font-family:var(--mono); font-size:12px; color:var(--mute)}
   .engine-label{font-family:var(--mono); font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); margin:16px 0 10px}
@@ -321,37 +321,37 @@
   .hero h1 { letter-spacing: -.015em; }
 
   /* ── HERO PHONE (non-technical app mockup) ── */
-  .phone{width:100%; max-width:300px; align-self:stretch; min-height:430px; background:#1b1813; border-radius:42px; padding:12px; box-shadow:0 40px 80px -30px rgba(27,24,19,.5); display:flex}
-  .phone-screen{position:relative; flex:1; background:#fdfbf7; border-radius:32px; padding:22px 18px; display:flex; flex-direction:column; overflow:hidden}
-  .phone-notch{position:absolute; left:50%; top:18px; transform:translateX(-50%); width:46px; height:6px; border-radius:3px; background:#38321f; z-index:2}
+  .phone{width:100%; max-width:300px; align-self:stretch; min-height:430px; background:#212121; border-radius:42px; padding:12px; box-shadow:0 40px 80px -30px rgba(33,33,33,.5); display:flex}
+  .phone-screen{position:relative; flex:1; background:#FCFCFC; border-radius:32px; padding:22px 18px; display:flex; flex-direction:column; overflow:hidden}
+  .phone-notch{position:absolute; left:50%; top:18px; transform:translateX(-50%); width:46px; height:6px; border-radius:3px; background:#3F3F3F; z-index:2}
   .pa-head{display:flex; align-items:center; gap:8px; margin-top:6px}
   .pa-mark{font-family:var(--mono); color:var(--accent); font-weight:700; font-size:16px}
   .pa-name{font-weight:700; font-size:16px; color:var(--ink)}
-  .pa-live{width:8px; height:8px; border-radius:50%; background:#5f8a4a; margin-left:auto; box-shadow:0 0 0 3px rgba(95,138,74,.16)}
+  .pa-live{width:8px; height:8px; border-radius:50%; background:#137333; margin-left:auto; box-shadow:0 0 0 3px rgba(74,222,128,.16)}
   .pa-greet{font-family:var(--mono); font-size:12px; color:var(--mute); margin-top:4px}
   .pa-flow{margin-top:16px; display:flex; flex-direction:column; gap:11px}
-  .pa-card{display:flex; align-items:center; gap:10px; background:#f4ede0; border:1px solid #e6e0d3; border-radius:13px; padding:11px 12px}
+  .pa-card{display:flex; align-items:center; gap:10px; background:#F1F1F1; border:1px solid #DCDCDC; border-radius:13px; padding:11px 12px}
   .pa-ic{width:32px; height:32px; border-radius:9px; background:var(--accent-soft); display:grid; place-items:center; flex-shrink:0}
   .pa-ic .i{width:17px; height:17px; stroke:var(--accent)}
   .pa-ct{display:flex; flex-direction:column; line-height:1.3}
   .pa-ct b{font-size:14px; color:var(--ink); font-weight:600}
   .pa-ct small{font-size:11px; color:var(--mute)}
   .pa-plabel{font-size:12.5px; color:var(--ink-2); margin-bottom:7px}
-  .pa-track{height:7px; background:#ece4d4; border-radius:4px; overflow:hidden}
+  .pa-track{height:7px; background:#E8E8E8; border-radius:4px; overflow:hidden}
   .pa-fill{display:block; height:100%; width:0; background:var(--accent); border-radius:4px}
   .pa-btnslot{position:relative; height:44px}
   .pa-btn{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:6px; border-radius:12px; font-weight:600; font-size:14.5px}
   .pa-btn .i{width:16px; height:16px}
   .pa-btn-primary{background:var(--accent); color:#fff}
-  .pa-btn-done{background:#e9efdf; color:#3f6a2c; border:1px solid #bcd3a8}
-  .pa-btn-done .i{stroke:#3f6a2c}
-  .pa-result{display:flex; align-items:center; gap:7px; font-size:13px; color:#3f6a2c; font-weight:500}
-  .pa-result .i{width:15px; height:15px; stroke:#3f6a2c}
-  .pa-hist{margin-top:auto; padding-top:16px; border-top:1px solid #eee4d3}
+  .pa-btn-done{background:#E6F4EA; color:#137333; border:1px solid #BBF7D0}
+  .pa-btn-done .i{stroke:#137333}
+  .pa-result{display:flex; align-items:center; gap:7px; font-size:13px; color:#137333; font-weight:500}
+  .pa-result .i{width:15px; height:15px; stroke:#137333}
+  .pa-hist{margin-top:auto; padding-top:16px; border-top:1px solid #E8E8E8}
   .pa-hlabel{font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); margin-bottom:10px}
   .pa-hrow{display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-3); margin-bottom:9px; opacity:.75}
-  .pa-hcheck{width:16px; height:16px; border-radius:5px; background:#e9efdf; display:grid; place-items:center; flex-shrink:0}
-  .pa-hcheck .i{width:11px; height:11px; stroke:#5f8a4a}
+  .pa-hcheck{width:16px; height:16px; border-radius:5px; background:#E6F4EA; display:grid; place-items:center; flex-shrink:0}
+  .pa-hcheck .i{width:11px; height:11px; stroke:#137333}
   .pa-anim-card{animation:paCard 7s ease-in-out infinite}
   .pa-anim-prep{animation:paPrep 7s ease-in-out infinite}
   .pa-anim-fill{animation:paFill 7s ease-in-out infinite}
@@ -368,40 +368,40 @@
 
   /* ── Dark mode ── */
   [data-theme="dark"] {
-    --bg:#1c1814; --bg-soft:#231f18; --bg-soft2:#2e2820;
-    --ink:#f0ece4; --ink-2:#c0b8a8; --ink-3:#9a9080; --mute:#6a6055;
-    --line:#3a342a; --line-2:#4a4035;
-    --brand:#e07848;
-    --accent:#e07848; --accent-2:#c85a28; --accent-soft:rgba(224,120,72,.15);
-    --ok:#7ab05a; --ok-soft:rgba(122,176,90,.15);
+    --bg:#212121; --bg-soft:#2A2A2A; --bg-soft2:#323232;
+    --ink:#EEEEEE; --ink-2:#C8C8C8; --ink-3:#A8A8A8; --mute:#A0A0A0;
+    --line:#3F3F3F; --line-2:#4A4A4A;
+    --brand:#14FFEC;
+    --accent:#14FFEC; --accent-2:#0FB8AD; --accent-soft:rgba(20,255,236,.15);
+    --ok:#4ADE80; --ok-soft:rgba(74,222,128,.15);
     /* --dark must differ slightly from --bg so .on-dark sections read as panels */
-    --dark:#131108; --dark-2:#1a1610; --dark-3:#221d14;
+    --dark:#171717; --dark-2:#1E1E1E; --dark-3:#262626;
     /* --cream stays LIGHT — used as text color inside .on-dark dark sections */
-    --cream:#f0ece4; --cream-dim:#c0b8a8;
+    --cream:#EEEEEE; --cream-dim:#C8C8C8;
     /* --mute must be light enough for contrast (≥4.5:1 on dark bg) */
-    --mute:#9a9080;
+    --mute:#A8A8A8;
     --shadow:0 1px 2px rgba(0,0,0,.3), 0 12px 32px -16px rgba(0,0,0,.6);
-    --d-bg:#211d14; --d-rule:#38321f; --d-cap:#a69e8b; --d-dim:#a69e8b; --d-tx:#d8cfba; --d-ok:#8ab87a;
-    --dg-node:#2a251d; --dg-soft:#231f18; --dg-soft2:#231f18; --dg-line:#4a4035; --dg-tx:#f0ece4; --dg-tx2:#c0b8a8; --dg-dim:#a89e8c; --dg-dim2:#c0b8a8;
+    --d-bg:#2A2A2A; --d-rule:#3F3F3F; --d-cap:#A8A8A8; --d-dim:#A8A8A8; --d-tx:#E0E0E0; --d-ok:#4ADE80;
+    --dg-node:#323232; --dg-soft:#2A2A2A; --dg-soft2:#2A2A2A; --dg-line:#4A4A4A; --dg-tx:#EEEEEE; --dg-tx2:#C8C8C8; --dg-dim:#A8A8A8; --dg-dim2:#C8C8C8;
   }
   [data-theme="dark"] body { background: var(--bg); color: var(--ink); }
-  [data-theme="dark"] .safe strong { color: #f0c9b0; }
-  [data-theme="dark"] .pa-mark { color: #a84a24; }
-  [data-theme="dark"] .logo .mark { background: #2a2119; border-color: #4a3a2a; }
-  [data-theme="dark"] header.site { background: rgba(28,24,20,.88); border-color: var(--line); }
+  [data-theme="dark"] .safe strong { color: var(--accent); }
+  [data-theme="dark"] .pa-mark { color: #0D7377; }
+  [data-theme="dark"] .logo .mark { background: #323232; border-color: #4A4A4A; }
+  [data-theme="dark"] header.site { background: rgba(33,33,33,.88); border-color: var(--line); }
   [data-theme="dark"] .btn-ghost { background: var(--bg-soft2); color: var(--ink); border-color: var(--line-2); }
   [data-theme="dark"] .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
   /* Phone demo widget — always render as light-mode mockup regardless of page theme */
-  [data-theme="dark"] .phone, [data-theme="dark"] .phone-screen { background: #fdf9f5; color: #1b1813; }
-  [data-theme="dark"] .pa-name { color: #1b1813; }
+  [data-theme="dark"] .phone, [data-theme="dark"] .phone-screen { background: #FAFAFA; color: #212121; }
+  [data-theme="dark"] .pa-name { color: #212121; }
   [data-theme="dark"] .pa-greet, [data-theme="dark"] .pa-plabel, [data-theme="dark"] .pa-hlabel,
-  [data-theme="dark"] .pa-hrow { color: #6b6558; }
-  [data-theme="dark"] .pa-card { background: #f4efe4; color: #1b1813; }
-  [data-theme="dark"] .pa-ct b { color: #1b1813; }
-  [data-theme="dark"] .pa-ct small { color: #6b6558; }
+  [data-theme="dark"] .pa-hrow { color: #5A5A5A; }
+  [data-theme="dark"] .pa-card { background: #F1F1F1; color: #212121; }
+  [data-theme="dark"] .pa-ct b { color: #212121; }
+  [data-theme="dark"] .pa-ct small { color: #5A5A5A; }
   /* CTA primary buttons: use darker terracotta (5.6:1 with white) */
-  [data-theme="dark"] .btn-primary { background: #a84a24; border-color: #a84a24; color: #fff; }
-  [data-theme="dark"] .btn-primary:hover { background: #923818; }
+  [data-theme="dark"] .btn-primary { background: var(--accent); border-color: var(--accent); color: #212121; }
+  [data-theme="dark"] .btn-primary:hover { background: color-mix(in srgb, var(--accent) 85%, #fff); }
   /* Toggle icon: must be readable on parchment in light mode */
   .theme-toggle { color: var(--ink-2); }
   [data-theme="light"] .theme-toggle { color: var(--ink); }
@@ -433,15 +433,15 @@
   [data-theme="dark"] .dgt-warn{fill:#f59e0b} [data-theme="dark"] .dgt-acc{fill:var(--accent)}
   @media (max-width:600px){ .tabs{flex-wrap:nowrap; overflow-x:auto; justify-content:flex-start; margin:0 -18px; padding:2px 18px 6px; scrollbar-width:none; -webkit-overflow-scrolling:touch} .tabs::-webkit-scrollbar{display:none} .tab{flex:none; white-space:nowrap} }
   /* ── DARK MODE: card / surface overrides ── */
-  [data-theme="dark"] .hero h1 .grad { background-image: linear-gradient(100deg,#e07848,#d98a3d); }
-  [data-theme="dark"] .const-bar { background: rgba(199,91,46,.10); border-color: #5a3a28; }
-  [data-theme="dark"] .chip-live { background: rgba(95,138,74,.18); border-color: #5f8a4a; color: #9bc27f; }
+  [data-theme="dark"] .hero h1 .grad { background-image: linear-gradient(100deg,#14FFEC,#0FB8AD); }
+  [data-theme="dark"] .const-bar { background: rgba(20,255,236,.10); border-color: #3F3F3F; }
+  [data-theme="dark"] .chip-live { background: rgba(74,222,128,.18); border-color: #137333; color: #86EFAC; }
   [data-theme="dark"] .final .fine a { color: var(--accent); }
   [data-theme="dark"] .syschip img { background: #fff; padding: 1px; border-radius: 4px; }
   /* Industry tabs */
   [data-theme="dark"] .tab { background: var(--bg-soft); border-color: var(--line-2); color: var(--cream-dim); }
   [data-theme="dark"] .tab:hover { border-color: var(--accent); color: var(--accent); }
-  [data-theme="dark"] .tab[aria-selected="true"] { background: #a84a24; border-color: #a84a24; color: #fff; }
+  [data-theme="dark"] .tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #212121; }
   /* Eyebrow: use brighter accent in dark mode for contrast on --bg-soft */
   [data-theme="dark"] .eyebrow { color: var(--accent); }
   /* Panel / feature / step / setup cards */
@@ -457,13 +457,13 @@
   /* Section backgrounds */
   [data-theme="dark"] .section-soft { background: var(--bg-soft); border-color: var(--line); }
   [data-theme="dark"] .future-viz { background: var(--bg-soft); border-color: var(--line); }
-  [data-theme="dark"] .safe { background: rgba(200,90,40,.12); border-color: #6a3a20; color: var(--ink-3); }
+  [data-theme="dark"] .safe { background: rgba(20,255,236,.12); border-color: #4A4A4A; color: var(--ink-3); }
   [data-theme="dark"] footer.site { background: var(--bg-soft); border-color: var(--line); }
 </style>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/concierge/kit.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 
@@ -497,7 +497,7 @@
         </div>
       </div>
       <a href="https://calendly.com/mixpeek/brief-chat?utm_source=amux.io&amp;utm_medium=nav&amp;utm_campaign=concierge" class="nav-cta nav-cta-primary" target="_blank" rel="noopener">Book a call</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -655,7 +655,7 @@
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.34;0.38;0.95;1"/>
                 <text x="24" y="138" font-family="JetBrains Mono, monospace" font-size="14" class="d-tx">submitting to payer…</text>
                 <rect x="232" y="130" width="636" height="8" rx="4" class="d-track"/>
-                <rect x="232" y="130" width="0" height="8" rx="4" fill="#c75b2e"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;636;636;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
+                <rect x="232" y="130" width="0" height="8" rx="4" fill="#0D7377"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;636;636;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
               </g>
               <g opacity="0">
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.70;0.74;0.95;1"/>
@@ -689,7 +689,7 @@
               <div class="big">Roughly 1 in 5 claims is denied on first pass. We give those hours, and that rework, back.</div>
               <div class="cite">Figures commonly reported by dental billing sources; your numbers will vary by payer and plan.</div>
             </div>
-            <a href="/downloads/amux_dental_onepager.pdf" download style="display:inline-flex;align-items:center;gap:0.5rem;margin-top:1rem;font-size:0.875rem;font-weight:600;color:var(--accent,#c75b2e);text-decoration:none;border:1.5px solid currentColor;border-radius:6px;padding:0.45rem 0.85rem;">
+            <a href="/downloads/amux_dental_onepager.pdf" download style="display:inline-flex;align-items:center;gap:0.5rem;margin-top:1rem;font-size:0.875rem;font-weight:600;color:var(--accent,#0D7377);text-decoration:none;border:1.5px solid currentColor;border-radius:6px;padding:0.45rem 0.85rem;">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Download dental one-pager (PDF)
             </a>
@@ -727,7 +727,7 @@
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.34;0.38;0.95;1"/>
                 <text x="24" y="138" font-family="JetBrains Mono, monospace" font-size="14" class="d-tx">verifying benefits…</text>
                 <rect x="210" y="130" width="658" height="8" rx="4" class="d-track"/>
-                <rect x="210" y="130" width="0" height="8" rx="4" fill="#c75b2e"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;658;658;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
+                <rect x="210" y="130" width="0" height="8" rx="4" fill="#0D7377"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;658;658;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
               </g>
               <g opacity="0">
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.70;0.74;0.95;1"/>
@@ -759,7 +759,7 @@
               <div class="big">amux drafts, extracts, reminds, and reports. Your MDS coordinator, DON, and business office still verify, sign, and decide.</div>
               <div class="cite">Nothing clinical, coded, or billed is ever auto-submitted, which keeps you audit-safe under CMS and PDPM.</div>
             </div>
-            <a href="/downloads/amux_snf_onepager.pdf" download style="display:inline-flex;align-items:center;gap:0.5rem;margin-top:1rem;font-size:0.875rem;font-weight:600;color:var(--accent,#c75b2e);text-decoration:none;border:1.5px solid currentColor;border-radius:6px;padding:0.45rem 0.85rem;">
+            <a href="/downloads/amux_snf_onepager.pdf" download style="display:inline-flex;align-items:center;gap:0.5rem;margin-top:1rem;font-size:0.875rem;font-weight:600;color:var(--accent,#0D7377);text-decoration:none;border:1.5px solid currentColor;border-radius:6px;padding:0.45rem 0.85rem;">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Download SNF one-pager (PDF)
             </a>
@@ -797,7 +797,7 @@
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.34;0.38;0.95;1"/>
                 <text x="24" y="138" font-family="JetBrains Mono, monospace" font-size="14" class="d-tx">reconciling…</text>
                 <rect x="170" y="130" width="698" height="8" rx="4" class="d-track"/>
-                <rect x="170" y="130" width="0" height="8" rx="4" fill="#c75b2e"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;698;698;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
+                <rect x="170" y="130" width="0" height="8" rx="4" fill="#0D7377"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;698;698;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
               </g>
               <g opacity="0">
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.70;0.74;0.95;1"/>
@@ -857,7 +857,7 @@
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.34;0.38;0.95;1"/>
                 <text x="24" y="138" font-family="JetBrains Mono, monospace" font-size="14" class="d-tx">drafting outreach…</text>
                 <rect x="210" y="130" width="658" height="8" rx="4" class="d-track"/>
-                <rect x="210" y="130" width="0" height="8" rx="4" fill="#c75b2e"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;658;658;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
+                <rect x="210" y="130" width="0" height="8" rx="4" fill="#0D7377"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;658;658;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
               </g>
               <g opacity="0">
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.70;0.74;0.95;1"/>
@@ -917,7 +917,7 @@
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.34;0.38;0.95;1"/>
                 <text x="24" y="138" font-family="JetBrains Mono, monospace" font-size="14" class="d-tx">reviewing statements…</text>
                 <rect x="230" y="130" width="638" height="8" rx="4" class="d-track"/>
-                <rect x="230" y="130" width="0" height="8" rx="4" fill="#c75b2e"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;638;638;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
+                <rect x="230" y="130" width="0" height="8" rx="4" fill="#0D7377"><animate attributeName="width" dur="6s" repeatCount="indefinite" values="0;0;638;638;0" keyTimes="0;0.38;0.62;0.95;1"/></rect>
               </g>
               <g opacity="0">
                 <animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.70;0.74;0.95;1"/>
@@ -1074,8 +1074,8 @@
         <text class="dgt-dim2" x="96" y="52" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" letter-spacing="1">YOUR OFFICE</text>
 
         <!-- amux server node -->
-        <rect class="dg-node" x="48" y="92" width="196" height="96" rx="14" stroke="#c75b2e" stroke-width="1.5"/>
-        <rect x="66" y="110" width="28" height="28" rx="7" fill="#fff7ed" stroke="#fed7aa"/>
+        <rect class="dg-node" x="48" y="92" width="196" height="96" rx="14" stroke="#0D7377" stroke-width="1.5"/>
+        <rect x="66" y="110" width="28" height="28" rx="7" fill="#E0F2F1" stroke="#B2DFDB"/>
         <text class="dgt-warn" x="80" y="131" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700">▌</text>
         <text class="dgt-tx" x="104" y="124" font-size="14.5" font-weight="700">amux server</text>
         <text class="dgt-dim" x="104" y="143" font-size="11.5">on a machine you own</text>
@@ -1100,12 +1100,12 @@
         <text class="dgt-dim2" x="40" y="312" font-size="12.5">Your logins &amp; credentials stay inside these walls.</text>
 
         <!-- amux → phone (encrypted control leaving the walls) -->
-        <path d="M244 138 C 420 138 500 150 690 152" fill="none" stroke="#c75b2e" stroke-width="2"/>
+        <path d="M244 138 C 420 138 500 150 690 152" fill="none" stroke="#0D7377" stroke-width="2"/>
         <text class="dgt-acc" x="392" y="123" font-family="JetBrains Mono, monospace" font-size="11.5">encrypted control</text>
         <!-- lock badge at the wall -->
-        <circle cx="566" cy="146" r="15" fill="#f6e3d6" stroke="#c75b2e" stroke-width="1.5"/>
-        <rect x="560" y="146" width="12" height="9" rx="1.5" fill="#c75b2e"/>
-        <path d="M562.5 146 v-3 a3.5 3.5 0 0 1 7 0 v3" fill="none" stroke="#c75b2e" stroke-width="1.6"/>
+        <circle cx="566" cy="146" r="15" fill="#E0F2F1" stroke="#0D7377" stroke-width="1.5"/>
+        <rect x="560" y="146" width="12" height="9" rx="1.5" fill="#0D7377"/>
+        <path d="M562.5 146 v-3 a3.5 3.5 0 0 1 7 0 v3" fill="none" stroke="#0D7377" stroke-width="1.6"/>
 
         <!-- phone (outside the walls) -->
         <rect x="680" y="92" width="150" height="214" rx="24" fill="#0f172a"/>

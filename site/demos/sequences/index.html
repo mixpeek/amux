@@ -16,19 +16,19 @@
   <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/lightbox.css?v=6276ecc6">
   <script defer src="/lightbox.js?v=6276ecc6"></script>
   <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Sequence builder | amux demo", "description": "Build a multichannel sequence in the amux CRM: email that rotates across several sending domains, LinkedIn connects, comments and DMs, and X DMs, with every outward touch waiting for your approval.", "thumbnailUrl": "https://amux.io/demos/sequences/poster.jpg?v=84db8b64", "contentUrl": "https://amux.io/demos/sequences/demo.mp4?v=84db8b64", "uploadDate": "2026-11-30", "duration": "PT1M53S", "url": "https://amux.io/demos/sequences/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:url" content="https://amux.io/demos/sequences/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/demos-sequences.jpg">
   <meta name="twitter:title" content="Sequence builder | amux demo">
   <meta name="twitter:description" content="Build a multichannel sequence in the amux CRM: email that rotates across several sending domains, LinkedIn connects, comments and DMs, and X DMs, with every outward touch waiting for your approval.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 <header class="site-header">
@@ -61,7 +61,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 <div class="wrap">
@@ -109,6 +109,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

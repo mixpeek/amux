@@ -23,15 +23,15 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs CloudCLI", "item": "https://amux.io/compare/amux-vs-cloudcli/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs CloudCLI: Which Should Run Your Coding Agents?", "description": "amux vs CloudCLI (Claude Code UI) compared: hosting, phone access, managing many agents, team plans and price. CloudCLI is an open-source web UI for Claude Code, Cursor CLI and Codex with hosted containers from 7 EUR a month; amux runs a team of agents on a dedicated always-on server.", "url": "https://amux.io/compare/amux-vs-cloudcli/", "datePublished": "2026-10-29", "dateModified": "2026-10-29", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "about": [{"@type": "SoftwareApplication", "name": "amux", "url": "https://amux.io/", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Linux, iOS", "description": "Self-hosted control plane for AI agent teams: run dozens of parallel coding agents from your phone or browser with usage-limit and reboot recovery, kanban, CRM and email built in.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "CloudCLI", "alternateName": "Claude Code UI", "url": "https://cloudcli.ai/", "applicationCategory": "DeveloperApplication", "operatingSystem": "Web, macOS, Windows, Linux"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is amux a CloudCLI alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Both let you run Claude Code, Codex and other coding agents from a browser or your phone, self-hosted for free or on a hosted plan. CloudCLI (formerly Claude Code UI) is a web IDE around your agent sessions: chat, file explorer, Git, shell and MCP settings. amux runs a team of agents on a shared task board with usage-limit and reboot recovery, a scheduler and business tools, and amux Cloud gives you a dedicated always-on server."}}, {"@type": "Question", "name": "Is CloudCLI the same as Claude Code UI?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The open-source project siteboon/claudecodeui was renamed CloudCLI UI. It is AGPL-3.0 licensed, installs with npx @cloudcli-ai/cloudcli, and is the UI layer behind the hosted CloudCLI Cloud."}}, {"@type": "Question", "name": "Which is cheaper, CloudCLI Cloud or amux Cloud?", "acceptedAnswer": {"@type": "Answer", "text": "CloudCLI Cloud. Its Hobby plan is 7 EUR a month for one container with 2 CPU cores and 4 GB RAM, Growth is 20 EUR for five, and Team is 39 EUR for five members. amux Cloud starts at $39 a month for a whole dedicated server with 4 vCPU and 8 GB RAM, running every agent on one board, and Team is $69 for 8 vCPU and 16 GB."}}, {"@type": "Question", "name": "Do both keep agents running when my laptop is closed?", "acceptedAnswer": {"@type": "Answer", "text": "On their hosted plans, yes. Self-hosted, only if the machine stays on: CloudCLI's own comparison table says the npm and Docker sandbox options need the machine to stay on. amux self-hosted is the same, and amux Cloud runs the server for you at yourname.amux.io."}}, {"@type": "Question", "name": "Does CloudCLI have a phone app?", "acceptedAnswer": {"@type": "Answer", "text": "Not a native one yet. Its README says the web UI is responsive and works in any phone browser, and a native app is in the works. amux has a native iPhone and iPad app plus an installable web app."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-cloudcli.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 

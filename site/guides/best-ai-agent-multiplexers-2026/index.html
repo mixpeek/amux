@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Best AI Agent Multiplexers 2026","item":"https://amux.io/guides/best-ai-agent-multiplexers-2026/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Best AI Agent Multiplexers Compared (2026): 17 Tools Ranked","description":"The definitive comparison of every AI agent multiplexer and orchestrator in 2026. Feature matrix, architecture deep-dives, and honest recommendations.","url":"https://amux.io/guides/best-ai-agent-multiplexers-2026/","datePublished":"2026-07-16","dateModified":"2026-11-30","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is an AI agent multiplexer?","acceptedAnswer":{"@type":"Answer","text":"An AI agent multiplexer is a tool that lets you run multiple AI coding agents (like Claude Code, Codex CLI, or Aider) in parallel sessions, each working on a different task simultaneously. It manages session lifecycle, monitors health, and coordinates work across agents: turning a single developer into a fleet operator."}},{"@type":"Question","name":"What is the best AI agent multiplexer in 2026?","acceptedAnswer":{"@type":"Answer","text":"It depends on your workflow. For unattended overnight runs with usage-limit resume, stall alerts and mobile monitoring, amux leads. For the best native macOS desktop experience, cmux is unmatched. For minimal CLI-only git worktree workflows, dmux or workmux are lightweight options. For cloud-hosted autonomous agents, Devin or OpenAI Codex are the simplest to start with."}},{"@type":"Question","name":"Can I run multiple Claude Code sessions without a multiplexer?","acceptedAnswer":{"@type":"Answer","text":"Yes: Claude Code has built-in Agent Teams (claude --agent-teams) that spawn parallel sub-agents using git worktrees. For simple parallelism this works well. A dedicated multiplexer adds session persistence, resume after usage limits, cost tracking, mobile monitoring, and inter-agent coordination that the built-in feature doesn't provide."}},{"@type":"Question","name":"How many parallel AI agents can I run?","acceptedAnswer":{"@type":"Answer","text":"The bottleneck is typically API rate limits and cost, not local resources. Most developers run 3-10 agents in parallel. amux users regularly run 10-20+ sessions on a single machine. Claude Code uses roughly 200-400MB RAM per session, so a 16GB laptop can host 20+ agents comfortably. The API provider's rate limits are usually the binding constraint."}},{"@type":"Question","name":"Do I need a multiplexer if I use Cursor or an AI IDE?","acceptedAnswer":{"@type":"Answer","text":"IDE-based AI tools like Cursor run agents inside the editor, which limits parallelism and requires a GUI. If you want to run 5+ agents overnight on different tasks, a terminal-based multiplexer is more practical. Many developers use both: Cursor for interactive coding at their desk, and a multiplexer for batch/overnight agent runs."}},{"@type":"Question","name":"Are AI agent multiplexers free?","acceptedAnswer":{"@type":"Answer","text":"Most are open source and free. amux (MIT + Commons Clause), dmux (MIT), workmux (MIT), and ittybitty (MIT) are fully free. cmux core is GPL-3.0 (free) with a paid Founder's Edition. Termdock and Paradev have free tiers. You still pay for the underlying AI API usage (Anthropic, OpenAI, etc.) regardless of which multiplexer you choose."}},{"@type":"Question","name":"Do AI agent multiplexers prevent agents from editing the same files?","acceptedAnswer":{"@type":"Answer","text":"Only if they isolate the working tree. dmux, workmux, ittybitty, Paradev and Claude Code Agent Teams give each agent its own git worktree. amux does the same per worker when AMUX_WORKSPACE_ISOLATION=1 is set, and also stops two agents from claiming the same task through an atomic shared board. Without isolation, two agents in one checkout will collide."}},{"@type":"Question","name":"Can an AI agent multiplexer keep running when my laptop is closed?","acceptedAnswer":{"@type":"Answer","text":"A local multiplexer stops when the machine sleeps. Run it on an always-on machine or VM, or use a hosted option. amux Cloud gives you your own always-on amux server at yourname.amux.io from $39/month. Cloud agent platforms like Devin and OpenHands run remotely by design."}}]}</script>
@@ -46,12 +46,12 @@
       .tool-card .tool-meta { flex-direction: column; gap: 0.3rem; }
     }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-best-ai-agent-multiplexers-2026.jpg">
   <meta name="twitter:title" content="Best AI Agent Multiplexers Compared (2026): 17 Tools Ranked">
   <meta name="twitter:description" content="The definitive comparison of every AI agent multiplexer and orchestrator in 2026: feature matrices, architecture deep-dives, and honest recommendations.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -84,7 +84,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -1023,6 +1023,6 @@ ittybitty → dmux → workmux → Agent Teams → Paradev → cmux → amux →
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

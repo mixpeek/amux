@@ -24,8 +24,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Use Cases","item":"https://amux.io/use-cases/"},{"@type":"ListItem","position":3,"name":"AI Agent Daily Standup","item":"https://amux.io/use-cases/ai-agent-daily-standup/"}]}</script>
 
@@ -34,9 +34,9 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"How to set up AI agent daily standups with amux","description":"Configure your AI agent sessions to post a standup summary to the amux board each morning so you can review overnight progress from your phone.","totalTime":"PT10M","step":[{"@type":"HowToStep","position":1,"name":"Open the amux iOS app or PWA","text":"Open the amux dashboard on your phone (iOS app, Android PWA, or browser at https://localhost:8824). This is your morning standup command center."},{"@type":"HowToStep","position":2,"name":"Tap the Board tab and scan for today's standup posts","text":"Your agent sessions post standup summaries as board issues titled 'Standup YYYY-MM-DD'. Filter the board or scroll to today's date. Each session has its own post."},{"@type":"HowToStep","position":3,"name":"Scan BLOCKED items first","text":"Search for 'BLOCKED' in the board. Any agent that hit a blocker overnight flagged it explicitly. These are your action items — send a steering instruction to unblock the agent."},{"@type":"HowToStep","position":4,"name":"Move verified done items","text":"For tasks marked done that you can confirm, move them to 'verified' status. For items still in progress, leave them as 'doing'."},{"@type":"HowToStep","position":5,"name":"Send steering instructions via saved message chips","text":"For sessions still running, open the peek panel and use the steering bar or saved message chips to send next-step instructions. The agent picks them up at its next turn boundary."}]}</script>
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I see what my AI agents did overnight?","acceptedAnswer":{"@type":"Answer","text":"Open the amux board on the iOS app or PWA in the morning. If you have standup schedules configured, each agent session posts a summary to the board at a set time (e.g. 7am). The summary shows completed tasks (with files changed), in-progress items, blockers, and what the agent plans to do next. The board is visible from any connected client — desktop, iOS app, or Android PWA."}},{"@type":"Question","name":"Can AI agents replace daily standup meetings?","acceptedAnswer":{"@type":"Answer","text":"For an AI-only team, yes. Each agent posts a structured standup to the shared board at the configured time, and you review it asynchronously from your phone. For a human+AI hybrid team, AI standup posts give the human team visibility into what their automated counterparts did overnight — reducing the cognitive overhead of tracking parallel agent work and eliminating the need to check multiple dashboards."}},{"@type":"Question","name":"How do I schedule an AI agent to post a morning report?","acceptedAnswer":{"@type":"Answer","text":"Use the amux scheduler: create a schedule with schedule_expr 'daily at 7am' and a command asking the agent to summarize its work and post to the board. Example: curl -sk -X POST -H 'Content-Type: application/json' -d '{\"title\":\"Morning standup\",\"session\":\"myproject\",\"command\":\"Summarize the last 8 hours of work. List completed tasks, in-progress items, blockers, and what you plan to do next. Create a board issue titled Standup $(date +%Y-%m-%d) with this summary.\",\"schedule_expr\":\"daily at 7am\"}' https://localhost:8824/api/schedules"}},{"@type":"Question","name":"What should an AI agent standup include?","acceptedAnswer":{"@type":"Answer","text":"A good AI agent standup post includes: (1) completed tasks with a brief note about which files changed, (2) tests passing or failing, (3) PRs opened or updated, (4) explicit BLOCKED items — where the agent stopped and exactly why, and (5) the next planned action. Always end your overnight agent prompts with 'Post a standup summary to the board at the end of your session.' That instruction ensures the agent reports before its context window ends."}},{"@type":"Question","name":"How does the amux board work for team visibility?","acceptedAnswer":{"@type":"Answer","text":"The amux board is a shared SQLite-backed kanban visible to all connected clients — desktop browser, iOS app, and PWA. Agents create board issues atomically via POST /api/board (SQLite compare-and-swap prevents duplicate claims). Humans move issues from 'done' to 'verified' after confirmation. It replaces a separate project management tool for AI-only or human+AI hybrid teams and is accessible from anywhere without a VPN."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -69,7 +69,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -156,28 +156,28 @@
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:10px 16px;">amux board morning review</td>
             <td style="padding:10px 16px;text-align:center;">5 min, async</td>
-            <td style="padding:10px 16px;text-align:center;">✓ explicit BLOCKED flag</td>
-            <td style="padding:10px 16px;text-align:center;">✓ full overnight</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> explicit BLOCKED flag</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> full overnight</td>
             <td style="padding:10px 16px;text-align:center;">Full session output + board</td>
           </tr>
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:10px 16px;">Human daily standup</td>
             <td style="padding:10px 16px;text-align:center;">15–30 min, sync</td>
-            <td style="padding:10px 16px;text-align:center;">✓</td>
-            <td style="padding:10px 16px;text-align:center;">✗ no overnight</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> no overnight</td>
             <td style="padding:10px 16px;text-align:center;">What people remember</td>
           </tr>
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:10px 16px;">GitHub commit digest</td>
             <td style="padding:10px 16px;text-align:center;">3 min</td>
-            <td style="padding:10px 16px;text-align:center;">✗</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
             <td style="padding:10px 16px;text-align:center;">Partial (commits only)</td>
             <td style="padding:10px 16px;text-align:center;">Code changes, no blockers</td>
           </tr>
           <tr style="border-bottom:1px solid var(--border);">
             <td style="padding:10px 16px;">Slack bot daily digest</td>
             <td style="padding:10px 16px;text-align:center;">2 min, async</td>
-            <td style="padding:10px 16px;text-align:center;">✗</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
             <td style="padding:10px 16px;text-align:center;">Partial (message summary)</td>
             <td style="padding:10px 16px;text-align:center;">Surface-level only</td>
           </tr>
@@ -185,7 +185,7 @@
             <td style="padding:10px 16px;">Manual terminal check</td>
             <td style="padding:10px 16px;text-align:center;">15+ min</td>
             <td style="padding:10px 16px;text-align:center;">If you find them</td>
-            <td style="padding:10px 16px;text-align:center;">✓ if you scroll enough</td>
+            <td style="padding:10px 16px;text-align:center;"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> if you scroll enough</td>
             <td style="padding:10px 16px;text-align:center;">Raw terminal output</td>
           </tr>
         </tbody>
@@ -259,6 +259,6 @@ amux serve  # → https://localhost:8824</code></pre>
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

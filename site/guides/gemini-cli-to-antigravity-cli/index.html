@@ -23,8 +23,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Gemini CLI to Antigravity CLI Migration","item":"https://amux.io/guides/gemini-cli-to-antigravity-cli/"}]}</script>
 
@@ -33,11 +33,11 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is replacing Gemini CLI?","acceptedAnswer":{"@type":"Answer","text":"Google is replacing Gemini CLI with Antigravity CLI — a terminal-native coding agent that is part of the broader Google Antigravity 2.0 platform. The CLI command changes from 'gemini' to 'agy'. Antigravity CLI has been available to all users since May 19, 2026, and Gemini CLI stops serving requests on June 18, 2026 for Google AI Pro, Ultra, and free-tier users. Enterprise customers have a longer migration window."}},{"@type":"Question","name":"When does Gemini CLI stop working?","acceptedAnswer":{"@type":"Answer","text":"Gemini CLI stops serving requests on June 18, 2026 for Google AI Pro/Ultra and individual free-tier users. Google announced this on May 19, 2026 in a Developers Blog post. Enterprise Gemini CLI customers have a separate, longer migration timeline. After June 18, running 'gemini' in your terminal will return an error pointing you to migrate to Antigravity CLI."}},{"@type":"Question","name":"What is the Antigravity CLI command?","acceptedAnswer":{"@type":"Answer","text":"The Antigravity CLI command is 'agy' (not 'gemini'). This is the primary breaking change in the migration. Any shell scripts, CI/CD pipelines, or aliases that call 'gemini' need to be updated to call 'agy'. Most flags and interactive workflows carry over, but you should verify your specific commands against the official Antigravity CLI documentation."}},{"@type":"Question","name":"Is Antigravity CLI open source?","acceptedAnswer":{"@type":"Answer","text":"No. Antigravity CLI is not open source, unlike Gemini CLI which was available under the Apache 2.0 license on GitHub. Google positioned the switch to Antigravity as a move to a 'premier agent-first development platform' — a more enterprise-grade offering that does not carry the open-source license of its predecessor."}},{"@type":"Question","name":"Do my Gemini CLI extensions still work in Antigravity CLI?","acceptedAnswer":{"@type":"Answer","text":"Extensions have been renamed to plugins in Antigravity CLI. The functionality is preserved but the configuration format and discovery paths may differ. Google's announcement confirmed that Extensions are now called Antigravity plugins, and a migration path exists. Check the official Antigravity CLI documentation for the updated plugin format and any changes to the configuration schema."}},{"@type":"Question","name":"Does Antigravity CLI still have a 1M token context window?","acceptedAnswer":{"@type":"Answer","text":"Yes. Antigravity CLI retains the 1 million token context window that Gemini CLI was known for. The underlying Gemini 3.5 Flash and Pro models accessible through Antigravity support the same 1M-token context. This is one of Antigravity CLI's key advantages over Claude Code, which has a 200K token context window."}},{"@type":"Question","name":"What happens to my Gemini CLI free tier?","acceptedAnswer":{"@type":"Answer","text":"The Gemini CLI free tier (1,000 requests/day with a Google account) ends with Gemini CLI on June 18, 2026. Antigravity CLI is tied to Google AI Pro and Ultra plans. The individual free-tier access path that Gemini CLI offered is not directly replicated in Antigravity — you need a Google AI Pro subscription (part of Google One AI Premium or a standalone plan) to use Antigravity CLI."}},{"@type":"Question","name":"Can I use Antigravity CLI with amux?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux manages any terminal agent session through tmux — Claude Code, Codex CLI, Aider, and now Antigravity CLI. You can run 'agy' sessions in amux-managed tmux windows alongside Claude Code sessions, track their output from the web dashboard, and coordinate tasks across agents using the shared kanban board. Just replace 'gemini' with 'agy' in your amux session launch commands."}},{"@type":"Question","name":"What is Google Antigravity?","acceptedAnswer":{"@type":"Answer","text":"Google Antigravity 2.0 is Google's agent-first development platform, announced at Google I/O on May 19, 2026. It includes a VS Code fork (the Antigravity IDE), a CLI tool (agy), a Python/TypeScript SDK, Managed Agents in the Gemini API, and an Enterprise Agent Platform. Antigravity replaces Gemini CLI, Gemini Code Assist IDE extensions, and positions Google to compete directly with Claude Code and Cursor in the agentic coding market. It runs on Gemini 3.5 Flash with a 1M-token context window."}},{"@type":"Question","name":"What is the difference between Gemini CLI and Claude Code?","acceptedAnswer":{"@type":"Answer","text":"Gemini CLI (now Antigravity CLI) and Claude Code are both terminal-native coding agents but differ in key dimensions: Antigravity CLI uses Gemini models with a 1M token context window; Claude Code uses Anthropic's Claude models (Opus 4.6) with a 200K context window. Antigravity CLI's free tier is ending; Claude Code has no free tier but Pro starts at $20/month. Claude Code scored 80.8% on SWE-bench Verified versus Gemini 3.1 Pro at 80.6% — near parity for agentic coding tasks. Both support hooks, subagents, and multi-agent orchestration. amux can run both in parallel from one dashboard."}}]}</script>
 
   <style>
-    .deadline-alert { background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.5rem 0; display: flex; align-items: flex-start; gap: 0.75rem; }
+    .deadline-alert { background: color-mix(in srgb, var(--c-red) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 35%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.5rem 0; display: flex; align-items: flex-start; gap: 0.75rem; }
     .deadline-alert .alert-icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 0.05rem; }
     .deadline-alert strong { color: var(--c-red); }
     .step-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.5rem; margin-bottom: 1.25rem; border: 1px solid var(--tint); }
-    .step-card .step-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: rgba(110,231,183,0.15); border-radius: 50%; font-size: 0.82rem; font-weight: 700; color: var(--c-green); margin-right: 0.6rem; flex-shrink: 0; }
+    .step-card .step-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; background: color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 50%; font-size: 0.82rem; font-weight: 700; color: var(--c-green); margin-right: 0.6rem; flex-shrink: 0; }
     .step-card h3 { display: flex; align-items: center; margin: 0 0 0.75rem; font-size: 1.05rem; }
     .step-card code { display: block; background: rgba(0,0,0,0.35); border-radius: 6px; padding: 0.75rem 1rem; font-size: 0.84rem; margin: 0.5rem 0; overflow-x: auto; }
     .change-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.85rem; }
@@ -45,7 +45,7 @@
     .change-table th { font-weight: 600; background: var(--bg-card, var(--panel-2)); }
     .change-table tr:last-child td { border-bottom: none; }
     .change-table .old { color: var(--c-red); }
-    .change-table .new { color: var(--c-green); }
+    .change-table .new { color: var(--accent); }
     .change-table .same { color: var(--c-blue); }
     .cmp-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.83rem; }
     .cmp-table th, .cmp-table td { padding: 0.6rem 0.7rem; text-align: left; border-bottom: 1px solid var(--tint-2); }
@@ -53,10 +53,10 @@
     .cmp-table td:first-child { font-weight: 600; }
     .check { color: var(--c-green); }
     .cross { color: var(--c-red); }
-    .neutral { color: light-dark(oklch(0.48 0.035 256.8), #94a3b8); }
-    .warn-box { background: rgba(251,191,36,0.08); border: 1px solid rgba(251,191,36,0.25); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
+    .neutral { color: light-dark(oklch(0.48 0.035 256.8), var(--fg-dim)); }
+    .warn-box { background: color-mix(in srgb, var(--c-amber) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-amber) 25%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
     .warn-box strong { color: var(--c-amber); }
-    .info-box { background: rgba(96,165,250,0.08); border: 1px solid rgba(96,165,250,0.2); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
+    .info-box { background: color-mix(in srgb, var(--c-blue) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-blue) 20%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
     .info-box strong { color: var(--c-blue); }
     @media (max-width: 600px) { .cmp-table { font-size: 0.76rem; } .cmp-table th, .cmp-table td { padding: 0.5rem 0.4rem; } }
   [data-theme="light"] .deadline-alert strong { color: var(--err); }
@@ -69,10 +69,10 @@
   [data-theme="light"] .cmp-table th,
   [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-gemini-cli-to-antigravity-cli.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -105,7 +105,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -116,7 +116,7 @@
     <p class="subtitle"><a href="https://github.com/google-gemini/gemini-cli" target="_blank" rel="noopener">Gemini CLI</a> stops serving requests on <strong>June 18, 2026</strong>. <a href="https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/" target="_blank" rel="noopener">Google announced</a> the transition to <a href="https://antigravity.google/" target="_blank" rel="noopener">Antigravity CLI</a> (<code>agy</code>) on May 19 — here is everything you need to migrate before the deadline.</p>
 
     <div class="deadline-alert">
-      <span class="alert-icon">&#x26A0;&#xFE0F;</span>
+      <span class="alert-icon"><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F;</span>
       <div><strong>Deadline: June 18, 2026.</strong> Gemini CLI (<code>gemini</code> command) stops responding for Google AI Pro, Ultra, and individual free-tier users. Enterprise customers have a separate extended timeline. The new command is <code>agy</code>. Antigravity CLI has been GA since May 19, 2026.</div>
     </div>
 
@@ -175,7 +175,7 @@
       <tbody>
         <tr><td><strong>CLI command</strong></td><td class="old"><code>gemini</code></td><td class="new"><code>agy</code></td></tr>
         <tr><td><strong>Extensions</strong></td><td class="old">Extensions (<code>~/.gemini/extensions/</code>)</td><td class="new">Plugins (renamed, new path)</td></tr>
-        <tr><td><strong>License</strong></td><td class="old">&#x2714; Apache 2.0 (GitHub)</td><td class="new">&#x2718; Closed source</td></tr>
+        <tr><td><strong>License</strong></td><td class="old"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Apache 2.0 (GitHub)</td><td class="new"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Closed source</td></tr>
         <tr><td><strong>Free tier</strong></td><td class="old">1,000 req/day (Google account)</td><td class="new">Requires Google AI Pro/Ultra plan</td></tr>
         <tr><td><strong>Underlying model</strong></td><td class="old">Gemini 2.5 Pro / Flash</td><td class="new">Gemini 3.5 Flash / Pro</td></tr>
         <tr><td><strong>IDE integration</strong></td><td class="old">Gemini Code Assist (VS Code extension)</td><td class="new">Antigravity IDE (VS Code fork)</td></tr>
@@ -198,14 +198,14 @@
         <tr><th>Feature</th><th class="same">Status in Antigravity CLI</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>Agent Skills</strong></td><td class="same">&#x2714; Fully retained, same format</td></tr>
-        <tr><td><strong>Hooks</strong></td><td class="same">&#x2714; Fully retained, same format</td></tr>
-        <tr><td><strong>Subagents</strong></td><td class="same">&#x2714; Fully retained, same orchestration model</td></tr>
-        <tr><td><strong>1M token context window</strong></td><td class="same">&#x2714; Retained (Gemini 3.5 models)</td></tr>
-        <tr><td><strong>Multi-turn interactive sessions</strong></td><td class="same">&#x2714; Same interactive workflow</td></tr>
-        <tr><td><strong>File injection (<code>@</code> prefix)</strong></td><td class="same">&#x2714; Retained</td></tr>
-        <tr><td><strong>Shell passthrough (<code>!</code> prefix)</strong></td><td class="same">&#x2714; Retained</td></tr>
-        <tr><td><strong>Slash commands</strong></td><td class="same">&#x2714; Retained (verify specific commands)</td></tr>
+        <tr><td><strong>Agent Skills</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Fully retained, same format</td></tr>
+        <tr><td><strong>Hooks</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Fully retained, same format</td></tr>
+        <tr><td><strong>Subagents</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Fully retained, same orchestration model</td></tr>
+        <tr><td><strong>1M token context window</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Retained (Gemini 3.5 models)</td></tr>
+        <tr><td><strong>Multi-turn interactive sessions</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Same interactive workflow</td></tr>
+        <tr><td><strong>File injection (<code>@</code> prefix)</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Retained</td></tr>
+        <tr><td><strong>Shell passthrough (<code>!</code> prefix)</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Retained</td></tr>
+        <tr><td><strong>Slash commands</strong></td><td class="same"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Retained (verify specific commands)</td></tr>
       </tbody>
     </table>
 
@@ -316,11 +316,11 @@ tmux new-session -s antigravity-agent -d 'agy -p "work on feature branch"'</code
         <tr><th>Plan</th><th>CLI Access</th><th>Models</th><th>Price</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>Individual free tier</strong></td><td class="cross">&#x2718; Ends June 18 with Gemini CLI</td><td>&mdash;</td><td>$0</td></tr>
-        <tr><td><strong>Google AI Pro</strong></td><td class="check">&#x2714; Antigravity CLI included</td><td>Gemini 3.5 Flash / Pro</td><td>~$20/mo</td></tr>
-        <tr><td><strong>Google AI Ultra</strong></td><td class="check">&#x2714; Antigravity CLI included</td><td>Gemini 3.5 Pro (higher limits)</td><td>~$100–200/mo</td></tr>
-        <tr><td><strong>Gemini API (pay-as-you-go)</strong></td><td class="check">&#x2714; Via API key</td><td>Gemini 3.5 Flash / Pro</td><td>Per token (see <a href="https://ai.google.dev/pricing" target="_blank" rel="noopener">ai.google.dev/pricing</a>)</td></tr>
-        <tr><td><strong>Enterprise (Vertex AI)</strong></td><td class="check">&#x2714; Separate timeline</td><td>All Gemini models</td><td>Enterprise contract</td></tr>
+        <tr><td><strong>Individual free tier</strong></td><td class="cross"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Ends June 18 with Gemini CLI</td><td>&mdash;</td><td>$0</td></tr>
+        <tr><td><strong>Google AI Pro</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Antigravity CLI included</td><td>Gemini 3.5 Flash / Pro</td><td>~$20/mo</td></tr>
+        <tr><td><strong>Google AI Ultra</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Antigravity CLI included</td><td>Gemini 3.5 Pro (higher limits)</td><td>~$100–200/mo</td></tr>
+        <tr><td><strong>Gemini API (pay-as-you-go)</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Via API key</td><td>Gemini 3.5 Flash / Pro</td><td>Per token (see <a href="https://ai.google.dev/pricing" target="_blank" rel="noopener">ai.google.dev/pricing</a>)</td></tr>
+        <tr><td><strong>Enterprise (Vertex AI)</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Separate timeline</td><td>All Gemini models</td><td>Enterprise contract</td></tr>
       </tbody>
     </table>
 
@@ -349,10 +349,10 @@ tmux new-session -s antigravity-agent -d 'agy -p "work on feature branch"'</code
           <tr><td><strong>Context window</strong></td><td>1M tokens</td><td class="same">1M tokens</td><td>200K tokens</td></tr>
           <tr><td><strong>Free tier</strong></td><td>1,000 req/day</td><td class="cross">None (Pro required)</td><td class="cross">None (Pro required)</td></tr>
           <tr><td><strong>Starting price</strong></td><td class="cross">$0 (ending)</td><td>~$20/mo (Google AI Pro)</td><td>$20/mo (<a href="https://www.anthropic.com/pricing" target="_blank" rel="noopener">Claude Pro</a>)</td></tr>
-          <tr><td><strong>License</strong></td><td class="check">&#x2714; Apache 2.0</td><td class="cross">&#x2718; Closed source</td><td class="cross">&#x2718; Closed source</td></tr>
-          <tr><td><strong>Hooks</strong></td><td class="check">&#x2714;</td><td class="check">&#x2714;</td><td class="check">&#x2714; (CLAUDE.md + hooks)</td></tr>
-          <tr><td><strong>Subagents</strong></td><td class="check">&#x2714;</td><td class="check">&#x2714;</td><td class="check">&#x2714; (Agent SDK)</td></tr>
-          <tr><td><strong>Extensions/Plugins</strong></td><td>&#x2714; Extensions</td><td>&#x2714; Plugins</td><td class="check">&#x2714; <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP servers</a></td></tr>
+          <tr><td><strong>License</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Apache 2.0</td><td class="cross"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Closed source</td><td class="cross"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Closed source</td></tr>
+          <tr><td><strong>Hooks</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (CLAUDE.md + hooks)</td></tr>
+          <tr><td><strong>Subagents</strong></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (Agent SDK)</td></tr>
+          <tr><td><strong>Extensions/Plugins</strong></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Extensions</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Plugins</td><td class="check"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP servers</a></td></tr>
           <tr><td><strong>SWE-bench Verified</strong></td><td><a href="https://swebench.com/" target="_blank" rel="noopener">~80.6%</a> (Gemini 3.1 Pro)</td><td>~80.6%+ (Gemini 3.5)</td><td class="check"><a href="https://www.anthropic.com/research/claude-opus-4" target="_blank" rel="noopener">~80.8%</a></td></tr>
           <tr><td><strong>IDE integration</strong></td><td><a href="https://codeassist.google.com/" target="_blank" rel="noopener">Gemini Code Assist</a></td><td><a href="https://antigravity.google/" target="_blank" rel="noopener">Antigravity IDE</a></td><td><a href="https://www.cursor.com/" target="_blank" rel="noopener">Cursor</a>, <a href="https://code.visualstudio.com/" target="_blank" rel="noopener">VS Code</a></td></tr>
           <tr><td><strong>Multi-session mgmt</strong></td><td>Manual tmux</td><td>Manual tmux</td><td class="check"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a>, <a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener">Claude Squad</a></td></tr>
@@ -474,7 +474,7 @@ tmux new-session -s agy-worker-1 -d 'agy'
   <script>
     fetch('https://api.github.com/repos/mixpeek/amux').then(r=>r.json()).then(d=>{
       const el = document.getElementById('gh-stars');
-      if(el && d.stargazers_count) el.textContent = '★ ' + (d.stargazers_count >= 1000 ? (d.stargazers_count/1000).toFixed(1)+'k' : d.stargazers_count);
+      if(el && d.stargazers_count) el.textContent=(d.stargazers_count >= 1000 ? (d.stargazers_count/1000).toFixed(1)+'k' : d.stargazers_count);
     }).catch(()=>{});
     document.querySelectorAll('details').forEach(d=>{
       d.addEventListener('toggle', ()=>{

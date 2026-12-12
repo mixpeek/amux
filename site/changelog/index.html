@@ -28,8 +28,8 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <style>
     .changelog-hero{max-width:800px;margin:0 auto 48px;text-align:center}
     .changelog-hero h1{font-size:clamp(1.8rem,4vw,2.6rem);font-weight:700;margin-bottom:12px;line-height:1.15}
@@ -45,7 +45,7 @@
     .entry:last-child{border-bottom:none}
     .entry-date-col{text-align:right;padding-top:2px}
     .entry-date{font-size:.78rem;color:var(--muted);white-space:nowrap;margin-bottom:4px}
-    .entry-hash{font-family:'JetBrains Mono',monospace;font-size:.72rem;color:var(--muted);text-decoration:none;opacity:.6;display:block}
+    .entry-hash{font-family:'IBM Plex Mono',monospace;font-size:.72rem;color:var(--muted);text-decoration:none;opacity:.6;display:block}
     .entry-hash:hover{opacity:1;color:var(--accent)}
     .entry-header{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px;flex-wrap:wrap}
     .entry-title{font-weight:600;font-size:.96rem;line-height:1.35}
@@ -54,12 +54,12 @@
     .tag{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:2px 8px;font-size:.72rem;color:var(--muted)}
     .type-badge{border-radius:4px;padding:2px 7px;font-size:.72rem;font-weight:600;white-space:nowrap;flex-shrink:0}
     .type-feat{background:rgba(34,197,94,.12);color:var(--c-green)}
-    .type-fix{background:rgba(251,191,36,.1);color:light-dark(oklch(0.48 0.146 84.3), #d4a017)}
-    .type-perf{background:rgba(99,102,241,.1);color:light-dark(oklch(0.48 0.150 276.9), #818cf8)}
-    .type-docs{background:rgba(148,163,184,.1);color:light-dark(oklch(0.48 0.035 256.8), #94a3b8)}
+    .type-fix{background:color-mix(in srgb, var(--c-amber) 10%, transparent);color:light-dark(oklch(0.48 0.146 84.3), #d4a017)}
+    .type-perf{background:color-mix(in srgb, var(--accent) 10%, transparent);color:light-dark(oklch(0.48 0.150 276.9), var(--accent))}
+    .type-docs{background:rgba(148,163,184,.1);color:light-dark(oklch(0.48 0.035 256.8), var(--fg-dim))}
     .type-chore{background:rgba(148,163,184,.08);color:var(--muted)}
     #loading{text-align:center;padding:40px;color:var(--muted)}
-    #error{padding:16px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);border-radius:8px;color:var(--c-red);margin:16px 0}
+    #error{padding:16px;background:color-mix(in srgb, var(--c-red) 8%, transparent);border:1px solid color-mix(in srgb, var(--c-red) 20%, transparent);border-radius:8px;color:var(--c-red);margin:16px 0}
     #empty{text-align:center;padding:40px;color:var(--muted)}
     .github-cta{text-align:center;margin:48px 0 0;padding:28px;background:var(--card);border:1px solid var(--border);border-radius:12px}
     .github-cta h3{margin:0 0 8px;font-size:1.1rem}
@@ -75,12 +75,12 @@
   [data-theme="light"] .type-docs { background: oklch(0.38 0.014 250 / .10); color: var(--fg-dim); }
   [data-theme="light"] .entry-hash { opacity: 1; }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/changelog.jpg">
   <meta name="twitter:title" content="Changelog — What&#x27;s New in amux">
   <meta name="twitter:description" content="Latest amux releases: YOLO mode as default, board status gates, Gmail API routing, reasoning effort controls, Codex provider, Web Push, and more.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 <header class="site-header">
@@ -113,7 +113,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -249,6 +249,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

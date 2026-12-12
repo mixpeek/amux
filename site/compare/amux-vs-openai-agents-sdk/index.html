@@ -21,17 +21,17 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs OpenAI Agents SDK","item":"https://amux.io/compare/amux-vs-openai-agents-sdk/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs OpenAI Agents SDK","datePublished":"2026-10-13","dateModified":"2026-10-13","author":{"@type":"Organization","name":"amux"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io"},"description":"Comparison of amux (Claude Code fleet dashboard) and OpenAI Agents SDK (Python agent development framework) for teams building with AI coding agents in 2026."}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the OpenAI Agents SDK?","acceptedAnswer":{"@type":"Answer","text":"The OpenAI Agents SDK (open-sourced March 2026) is a Python library for building structured multi-agent AI applications. It provides primitives for tool calling, agent handoffs, guardrails, and tracing — all on top of OpenAI's API. Originally called Swarm, it was redesigned and released as the official Python SDK for building production AI agent workflows. It is a development framework: you write Python code that uses it."}},{"@type":"Question","name":"What is amux?","acceptedAnswer":{"@type":"Answer","text":"amux is a self-hosted operations layer for running AI coding sessions — Claude Code, Codex CLI, and Gemini CLI — in parallel from a single dashboard. It is not a programming framework. It is infrastructure: process management, usage-limit resume, a shared kanban board, vault secrets, workspace isolation, and mobile oversight. You run amux on a server and connect to it from a browser or the iOS app."}},{"@type":"Question","name":"Are amux and OpenAI Agents SDK solving the same problem?","acceptedAnswer":{"@type":"Answer","text":"No. OpenAI Agents SDK is a framework for writing the logic of an agent — what tools it has, how it hands off to other agents, how it validates its output. amux is infrastructure for running the resulting agent sessions — spawning them, keeping them alive overnight, giving you visibility from your phone, and letting multiple agents coordinate on a shared task board. A team could use the Agents SDK to write the agent logic and amux to run and monitor those agents as long-running processes."}},{"@type":"Question","name":"Does OpenAI Agents SDK work with Claude Code?","acceptedAnswer":{"@type":"Answer","text":"Not directly. The Agents SDK is built around OpenAI's API (GPT-4o, o1, etc.) and the OpenAI tool-calling contract. Claude Code is a terminal-based coding agent from Anthropic. They occupy different layers: the Agents SDK is for building conversational agent workflows in Python; Claude Code is a coding agent you run in a terminal. amux, by contrast, is built specifically to manage Claude Code sessions."}},{"@type":"Question","name":"Which is easier to get started with for a team running parallel coding agents?","acceptedAnswer":{"@type":"Answer","text":"amux. It is a single Rust binary — run install.sh, point your terminal at it, and you have a fleet dashboard in 5 minutes. No Python environment, no API wrapper code to write. The OpenAI Agents SDK requires writing Python code that defines agent logic, tools, and handoffs — meaningful engineering work before the first agent runs. For teams that already have coding agents (Claude Code sessions) and want observability and coordination, amux is the direct path."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-openai-agents-sdk.jpg">
   <meta name="twitter:title" content="amux vs OpenAI Agents SDK — Fleet Dashboard vs Agent Framework">
   <meta name="twitter:description" content="amux runs your coding sessions. OpenAI Agents SDK helps you write the code that calls those sessions. The full 2026 comparison.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -210,12 +210,12 @@
     </details>
 
     <!-- EXP-014 variant / compare page bottom CTA -->
-    <div style="background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.3);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
-        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux — self-hosted AI engineering team dashboard (525+&#x2605; GitHub)</div>
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux — self-hosted AI engineering team dashboard (525+ stars GitHub)</div>
         <div style="color:var(--muted);font-size:.9rem">Fleet dashboard for Claude Code, Codex, and Gemini CLI sessions. Usage-limit resume, workspace isolation, vault secrets, mobile oversight. Single Rust binary, MIT + Commons Clause, self-hosted.</div>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp130_agents_sdk_github_cta_click',{page:window.location.pathname})" style="background:#6366f1;color:#fff;padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub &#x2605;</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp130_agents_sdk_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <p style="margin-top:2rem;"><strong>Related:</strong>

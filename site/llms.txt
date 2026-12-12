@@ -456,7 +456,7 @@ Short silent clips of each amux feature, recorded from a real amux server on a l
 ## Press
 
 - [Press Kit](https://amux.io/press/): Official press kit — product description, boilerplate copy, key stats (MIT + Commons Clause, ~115k LOC Rust workspace, iOS App Store, 2025 launch), screenshots, and media contact (ethan@mixpeek.com). FAQ for journalists: what problem amux solves, who built it, pricing, and how it differs from Cursor and Devin.
-- [amux Brand Guidelines](https://amux.io/brand/): the amux logo (app icon: an A of a teal and an amber signal leg joined by a crossbar, on an Ink tile) and the cursor wordmark in JetBrains Mono Bold; colors Ink #0B1015, Paper #F4F2EA, Signal Amber #FFB84D, Signal Teal #00F0D4, UI accent #F6B900 dark and #9A5600 light; type JetBrains Mono for display and code, Inter for body; the name is always lowercase amux; voice rules.
+- [amux Brand Guidelines](https://amux.io/brand/): the amux logo (app icon: an A of a teal and a paper signal leg joined by a crossbar, on a graphite tile) and the wordmark, amux in IBM Plex Sans SemiBold with a teal dot; colors Graphite #212121, Surface #323232, Signal Teal #14FFEC (dark) and Deep Teal #0D7377 (light), Paper #EEEEEE; type IBM Plex Sans for headlines and body, IBM Plex Mono for code and numbers; icons from Lucide; the name is always lowercase amux; voice rules.
 
 ## Curated Lists
 

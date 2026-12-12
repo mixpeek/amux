@@ -21,17 +21,17 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs Vibe Kanban", "item": "https://amux.io/compare/amux-vs-vibe-kanban/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs Vibe Kanban: A Vibe Kanban Alternative After the Shutdown", "description": "Vibe Kanban's company shut down in April 2026 and the project is now community maintained and local only. amux vs Vibe Kanban compared (October 2026): agents, boards, isolation, review, phone access, hosting and price, plus how to choose.", "url": "https://amux.io/compare/amux-vs-vibe-kanban/", "datePublished": "2026-10-19", "dateModified": "2026-10-19", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is Vibe Kanban shut down?", "acceptedAnswer": {"@type": "Answer", "text": "bloop, the company behind Vibe Kanban, shut down on April 10, 2026. The project continues as open source and community maintained. Its remote services (cloud kanban issues, comments, projects and organisations) were removed after 30 days, and Vibe Kanban moved to a fully local architecture. Local workspaces keep working."}}, {"@type": "Question", "name": "What is the best Vibe Kanban alternative?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on what you used it for. If you mostly ran one agent per task and reviewed its diff, the community edition of Vibe Kanban still does that locally, and Conductor is a Mac app with a similar flow. If you want a board your agents work from on their own, with atomic task claiming, agent-to-agent messages, schedules, usage-limit resume and phone access, amux is built for that, on macOS or Linux, self-hosted for free or on amux Cloud."}}, {"@type": "Question", "name": "What is the difference between amux and Vibe Kanban?", "acceptedAnswer": {"@type": "Answer", "text": "Vibe Kanban is a planning and review interface: you create kanban issues, start a coding agent in a workspace for each one, review the diff with inline comments, preview the app and open a pull request. amux is a control plane for an AI engineering team: agents claim cards from a shared board themselves, message each other, run on schedules, resume after usage limits, and you supervise from a web dashboard or your phone."}}, {"@type": "Question", "name": "Does amux import Vibe Kanban data?", "acceptedAnswer": {"@type": "Answer", "text": "No. amux does not have a Vibe Kanban importer. Vibe Kanban's latest version includes a data export, and amux board cards can be created from the CLI or the REST API, so a short script can recreate open issues as cards."}}, {"@type": "Question", "name": "Is amux free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux is source-available (MIT + Commons Clause) and free to self-host with every feature: curl -fsSL https://amux.io/install.sh | bash. amux Cloud, your own always-on amux server at yourname.amux.io, starts at $39 per month for teams that want agents running when laptops are closed."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-vibe-kanban.jpg">
   <meta name="twitter:title" content="amux vs Vibe Kanban: A Vibe Kanban Alternative After the Shutdown (2026)">
   <meta name="twitter:description" content="Vibe Kanban is now community maintained and local only. How it compares with amux, and how to choose a replacement.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -178,6 +178,6 @@
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

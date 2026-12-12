@@ -23,15 +23,15 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs herdr", "item": "https://amux.io/compare/amux-vs-herdr/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs herdr: Which Should Run Your Coding Agents?", "description": "amux vs herdr compared: what each one is, where agents run, coordinating work, phone access with herdr's apps and Ovis, license and price. herdr is a free Apache-2.0 runtime for coding agents' terminals across your machines; amux runs a team of Claude Code, Codex and Gemini CLI agents on a shared board with a scheduler, and can run its workers inside herdr.", "url": "https://amux.io/compare/amux-vs-herdr/", "datePublished": "2026-11-17", "dateModified": "2026-11-17", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-herdr.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-herdr/"}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is herdr?", "acceptedAnswer": {"@type": "Answer", "text": "herdr is a free, Apache-2.0 workspace for coding agents. Agents run in real terminals inside herdr-core, a background server, so they keep going when you close the window. Every pane shows whether its agent is working, blocked or idle, machines you reach over SSH join one sidebar, and there are a TUI, a native app for macOS, Linux and Windows, and phone apps."}}, {"@type": "Question", "name": "Is amux an alternative to herdr?", "acceptedAnswer": {"@type": "Answer", "text": "For some jobs. herdr is the better fit if you want a light, free home for your agents' terminals across your machines. amux is for running a team of agents on shared work: a task board, a scheduler, recovery from usage limits, email and browser automation, and a server you can share with teammates."}}, {"@type": "Question", "name": "Can amux run on top of herdr?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux uses tmux by default and can run a worker inside herdr instead, with CC_BACKEND=herdr on the worker or AMUX_BACKEND=herdr for the whole server."}}, {"@type": "Question", "name": "What is Ovis?", "acceptedAnswer": {"@type": "Answer", "text": "Ovis is a separate, free project that shows herdr's agents as chats on the desktop, in any browser and on iPhone and Android, with approval cards and the live terminal a tap away. Its server is open source under MIT."}}, {"@type": "Question", "name": "Is amux open source?", "acceptedAnswer": {"@type": "Answer", "text": "amux is source-available under MIT + Commons Clause: the code is on GitHub and free to self-host, including for commercial work you build with it; the Commons Clause means you cannot sell amux itself. herdr is open source under Apache 2.0."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-herdr.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 

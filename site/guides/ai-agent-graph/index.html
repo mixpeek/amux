@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -158,12 +158,12 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-graph.jpg">
   <meta name="twitter:title" content="amux Is a Graph — Task Dependencies, Agent Edges &amp; Fleet Topology">
   <meta name="twitter:description" content="amux models every aspect of a parallel AI agent fleet as a graph. Board cards are nodes. depends_on edges create a DAG. Sessions are coordination nodes. The full topology.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -196,7 +196,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -209,7 +209,7 @@
 
     <p>When you run 10 or 20 parallel AI coding agents, you are running a distributed system. The hardest coordination problems in distributed systems — ordering, dependencies, sign-off gates, communication topology — are graph problems. amux makes this explicit: every coordination primitive is a typed graph edge, and the board is the adjacency list for your fleet's work.</p>
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>The two graphs in every amux fleet:</strong>
       <br>1. <strong>Task graph</strong> — board cards as nodes, depends_on/reviewer as typed directed edges, status as node state.
       <br>2. <strong>Session graph</strong> — running agent sessions as nodes, send/peek/channels as directed edges.
@@ -381,7 +381,7 @@ amux send worker-2 "Start working — check the board for available tasks"
 
     <p>The resulting nodes are independent by default — no automatic dependency inference from natural language. If you want edges between them, add <code>depends_on</code> after decomposition. The decomposition gives you the nodes; you give the nodes their edges.</p>
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>Why one card per task, never one umbrella card:</strong> A node with 50 tasks folded in is not a node — it is a log. A gate cannot be applied to it honestly (half the tasks might be done), no agent can claim "this" without ambiguity, and the graph's traversal semantics break down. amux enforces the invariant: a card is something that can be honestly done or not done as a single unit.
     </div>
 
@@ -561,6 +561,6 @@ amux serve  # → https://localhost:8824
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

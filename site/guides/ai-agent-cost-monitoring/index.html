@@ -24,14 +24,14 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How much do Claude Code agents cost per day?","acceptedAnswer":{"@type":"Answer","text":"A single Claude Code session running Claude Sonnet 4.5 typically costs $5–$25 per day for a focused coding task. A heavy session with many file reads, tool calls, and long context windows can reach $40–$60 per day. Running 5–10 parallel agents on Sonnet 4.5 can easily cost $50–$200 per day. Switching to Claude Haiku 3.5 for lower-priority tasks reduces cost by roughly 75%. Costs depend on model choice, task complexity, context size, and number of parallel sessions."}},{"@type":"Question","name":"How do I track Claude Code API costs?","acceptedAnswer":{"@type":"Answer","text":"The Anthropic Console (console.anthropic.com) shows aggregate API usage by day, but does not break costs down by agent session or task. For per-session and per-task attribution, use amux — its token/cost ledger records every token event with task-window attribution, and the built-in Cost tab in the dashboard shows spend per session in real time. The /api/observability endpoint returns machine-readable breakdowns you can feed into your own monitoring."}},{"@type":"Question","name":"Why do AI agent costs spike overnight?","acceptedAnswer":{"@type":"Answer","text":"Three common causes: (1) Context accumulation — as a session runs longer, each API call includes more input tokens from the growing conversation history. A 12-hour overnight run can have 10x the average input tokens of a fresh session. (2) Parallel session sprawl — agents started for a task but never stopped keep consuming tokens even when idle. (3) Tool-call loops — an agent stuck in a retry loop (e.g., failing tests, network errors) can spin up thousands of API calls per hour. amux's fleet view and cost monitoring surface these spikes in real time."}},{"@type":"Question","name":"How does amux track token costs across sessions?","acceptedAnswer":{"@type":"Answer","text":"amux ships a server-side token/cost ledger (introduced in commit 418a6eb, 2026-07-20) that records every token event emitted by any agent session. Each event is attributed to the session and the active task window, so you can see not just total spend but which task in which session consumed the most tokens. The dashboard's Cost tab shows this per-session breakdown. The /api/observability endpoint returns the same data as JSON for programmatic access."}},{"@type":"Question","name":"What is the cheapest way to run multiple AI coding agents?","acceptedAnswer":{"@type":"Answer","text":"The most effective cost levers are: (1) Use Claude Haiku 3.5 ($0.80/$4 per MTok) for exploratory or low-stakes tasks and reserve Sonnet 4.5 ($3/$15 per MTok) for production code generation. (2) Enable context compaction — Claude Code does this automatically, but keeping tasks scoped reduces how often you approach the limit. (3) Set token budgets on each session and get alerts before they are exceeded. (4) Use session hibernation to stop idle agents rather than leaving them running. amux provides all of these controls from a single dashboard."}}]}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-cost-monitoring.jpg">
   <meta name="twitter:title" content="AI Agent Cost Monitoring: Track Claude Code Token Costs (2026) — amux">
   <meta name="twitter:description" content="What Claude Code agents typically cost per day, what drives token spend, and how amux&#x27;s built-in Cost tab tracks spend per session and per task in real time.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -87,8 +87,8 @@
     </nav>
 
     <!-- ─────────────────────────── ANSWER BOX ─────────────────────────── -->
-    <div id="answer" style="background:var(--surface);border-left:4px solid #6366f1;border-radius:0 8px 8px 0;padding:1.2rem 1.6rem;margin:2rem 0;">
-      <strong style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.06em;color:#6366f1;">Direct Answer</strong>
+    <div id="answer" style="background:var(--surface);border-left:4px solid var(--accent);border-radius:0 8px 8px 0;padding:1.2rem 1.6rem;margin:2rem 0;">
+      <strong style="font-size:0.8rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent);">Direct Answer</strong>
       <p style="margin:0.5rem 0 0;font-size:1.05rem;line-height:1.65;">A single <strong>Claude Code agent running Claude Sonnet 4.5 costs roughly $5&ndash;$25 per day</strong> for a focused coding task; heavy sessions with large context and many tool calls can reach $40&ndash;$60. Running five to ten parallel agents on Sonnet 4.5 can easily hit $50&ndash;$200/day. The Anthropic Console shows aggregate spend but provides no per-session or per-task breakdown &mdash; you need a tool like <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a> to attribute costs to specific agents and tasks before a surprise invoice arrives.</p>
     </div>
 
@@ -343,12 +343,12 @@ without narrowing to the relevant range.</code></pre>
     </div>
 
     <!-- ─────────────────────────── CTA ─────────────────────────── -->
-    <div style="background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.3);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
-        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux &mdash; track AI agent costs across your entire fleet (307&#9733; GitHub)</div>
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux &mdash; track AI agent costs across your entire fleet (307 stars GitHub)</div>
         <div style="color:var(--muted);font-size:.9rem">Token/cost ledger with per-session and per-task attribution. Built-in Cost tab shows spend in real time. Open source, single Rust binary.</div>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:#6366f1;color:#fff;padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub &#9733;</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <!-- ─────────────────────────── FAQ ─────────────────────────── -->
@@ -414,6 +414,6 @@ without narrowing to the relevant range.</code></pre>
   </div>
 </footer>
 
-  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+  <script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

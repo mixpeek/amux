@@ -5,30 +5,30 @@
     </clipPath>
     
     <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0C1017"/>
-      <stop offset="100%" stop-color="#080B10"/>
+      <stop offset="0%" stop-color="#2A2A2A"/>
+      <stop offset="100%" stop-color="#1A1A1A"/>
     </linearGradient>
 
     <linearGradient id="tealGrad" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#00C4E0"/>
-      <stop offset="100%" stop-color="#00F0D4"/>
+      <stop offset="0%" stop-color="#0FB8AD"/>
+      <stop offset="100%" stop-color="#14FFEC"/>
     </linearGradient>
 
-    <linearGradient id="amberGrad" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#FF9234"/>
-      <stop offset="100%" stop-color="#FFB84D"/>
+    <linearGradient id="paperGrad" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#BDBDBD"/>
+      <stop offset="100%" stop-color="#EEEEEE"/>
     </linearGradient>
 
-    <linearGradient id="crossbarGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#00E8D0"/>
+    <linearGradient id="crossbarGrad" gradientUnits="userSpaceOnUse" x1="278" y1="600" x2="746" y2="600"><!-- user space: a horizontal line has a zero-height box, so a bounding-box gradient painted nothing -->
+      <stop offset="0%" stop-color="#14FFEC"/>
       <stop offset="35%" stop-color="#EEFFFF"/>
-      <stop offset="65%" stop-color="#FFF5E8"/>
-      <stop offset="100%" stop-color="#FFB84D"/>
+      <stop offset="65%" stop-color="#F4F4F4"/>
+      <stop offset="100%" stop-color="#E0E0E0"/>
     </linearGradient>
 
     <filter id="tealGlow" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="14" result="blur"/>
-      <feFlood flood-color="#00E5CC" flood-opacity="0.45"/>
+      <feFlood flood-color="#14FFEC" flood-opacity="0.45"/>
       <feComposite in2="blur" operator="in" result="colorBlur"/>
       <feMerge>
         <feMergeNode in="colorBlur"/>
@@ -36,9 +36,9 @@
       </feMerge>
     </filter>
 
-    <filter id="amberGlow" x="-30%" y="-30%" width="160%" height="160%">
+    <filter id="paperGlow" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="14" result="blur"/>
-      <feFlood flood-color="#FFB84D" flood-opacity="0.4"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.22"/>
       <feComposite in2="blur" operator="in" result="colorBlur"/>
       <feMerge>
         <feMergeNode in="colorBlur"/>
@@ -46,7 +46,7 @@
       </feMerge>
     </filter>
 
-    <filter id="barGlow" x="-30%" y="-50%" width="160%" height="200%">
+    <filter id="barGlow" filterUnits="userSpaceOnUse" x="200" y="540" width="624" height="120">
       <feGaussianBlur stdDeviation="10" result="blur"/>
       <feFlood flood-color="#ffffff" flood-opacity="0.35"/>
       <feComposite in2="blur" operator="in" result="colorBlur"/>
@@ -76,20 +76,20 @@
     </g>
 
     <!-- Ambient glow -->
-    <ellipse cx="512" cy="440" rx="200" ry="180" fill="#00E5CC" opacity="0.04" filter="url(#bigGlow)"/>
+    <ellipse cx="512" cy="440" rx="200" ry="180" fill="#14FFEC" opacity="0.04" filter="url(#bigGlow)"/>
 
     <!-- ============================================ -->
     <!-- LAYER 1: A LEGS                              -->
     <!-- ============================================ -->
 
-    <!-- LEFT LEG (teal) -->
+    <!-- LEFT LEG (teal signal) -->
     <g filter="url(#tealGlow)">
       <line x1="512" y1="170" x2="185" y2="830" stroke="url(#tealGrad)" stroke-width="48" stroke-linecap="round"/>
     </g>
 
-    <!-- RIGHT LEG (amber) -->
-    <g filter="url(#amberGlow)">
-      <line x1="512" y1="170" x2="839" y2="830" stroke="url(#amberGrad)" stroke-width="48" stroke-linecap="round"/>
+    <!-- RIGHT LEG (paper) -->
+    <g filter="url(#paperGlow)">
+      <line x1="512" y1="170" x2="839" y2="830" stroke="url(#paperGrad)" stroke-width="48" stroke-linecap="round"/>
     </g>
 
     <!-- ============================================ -->
@@ -98,7 +98,7 @@
     <!-- ============================================ -->
     
     <!-- Dark backing to cut through the legs cleanly -->
-    <line x1="278" y1="600" x2="746" y2="600" stroke="#080B10" stroke-width="58" stroke-linecap="round"/>
+    <line x1="278" y1="600" x2="746" y2="600" stroke="#1E1E1E" stroke-width="58" stroke-linecap="round"/>
     
     <!-- The visible crossbar -->
     <g filter="url(#barGlow)">
@@ -106,12 +106,12 @@
     </g>
 
     <!-- MUX routing dots on crossbar -->
-    <circle cx="310" cy="600" r="15" fill="#00F0D4" opacity="0.95"/>
-    <circle cx="390" cy="600" r="10" fill="#00F0D4" opacity="0.55"/>
+    <circle cx="310" cy="600" r="15" fill="#14FFEC" opacity="0.95"/>
+    <circle cx="390" cy="600" r="10" fill="#14FFEC" opacity="0.55"/>
     <circle cx="512" cy="600" r="19" fill="#ffffff" opacity="1.0"/>
     <circle cx="512" cy="600" r="32" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.2"/>
-    <circle cx="634" cy="600" r="10" fill="#FFB84D" opacity="0.55"/>
-    <circle cx="714" cy="600" r="15" fill="#FFB84D" opacity="0.95"/>
+    <circle cx="634" cy="600" r="10" fill="#EEEEEE" opacity="0.55"/>
+    <circle cx="714" cy="600" r="15" fill="#EEEEEE" opacity="0.95"/>
 
     <!-- ============================================ -->
     <!-- LAYER 3: ENDPOINT ACCENTS                    -->
@@ -122,11 +122,11 @@
     <circle cx="512" cy="170" r="32" fill="none" stroke="#ffffff" stroke-width="2.5" opacity="0.25"/>
 
     <!-- Left foot node -->
-    <circle cx="185" cy="830" r="14" fill="#00F0D4" opacity="0.9"/>
-    <circle cx="185" cy="830" r="26" fill="none" stroke="#00F0D4" stroke-width="2.5" opacity="0.35"/>
+    <circle cx="185" cy="830" r="14" fill="#14FFEC" opacity="0.9"/>
+    <circle cx="185" cy="830" r="26" fill="none" stroke="#14FFEC" stroke-width="2.5" opacity="0.35"/>
 
     <!-- Right foot node -->
-    <circle cx="839" cy="830" r="14" fill="#FFB84D" opacity="0.9"/>
-    <circle cx="839" cy="830" r="26" fill="none" stroke="#FFB84D" stroke-width="2.5" opacity="0.35"/>
+    <circle cx="839" cy="830" r="14" fill="#EEEEEE" opacity="0.9"/>
+    <circle cx="839" cy="830" r="26" fill="none" stroke="#EEEEEE" stroke-width="2.5" opacity="0.35"/>
   </g>
 </svg>

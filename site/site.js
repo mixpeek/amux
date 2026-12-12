@@ -126,7 +126,7 @@
 
 
   // GitHub star count, every place a page shows it: the header's #gh-stars
-  // ("★ 555") and any .gh-stars (the homepage's header and buttons, number
+  // ("555", star drawn by nav.css) and any .gh-stars (the homepage's header and buttons, number
   // only). A cached count, else STARS_FALLBACK, shows at once; GitHub is asked
   // at most once an hour (the unauthenticated API allows 60 requests an hour
   // per IP) and its answer replaces whatever is shown. It used to fill only an
@@ -140,7 +140,7 @@
     function show(n) {
       if (!n) return;
       var txt = Number(n).toLocaleString('en-US');
-      els.forEach(function (el) { el.textContent = el.id === 'gh-stars' ? '\u2605 ' + txt : txt; });
+      els.forEach(function (el) { el.textContent = txt; });  // the star is drawn by nav.css
     }
     var cached = null;
     try { cached = JSON.parse(localStorage.getItem('amux-gh-stars') || 'null'); } catch (e) { cached = null; }

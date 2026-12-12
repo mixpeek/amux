@@ -19,15 +19,15 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <style>
     .sol main { max-width: 860px; }
     .sol-eyebrow { font-size: .78rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 .75rem; }
     .sol h1 { font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.1; letter-spacing: -.03em; margin: 0 0 1rem; }
     .sol-lede { font-size: 1.12rem; line-height: 1.65; color: var(--fg-dim); max-width: 640px; margin: 0 0 1.75rem; }
-    .sol-btn { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; padding: 0 1.4rem; border-radius: 999px; background: var(--fg); color: var(--bg); font-weight: 600; text-decoration: none; }
+    .sol-btn { display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; padding: 0 1.4rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
     .sol-btn:hover { opacity: .88; }
     .sol-note { font-size: .85rem; color: var(--fg-mute); margin-top: .75rem; }
     .sol h2 { font-size: 1.45rem; letter-spacing: -.02em; margin: 3.5rem 0 1.25rem; border: 0; padding: 0; }
@@ -57,11 +57,11 @@
     }
   </style>
   <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Solutions", "item": "https://amux.io/solutions/"}, {"@type": "ListItem", "position": 3, "name": "Use cases by team", "item": "https://amux.io/solutions/by-team/"}]}, {"@context": "https://schema.org", "@type": "ItemList", "name": "Use cases by team", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Finance & accounting", "url": "https://amux.io/solutions/by-team/#finance"}, {"@type": "ListItem", "position": 2, "name": "Fund admin, private equity & M&A", "url": "https://amux.io/solutions/by-team/#fund-admin-pe"}, {"@type": "ListItem", "position": 3, "name": "Data & databases", "url": "https://amux.io/solutions/by-team/#data"}, {"@type": "ListItem", "position": 4, "name": "Healthcare revenue cycle & regulatory", "url": "https://amux.io/solutions/by-team/#healthcare"}, {"@type": "ListItem", "position": 5, "name": "Operations & supply chain", "url": "https://amux.io/solutions/by-team/#operations"}, {"@type": "ListItem", "position": 6, "name": "Sales & marketing", "url": "https://amux.io/solutions/by-team/#sales-marketing"}, {"@type": "ListItem", "position": 7, "name": "HR & IT", "url": "https://amux.io/solutions/by-team/#hr-it"}, {"@type": "ListItem", "position": 8, "name": "Legal", "url": "https://amux.io/solutions/by-team/#legal"}, {"@type": "ListItem", "position": 9, "name": "Leadership & governance", "url": "https://amux.io/solutions/by-team/#leadership"}]}]</script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/solutions-by-team.jpg">
   <meta name="twitter:title" content="Use cases by team: what amux workers can do for finance, ops, sales, HR, IT and legal | amux">
   <meta name="twitter:description" content="91 jobs amux workers can be set up to do, grouped by team: finance, fund admin and PE, data, healthcare revenue cycle, operations, sales and marketing, HR and IT, legal, and leadership. Each runs in your own systems, with your approval before anything goes out.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body class="sol">
   <header class="site-header">
@@ -94,7 +94,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -301,6 +301,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

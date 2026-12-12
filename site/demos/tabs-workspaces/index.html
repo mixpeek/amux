@@ -16,19 +16,19 @@
   <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/lightbox.css?v=1633c243">
   <script defer src="/lightbox.js?v=1633c243"></script>
   <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Tabs and workspaces | amux demo", "description": "Keep a tab per team or project, each remembering its own view, like a browser for your agents.", "thumbnailUrl": "https://amux.io/demos/tabs-workspaces/poster.jpg?v=fb041313", "contentUrl": "https://amux.io/demos/tabs-workspaces/demo.mp4?v=fb041313", "uploadDate": "2026-12-12", "url": "https://amux.io/demos/tabs-workspaces/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:url" content="https://amux.io/demos/tabs-workspaces/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/demos-tabs-workspaces.jpg">
   <meta name="twitter:title" content="Tabs and workspaces | amux demo">
   <meta name="twitter:description" content="Keep a tab per team or project, each remembering its own view, like a browser for your agents.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 <header class="site-header">
@@ -61,7 +61,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 <div class="wrap">
@@ -69,7 +69,7 @@
 <h1>Tabs and workspaces</h1>
 <p class="desc">Keep a tab per team or project, each remembering its own view, like a browser for your agents.</p>
 <div class="gif-wrap">
-  <video style="display:block;width:100%;max-width:960px;margin:0 auto;border:1px solid var(--line, #ddd);border-radius:12px" data-lightbox src="demo.mp4?v=fb041313" poster="poster.jpg?v=fb041313" autoplay loop muted playsinline title="The amux Tabs and workspaces feature"></video>
+  <video style="display:block;width:100%;max-width:960px;margin:0 auto;border:1px solid var(--line, var(--line));border-radius:12px" data-lightbox src="demo.mp4?v=fb041313" poster="poster.jpg?v=fb041313" autoplay loop muted playsinline title="The amux Tabs and workspaces feature"></video>
 </div>
 <p class="desc video-credit">Silent clip, recorded on a demo amux server with a made-up company and made-up workers. Waiting is sped up.</p>
 <ol class="steps">
@@ -106,6 +106,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -141,12 +141,12 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-agent-fleet-operations.jpg">
   <meta name="twitter:title" content="AI Agent Fleet Operations — Bulk Actions, Real-Time Monitoring &amp; Fleet-Level Visibility (2026)">
   <meta name="twitter:description" content="How to operate a fleet of AI coding agents with amux — bulk continue all idle sessions, inspect subagent transcripts, load historical output, and monitor from your phone.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -179,7 +179,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -190,7 +190,7 @@
 
     <!-- EXP-018: top-of-page CTA — same green/teal format as EXP-015 WIN -->
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>Quick answer:</strong> amux provides three fleet operation primitives — the <strong>bulk-actions modal</strong> for fleet-wide commands (including "Continue all idle sessions"), the <strong>peek panel</strong> for per-agent deep inspection including subagent transcripts and historical scrollback, and the <strong>session list</strong> for at-a-glance health via color-coded status dots. You can wake up, inspect, or redirect a fleet of 10–50 agents from a single dashboard tab or your phone — without touching a terminal.
     </div>
 
@@ -207,7 +207,7 @@
         <ul>
           <li><span style="color:var(--c-green)">●</span> <strong>Green</strong> — actively producing output; the agent is working</li>
           <li><span style="color:light-dark(oklch(0.48 0.150 86.0), #eab308)">●</span> <strong>Yellow</strong> — idle or waiting for input; agent has paused (may need attention)</li>
-          <li><span style="color:#ef4444">●</span> <strong>Red</strong> — error or crash; the session process has exited</li>
+          <li><span style="color:var(--c-red)">●</span> <strong>Red</strong> — error or crash; the session process has exited</li>
         </ul>
       </li>
       <li><strong>Token counter</strong> — running token spend for this session. A session spending 10× the average is either working much harder or spinning in a loop.</li>
@@ -432,7 +432,7 @@ done
     <p>Yes. The amux iOS app and PWA provide the full fleet operations surface on any screen size. As of v0.9.85, the peek panel reflows to your phone's character width — no double-wrapping. Use Tailscale for secure remote access from anywhere, or run <a href="/cloud/">amux Cloud</a>, your own always-on server at <code>yourname.amux.io</code>.</p>
 
     <h3>What does the status dot color mean?</h3>
-    <p><span style="color:var(--c-green)">Green</span> = actively working. <span style="color:light-dark(oklch(0.48 0.150 86.0), #eab308)">Yellow</span> = idle or waiting for input (needs attention or just finished). <span style="color:#ef4444">Red</span> = crashed or errored. The amux server does not restart red sessions; restart them by hand, or install the optional macOS script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) that restarts crashed Claude Code workers. For yellow sessions, use "Continue all idle sessions" from the bulk-actions modal.</p>
+    <p><span style="color:var(--c-green)">Green</span> = actively working. <span style="color:light-dark(oklch(0.48 0.150 86.0), #eab308)">Yellow</span> = idle or waiting for input (needs attention or just finished). <span style="color:var(--c-red)">Red</span> = crashed or errored. The amux server does not restart red sessions; restart them by hand, or install the optional macOS script (<code>scripts/tmux-watchdog.sh</code>, not installed by default) that restarts crashed Claude Code workers. For yellow sessions, use "Continue all idle sessions" from the bulk-actions modal.</p>
 
     <h3>How do I see what my AI team accomplished this week?</h3>
     <p>Open the Review tab. It shows a weekly synthesis across all sessions: total tasks, total tokens, per-epic card breakdown, and blockers. Generated automatically from the board — no prompting required. For a theme-based view, open the Messages tab and switch to Trends. See the <a href="/guides/ai-agent-team-review/">AI agent team review guide</a> for a full walkthrough.</p>
@@ -488,6 +488,6 @@ amux serve  # → https://localhost:8824</code></pre>
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

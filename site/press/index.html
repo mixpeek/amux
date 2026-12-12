@@ -21,16 +21,16 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Press Kit","item":"https://amux.io/press/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What problem does amux solve?","acceptedAnswer":{"@type":"Answer","text":"Developers using AI coding agents like Claude Code face three problems: agents crash overnight from context exhaustion, there is no way to run more than one agent at a time without writing custom scripts, and there is no dashboard to monitor what multiple agents are doing. amux solves all three: agents resume on their own after usage limits and stall detection alerts you, parallel session management runs 10-50 agents simultaneously, and a web dashboard (plus native iOS app) gives real-time visibility into every session's output and token spend."}},{"@type":"Question","name":"Who built amux?","acceptedAnswer":{"@type":"Answer","text":"amux is built by Mixpeek, a developer tools company founded by Ethan Steininger. The project is source-available (MIT + Commons Clause) and actively maintained. Commercial support and managed deployment are available via the amux Concierge service at amux.io/concierge/."}},{"@type":"Question","name":"Is amux free?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux itself is free and source-available under MIT + Commons Clause. You pay only for the API tokens consumed by your AI agents (Claude Code, OpenAI Codex, or Gemini CLI). There is no subscription fee, no per-seat charge, and no usage cap on the self-hosted version. Commercial resale of amux as a managed service requires a separate license."}},{"@type":"Question","name":"What makes amux different from Cursor or Devin?","acceptedAnswer":{"@type":"Answer","text":"Cursor is an IDE — a single-developer coding assistant inside an editor. Devin is a cloud-based autonomous agent. amux is neither: it is an orchestration layer that runs on your own machine and manages a fleet of AI coding agents (Claude Code, Codex, Gemini CLI) working in parallel on different tasks. Where Cursor helps one developer write code faster, amux lets one developer run 10-50 coding agents simultaneously — effectively multiplying their output by running agents overnight while they sleep."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/press.jpg">
   <meta name="twitter:title" content="Press Kit — amux (AI Agent Orchestration)">
   <meta name="twitter:description" content="Official press kit for amux: boilerplate, key stats, screenshots, and media contact for journalists and writers covering AI developer tools.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -63,7 +63,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -173,7 +173,7 @@ amux serve  # → https://localhost:8824</code></pre>
 <script>
 fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){
   var s=d.stargazers_count;
-  var el=document.getElementById('gh-stars');if(el&&s)el.textContent='★ '+s;
+  var el=document.getElementById('gh-stars');if(el&&s)el.textContent=s;
   var el2=document.getElementById('gh-stars-stat');if(el2&&s)el2.textContent=s.toLocaleString()+' stars';
 }).catch(function(){});
 </script>

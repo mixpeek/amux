@@ -23,8 +23,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Hooks Cookbook","item":"https://amux.io/guides/claude-code-hooks-cookbook/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Claude Code Hooks Cookbook: 20 Production-Ready Recipes","description":"Copy-paste hook configs for Claude Code — block secrets, enforce formatting, auto-run tests, coordinate parallel agents.","datePublished":"2026-04-27","dateModified":"2026-04-27","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon-512.png"}},"image":"https://amux.io/og/guides-claude-code-hooks-cookbook.jpg","mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/guides/claude-code-hooks-cookbook/"}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What are Claude Code hooks?","acceptedAnswer":{"@type":"Answer","text":"Hooks are shell commands that run automatically before or after Claude Code tool calls. They're configured in .claude/settings.json and can block actions (exit code 2), log activity, enforce rules, or trigger side effects. Hook events include PreToolUse (runs before a tool, can block it), PostToolUse (runs after a tool succeeds), Notification (fires on alerts), and Stop (runs when the agent finishes). Hooks receive JSON on stdin with tool details and can return feedback on stdout."}},{"@type":"Question","name":"Where do I put Claude Code hooks?","acceptedAnswer":{"@type":"Answer","text":"Hooks go in your settings file under the 'hooks' key. For project-level hooks shared with your team, use .claude/settings.json (committed to git). For personal hooks, use .claude/settings.local.json (gitignored). For global hooks across all projects, use ~/.claude/settings.json. The format is: {\"hooks\": {\"PreToolUse\": [{\"matcher\": \"ToolName\", \"hooks\": [{\"type\": \"command\", \"command\": \"your-script.sh\"}]}]}}."}},{"@type":"Question","name":"How do I block an action with a hook?","acceptedAnswer":{"@type":"Answer","text":"In a PreToolUse hook, have your script exit with code 2. This blocks the tool call and sends your stderr output back to the model as an error message. Exit code 0 allows the action. Any other exit code logs a warning but doesn't block. Example: a hook that checks for secrets in file writes exits 2 when it finds a match, preventing the secret from being written."}},{"@type":"Question","name":"What data does a hook receive?","acceptedAnswer":{"@type":"Answer","text":"Hooks receive JSON on stdin with the tool call details. The structure includes 'tool_name' (e.g., 'Bash', 'Edit', 'Write'), 'tool_input' (the parameters passed to the tool — for Bash this includes 'command', for Edit it includes 'file_path', 'old_string', 'new_string'), and for PostToolUse hooks, 'tool_output' with the result. Your script reads this from stdin and makes decisions based on the content."}},{"@type":"Question","name":"Can I use hooks with amux parallel agents?","acceptedAnswer":{"@type":"Answer","text":"Yes. Since hooks are defined in .claude/settings.json, every amux session running in the same project directory inherits the same hooks. This is powerful for fleet-wide policy enforcement — define hooks once, every parallel agent follows them. For coordination between agents, hooks can call the amux REST API to post status updates, claim board tasks, or notify other sessions."}},{"@type":"Question","name":"What's the difference between PreToolUse and PostToolUse hooks?","acceptedAnswer":{"@type":"Answer","text":"PreToolUse runs before the tool executes and can block it (exit code 2). Use it for safety gates: preventing secret leaks, blocking destructive commands, enforcing branch policies. PostToolUse runs after the tool succeeds. Use it for side effects: running tests after code changes, validating syntax, sending notifications, updating dashboards. PreToolUse is your guard; PostToolUse is your automation."}},{"@type":"Question","name":"How do I debug a hook that isn't working?","acceptedAnswer":{"@type":"Answer","text":"Three steps: (1) Test the script directly by piping sample JSON into it: echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | bash your-hook.sh. (2) Check that the matcher matches the tool name — matchers are case-sensitive and use | for alternatives (e.g., 'Edit|Write'). (3) Make sure the script is executable (chmod +x) and the shebang line is correct (#!/bin/bash). Hook stderr output appears in the Claude Code conversation as error feedback."}}]}</script>
@@ -36,24 +36,24 @@
     .recipe-head h3{margin:0;font-size:0.95rem;font-weight:600;flex:1;min-width:200px}
     .recipe-tags{display:flex;gap:0.4rem;flex-wrap:wrap}
     .recipe-tag{font-size:0.68rem;padding:2px 8px;border-radius:12px;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
-    .tag-security{background:#ef4444;color:#fff}
+    .tag-security{background:#DC2626;color:#fff}
     .tag-quality{background:var(--green);color:var(--bg)}
-    .tag-automation{background:#3b82f6;color:#fff}
-    .tag-coordination{background:#a855f7;color:#fff}
+    .tag-automation{background:#2563EB;color:#fff}
+    .tag-coordination{background:#9333EA;color:#fff}
     .tag-workflow{background:#f59e0b;color:#000}
     .recipe-body{padding:1rem}
     .recipe-body p{margin:0 0 0.75rem;font-size:0.88rem;color:var(--muted);line-height:1.5}
     .recipe-body p:last-child{margin-bottom:0}
     .recipe-code{position:relative;margin:0.75rem 0}
     .recipe-code pre{margin:0;padding:1rem;font-size:0.76rem;line-height:1.55;overflow-x:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;max-height:500px}
-    .recipe-copy{position:absolute;top:6px;right:6px;font-size:0.7rem;padding:3px 8px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:var(--dim);cursor:pointer;font-family:'JetBrains Mono',monospace;transition:all .15s;z-index:1}
+    .recipe-copy{position:absolute;top:6px;right:6px;font-size:0.7rem;padding:3px 8px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:var(--dim);cursor:pointer;font-family:'IBM Plex Mono',monospace;transition:all .15s;z-index:1}
     .recipe-copy:hover{background:var(--green);color:var(--bg);border-color:var(--green)}
     .recipe-copy.copied{background:var(--green);color:var(--bg);border-color:var(--green)}
     .recipe-label{font-size:0.72rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;margin:0.75rem 0 0.25rem;display:block}
     .recipe-note{font-size:0.82rem;color:var(--muted);padding:0.6rem 1rem;border-top:1px solid var(--border);line-height:1.45;background:var(--surface)}
     .filter-bar{display:flex;flex-wrap:wrap;gap:0.5rem;margin:1.5rem 0}
     .filter-btn{font-size:0.8rem;padding:5px 14px;border-radius:20px;border:1px solid var(--border);background:var(--bg);color:var(--muted);cursor:pointer;font-family:inherit;transition:all .15s}
-    .filter-btn:hover,.filter-btn.active{background:var(--green);color:var(--bg);border-color:var(--green)}
+    .filter-btn:hover,.filter-btn.active{background:var(--accent);color:var(--on-accent);border-color:var(--green)}
     .hook-anatomy{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin:2rem 0}
     .hook-anatomy pre{margin:0;padding:1.2rem;font-size:0.78rem;line-height:1.6;overflow-x:auto}
     .event-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1.5rem 0}
@@ -65,12 +65,12 @@
     .toc strong{font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)}
     .toc ol{margin:0.6rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:2}
     .toc a{color:var(--dim);text-decoration:none}
-    .toc a:hover{color:var(--green)}
+    .toc a:hover{color:var(--accent)}
     .count-badge{display:inline-block;font-size:0.7rem;padding:1px 6px;border-radius:10px;background:var(--green);color:var(--bg);font-weight:600;margin-left:0.3rem;vertical-align:middle}
     .cta-box{border:1px solid var(--green);border-radius:8px;padding:1.5rem;margin:2.5rem 0;background:light-dark(oklch(0.955 0.008 145.0), oklch(0.25 0.02 145))}
-    .cta-box h3{margin:0 0 0.5rem;color:var(--green)}
+    .cta-box h3{margin:0 0 0.5rem;color:var(--accent)}
     .cta-box p{margin:0 0 1rem;font-size:0.9rem;color:var(--dim)}
-    .cta-box a{color:var(--green);text-decoration:underline}
+    .cta-box a{color:var(--accent);text-decoration:underline}
     .ref-table{width:100%;border-collapse:collapse;font-size:0.82rem;margin:1.5rem 0}
     .ref-table th,.ref-table td{padding:0.6rem 0.8rem;border:1px solid var(--border);text-align:left}
     .ref-table th{background:var(--surface);font-weight:600;font-size:0.78rem;text-transform:uppercase;letter-spacing:0.03em}
@@ -86,10 +86,10 @@
   [data-theme="light"] .tag-coordination { background: #6d28d9; }
   [data-theme="light"] .tag-workflow     { background: #92400e; color: #fff; }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-claude-code-hooks-cookbook.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -122,7 +122,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>

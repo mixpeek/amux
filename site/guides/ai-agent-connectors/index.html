@@ -24,8 +24,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -162,7 +162,7 @@
   <style>
     .answer-box {
       background: var(--surface-2, var(--panel-2));
-      border-left: 3px solid var(--accent, #7c6af7);
+      border-left: 3px solid var(--accent, var(--accent));
       border-radius: 6px;
       padding: 1.25rem 1.5rem;
       margin: 1.5rem 0 2rem;
@@ -235,9 +235,9 @@
       padding: 1.25rem;
     }
     .provider-card .provider-name {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'IBM Plex Mono', monospace;
       font-size: 0.78rem;
-      color: var(--accent, #7c6af7);
+      color: var(--accent, var(--accent));
       text-transform: uppercase;
       letter-spacing: 0.06em;
       margin-bottom: 0.4rem;
@@ -265,8 +265,8 @@
       justify-content: center;
       min-width: 2rem;
       height: 2rem;
-      background: var(--accent, #7c6af7);
-      color: #fff;
+      background: var(--accent, var(--accent));
+      color: var(--on-accent);
       border-radius: 50%;
       font-weight: 700;
       font-size: 0.85rem;
@@ -291,9 +291,9 @@
       .approach-compare th, .approach-compare td { padding: 0.6rem 0.7rem; }
     }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -326,7 +326,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -571,7 +571,7 @@
       .then(function(r){ return r.json() })
       .then(function(d){
         var el = document.getElementById('gh-stars');
-        if (el && d.stargazers_count) el.textContent = '★ ' + d.stargazers_count;
+        if (el && d.stargazers_count) el.textContent=d.stargazers_count;
       })
       .catch(function(){});
   </script>

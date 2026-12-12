@@ -21,17 +21,17 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Compare","item":"https://amux.io/compare/"},{"@type":"ListItem","position":3,"name":"amux vs Goose","item":"https://amux.io/compare/amux-vs-goose/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"amux vs Goose (Block) 2026: AI Agent Fleet vs Single Agent","description":"Detailed comparison of amux (AI agent fleet control plane) and Goose by Block (single-agent AI coding assistant). Both open source, different architectural goals.","url":"https://amux.io/compare/amux-vs-goose/","datePublished":"2026-08-04","dateModified":"2026-09-26","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is the main difference between amux and Goose?","acceptedAnswer":{"@type":"Answer","text":"Goose (by Block) is a single AI coding agent — you run one instance, give it a task, it works. amux is an AI agent fleet control plane — you run 10, 20, or 50 agents in parallel, all coordinated through a shared board, web dashboard, and REST API. Goose solves 'how do I run one agent well.' amux solves 'how do I run many agents together without chaos.'"}},{"@type":"Question","name":"Does Goose support parallel agents?","acceptedAnswer":{"@type":"Answer","text":"No. Goose is designed as a single-agent system. You can run multiple Goose processes manually in separate terminals, but there is no shared coordination layer — no shared task board, no fleet visibility, no recovery layer, no inter-agent messaging. amux was built specifically to solve the multi-agent coordination problem."}},{"@type":"Question","name":"Can amux run Goose agents?","acceptedAnswer":{"@type":"Answer","text":"Not natively. amux manages Claude Code, Codex (OpenAI), and Gemini CLI (Antigravity) runtimes via tmux. Goose uses its own runtime and extension system. They do not currently integrate. If you want a fleet of Goose-like MCP-capable agents, the closest amux analog is running Claude Code sessions with MCP configured via mcp.json."}},{"@type":"Question","name":"Which is better for solo developers?","acceptedAnswer":{"@type":"Answer","text":"Goose is simpler for a solo developer who wants one agent handling tasks interactively. amux is better for solo developers who want to run multiple agents in parallel — one fixing bugs while another writes tests while a third does code review — all from a single web dashboard they can monitor from their phone."}},{"@type":"Question","name":"Which is open source?","acceptedAnswer":{"@type":"Answer","text":"Both. Goose is Apache 2.0 licensed, published by Block (formerly Square). amux is MIT + Commons Clause licensed, published by Mixpeek. Both can be self-hosted."}},{"@type":"Question","name":"What is Goose's MCP support vs amux's tool system?","acceptedAnswer":{"@type":"Answer","text":"Goose is built around the Model Context Protocol (MCP) — you extend its capabilities by adding MCP servers, and it supports any MCP-compatible model provider. amux uses Claude Code's native tool system (which also has MCP support via mcp.json) and extends it with fleet-level capabilities: shared board, inter-agent messaging, browser automation, and scheduler. Goose optimizes for tool variety; amux optimizes for agent scale."}},{"@type":"Question","name":"Can I use amux and Goose together?","acceptedAnswer":{"@type":"Answer","text":"Yes. Use Goose for interactive single-agent tasks where MCP tool variety matters (e.g., connecting to a custom data source via MCP). Use amux for parallel workloads requiring fleet coordination, usage-limit and reboot recovery, mobile monitoring, or overnight unattended operation. They target different workflow shapes and do not compete directly."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-goose.jpg">
   <meta name="twitter:title" content="amux vs Goose (Block) 2026: AI Agent Fleet vs Single Agent — amux">
   <meta name="twitter:description" content="Goose (by Block) runs one AI coding agent. amux runs dozens in parallel — with usage-limit and reboot recovery, a shared kanban board, and a web + mobile dashboard. Both open source.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -89,8 +89,8 @@
       <tbody>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Parallel agents</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Dozens in parallel (Claude Code, Codex, Gemini CLI)</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; Single-agent design; no fleet coordination</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Dozens in parallel (Claude Code, Codex, Gemini CLI)</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Single-agent design; no fleet coordination</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">LLM providers</td>
@@ -104,53 +104,53 @@
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Web dashboard</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Full web UI — sessions, board, cost, files, CRM, scheduler</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; CLI and desktop app only; no web dashboard</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Full web UI — sessions, board, cost, files, CRM, scheduler</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> CLI and desktop app only; no web dashboard</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Mobile management</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; iOS app (App Store) + PWA; manage fleet from phone</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; No mobile interface</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> iOS app (App Store) + PWA; manage fleet from phone</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> No mobile interface</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Recovery</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Resumes after usage limits; workers return after a macOS reboot; stall alerts</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; Manual recovery; no stall alerts</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Resumes after usage limits; workers return after a macOS reboot; stall alerts</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Manual recovery; no stall alerts</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Kanban board + task coordination</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Shared board with atomic SQLite CAS claiming; REST API for agents</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; No multi-agent coordination layer</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Shared board with atomic SQLite CAS claiming; REST API for agents</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> No multi-agent coordination layer</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Inter-agent messaging</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; 1:1 channels with @mentions; REST API send/peek</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; Not supported</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> 1:1 channels with @mentions; REST API send/peek</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Not supported</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Activity log (request/response)</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Full payload logging — searchable, per tool call</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Full payload logging — searchable, per tool call</td>
           <td style="padding:0.65rem;">Session transcript only</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Scheduler</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Cron-style scheduler with per-session prompts</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; No scheduler; external cron required</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Cron-style scheduler with per-session prompts</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> No scheduler; external cron required</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Cost tracking</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Per-session and per-task token cost, cached vs non-cached</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Per-session and per-task token cost, cached vs non-cached</td>
           <td style="padding:0.65rem;">Basic token usage logging</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">Browser automation</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Live Chrome with saved auth profiles; multi-agent composition</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Live Chrome with saved auth profiles; multi-agent composition</td>
           <td style="padding:0.65rem;">Via MCP or Playwright extension</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">CRM / email built in</td>
-          <td style="padding:0.65rem;color:var(--c-green);">&#10003; Contacts, interaction logs, Gmail API integration</td>
-          <td style="padding:0.65rem;color:var(--c-red);">&#10007; Not included</td>
+          <td style="padding:0.65rem;color:var(--c-green);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Contacts, interaction logs, Gmail API integration</td>
+          <td style="padding:0.65rem;color:var(--c-red);"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Not included</td>
         </tr>
         <tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.65rem;font-weight:600;">License</td>
@@ -271,7 +271,7 @@
 
     <div class="cta-box"><h3>Run an AI engineering team with amux</h3><p>Open-source AI agent fleet control plane. Claude Code, Codex, and Gemini CLI sessions, all from one dashboard. Usage-limit and reboot recovery built in. Free, MIT + Commons Clause, single Rust binary.</p><pre><code>curl -fsSL https://amux.io/install.sh | bash
 amux register myproject --dir ~/Dev/myproject --yolo
-amux serve  # &rarr; https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View amux on GitHub ★</a></div>
+amux serve  # &rarr; https://localhost:8824</code></pre><a class="btn btn-primary" href="https://github.com/mixpeek/amux">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a></div>
   </main>
   <footer class="site-foot">
   <div class="site-foot-inner">
@@ -291,6 +291,6 @@ amux serve  # &rarr; https://localhost:8824</code></pre><a class="btn btn-primar
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

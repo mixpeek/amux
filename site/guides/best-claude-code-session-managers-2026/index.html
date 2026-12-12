@@ -23,8 +23,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://amux.io/guides/"}, {"@type": "ListItem", "position": 3, "name": "Best Claude Code Session Managers 2026", "item": "https://amux.io/guides/best-claude-code-session-managers-2026/"}]}</script>
 
@@ -33,10 +33,10 @@
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "ItemList", "name": "Best Claude Code Session Managers 2026", "description": "The 11 best tools for managing parallel Claude Code sessions in 2026, ranked by features and use case fit.", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "url": "https://amux.io/", "description": "Self-hosted web-based control plane for parallel Claude Code sessions with usage-limit resume, stall alerts, kanban board, mobile PWA, and inter-agent messaging."}, {"@type": "ListItem", "position": 2, "name": "Claude Squad", "url": "https://github.com/smtg-ai/claude-squad", "description": "Terminal-native TUI for managing multiple Claude Code and Codex agents with git worktree isolation."}, {"@type": "ListItem", "position": 3, "name": "Nimbalyst", "url": "https://nimbalyst.com/", "description": "Native macOS app for managing Claude Code and Codex sessions with a split-pane terminal UI."}, {"@type": "ListItem", "position": 4, "name": "Opcode", "url": "https://opcode.sh/", "description": "Free AGPL desktop GUI for Claude Code (formerly Claudia) with custom background agents, checkpoints and a usage dashboard."}, {"@type": "ListItem", "position": 5, "name": "Claude Code Agent Teams", "url": "https://docs.anthropic.com/en/docs/claude-code/agent-teams", "description": "Anthropic's experimental built-in multi-agent feature for spawning coordinated sub-agents from within a Claude Code session."}, {"@type": "ListItem", "position": 6, "name": "DIY tmux Scripts", "url": "https://github.com/tmux/tmux", "description": "Custom shell scripts using tmux for low-overhead, full-control Claude Code session management."}, {"@type": "ListItem", "position": 7, "name": "Agent Deck", "url": "https://github.com/asheshgoplani/agent-deck", "description": "Free MIT terminal session manager on tmux for many agent types, with Docker sandboxes, a cost dashboard and a conductor session."}, {"@type": "ListItem", "position": 8, "name": "CCManager", "url": "https://github.com/kbwo/ccmanager", "description": "Free MIT terminal app with no tmux dependency that runs eight coding assistants across git worktrees."}, {"@type": "ListItem", "position": 9, "name": "Agent of Empires", "url": "https://github.com/agent-of-empires/agent-of-empires", "description": "Free MIT session manager in Rust on tmux with a TUI, a web dashboard for phones, an HTTP API, git worktrees and container sandboxes."}, {"@type": "ListItem", "position": 10, "name": "Claude Code agent view", "url": "https://code.claude.com/docs/en/agent-view", "description": "Built into Claude Code (claude agents): one terminal screen listing every background Claude Code session on the machine, what needs input and what is done. Claude Code only, research preview."}, {"@type": "ListItem", "position": 11, "name": "T3 Code", "url": "https://github.com/pingdotgg/t3code", "description": "Free MIT app that drives Claude Code, Codex and about ten more agent CLIs as threads from desktop, web, iOS and Android, with a worktree and one-button pull request per thread."}]}</script>
 
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a Claude Code session manager?", "acceptedAnswer": {"@type": "Answer", "text": "A Claude Code session manager is a tool that runs and monitors multiple Claude Code instances simultaneously. Claude Code itself runs one agent per terminal; session managers add the orchestration layer: starting and stopping agents, tracking their output, distributing tasks, preventing duplicate work, managing costs, and surfacing what each agent is doing, all in one place."}}, {"@type": "Question", "name": "How many Claude Code sessions can I run in parallel?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code imposes no hard limit: each session is an independent OS process. Practically, a modern MacBook Pro can run 10–20 sessions before memory pressure causes slowdowns. Developers routinely run 5–15 sessions. The constraint is your machine's RAM (each tmux session uses ~50–150 MB) and your Claude Max plan or API token budget."}}, {"@type": "Question", "name": "Do I need a session manager or is DIY tmux enough?", "acceptedAnswer": {"@type": "Answer", "text": "DIY tmux works for 2–3 agents but breaks down at scale. Without a session manager you lose: cost visibility (which agent is burning tokens?), recovery (who notices the agent that stopped at 2am?), task coordination (how do two agents avoid working on the same file?), and mobile access. Session managers add the control plane layer that tmux alone cannot provide."}}, {"@type": "Question", "name": "What is the difference between amux and Claude Squad?", "acceptedAnswer": {"@type": "Answer", "text": "amux is a full control plane: web dashboard, REST API, kanban board with atomic task claiming, usage-limit resume, stall alerts, mobile PWA, inter-agent messaging, notes, CRM, email integration, and scheduler. Claude Squad is a focused TUI (terminal UI) for running and switching between multiple agents with worktree isolation; it is simpler, lighter and terminal-only. amux is for teams and overnight runs; Claude Squad is for a single developer who prefers staying in the terminal."}}, {"@type": "Question", "name": "Which Claude Code session manager is best for solo developers?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Squad is the lightest option for solo developers who want to stay in the terminal. amux is better if you want a web dashboard, mobile access to check progress from your phone, or plan to scale beyond 5 agents. DIY tmux works if you are comfortable with shell scripting and only need basic session switching."}}, {"@type": "Question", "name": "Which Claude Code session manager is best for teams?", "acceptedAnswer": {"@type": "Answer", "text": "amux is the only session manager with team features: shared kanban board, inter-session messaging (agents can coordinate), cost tracking per session, mobile dashboard, and a REST API for custom integrations. It is self-hosted (no cloud dependency), source-available under MIT + Commons Clause, and supports unlimited sessions. For teams running overnight batch workflows or parallel sprint work, amux is the clear leader."}}, {"@type": "Question", "name": "Does running parallel Claude Code sessions cost more?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Parallel sessions consume tokens proportionally. If one session averages 50K tokens per hour, 10 parallel sessions will consume 500K tokens per hour. Anthropic's enterprise data shows an average of $13 per developer per active day for single-session use. Parallel agent workloads scale that cost accordingly. Claude Code Max plan users (subscribers) may find multi-session work exceeds their included usage. amux's per-session token tracking lets you identify expensive agents and set kill thresholds."}}, {"@type": "Question", "name": "What is Claude Code Agent Teams?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code Agent Teams is Anthropic's experimental built-in feature (enabled via CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 in settings.json, available in v2.1.32+) that lets a parent agent spawn and coordinate child agents. It handles worktree isolation and spawning but does not provide a dashboard, cost tracking, inter-session messaging, or a task board. Agent Teams is the runtime layer; tools like amux provide the orchestration layer on top."}}, {"@type": "Question", "name": "Can I use amux with other coding agents besides Claude Code?", "acceptedAnswer": {"@type": "Answer", "text": "amux is built around Claude Code via tmux sessions but its architecture is agent-agnostic. The web dashboard, kanban board, REST API, notes, and CRM work with any session. amux officially supports Claude Code, OpenAI Codex CLI, and Gemini CLI, the three major coding runtimes. Register a Codex or Gemini project the same way you'd register a Claude Code project."}}, {"@type": "Question", "name": "Is amux free?", "acceptedAnswer": {"@type": "Answer", "text": "amux is source-available under MIT + Commons Clause, free to self-host with no feature limits. amux Cloud runs the same server for you at yourname.amux.io from $39/month, for people who want it always on without managing a machine. The GitHub repo is at github.com/mixpeek/amux."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-best-claude-code-session-managers-2026.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -69,7 +69,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -159,151 +159,151 @@
         <tbody>
           <tr>
             <td><a href="https://amux.io/" target="_blank" rel="noopener"><strong>amux</strong></a></td>
-            <td>&#x2705; Web</td>
-            <td>&#x2705; Auto</td>
-            <td>&#x2705; Per-session</td>
-            <td>&#x2705; PWA + iOS</td>
-            <td>&#x2705; SQLite CAS</td>
-            <td>&#x2705; REST</td>
-            <td>&#x2705; CC/Codex/Gemini</td>
-            <td>&#x2705; Full</td>
-            <td>&#x2705; MIT + Commons Clause</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Web</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Auto</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Per-session</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> PWA + iOS</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> SQLite CAS</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> REST</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> CC/Codex/Gemini</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Full</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> MIT + Commons Clause</td>
             <td>Free / Cloud from $39/mo</td>
           </tr>
           <tr>
             <td><a href="https://github.com/smtg-ai/claude-squad" target="_blank" rel="noopener"><strong>Claude Squad</strong></a></td>
-            <td>&#x26A0;&#xFE0F; TUI only</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; CC/Codex</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; AGPL-3.0</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; TUI only</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> CC/Codex</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> AGPL-3.0</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://nimbalyst.com/" target="_blank" rel="noopener"><strong>Nimbalyst</strong></a></td>
-            <td>&#x2705; macOS app</td>
-            <td>&#x274C;</td>
-            <td>&#x26A0;&#xFE0F; Basic</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; CC/Codex</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> macOS app</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Basic</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> CC/Codex</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
             <td>Free beta</td>
           </tr>
           <tr>
             <td><a href="https://opcode.sh/" target="_blank" rel="noopener"><strong>Opcode</strong></a></td>
-            <td>&#x2705; Desktop app</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; By model and project</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C; Claude Code only</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; AGPL-3.0</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Desktop app</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> By model and project</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Claude Code only</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> AGPL-3.0</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://docs.anthropic.com/en/docs/claude-code/agent-teams" target="_blank" rel="noopener"><strong>Agent Teams</strong></a></td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x26A0;&#xFE0F; Limited</td>
-            <td>&#x274C; CC only</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; (in CC)</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Limited</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> CC only</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (in CC)</td>
             <td>Free (in CC)</td>
           </tr>
           <tr>
             <td><a href="https://github.com/tmux/tmux" target="_blank" rel="noopener"><strong>DIY tmux</strong></a></td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; Any</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; ISC</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Any</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> ISC</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://github.com/asheshgoplani/agent-deck" target="_blank" rel="noopener"><strong>Agent Deck</strong></a></td>
-            <td>&#x26A0;&#xFE0F; TUI, web mode</td>
-            <td>&#x26A0;&#xFE0F; Optional watchdog</td>
-            <td>&#x2705;</td>
-            <td>&#x26A0;&#xFE0F; Web UI, Telegram/Slack bot</td>
-            <td>&#x274C;</td>
-            <td>&#x26A0;&#xFE0F; Conductor session</td>
-            <td>&#x2705; Many</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; MIT</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; TUI, web mode</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Optional watchdog</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Web UI, Telegram/Slack bot</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Conductor session</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Many</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> MIT</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://github.com/kbwo/ccmanager" target="_blank" rel="noopener"><strong>CCManager</strong></a></td>
-            <td>&#x274C; Terminal app</td>
-            <td>&#x26A0;&#xFE0F; Restores sessions</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; 8 agents</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; MIT</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Terminal app</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Restores sessions</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> 8 agents</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> MIT</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://github.com/agent-of-empires/agent-of-empires" target="_blank" rel="noopener"><strong>Agent of Empires</strong></a></td>
-            <td>&#x2705; TUI + web</td>
-            <td>&#x26A0;&#xFE0F; tmux keeps sessions</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; Web dashboard</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; 8+ agents</td>
-            <td>&#x2705;</td>
-            <td>&#x2705; MIT</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> TUI + web</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; tmux keeps sessions</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Web dashboard</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> 8+ agents</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> MIT</td>
             <td>Free</td>
           </tr>
           <tr>
             <td><a href="https://code.claude.com/docs/en/agent-view" target="_blank" rel="noopener"><strong>Claude Code agent view</strong></a></td>
-            <td>&#x2705; Terminal screen</td>
-            <td>&#x26A0;&#xFE0F; Supervisor keeps sessions running</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C;</td>
-            <td>&#x274C; Claude Code only</td>
-            <td>&#x26A0;&#xFE0F; JSON output</td>
-            <td>&#x274C;</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Terminal screen</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Supervisor keeps sessions running</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> Claude Code only</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; JSON output</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
             <td>Included with Claude Code</td>
           </tr>
           <tr>
             <td><a href="https://github.com/pingdotgg/t3code" target="_blank" rel="noopener"><strong>T3 Code</strong></a></td>
-            <td>&#x2705; Desktop + web</td>
-            <td>&#x274C;</td>
-            <td>&#x2705; Usage and limits view</td>
-            <td>&#x2705; iOS + Android</td>
-            <td>&#x274C;</td>
-            <td>&#x26A0;&#xFE0F; Hand a task to another agent</td>
-            <td>&#x2705; 10+ agents</td>
-            <td>&#x26A0;&#xFE0F; MCP server</td>
-            <td>&#x2705; MIT</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Desktop + web</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> Usage and limits view</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> iOS + Android</td>
+            <td><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; Hand a task to another agent</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> 10+ agents</td>
+            <td><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; MCP server</td>
+            <td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> MIT</td>
             <td>Free</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p style="font-size:0.82rem;color:var(--muted);">&#x2705; = native feature &nbsp;&#x26A0;&#xFE0F; = partial/limited &nbsp;&#x274C; = not available. Last reviewed July 2026.</p>
+    <p style="font-size:0.82rem;color:var(--muted);"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> = native feature &nbsp;<svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F; = partial/limited &nbsp;<svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> = not available. Last reviewed July 2026.</p>
 
     <!-- ─── 1. AMUX ─── -->
     <h2 id="amux">1. <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">amux</a>: Best Overall</h2>
@@ -634,12 +634,12 @@ tmux ls</code></pre>
     <p>The fastest install is <code>curl -fsSL https://amux.io/install.sh | bash</code>. For self-hosting on Linux servers, <code>./install.sh</code> from the GitHub repo works without any package manager. All paths install the same open-source package.</p>
 
     <!-- EXP-014 -->
-    <div style="background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.3);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 8%, transparent);border:1px solid color-mix(in srgb, var(--accent) 30%, transparent);border-radius:8px;padding:20px 24px;margin:32px 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px">
-        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux: a self-hosted Claude Code session manager you steer from your phone (589&#9733; on GitHub)</div>
+        <div style="font-weight:600;font-size:1rem;margin-bottom:4px">amux: a self-hosted Claude Code session manager you steer from your phone (589 stars on GitHub)</div>
         <div style="color:var(--muted);font-size:.9rem">Usage-limit resume, mobile PWA, offline scrollback cache, stalled agent detection, built-in kanban and CRM. Run 5&ndash;50 agents from your phone or browser. MIT + Commons Clause, single Rust binary.</div>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:#6366f1;color:#fff;padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub &#9733;</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp014_guide_github_cta_click',{page:window.location.pathname})" style="background:var(--accent);color:var(--on-accent);padding:10px 20px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap;flex-shrink:0">View on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <!-- ─── CTA ─── -->

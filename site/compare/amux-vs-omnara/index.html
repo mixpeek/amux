@@ -21,17 +21,17 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs Omnara", "item": "https://amux.io/compare/amux-vs-omnara/"}]}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs Omnara: AI Team Control Plane vs Open-Source Managed Agent Platform", "description": "Omnara is an open-source managed agent platform (Apache 2.0) for running agents you define in YAML through an API. amux runs an AI engineering team of Claude Code, Codex and Gemini CLI agents from a dashboard or your phone. Compared (October 2026): what each runs, interface, coordination, hosting, pricing, license.", "url": "https://amux.io/compare/amux-vs-omnara/", "datePublished": "2026-10-21", "dateModified": "2026-10-21", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is Omnara?", "acceptedAnswer": {"@type": "Answer", "text": "Omnara is an open-source managed agent platform, written in Go and licensed Apache 2.0, positioned as a self-hostable alternative to Claude Managed Agents and the OpenAI Agents API. You define an agent in a small YAML config (instruction, model, tools, machines) and run it through a REST API, TypeScript SDK, CLI or web dashboard. It self-hosts with Docker Compose, and Omnara Cloud has no platform fee and charges for Omnara-managed models and machines as you use them."}}, {"@type": "Question", "name": "What is the difference between amux and Omnara?", "acceptedAnswer": {"@type": "Answer", "text": "Omnara is infrastructure for building your own agents: you write the agent config and call it from your code, Slack bot or product. amux runs the coding agents you already use (Claude Code, Codex, Gemini CLI, OpenCode, Ollama) as an AI engineering team, with a shared task board agents claim work from, messages between agents, schedules, usage-limit resume, and a dashboard and phone app to supervise them."}}, {"@type": "Question", "name": "Should I use Omnara or amux to run Claude Code agents?", "acceptedAnswer": {"@type": "Answer", "text": "Use amux if you want Claude Code, Codex or Gemini CLI sessions working through a backlog on your machine or an always-on server, supervised from your phone. Use Omnara if you are building an agent into a product or internal tool and want an API, SDK and per-agent permissions around a model you choose."}}, {"@type": "Question", "name": "Can I self-host both?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Omnara self-hosts with Docker Compose under Apache 2.0. amux self-hosts as one Rust binary plus SQLite on macOS or Linux under MIT plus the Commons Clause: curl -fsSL https://amux.io/install.sh | bash. Each also has a hosted option: Omnara Cloud, and amux Cloud, your own always-on amux server at yourname.amux.io from $39 per month."}}, {"@type": "Question", "name": "Is amux free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. amux is source-available (MIT + Commons Clause) and free to self-host with every feature. amux Cloud starts at $39 per month."}}]}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-omnara.jpg">
   <meta name="twitter:title" content="amux vs Omnara: AI Team Control Plane vs Open-Source Managed Agent Platform (2026)">
   <meta name="twitter:description" content="Omnara runs agents you build through an API. amux runs an AI engineering team of coding agents from a dashboard or your phone. How they compare and how to choose.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -64,7 +64,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -166,6 +166,6 @@
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

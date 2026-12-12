@@ -19,15 +19,15 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need to ask you for an export?", "acceptedAnswer": {"@type": "Answer", "text": "No. amux export runs on your own server whenever you want, with no request and no waiting."}}, {"@type": "Question", "name": "Can I open the export without amux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It is JSON, the board export is also available as markdown, and the calendar is a standard .ics file."}}, {"@type": "Question", "name": "Does the export include my API keys?", "acceptedAnswer": {"@type": "Answer", "text": "No. amux export leaves out every password, key and token on purpose. Only the raw folder copy includes them."}}, {"@type": "Question", "name": "How do I export from amux Cloud?", "acceptedAnswer": {"@type": "Answer", "text": "Open the Terminal tab on your server, run amux export, then download the file from the Files tab. amux import loads it into any other amux server."}}, {"@type": "Question", "name": "What about the code and documents agents wrote?", "acceptedAnswer": {"@type": "Answer", "text": "Those are already in your own folders and git repositories. amux works in them; it does not keep a separate copy."}}]}</script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/own-your-data.jpg">
   <meta name="twitter:title" content="You own your data: export amux any time | amux">
   <meta name="twitter:description" content="Everything amux keeps lives on a machine you control, in plain formats. Export it all with one command, pull any part over the API, or copy the raw files. Self-hosted, amux Cloud and Concierge.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -60,7 +60,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -72,7 +72,7 @@
 
     <style>
       .own-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem;margin:1.5rem 0}
-      .own-box{border:1px solid var(--border,#d9d6cc);border-radius:10px;padding:1rem;background:var(--card,transparent)}
+      .own-box{border:1px solid var(--border,var(--line));border-radius:10px;padding:1rem;background:var(--card,transparent)}
       .own-box b{display:block;margin-bottom:.35rem}
       .own-box code{font-size:.8rem;word-break:break-all}
       .own-box p{margin:.25rem 0 0;font-size:.9rem}
@@ -81,7 +81,7 @@
       .own-steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:1.7rem;height:1.7rem;border-radius:50%;background:var(--accent,#e8b400);color:var(--on-accent,#111);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:.85rem}
       .own-steps pre,.own-sec pre{overflow-x:auto;max-width:100%}
       .own-sec table{width:100%;border-collapse:collapse;font-size:.9rem;display:block;overflow-x:auto}
-      .own-sec th,.own-sec td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--border,#d9d6cc);vertical-align:top}
+      .own-sec th,.own-sec td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--border,var(--line));vertical-align:top}
     </style>
 
     <h2>Where your data lives</h2>
@@ -175,6 +175,6 @@ tar -czf ~/amux-folder.tar.gz -C ~ .amux</code></pre>
   </div>
 </footer>
   
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

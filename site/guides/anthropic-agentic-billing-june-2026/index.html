@@ -23,8 +23,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Anthropic Agentic Billing June 2026","item":"https://amux.io/guides/anthropic-agentic-billing-june-2026/"}]}</script>
 
@@ -33,7 +33,7 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What changed with Anthropic billing on June 15, 2026?","acceptedAnswer":{"@type":"Answer","text":"Starting June 15, 2026, programmatic Claude usage — Claude Agent SDK, claude -p (non-interactive mode), Claude Code GitHub Actions, and third-party apps authenticating via the Agent SDK — no longer counts against your subscription's interactive usage limits. Instead, it draws from a separate monthly credit pool included with your plan: $20/month for Pro, $100/month for Max 5x, and $200/month for Max 20x. These credits are billed at standard API rates. Once exhausted, additional programmatic usage is billed directly at API prices. Interactive Claude Code sessions (the terminal REPL) stay on the subscription rate-limit bucket as before."}},{"@type":"Question","name":"Does this affect regular Claude Code terminal usage?","acceptedAnswer":{"@type":"Answer","text":"No. Interactive Claude Code usage — the conversational terminal REPL where you type prompts and Claude responds — stays on your subscription rate-limit bucket exactly as before. The June 15 change only affects programmatic usage: claude -p (pipe mode), Claude Agent SDK invocations, Claude Code GitHub Actions, and third-party tools that authenticate via the Agent SDK."}},{"@type":"Question","name":"What is 'claude -p' and why does it matter?","acceptedAnswer":{"@type":"Answer","text":"'claude -p' is Claude Code's non-interactive pipe mode — it accepts a prompt via stdin and returns a response without requiring a terminal session. It is commonly used in shell scripts, CI/CD pipelines, Makefiles, and automation workflows. Starting June 15, 2026, every 'claude -p' invocation draws from the programmatic credit pool (not subscription limits), which affects any automated pipeline that calls Claude programmatically."}},{"@type":"Question","name":"What are the new credit pool amounts?","acceptedAnswer":{"@type":"Answer","text":"The monthly credit pools included with each Claude plan, effective June 15, 2026: Pro plan — $20/month in credits; Max 5x plan — $100/month in credits; Max 20x plan — $200/month in credits. These credits are consumed at standard API list prices (not the discounted subscription rate). When credits are exhausted, usage bills directly to your payment method at API rates. Interactive Claude Code usage does NOT draw from these credits."}},{"@type":"Question","name":"Which tools are affected by the June 15 billing change?","acceptedAnswer":{"@type":"Answer","text":"The following tools are moved to the programmatic credit pool: (1) Claude Agent SDK — any code using the Python or TypeScript SDK to call Claude programmatically; (2) claude -p — the non-interactive pipe mode of Claude Code; (3) Claude Code GitHub Actions — any CI/CD workflow using the official Claude Code Action; (4) Third-party applications — any app that authenticates via the Agent SDK using your subscription. The interactive Claude Code terminal is NOT affected."}},{"@type":"Question","name":"How much do Agent SDK calls actually cost?","acceptedAnswer":{"@type":"Answer","text":"Costs depend on the model and token counts. At standard API prices for Claude Opus 4.6 (the default for Claude Code): input tokens cost $15 per million, output tokens cost $75 per million, and prompt cache writes cost $3.75 per million. A typical Agent SDK task using 50K input + 10K output tokens costs approximately $1.50. At $20/month in credits (Pro plan), that is roughly 13 Agent SDK tasks before credits are exhausted. Workflows with high output token counts (code generation) hit limits faster than mostly-read tasks."}},{"@type":"Question","name":"What happens after the credit pool is exhausted?","acceptedAnswer":{"@type":"Answer","text":"After the monthly credit pool is exhausted, programmatic usage (Agent SDK, claude -p, GitHub Actions) continues but bills directly to your payment method at standard API list prices. There is no hard cutoff that stops your agents mid-task. You will receive usage billing on top of your subscription fee. To avoid surprise charges, set up billing alerts in your Anthropic account settings and monitor programmatic usage separately from interactive usage."}},{"@type":"Question","name":"How does this affect Claude Code GitHub Actions?","acceptedAnswer":{"@type":"Answer","text":"Every Claude Code GitHub Action run now draws from the programmatic credit pool. A CI/CD pipeline that calls Claude for code review, test generation, or automated PRs will consume credits proportional to the tokens processed. For a team running 50 CI/CD jobs per day with a 10K token average per job, that is approximately 1.5M tokens/month — at Sonnet 4.6 rates ($3/M input, $15/M output), roughly $12-18/month in programmatic credits. This fits within the Pro tier's $20 credit but would exceed it for heavier workloads requiring upgrade to Max 5x."}},{"@type":"Question","name":"Can I use amux to track programmatic spending?","acceptedAnswer":{"@type":"Answer","text":"Yes. amux reads Claude Code JSONL transcript files and aggregates token usage per session, letting you see which sessions (interactive vs programmatic) are consuming the most tokens. For sessions launched via claude -p or the Agent SDK, amux's token tracking shows daily and per-task token counts that map directly to credit pool consumption. This visibility helps you identify expensive automation workflows before they exhaust the monthly pool. See the token-spend tracking guide for setup instructions."}}]}</script>
 
   <style>
-    .deadline-alert { background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.5rem 0; display: flex; align-items: flex-start; gap: 0.75rem; }
+    .deadline-alert { background: color-mix(in srgb, var(--c-red) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 35%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.5rem 0; display: flex; align-items: flex-start; gap: 0.75rem; }
     .deadline-alert .alert-icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 0.05rem; }
     .deadline-alert strong { color: var(--c-red); }
     .tier-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.85rem; }
@@ -42,21 +42,21 @@
     .tier-table tr:last-child td { border-bottom: none; }
     .cost-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.35rem 1.5rem; margin-bottom: 1.25rem; border: 1px solid var(--tint); }
     .cost-card h4 { margin: 0 0 0.6rem; font-size: 0.98rem; }
-    .cost-card .math { background: rgba(0,0,0,0.3); border-radius: 6px; padding: 0.7rem 0.9rem; font-family: 'JetBrains Mono', monospace; font-size: 0.82rem; line-height: 1.7; margin: 0.5rem 0; }
+    .cost-card .math { background: rgba(0,0,0,0.3); border-radius: 6px; padding: 0.7rem 0.9rem; font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; line-height: 1.7; margin: 0.5rem 0; }
     .cost-card .verdict { font-size: 0.85rem; margin: 0.5rem 0 0; color: var(--dim); }
     .affected-list { list-style: none; margin: 0; padding: 0; }
     .affected-list li { padding: 0.6rem 0; border-bottom: 1px solid var(--tint); display: flex; gap: 0.75rem; align-items: flex-start; font-size: 0.9rem; }
     .affected-list li:last-child { border-bottom: none; }
     .check { color: var(--c-green); }
     .cross { color: var(--c-red); }
-    .neutral { color: light-dark(oklch(0.48 0.035 256.8), #94a3b8); }
-    .warn-box { background: rgba(251,191,36,0.08); border: 1px solid rgba(251,191,36,0.25); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
+    .neutral { color: light-dark(oklch(0.48 0.035 256.8), var(--fg-dim)); }
+    .warn-box { background: color-mix(in srgb, var(--c-amber) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-amber) 25%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
     .warn-box strong { color: var(--c-amber); }
-    .info-box { background: rgba(96,165,250,0.08); border: 1px solid rgba(96,165,250,0.2); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
+    .info-box { background: color-mix(in srgb, var(--c-blue) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-blue) 20%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem; }
     .info-box strong { color: var(--c-blue); }
     .stat-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .stat-box { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); text-align: center; }
-    .stat-box .stat-num { font-size: 1.8rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--c-green); }
+    .stat-box .stat-num { font-size: 1.8rem; font-weight: 700; font-family: 'IBM Plex Mono', monospace; color: var(--c-green); }
     .stat-box .stat-label { font-size: 0.8rem; color: var(--muted); margin-top: 0.3rem; }
     @media (max-width: 600px) { .stat-row { grid-template-columns: 1fr; } .tier-table { font-size: 0.78rem; } .tier-table th, .tier-table td { padding: 0.45rem 0.4rem; } }
   [data-theme="light"] .deadline-alert strong { color: var(--err); }
@@ -69,10 +69,10 @@
   [data-theme="light"] .cmp-table th,
   [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-anthropic-agentic-billing-june-2026.jpg">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -105,7 +105,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -116,7 +116,7 @@
     <p class="subtitle">Starting <strong>June 15, 2026</strong>, <a href="https://docs.anthropic.com/en/docs/agents/sdk" target="_blank" rel="noopener">Claude Agent SDK</a>, <code>claude&nbsp;-p</code>, and <a href="https://docs.github.com/en/actions" target="_blank" rel="noopener">Claude Code GitHub Actions</a> move off your plan&rsquo;s subscription limits onto a <strong>separate tiered credit pool</strong>. Here is the complete breakdown of what changed, who is affected, and how to manage costs before and after the change.</p>
 
     <div class="deadline-alert">
-      <span class="alert-icon">&#x26A0;&#xFE0F;</span>
+      <span class="alert-icon"><svg class="ic ic-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></svg>&#xFE0F;</span>
       <div><strong>June 15, 2026 (3 days away).</strong> Programmatic Claude usage &mdash; Agent SDK, <code>claude -p</code>, GitHub Actions, third-party SDK apps &mdash; stops counting against subscription interactive limits. A new credit pool activates. Interactive <a href="https://docs.anthropic.com/en/docs/claude-code" target="_blank" rel="noopener">Claude Code</a> terminal sessions are unchanged. Check your <a href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">Anthropic console</a> to set billing alerts before June 15.</div>
     </div>
 
@@ -456,7 +456,7 @@ for s in sessions:
   <script>
     fetch('https://api.github.com/repos/mixpeek/amux').then(r=>r.json()).then(d=>{
       const el = document.getElementById('gh-stars');
-      if(el && d.stargazers_count) el.textContent = '★ ' + (d.stargazers_count >= 1000 ? (d.stargazers_count/1000).toFixed(1)+'k' : d.stargazers_count);
+      if(el && d.stargazers_count) el.textContent=(d.stargazers_count >= 1000 ? (d.stargazers_count/1000).toFixed(1)+'k' : d.stargazers_count);
     }).catch(()=>{});
     document.querySelectorAll('details').forEach(d=>{
       d.addEventListener('toggle', ()=>{

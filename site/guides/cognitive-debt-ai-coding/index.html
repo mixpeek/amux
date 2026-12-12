@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"Cognitive Debt","item":"https://amux.io/guides/cognitive-debt-ai-coding/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Cognitive Debt: How AI Coding Tools Erode Developer Skills (and How to Fight Back)","description":"AI-assisted developers score 17% lower on comprehension tests. Code churn has doubled. Review times are up 91%. Cognitive debt is the hidden cost of AI coding — here's the data, the five accumulation patterns, and the practical framework for staying sharp while shipping faster.","url":"https://amux.io/guides/cognitive-debt-ai-coding/","datePublished":"2026-05-21","dateModified":"2026-05-21","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is cognitive debt in software development?","acceptedAnswer":{"@type":"Answer","text":"Cognitive debt is the growing gap between how much code exists in a system and how much of it any developer genuinely understands. Unlike technical debt (which lives in code), cognitive debt lives in people — it accumulates when developers accept AI-generated code without building mental models of how it works. The term draws from Addy Osmani's 'comprehension debt' concept and Margaret-Anne Storey's academic 'triple debt model' (technical, cognitive, and intent debt)."}},{"@type":"Question","name":"Does AI coding make developers worse?","acceptedAnswer":{"@type":"Answer","text":"It depends on how you use it. Anthropic's 2026 randomized controlled trial found AI-assisted developers scored 17% lower on comprehension tests (50% vs 67%). But the same study found developers who used AI for conceptual inquiry scored 65%+, while those who purely delegated code generation scored below 40%. AI amplifies your approach: delegation without understanding causes skill atrophy, but using AI as a thinking partner can enhance learning."}},{"@type":"Question","name":"What is comprehension debt?","acceptedAnswer":{"@type":"Answer","text":"Comprehension debt, coined by Google engineering leader Addy Osmani in March 2026, is the specific form of cognitive debt where teams lose understanding of their own codebase because AI generates code faster than humans can evaluate it. AI produces 140-200 lines per minute; humans comprehend 20-40 lines per minute. The result: tests pass, code looks clean, PRs get merged — but nobody understands how the system works."}},{"@type":"Question","name":"What is AI brain fry?","acceptedAnswer":{"@type":"Answer","text":"AI brain fry is a term from Harvard Business Review's March 2026 research describing the mental fog, decision fatigue, and cognitive overload that comes from intensive AI oversight. It particularly affects developers running multiple AI coding agents in parallel, where the mental load of reviewing, redirecting, and coordinating AI output exceeds human cognitive capacity."}},{"@type":"Question","name":"How do you prevent cognitive debt while using AI coding tools?","acceptedAnswer":{"@type":"Answer","text":"The key strategies are: (1) Use AI for inquiry before delegation — ask it to explain approaches before generating code. (2) Maintain architectural ownership — write specs and review AI output against them. (3) Use structured orchestration — tools like amux keep humans at the supervisor level while agents handle implementation, with review checkpoints that force comprehension. (4) Practice active code reading — use AI to annotate and explain code rather than just generate it. (5) Rotate between AI-assisted and manual coding sessions to maintain fundamental skills."}},{"@type":"Question","name":"Is cognitive debt the same as technical debt?","acceptedAnswer":{"@type":"Answer","text":"No. Technical debt lives in the code — shortcuts, missing tests, poor abstractions. Cognitive debt lives in the people — gaps in understanding, lost mental models, inability to debug without AI assistance. You can measure technical debt with static analysis tools. Cognitive debt is invisible until something breaks and no one on the team understands the system well enough to fix it. Margaret-Anne Storey's research adds a third category: intent debt, which is the gap between what the code does and what's documented about why."}},{"@type":"Question","name":"What percentage of AI-generated code has bugs?","acceptedAnswer":{"@type":"Answer","text":"Multiple studies converge on concerning numbers. CodeRabbit's analysis of 470 GitHub PRs found AI-co-authored code has 1.7x more issues overall, 75% more logic errors, and 2.74x more security vulnerabilities than human-only code. Lightrun's 2026 survey of 200 senior engineering leaders found 43% of AI-generated code changes need debugging in production even after passing QA. SonarSource reports 96% of developers do not fully trust AI-generated code, and only 48% always verify it before committing."}}]}</script>
@@ -32,13 +32,13 @@
     .debt-card .debt-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--c-green); font-weight: 600; margin-bottom: 0.3rem; }
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .stat-grid .stat-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); text-align: center; }
-    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--c-red); }
+    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'IBM Plex Mono', monospace; color: var(--c-red); }
     .stat-grid .stat-card .stat-label { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.4rem; }
     .stat-grid .stat-card .stat-source { font-size: 0.72rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.3rem; opacity: 0.7; }
     @media (max-width: 600px) { .stat-grid { grid-template-columns: 1fr; } }
-    .key-insight { background: rgba(110,231,183,0.08); border: 1px solid rgba(110,231,183,0.2); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .key-insight { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .key-insight strong { color: var(--c-green); }
-    .warning-box { background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .warning-box { background: color-mix(in srgb, var(--c-red) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 25%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .warning-box strong { color: var(--c-red); }
     .pattern-card { background: var(--bg-card, var(--panel-2)); border-left: 3px solid var(--c-red); border-radius: 0 10px 10px 0; padding: 1.25rem; margin: 1.25rem 0; }
     .pattern-card h4 { margin-top: 0; color: var(--c-red); }
@@ -48,9 +48,9 @@
     .strategy-card h4 { margin-top: 0; color: var(--c-green); }
     .spectrum-bar { display: flex; align-items: stretch; border-radius: 10px; overflow: hidden; margin: 1.5rem 0; font-size: 0.85rem; }
     .spectrum-bar .seg { padding: 1rem; flex: 1; text-align: center; }
-    .spectrum-bar .seg-danger { background: rgba(248,113,113,0.15); border: 1px solid rgba(248,113,113,0.25); }
-    .spectrum-bar .seg-warn { background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.2); }
-    .spectrum-bar .seg-ok { background: rgba(110,231,183,0.1); border: 1px solid rgba(110,231,183,0.2); }
+    .spectrum-bar .seg-danger { background: color-mix(in srgb, var(--c-red) 15%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 25%, transparent); }
+    .spectrum-bar .seg-warn { background: color-mix(in srgb, var(--c-amber) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c-amber) 20%, transparent); }
+    .spectrum-bar .seg-ok { background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
     .triple-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .triple-grid .tcard { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); }
     .triple-grid .tcard h4 { margin-top: 0; font-size: 0.95rem; }
@@ -62,9 +62,9 @@
     .evidence-table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; font-size: 0.88rem; }
     .evidence-table th, .evidence-table td { padding: 0.6rem 0.75rem; text-align: left; border-bottom: 1px solid var(--tint-2); }
     .evidence-table th { font-weight: 600; white-space: nowrap; }
-    .evidence-table a { color: var(--c-green); }
-    .quote-block { border-left: 3px solid rgba(110,231,183,0.4); padding: 1rem 1.25rem; margin: 1.5rem 0; background: rgba(110,231,183,0.04); border-radius: 0 8px 8px 0; }
-    .quote-block .quote-text { font-style: italic; font-size: 1.05rem; line-height: 1.6; color: var(--dim, #c5cad8); }
+    .evidence-table a { color: var(--accent); }
+    .quote-block { border-left: 3px solid color-mix(in srgb, var(--accent) 40%, transparent); padding: 1rem 1.25rem; margin: 1.5rem 0; background: color-mix(in srgb, var(--accent) 4%, transparent); border-radius: 0 8px 8px 0; }
+    .quote-block .quote-text { font-style: italic; font-size: 1.05rem; line-height: 1.6; color: var(--dim, var(--fg-dim)); }
     .quote-block .quote-attr { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.5rem; }
   [data-theme="light"] .debt-label { background: oklch(0.36 0.18 145 / .12); color: var(--ok); border-color: oklch(0.36 0.18 145 / .3); }
   [data-theme="light"] .stat-num   { color: var(--err); }
@@ -76,12 +76,12 @@
   [data-theme="light"] .cmp-table th,
   [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-cognitive-debt-ai-coding.jpg">
   <meta name="twitter:title" content="Cognitive Debt: How AI Coding Tools Erode Developer Skills (and How to Fight Back)">
   <meta name="twitter:description" content="AI-assisted developers score 17% lower on comprehension tests. Code churn has doubled. Review times are up 91%. The data on cognitive debt — and how to fix it.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -114,7 +114,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -565,6 +565,6 @@
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

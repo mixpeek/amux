@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Brand","item":"https://amux.io/brand/"}]}</script>
   <style>
     main.brand-main { max-width: 64rem; }
@@ -39,8 +39,8 @@
     .bstage { border-radius:10px; display:grid; place-items:center; padding:1.6rem; min-height:150px; }
     .bstage + .bstage { margin-top:.6rem; }
     .bstage img { max-width:100%; height:auto; }
-    .bstage-ink { background:#0B1015; border:1px solid #282F35; }
-    .bstage-paper { background:#F6F5F2; border:1px solid #C0BEB8; }
+    .bstage-ink { background:#212121; border:1px solid #3F3F3F; }
+    .bstage-paper { background:#FAFAFA; border:1px solid #DCDCDC; }
     .bsizes { display:flex; align-items:flex-end; gap:1.5rem; padding:1.4rem; border-radius:10px; flex-wrap:wrap; }
     .bsws { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr)); margin-top:.8rem; }
     .bsw { border:1px solid var(--border); border-radius:12px; overflow:hidden; background:var(--surface); }
@@ -51,11 +51,15 @@
     .bsw-meta span { color:var(--fg-mute); }
     .bbar { display:flex; height:22px; border-radius:6px; overflow:hidden; border:1px solid var(--border); margin-top:1.2rem; }
     .bnote { font-size:.88rem; color:var(--fg-mute); }
-    .btype-mono { font-family:"JetBrains Mono", ui-monospace, monospace; font-weight:700; font-size:2rem; letter-spacing:-.02em; }
-    .btype-sans { font-family:"Inter", ui-sans-serif, system-ui, sans-serif; font-weight:600; font-size:2rem; letter-spacing:-.01em; }
-    .btype-sample-mono { font-family:"JetBrains Mono", monospace !important; font-weight:700; font-size:1.15rem !important; color:var(--fg) !important; }
-    .btype-sample-sans { font-family:"Inter", sans-serif !important; font-size:1rem !important; color:var(--fg) !important; }
+    .btype-mono { font-family:var(--font-mono); font-weight:600; font-size:2rem; letter-spacing:-.02em; }
+    .btype-sans { font-family:var(--font-body); font-weight:600; font-size:2rem; letter-spacing:-.01em; }
+    .btype-sample-mono { font-family:var(--font-mono) !important; font-weight:500; font-size:1.15rem !important; color:var(--fg) !important; }
+    .btype-sample-sans { font-family:var(--font-body) !important; font-weight:700; font-size:1.4rem !important; letter-spacing:-.02em; color:var(--fg) !important; }
     .bscale { margin-top:1rem; font-size:.9rem; }
+    .bicons { display:grid; grid-template-columns:repeat(auto-fill, minmax(116px, 1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:10px; overflow:hidden; margin:1rem 0; }
+    .bicon { background:var(--bg-2); display:flex; flex-direction:column; align-items:center; gap:.35rem; padding:1.1rem .4rem .8rem; text-align:center; font-size:.82rem; }
+    .bicon .ic { width:24px; height:24px; color:var(--fg); stroke-width:1.5; }
+    .bicon code { font-size:.72rem; background:none; padding:0; color:var(--fg-mute); }
     .bdemo pre { margin:1rem 0; }
     .bchip { display:inline-flex; align-items:center; min-height:30px; padding:0 .7rem; border-radius:999px; font-size:.8rem; font-weight:600; border:1px solid color-mix(in oklab, var(--ok) 55%, transparent); color:var(--ok); background:color-mix(in oklab, var(--ok) 12%, transparent); }
     .bchip-warn { border-color:color-mix(in oklab, var(--warn) 55%, transparent); color:var(--warn); background:color-mix(in oklab, var(--warn) 12%, transparent); }
@@ -64,12 +68,12 @@
     .bdl li { margin:.35rem 0; }
     @media (max-width:600px) { main.brand-main { padding-left:18px; padding-right:18px; } .bsws { grid-template-columns:1fr 1fr; } .bsw-chip { height:64px; } }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/brand.jpg">
   <meta name="twitter:title" content="amux Brand Guidelines: Logo, Colors, Type and Voice">
   <meta name="twitter:description" content="The amux brand guidelines: the logo and wordmark, the color palette with hex and tokens for dark and light, typography, shape, components and voice. The site, dashboard and apps follow this page.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -102,7 +106,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main class="brand-main">
@@ -110,33 +114,32 @@
     <h1>Brand guidelines</h1>
     <p class="subtitle">The logo, colors, type, shapes and voice of amux. The website, the dashboard, the iPhone and Mac apps, emails and social posts all follow this page. When something here and something in the product disagree, this page wins and the product gets fixed.</p>
 
-    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
+    <nav class="bjump" aria-label="Sections"><a href="#logo">Logo</a><a href="#name">Name</a><a href="#color">Color</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#voice">Voice</a><a href="#status">Where things stand</a><a href="#downloads">Downloads</a></nav>
 
     <section id="logo">
       <h2>Logo</h2>
       <p>amux has two marks. Use the <strong>app icon</strong> wherever amux appears as an app or an avatar, and the <strong>wordmark</strong> wherever the name is read, such as the site header and documents.</p>
       <div class="bgrid2">
         <figure class="bcard"><div class="bstage bstage-ink"><img src="/icon.svg" alt="The amux app icon" width="160" height="160"></div>
-          <figcaption><b>App icon.</b> An A drawn as two signal legs, teal and amber, joined by a crossbar with routing dots: many agents in, one place to run them. It always sits on its own Ink tile with rounded corners. Use the file as it is.</figcaption></figure>
-        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/amux-wordmark-dark.svg" alt="The amux wordmark on a dark background" width="260" height="80"></div><div class="bstage bstage-paper"><img src="/brand/amux-wordmark-light.svg" alt="The amux wordmark on a light background" width="260" height="80"></div>
-          <figcaption><b>Wordmark.</b> A cursor block followed by <code>amux</code> in JetBrains Mono Bold, tracking &minus;0.02em. The cursor takes the accent color. In the site header it blinks once a second; it stays still where motion is reduced and in print.</figcaption></figure>
+          <figcaption><b>App icon.</b> An A drawn as two signal legs, teal and paper, joined by a crossbar with routing dots: many agents in, one place to run them. It sits on its own graphite tile with rounded corners. Use the file as it is.</figcaption></figure>
+        <figure class="bcard"><div class="bstage bstage-ink"><img src="/brand/amux-wordmark-dark.svg" alt="The amux wordmark on a dark background" width="171" height="80"></div><div class="bstage bstage-paper"><img src="/brand/amux-wordmark-light.svg" alt="The amux wordmark on a light background" width="171" height="80"></div>
+          <figcaption><b>Wordmark.</b> <code>amux</code> in IBM Plex Sans SemiBold, tracking &minus;0.02em, followed by a dot in the accent color. The dot is the signal. It stays still.</figcaption></figure>
       </div>
       <h3>Sizes and space</h3>
       <div class="bsizes bstage-ink"><img src="/icon.svg" alt="" width="128" height="128"><img src="/icon.svg" alt="" width="64" height="64"><img src="/icon.svg" alt="" width="32" height="32"><img src="/icon.svg" alt="" width="16" height="16"></div>
       <ul>
-        <li><strong>Clear space:</strong> keep a margin of at least a quarter of the icon's width on every side, and the height of the cursor block around the wordmark.</li>
+        <li><strong>Clear space:</strong> keep a margin of at least a quarter of the icon's width on every side, and the height of the letter a around the wordmark.</li>
         <li><strong>Minimum size:</strong> the icon at 16 pixels (favicon) and the wordmark at 14 pixels of text.</li>
-        <li><strong>Backgrounds:</strong> the icon carries its own Ink tile, so it works on any background. The wordmark has a dark and a light version; use the one made for the background.</li>
+        <li><strong>Backgrounds:</strong> the icon carries its own graphite tile, so it works on any background. The wordmark has a dark and a light version; use the one made for the background.</li>
       </ul>
       <h3>Do not</h3>
       <ul class="bdont">
-        <li>Recolor the icon, swap its teal and amber, or put it on a colored tile.</li>
+        <li>Recolor the icon, swap its legs, or put it on a colored tile.</li>
         <li>Stretch, rotate, outline or add a shadow or glow beyond the one built in.</li>
-        <li>Set the wordmark in another font, in capitals, or without the cursor block.</li>
+        <li>Set the wordmark in another font, in capitals, or without the dot.</li>
         <li>Place either mark on a busy photo or a screenshot without a solid plate behind it.</li>
       </ul>
     </section>
-
     <section id="name">
       <h2>Name</h2>
       <ul>
@@ -149,44 +152,64 @@
 
     <section id="color">
       <h2>Color</h2>
-      <p>The palette comes from the icon: a near-black Ink ground with two signals, amber and teal. Ink and Paper do most of the work. Amber is the one accent people act on. Teal stays a brand color for the mark and live moments, and never competes with amber as a button.</p>
+      <p>Graphite neutrals do almost all the work, so the agents' work and their statuses are what stand out. Teal is the one signal: the next action, things that are live, and focus. It never means a status, so it never competes with Done, Needs you or Failed.</p>
       <h3>Brand colors</h3>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#0B1015;color:#F4F2EA"><span>Ink</span></div><div class="bsw-meta"><b>#0B1015</b><code>--bg (dark)</code><span>The ground. Backgrounds, the app icon, dark surfaces.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FFB84D;color:#0B1015"><span>Signal Amber</span></div><div class="bsw-meta"><b>#FFB84D</b><code>logo amber</code><span>The mark&#x27;s right leg. Brand moments, never a body color.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#00F0D4;color:#0B1015"><span>Signal Teal</span></div><div class="bsw-meta"><b>#00F0D4</b><code>logo teal</code><span>The mark&#x27;s left leg. Live, connected, highlights.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F4F2EA;color:#0B1015"><span>Paper</span></div><div class="bsw-meta"><b>#F4F2EA</b><code>--fg (dark)</code><span>Text on Ink. The light theme&#x27;s warm white is its cousin.</span></div></div></div>
-      <div class="bbar" aria-label="Proportions: Ink 70 percent, Paper 20 percent, Amber 7 percent, Teal 3 percent"><span style="flex:70;background:#0B1015"></span><span style="flex:20;background:#F4F2EA"></span><span style="flex:7;background:#F6B900"></span><span style="flex:3;background:#00F0D4"></span></div>
-      <p class="bnote">Rough proportions on a screen: Ink 70, Paper 20, amber 7, teal 3.</p>
-
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Graphite</span></div><div class="bsw-meta"><b>#212121</b><code>--bg (dark)</code><span>The ground. Dark backgrounds and the app icon tile.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#323232;color:#EEEEEE"><span>Surface</span></div><div class="bsw-meta"><b>#323232</b><code>--bg-2 (dark)</code><span>Cards, boxes and nav on graphite.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#14FFEC;color:#212121"><span>Signal Teal</span></div><div class="bsw-meta"><b>#14FFEC</b><code>--accent (dark)</code><span>The one signal: the next action, things that are live, focus.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0D7377;color:#FFFFFF"><span>Deep Teal</span></div><div class="bsw-meta"><b>#0D7377</b><code>--accent (light)</code><span>The signal on light backgrounds and for teal text.</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#EEEEEE;color:#212121"><span>Paper</span></div><div class="bsw-meta"><b>#EEEEEE</b><code>--fg (dark)</code><span>Text on graphite, and the icon's second leg.</span></div></div></div>
+      <div class="bbar" aria-label="Proportions: graphite 70 percent, surface 18 percent, text 8 percent, teal 3 percent, status 1 percent"><span style="flex:70;background:#212121"></span><span style="flex:18;background:#323232"></span><span style="flex:8;background:#EEEEEE"></span><span style="flex:3;background:#14FFEC"></span><span style="flex:1;background:#FBBF24"></span></div>
+      <p class="bnote">Rough proportions on a screen: graphite 70, surface 18, text 8, teal 3, status 1.</p>
       <h3>Interface tokens, dark (the default)</h3>
-      <p>These are the values in <code>/style.css</code> on the site, written there in OKLCH; the hex here is the same color. A product surface names the token, never the hex.</p>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#0B1015;color:#F4F2EA"><span>Background</span></div><div class="bsw-meta"><b>#0B1015</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#13191F;color:#F4F2EA"><span>Surface</span></div><div class="bsw-meta"><b>#13191F</b><code>--surface / --bg-2</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#1A2026;color:#F4F2EA"><span>Raised</span></div><div class="bsw-meta"><b>#1A2026</b><code>--surface-2 / --bg-3</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#282F35;color:#F4F2EA"><span>Border</span></div><div class="bsw-meta"><b>#282F35</b><code>--border / --line</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F4F2EA;color:#0B1015"><span>Text</span></div><div class="bsw-meta"><b>#F4F2EA</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#A7A49C;color:#0B1015"><span>Text dim</span></div><div class="bsw-meta"><b>#A7A49C</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F6B900;color:#0B1015"><span>Accent</span></div><div class="bsw-meta"><b>#F6B900</b><code>--accent</code><span>One primary action per view; links</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#68DB70;color:#0B1015"><span>OK</span></div><div class="bsw-meta"><b>#68DB70</b><code>--ok / --green</code><span>Working, done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FFA100;color:#0B1015"><span>Warn</span></div><div class="bsw-meta"><b>#FFA100</b><code>--warn</code><span>Needs attention</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FF6661;color:#0B1015"><span>Error</span></div><div class="bsw-meta"><b>#FF6661</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3FAFF3;color:#0B1015"><span>Info</span></div><div class="bsw-meta"><b>#3FAFF3</b><code>--blue</code><span>Neutral information</span></div></div></div>
+      <p>These are the values in <code>/style.css</code> on the site. A product surface names the token, never the hex.</p>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Background</span></div><div class="bsw-meta"><b>#212121</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#323232;color:#EEEEEE"><span>Surface</span></div><div class="bsw-meta"><b>#323232</b><code>--bg-2 / --surface</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3A3A3A;color:#EEEEEE"><span>Raised</span></div><div class="bsw-meta"><b>#3A3A3A</b><code>--bg-3 / --surface-2</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3F3F3F;color:#EEEEEE"><span>Border</span></div><div class="bsw-meta"><b>#3F3F3F</b><code>--line / --border</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#EEEEEE;color:#212121"><span>Text</span></div><div class="bsw-meta"><b>#EEEEEE</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#B0B0B0;color:#212121"><span>Text dim</span></div><div class="bsw-meta"><b>#B0B0B0</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#14FFEC;color:#212121"><span>Accent</span></div><div class="bsw-meta"><b>#14FFEC</b><code>--accent</code><span>One primary action per view; live; focus</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#4ADE80;color:#212121"><span>OK</span></div><div class="bsw-meta"><b>#4ADE80</b><code>--ok / --green</code><span>Done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FBBF24;color:#212121"><span>Warn</span></div><div class="bsw-meta"><b>#FBBF24</b><code>--warn</code><span>Needs you</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#FF8A8A;color:#212121"><span>Error</span></div><div class="bsw-meta"><b>#FF8A8A</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#93C5FD;color:#212121"><span>Info</span></div><div class="bsw-meta"><b>#93C5FD</b><code>--blue</code><span>Neutral information</span></div></div></div>
       <h3>Interface tokens, light</h3>
-      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#F6F5F2;color:#0B1015"><span>Background</span></div><div class="bsw-meta"><b>#F6F5F2</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#E9E8E3;color:#0B1015"><span>Surface</span></div><div class="bsw-meta"><b>#E9E8E3</b><code>--surface / --bg-2</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#C0BEB8;color:#0B1015"><span>Border</span></div><div class="bsw-meta"><b>#C0BEB8</b><code>--border / --line</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0E1217;color:#F4F2EA"><span>Text</span></div><div class="bsw-meta"><b>#0E1217</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#3D434A;color:#F4F2EA"><span>Text dim</span></div><div class="bsw-meta"><b>#3D434A</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#9A5600;color:#F4F2EA"><span>Accent</span></div><div class="bsw-meta"><b>#9A5600</b><code>--accent</code><span>Primary action, links</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#005100;color:#F4F2EA"><span>OK</span></div><div class="bsw-meta"><b>#005100</b><code>--ok / --green</code><span>Working, done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#A50007;color:#F4F2EA"><span>Error</span></div><div class="bsw-meta"><b>#A50007</b><code>--err / --red</code><span>Failed, refused</span></div></div></div>
+      <div class="bsws"><div class="bsw"><div class="bsw-chip" style="background:#FAFAFA;color:#212121"><span>Background</span></div><div class="bsw-meta"><b>#FAFAFA</b><code>--bg</code><span>Page</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#F1F1F1;color:#212121"><span>Surface</span></div><div class="bsw-meta"><b>#F1F1F1</b><code>--bg-2 / --surface</code><span>Cards, boxes, nav</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#E8E8E8;color:#212121"><span>Raised</span></div><div class="bsw-meta"><b>#E8E8E8</b><code>--bg-3 / --surface-2</code><span>Inputs, hovered rows</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#DCDCDC;color:#212121"><span>Border</span></div><div class="bsw-meta"><b>#DCDCDC</b><code>--line / --border</code><span>Dividers, outlines</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#212121;color:#EEEEEE"><span>Text</span></div><div class="bsw-meta"><b>#212121</b><code>--fg</code><span>Body and headings</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#4D4D4D;color:#EEEEEE"><span>Text dim</span></div><div class="bsw-meta"><b>#4D4D4D</b><code>--fg-dim</code><span>Secondary text</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#0D7377;color:#FFFFFF"><span>Accent</span></div><div class="bsw-meta"><b>#0D7377</b><code>--accent</code><span>Primary action, links, focus</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#137333;color:#FFFFFF"><span>OK</span></div><div class="bsw-meta"><b>#137333</b><code>--ok / --green</code><span>Done, passed</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#9A4A06;color:#FFFFFF"><span>Warn</span></div><div class="bsw-meta"><b>#9A4A06</b><code>--warn</code><span>Needs you</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#B91C1C;color:#FFFFFF"><span>Error</span></div><div class="bsw-meta"><b>#B91C1C</b><code>--err / --red</code><span>Failed, refused</span></div></div><div class="bsw"><div class="bsw-chip" style="background:#1D4ED8;color:#FFFFFF"><span>Info</span></div><div class="bsw-meta"><b>#1D4ED8</b><code>--blue</code><span>Neutral information</span></div></div></div>
+      <h3>Contrast, measured</h3>
+      <table class="data-table"><thead><tr><th>Pair</th><th>Dark</th><th>Light</th><th>Needs</th></tr></thead><tbody>
+        <tr><td>Text on background</td><td>13.9 : 1</td><td>15.4 : 1</td><td>4.5</td></tr>
+        <tr><td>Dim text on surface</td><td>5.9 : 1</td><td>6.9 : 1</td><td>4.5</td></tr>
+        <tr><td>Accent on background</td><td>12.7 : 1</td><td>5.4 : 1</td><td>3.0</td></tr>
+        <tr><td>Text on an accent fill</td><td>12.7 : 1</td><td>5.6 : 1</td><td>4.5</td></tr>
+        <tr><td>Input border on background</td><td>3.3 : 1</td><td>3.3 : 1</td><td>3.0</td></tr>
+      </tbody></table>
       <h3>Rules</h3>
       <ul>
-        <li><strong>One amber action per view.</strong> A filled amber button is the next step. Everything else is a plain button with a border.</li>
-        <li><strong>Status needs words.</strong> Green, amber and red always come with a label (Working, Needs you, Failed); color alone is not enough.</li>
-        <li><strong>Contrast:</strong> body text at 4.5:1 or more against its background, large text and icons at 3:1. Text on an amber fill is Ink, never white.</li>
+        <li><strong>One teal action per view.</strong> A filled teal button is the next step. Everything else is a plain button with a border.</li>
+        <li><strong>Teal never means a status.</strong> Do not use it for success, and do not use green to mean "click here".</li>
+        <li><strong>Status needs words and a shape.</strong> Green, amber and red always come with a label and their own icon (Done, Needs you, Failed); color alone is not enough.</li>
+        <li><strong>Contrast:</strong> body text at 4.5:1 or more against its background, large text and icons at 3:1. Text on a teal fill is graphite in dark mode and white in light mode.</li>
         <li><strong>Terminals stay dark</strong> in the light theme.</li>
         <li><strong>A lighter or darker shade is a mix of two tokens,</strong> never a new hex.</li>
       </ul>
+      <h3>Themes people upload</h3>
+      <p>In the app, a theme may set the background, surface, raised and accent colors. amux keeps text, lines and the status colors, so no theme can hide "Failed" or make text unreadable. An uploaded theme is checked against the contrast table above and refused with the failing pair named.</p>
     </section>
-
     <section id="type">
       <h2>Type</h2>
+      <p>One family in two cuts. IBM Plex Sans for everything people read; IBM Plex Mono for what people copy or compare. They were drawn together, so they sit on one line without clashing.</p>
       <div class="bgrid2">
-        <div class="bcard"><div class="btype-mono">JetBrains Mono</div><p><b>Display and code.</b> Headlines, the wordmark, numbers that matter, commands and code. Weights 500 to 700. It says: this is a tool for people who run things in a terminal.</p><p class="btype-sample-mono">Run an AI engineering team</p></div>
-        <div class="bcard"><div class="btype-sans">Inter</div><p><b>Body and interface.</b> Paragraphs, labels, buttons and forms. Weights 400 to 600, 16 pixels for body text, line height 1.6.</p><p class="btype-sample-sans">Agents claim tasks from one board, so two never take the same one.</p></div>
+        <div class="bcard"><div class="btype-sans">IBM Plex Sans</div><p><b>Headlines, body and interface.</b> Titles, paragraphs, labels, buttons and forms. Weights 400 to 700, 16 pixels for body text, line height 1.6.</p><p class="btype-sample-sans">Run your agent team from one place</p></div>
+        <div class="bcard"><div class="btype-mono">IBM Plex Mono</div><p><b>Code and numbers.</b> Commands, code, IDs, timestamps and numbers in tables, with tabular figures. Weights 400 to 600.</p><p class="btype-sample-mono">amux board done BV-2 · 22/22 · 07:00</p></div>
       </div>
       <table class="data-table bscale"><thead><tr><th>Role</th><th>Font</th><th>Size</th><th>Weight</th></tr></thead><tbody>
-        <tr><td>Page title (h1)</td><td>JetBrains Mono</td><td>40 to 56 px</td><td>700</td></tr>
-        <tr><td>Section (h2)</td><td>JetBrains Mono</td><td>24 to 28 px</td><td>700</td></tr>
-        <tr><td>Card title (h3)</td><td>JetBrains Mono</td><td>16 to 18 px</td><td>600</td></tr>
-        <tr><td>Body</td><td>Inter</td><td>16 px</td><td>400</td></tr>
-        <tr><td>Label, caption</td><td>Inter</td><td>13 to 14 px</td><td>500</td></tr>
-        <tr><td>Code, commands</td><td>JetBrains Mono</td><td>13 to 14 px</td><td>400</td></tr>
+        <tr><td>Page title (h1)</td><td>Plex Sans</td><td>40 to 56 px</td><td>700</td></tr>
+        <tr><td>Section (h2)</td><td>Plex Sans</td><td>24 to 28 px</td><td>600</td></tr>
+        <tr><td>Card title (h3)</td><td>Plex Sans</td><td>16 to 18 px</td><td>600</td></tr>
+        <tr><td>Body</td><td>Plex Sans</td><td>16 px</td><td>400</td></tr>
+        <tr><td>Label, caption</td><td>Plex Sans</td><td>13 to 14 px</td><td>500</td></tr>
+        <tr><td>Code, commands, IDs, numbers</td><td>Plex Mono</td><td>13 to 14 px</td><td>400 to 500</td></tr>
       </tbody></table>
-      <p class="bnote">Both fonts are free (SIL Open Font License). Fallbacks: <code>ui-monospace, SFMono-Regular, Menlo, monospace</code> and <code>ui-sans-serif, system-ui, sans-serif</code>.</p>
+      <p class="bnote">Both are free under the SIL Open Font License. Fallbacks: <code>ui-sans-serif, system-ui, sans-serif</code> and <code>ui-monospace, SFMono-Regular, Menlo, monospace</code>.</p>
     </section>
-
+    <section id="icons">
+      <h2>Icons</h2>
+      <p>One set everywhere: <a href="https://lucide.dev">Lucide</a> (ISC license). Stroke 1.5 pixels at 20 to 24 pixels, 1.75 at 16. Icons draw in the text color, so every theme recolors them. No emoji in the interface.</p>
+      <div class="bicons"><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></svg><span>Done</span><code>circle-check</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg><span>Needs you</span><code>circle-alert</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 9-6 6" /><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z" /><path d="m9 9 6 6" /></svg><span>Failed</span><code>octagon-x</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4" /><path d="m16.2 7.8 2.9-2.9" /><path d="M18 12h4" /><path d="m16.2 16.2 2.9 2.9" /><path d="M12 18v4" /><path d="m4.9 19.1 2.9-2.9" /><path d="M2 12h4" /><path d="m4.9 4.9 2.9 2.9" /></svg><span>Working</span><code>loader</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /><path d="M13.9 21.818a10 10 0 0 1-3.8 0" /><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /><path d="M2.182 13.9a10 10 0 0 1 0-3.8" /><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /><path d="M21.818 10.1a10 10 0 0 1 0 3.8" /><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></svg><span>Idle</span><code>circle-dashed</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><span>Verified</span><code>shield-check</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg><span>Worker</span><code>bot</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg><span>Group</span><code>users</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M8 7v7" /><path d="M12 7v4" /><path d="M16 7v9" /></svg><span>Board</span><code>square-kanban</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h5" /><path d="M17.5 17.5 16 16.3V14" /><circle cx="16" cy="16" r="6" /></svg><span>Schedule</span><code>calendar-clock</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" /><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" /><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4" /><path d="M17.599 6.5a3 3 0 0 0 .399-1.375" /><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5" /><path d="M3.477 10.896a4 4 0 0 1 .585-.396" /><path d="M19.938 10.5a4 4 0 0 1 .585.396" /><path d="M6 18a4 4 0 0 1-1.967-.516" /><path d="M19.967 17.484A4 4 0 0 1 18 18" /></svg><span>Memory</span><code>brain</code></div><div class="bicon"><svg class="ic " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></svg><span>Credential</span><code>key-round</code></div></div>
+      <ul>
+        <li><strong>Status has its own shape:</strong> Done is circle-check, Needs you is circle-alert, Failed is octagon-x, Working is a turning loader, Idle is circle-dashed.</li>
+        <li><strong>Sizes:</strong> 16 inline with text, 20 in buttons and lists, 24 in navigation.</li>
+        <li><strong>Color:</strong> icons take the text color. Teal only for the active or live state; status colors only on status icons.</li>
+        <li><strong>Labels:</strong> an icon-only button is fine for close, search, menu and settings. Everything else gets a word or a tooltip, and always an aria-label. On a phone the tap area is at least 44 by 44.</li>
+      </ul>
+    </section>
     <section id="shape">
       <h2>Shape and space</h2>
       <ul>
@@ -237,11 +260,9 @@
       <h2>Where things stand</h2>
       <p>Checked December 12, 2026. Anything marked to change follows this page next.</p>
       <table class="data-table"><thead><tr><th>Surface</th><th>Status</th></tr></thead><tbody>
-        <tr><td>Website (amux.io)</td><td>Follows this page: Ink, Paper and the amber accent, JetBrains Mono and Inter, the cursor wordmark.</td></tr>
-        <tr><td>App icon (iPhone, Mac, PWA, favicon)</td><td>Follows this page.</td></tr>
-        <tr><td>Dashboard default theme, Amux Dark</td><td>To change: it uses a GitHub-style background (#0D1117) and a blue accent (#58A6FF). It should use Ink and the amber accent. The other built-in themes (GitHub, Dracula and more) are user choices and stay as they are.</td></tr>
-        <tr><td>Dashboard light theme, Amux Light</td><td>To change: it uses a blue accent (#0969DA). It should use the light amber accent (#9A5600) on the warm light background.</td></tr>
-        <tr><td>Dashboard and app text</td><td>To check: the dashboard's theme names write the product as "Amux"; the name is lowercase amux.</td></tr>
+        <tr><td>Website (amux.io)</td><td>Follows this page: graphite and teal, IBM Plex Sans and Mono, Lucide icons, the dot wordmark.</td></tr>
+        <tr><td>App icon (site favicon and PWA)</td><td>Follows this page.</td></tr>
+        <tr><td>Dashboard (browser, Mac, iPhone)</td><td>Moving to this page next: default themes, icons and type. Uploaded themes keep their ground and accent; text and status colors come from this page.</td></tr>
       </tbody></table>
     </section>
 
@@ -277,7 +298,7 @@
 <script>
 fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){
   var s=d.stargazers_count;
-  var el=document.getElementById('gh-stars');if(el&&s)el.textContent='★ '+s;
+  var el=document.getElementById('gh-stars');if(el&&s)el.textContent=s;
   var el2=document.getElementById('gh-stars-stat');if(el2&&s)el2.textContent=s.toLocaleString()+' stars';
 }).catch(function(){});
 </script>

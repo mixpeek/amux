@@ -21,16 +21,16 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://amux.io/blog/"},{"@type":"ListItem","position":3,"name":"The Self-Improving Agent Loop","item":"https://amux.io/blog/self-improving-agent-loop/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"The Self-Improving Agent Loop: How amux Gets Smarter Every Run","description":"One command scaffolds a closed orchestrator loop: parallel agents, a verify gate, and a constraints note that accumulates lessons across runs. The swarm gets smarter every tick.","url":"https://amux.io/blog/self-improving-agent-loop/","datePublished":"2026-06-19","dateModified":"2026-06-19","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"mainEntityOfPage":{"@type":"WebPage","@id":"https://amux.io/blog/self-improving-agent-loop/"}}</script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/blog-self-improving-agent-loop.jpg">
   <meta name="twitter:title" content="The Self-Improving Agent Loop: How amux Gets Smarter Every Run">
   <meta name="twitter:description" content="One command scaffolds a closed orchestrator loop: parallel agents, a verify gate, and a constraints note that accumulates lessons across runs. The swarm gets smarter every tick.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -63,7 +63,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -109,9 +109,9 @@ a data-pipeline problem. Check existence first, eval second.</code></pre>
     <table>
       <thead><tr><th>Session</th><th>Peek</th><th>Send</th><th>Post issues</th><th>Lane</th></tr></thead>
       <tbody>
-        <tr><td><code>ts-gke</code></td><td>✓</td><td>✓</td><td>✓</td><td>Search quality, batch verification, evals</td></tr>
-        <tr><td><code>backend</code></td><td>✓</td><td>✓</td><td>✓</td><td>Evals API, write pipeline</td></tr>
-        <tr><td><code>orchestrator</code></td><td>—</td><td>—</td><td>✓</td><td>AMUX- escalations to Ethan</td></tr>
+        <tr><td><code>ts-gke</code></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td>Search quality, batch verification, evals</td></tr>
+        <tr><td><code>backend</code></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td>Evals API, write pipeline</td></tr>
+        <tr><td><code>orchestrator</code></td><td>—</td><td>—</td><td><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td><td>AMUX- escalations to Ethan</td></tr>
       </tbody>
     </table>
 
@@ -128,7 +128,7 @@ a data-pipeline problem. Check existence first, eval second.</code></pre>
     <p>Every skill card is expandable. Click ▾ to see the full markdown body: headings, bullets, and code blocks each with their own Copy button. One click to grab any example command and paste it into a session.</p>
 
     <h2>Expand All Active Sessions</h2>
-    <p>Small feature, high leverage: the ⚡ button in the session list expands every running non-idle session at once. Same button in Workspace mode adds terminal panes for all active sessions simultaneously. When you have 7+ agents in flight, "show me what's happening" should be one click.</p>
+    <p>Small feature, high leverage: the <svg class="ic ic-pic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg> button in the session list expands every running non-idle session at once. Same button in Workspace mode adds terminal panes for all active sessions simultaneously. When you have 7+ agents in flight, "show me what's happening" should be one click.</p>
 
     <h2>The Primitives Were Already There</h2>
     <p>This pattern doesn't require a specialized multi-agent platform. Here's how the pieces map:</p>
@@ -178,7 +178,7 @@ amux serve  # → https://localhost:8824
   </div>
 </footer>
   <script>
-    fetch('https://api.github.com/repos/mixpeek/amux').then(r=>r.json()).then(d=>{const el=document.getElementById('gh-stars');if(el&&d.stargazers_count)el.textContent='★ '+d.stargazers_count.toLocaleString();}).catch(()=>{});
+    fetch('https://api.github.com/repos/mixpeek/amux').then(r=>r.json()).then(d=>{const el=document.getElementById('gh-stars');if(el&&d.stargazers_count)el.textContent=d.stargazers_count.toLocaleString();}).catch(()=>{});
   </script>
 </body>
 </html>

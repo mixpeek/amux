@@ -30,11 +30,11 @@ const HEADER_RE = /<header class="site-header">[\s\S]*?<\/header>|<header class=
 export const ASSET_V = fs.readFileSync(path.join(ROOT, 'scripts/site-asset-version.txt'), 'utf8').trim();
 // A page that alone depends on a newer nav.css or site.js moves first, so the
 // rest of the site is not rewritten for it. The higher version wins.
-export const PAGE_ASSET_V = new Map([['concierge/index.html', '20261108']]);
+export const PAGE_ASSET_V = new Map();
 const assetV = rel => { const v = PAGE_ASSET_V.get(rel); return v && v > ASSET_V ? v : ASSET_V; };
 const navCss = rel => `<link rel="stylesheet" href="/nav.css?v=${assetV(rel)}">`;
 const siteJs = rel => `<script src="/site.js?v=${assetV(rel)}"></script>`;
-const FONT = '<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">';
+const FONT = '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">';
 
 // Pages whose header has no Get started link, each for a reason of its own.
 export const NO_GET_STARTED = new Map([
@@ -119,7 +119,7 @@ export function fix(rel, html) {
   html = html.replace(/[ \t]*<script src="\/site\.js(\?v=[^"]*)?"><\/script>\n?/g, '');
   html = html.replace(/<link rel="stylesheet" href="\/nav\.css(\?v=[^"]*)?">/g, navCss(rel));
   const add = [];
-  if (!html.split('</head>')[0].includes('JetBrains+Mono')) add.push(FONT);
+  if (!html.split('</head>')[0].includes('IBM+Plex+Sans')) add.push(FONT);
   add.push(siteJs(rel));
   if (!html.split('</head>')[0].includes('href="/nav.css')) add.push(navCss(rel));
   return html.replace('</head>', add.map(l => '  ' + l).join('\n') + '\n</head>');

@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"amux","item":"https://amux.io/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://amux.io/guides/"},{"@type":"ListItem","position":3,"name":"AI Coding FinOps","item":"https://amux.io/guides/ai-coding-finops/"}]}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"AI Coding FinOps: The Engineering Leader's Guide to Governing Agent Spend at Scale","description":"The engineering leader's guide to governing AI coding agent costs. Budget frameworks, model routing architecture, per-team attribution, and the 12-point FinOps checklist.","url":"https://amux.io/guides/ai-coding-finops/","datePublished":"2026-05-26","dateModified":"2026-07-22","author":{"@type":"Organization","name":"amux","url":"https://amux.io/"},"publisher":{"@type":"Organization","name":"amux","url":"https://amux.io/","logo":{"@type":"ImageObject","url":"https://amux.io/icon.png"}}}</script>
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is AI Coding FinOps?","acceptedAnswer":{"@type":"Answer","text":"AI Coding FinOps is the practice of managing and governing the financial costs of AI coding agents at organizational scale. It adapts cloud FinOps principles — cost visibility, allocation, optimization, and governance — to the specific challenges of AI agent spend: token-based billing, model routing, context window costs, and the feedback loop where better agents drive more usage which drives higher costs. The FinOps Foundation reports that 98% of FinOps teams now manage AI spend, up from 31% two years ago."}},{"@type":"Question","name":"How much does enterprise AI coding cost per developer?","acceptedAnswer":{"@type":"Answer","text":"Enterprise AI coding costs range from $100 to $2,000+ per developer per month depending on usage patterns. On flat-rate plans like Claude Code Max ($100-200/month) or Cursor Pro ($20/month), costs are predictable. On usage-based billing (API keys), costs scale with usage: light users spend $50-100/month, heavy users $500-1,000/month, and power users running parallel agent fleets can exceed $2,000/month. The average across organizations has converged around $200-500/developer/month for teams with active AI adoption."}},{"@type":"Question","name":"Why did Uber burn through its AI coding budget so fast?","acceptedAnswer":{"@type":"Answer","text":"Uber rolled out Claude Code to engineers in December 2025. Usage grew from 32% of engineers in February 2026 to 84% by March. Per-engineer API costs ranged from $500 to $2,000/month. The company exhausted its full-year 2026 AI coding tools budget allocation by April — just four months into the year. The core problem: success-driven cost amplification. The tool worked so well that adoption exploded, and usage-based billing meant costs scaled linearly with adoption. There were no per-team budget caps, no model routing to cheaper models for routine tasks, and no governance layer between engineers and the API."}},{"@type":"Question","name":"How do I prevent AI coding budget blowouts?","acceptedAnswer":{"@type":"Answer","text":"Four layers of governance: (1) Budget allocation — set per-team monthly caps with alerts at 70% and 90% thresholds. (2) Model routing — use cheaper models (Sonnet, Haiku) for routine tasks and reserve expensive models (Opus) for complex reasoning, saving 40-70% on token costs. (3) Spend visibility — track costs per developer, per team, per project with real-time dashboards. (4) Architectural guardrails — prevent agents from infinite loops, enforce context limits, and use prompt caching to reduce redundant token consumption. An agent control plane like amux provides per-session cost tracking and fleet-level spend dashboards out of the box."}},{"@type":"Question","name":"What is model routing and how does it reduce AI coding costs?","acceptedAnswer":{"@type":"Answer","text":"Model routing directs AI coding tasks to the cheapest model capable of handling them. Instead of running every task on the most expensive model (like Claude Opus at $5/$25 per million input/output tokens), you route routine tasks to cheaper models: Sonnet ($3/$15) for implementation, Haiku ($1/$5) for formatting and simple fixes, and reserve Opus for architectural planning and complex reasoning. A well-configured routing policy typically reduces token costs by 40-70% with minimal quality impact. The key is matching task complexity to model capability."}}]}</script>
@@ -31,16 +31,16 @@
     .incident-card h3 { margin-top: 0; font-size: 1.15rem; }
     .incident-card .incident-meta { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 0.75rem 0; font-size: 0.8rem; }
     .incident-card .tag { background: var(--tint); border-radius: 6px; padding: 0.25rem 0.6rem; }
-    .incident-card .tag-cost { background: rgba(248,113,113,0.15); color: var(--c-red); }
-    .incident-card .tag-date { background: rgba(96,165,250,0.15); color: var(--c-blue); }
-    .incident-card .lesson { background: rgba(110,231,183,0.06); border: 1px solid rgba(110,231,183,0.15); border-radius: 8px; padding: 0.75rem 1rem; margin-top: 1rem; font-size: 0.88rem; }
+    .incident-card .tag-cost { background: color-mix(in srgb, var(--c-red) 15%, transparent); color: var(--c-red); }
+    .incident-card .tag-date { background: color-mix(in srgb, var(--c-blue) 15%, transparent); color: var(--c-blue); }
+    .incident-card .lesson { background: color-mix(in srgb, var(--accent) 6%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 8px; padding: 0.75rem 1rem; margin-top: 1rem; font-size: 0.88rem; }
     .incident-card .lesson strong { color: var(--c-green); }
     .pillar-card { background: var(--bg-card, var(--panel-2)); border-radius: 12px; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid var(--tint); }
     .pillar-card h4 { margin-top: 0; display: flex; align-items: center; gap: 0.5rem; }
-    .pillar-card .pillar-num { font-family: 'JetBrains Mono', monospace; font-size: 0.7rem; background: rgba(110,231,183,0.15); color: var(--c-green); border-radius: 4px; padding: 0.15rem 0.4rem; font-weight: 600; }
+    .pillar-card .pillar-num { font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--c-green); border-radius: 4px; padding: 0.15rem 0.4rem; font-weight: 600; }
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .stat-grid .stat-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); text-align: center; }
-    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--c-green); }
+    .stat-grid .stat-card .stat-num { font-size: 2rem; font-weight: 700; font-family: 'IBM Plex Mono', monospace; color: var(--c-green); }
     .stat-grid .stat-card .stat-label { font-size: 0.82rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.4rem; }
     .stat-grid .stat-card .stat-source { font-size: 0.72rem; color: var(--text-muted, var(--fg-mute)); margin-top: 0.3rem; opacity: 0.7; }
     .stat-grid .stat-card .stat-source a { color: inherit; }
@@ -51,20 +51,20 @@
     .cmp-table th { font-weight: 600; white-space: nowrap; position: sticky; top: 0; background: var(--bg-card, var(--panel-2)); z-index: 2; }
     .cmp-table th:first-child { min-width: 120px; }
     .cmp-table td:first-child { font-weight: 600; }
-    .cmp-table a { color: var(--c-green); }
+    .cmp-table a { color: var(--accent); }
     .cmp-table .y { color: var(--c-green); }
     .cmp-table .n { color: var(--c-red); }
     .cmp-table .p { color: var(--c-amber); }
     .cmp-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 1.5rem 0; border: 1px solid var(--tint); border-radius: 12px; }
     .cmp-wrap .cmp-table { margin: 0; }
-    .key-insight { background: rgba(110,231,183,0.08); border: 1px solid rgba(110,231,183,0.2); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .key-insight { background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .key-insight strong { color: var(--c-green); }
-    .warning-box { background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
+    .warning-box { background: color-mix(in srgb, var(--c-red) 8%, transparent); border: 1px solid color-mix(in srgb, var(--c-red) 25%, transparent); border-radius: 10px; padding: 1.25rem; margin: 1.5rem 0; }
     .warning-box strong { color: var(--c-red); }
     .decision-card { background: var(--bg-card, var(--panel-2)); border-left: 3px solid var(--c-green); border-radius: 0 12px 12px 0; padding: 1.5rem; margin: 1.25rem 0; }
     .decision-card h4 { margin-top: 0; color: var(--c-green); font-size: 1.05rem; }
     .decision-card ul { margin: 0.5rem 0 0; padding-left: 1.2rem; }
-    .routing-diagram { background: var(--panel); border: 1px solid var(--tint-2); border-radius: 10px; padding: 1.25rem; margin: 1rem 0; overflow-x: auto; font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; line-height: 1.5; color: var(--fg-mute); white-space: pre; }
+    .routing-diagram { background: var(--panel); border: 1px solid var(--tint-2); border-radius: 10px; padding: 1.25rem; margin: 1rem 0; overflow-x: auto; font-family: 'IBM Plex Mono', monospace; font-size: 0.78rem; line-height: 1.5; color: var(--fg-mute); white-space: pre; }
     .routing-diagram .highlight { color: var(--c-green); }
     .routing-diagram .accent { color: var(--c-blue); }
     .routing-diagram .warn { color: var(--c-amber); }
@@ -77,9 +77,9 @@
     .price-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin: 1.5rem 0; }
     .price-grid .price-card { background: var(--bg-card, var(--panel-2)); border-radius: 10px; padding: 1.25rem; border: 1px solid var(--tint); }
     .price-grid .price-card h4 { margin: 0 0 0.5rem; font-size: 0.95rem; }
-    .price-grid .price-card h4 a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.15); }
-    .price-grid .price-card h4 a:hover { color: var(--c-green); border-color: var(--c-green); }
-    .price-grid .price-card .price-amount { font-family: 'JetBrains Mono', monospace; font-size: 1.4rem; font-weight: 700; color: var(--c-green); }
+    .price-grid .price-card h4 a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
+    .price-grid .price-card h4 a:hover { color: var(--accent); border-color: var(--c-green); }
+    .price-grid .price-card .price-amount { font-family: 'IBM Plex Mono', monospace; font-size: 1.4rem; font-weight: 700; color: var(--c-green); }
     .price-grid .price-card .price-tier { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted, var(--fg-mute)); margin-bottom: 0.25rem; }
     @media (max-width: 600px) { .price-grid { grid-template-columns: 1fr; } }
   [data-theme="light"] .tag-cost  { background: oklch(0.44 0.20 25 / .10); color: var(--err); }
@@ -95,12 +95,12 @@
   [data-theme="light"] .cmp-table th,
   [data-theme="light"] .cmp-table td { border-bottom-color: var(--border); }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-coding-finops.jpg">
   <meta name="twitter:title" content="AI Coding FinOps: The Engineering Leader&#x27;s Guide to Governing Agent Spend at Scale">
   <meta name="twitter:description" content="Uber burned its full-year AI coding budget by April. Microsoft canceled Claude Code licenses. Here&#x27;s the governance framework that prevents budget blowouts when AI coding agents scale across your org.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -133,7 +133,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -519,7 +519,7 @@
     <p>No. Restricting access trades cost savings for productivity loss &mdash; the worst outcome. Instead, keep broad access but add governance layers: default to cheaper models (Sonnet), set per-team budgets with alerts, track cost per output (not just total cost), and optimize token waste (context engineering, iteration caps, prompt caching). The goal is maximum output per dollar, not minimum dollars spent.</p>
 
 
-    <div class="cta-box" style="background:rgba(110,231,183,0.06);border:1px solid rgba(110,231,183,0.2);border-radius:12px;padding:2rem;margin:2.5rem 0;text-align:center;">
+    <div class="cta-box" style="background:color-mix(in srgb, var(--accent) 6%, transparent);border:1px solid color-mix(in srgb, var(--accent) 20%, transparent);border-radius:12px;padding:2rem;margin:2.5rem 0;text-align:center;">
       <h3 style="margin-top:0;">Track and govern your AI agent fleet costs</h3>
       <p style="color:var(--text-muted,var(--fg-mute));max-width:520px;margin:0.5rem auto 1.25rem;">amux tracks token spend per session, per agent, and per day &mdash; free and open source. See exactly where your budget goes across your entire fleet.</p>
       <a href="/guides/getting-started/" class="btn btn-primary" style="margin-right:0.75rem;">Get started</a>
@@ -557,6 +557,6 @@
     <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
   </div>
 </footer>
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='★ '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

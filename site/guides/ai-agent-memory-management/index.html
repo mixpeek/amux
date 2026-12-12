@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">{
     "@context":"https://schema.org",
@@ -74,7 +74,7 @@
   }</script>
 
   <style>
-    .quick-answer{background:rgba(99,102,241,.08);border-left:3px solid #6366f1;border-radius:0 6px 6px 0;padding:1.2rem 1.5rem;margin:1.5rem 0;font-size:.95rem;line-height:1.7}
+    .quick-answer{background:color-mix(in srgb, var(--accent) 8%, transparent);border-left:3px solid var(--accent);border-radius:0 6px 6px 0;padding:1.2rem 1.5rem;margin:1.5rem 0;font-size:.95rem;line-height:1.7}
     .quick-answer strong{color:var(--text)}
     .memory-type-grid{display:grid;gap:1rem;margin:2rem 0}
     @media(min-width:640px){.memory-type-grid{grid-template-columns:1fr 1fr}}
@@ -83,9 +83,9 @@
     .mem-card p{font-size:0.85rem;color:var(--dim);margin:0 0 0.75rem;line-height:1.6}
     .mem-card code{font-size:0.78rem;color:var(--muted);display:block;line-height:1.6;margin-top:0.5rem}
     .mem-badge{font-size:.65rem;padding:2px 7px;border-radius:4px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
-    .mem-user{background:rgba(99,102,241,.15);color:light-dark(oklch(0.48 0.104 274.7), #a5b4fc)}
-    .mem-feedback{background:rgba(245,158,11,.12);color:var(--c-amber)}
-    .mem-project{background:rgba(16,185,129,.12);color:light-dark(oklch(0.48 0.150 163.2), #34d399)}
+    .mem-user{background:color-mix(in srgb, var(--accent) 15%, transparent);color:light-dark(oklch(0.48 0.104 274.7), #a5b4fc)}
+    .mem-feedback{background:color-mix(in srgb, var(--c-amber) 12%, transparent);color:var(--c-amber)}
+    .mem-project{background:color-mix(in srgb, var(--accent) 12%, transparent);color:light-dark(oklch(0.48 0.150 163.2), #34d399)}
     .mem-ref{background:rgba(59,130,246,.12);color:var(--c-blue)}
     .faq-grid{display:grid;gap:1rem;margin:2rem 0}
     .faq-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.25rem}
@@ -93,23 +93,23 @@
     .faq-item p{font-size:0.86rem;color:var(--dim);margin:0;line-height:1.7}
     .step-list{counter-reset:step;list-style:none;padding:0;margin:1.5rem 0}
     .step-list li{counter-increment:step;padding:.9rem 1rem .9rem 3rem;margin-bottom:.75rem;background:var(--surface);border:1px solid var(--border);border-radius:8px;position:relative;font-size:.9rem;line-height:1.65}
-    .step-list li::before{content:counter(step);position:absolute;left:1rem;top:.9rem;width:1.4rem;height:1.4rem;background:rgba(16,185,129,.15);color:var(--green);border-radius:50%;font-size:.75rem;font-weight:700;display:flex;align-items:center;justify-content:center}
+    .step-list li::before{content:counter(step);position:absolute;left:1rem;top:.9rem;width:1.4rem;height:1.4rem;background:color-mix(in srgb, var(--accent) 15%, transparent);color:var(--green);border-radius:50%;font-size:.75rem;font-weight:700;display:flex;align-items:center;justify-content:center}
     .do-dont{display:grid;gap:1rem;margin:1.5rem 0}
     @media(min-width:640px){.do-dont{grid-template-columns:1fr 1fr}}
     .do-box,.dont-box{border-radius:8px;padding:1.1rem 1.25rem}
-    .do-box{background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25)}
-    .dont-box{background:rgba(239,68,68,.07);border:1px solid rgba(239,68,68,.2)}
+    .do-box{background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent)}
+    .dont-box{background:color-mix(in srgb, var(--c-red) 7%, transparent);border:1px solid color-mix(in srgb, var(--c-red) 20%, transparent)}
     .do-box h4,.dont-box h4{margin:0 0 .6rem;font-size:.85rem;font-weight:700;letter-spacing:.04em}
     .do-box h4{color:var(--green)}
     .dont-box h4{color:var(--c-red)}
     .do-box ul,.dont-box ul{font-size:.84rem;line-height:1.7;padding-left:1.1rem;color:var(--dim);margin:0}
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-memory-management.jpg">
   <meta name="twitter:title" content="AI Agent Memory Management: How Agents Remember Things Between Sessions (2026)">
   <meta name="twitter:description" content="CLAUDE.md is just the start. amux&#x27;s 4-type memory system lets AI agents remember user preferences, project decisions, feedback, and external references — across every session and every agent on your team.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -142,18 +142,18 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
     <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/guides/">Guides</a> <span class="sep">&rsaquo;</span> <span>AI Agent Memory Management</span></div>
 
     <!-- EXP-050: new guide top-of-page CTA -->
-    <div style="background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25);border-radius:8px;padding:14px 20px;margin:0 0 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <div style="background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:14px 20px;margin:0 0 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:200px;font-size:.9rem">
         <strong>Managing a fleet of AI agents?</strong> <span style="color:var(--muted)">amux gives every agent in your team shared memory, a kanban board, and persistent context — run an entire AI engineering team from one dashboard or your phone.</span>
       </div>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp050_memory_guide_topofpage_cta_click')" style="background:rgba(16,185,129,.15);color:var(--text);border:1px solid rgba(16,185,129,.4);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.88rem;white-space:nowrap;flex-shrink:0">View amux on GitHub ★</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" onclick="posthog&&posthog.capture('exp050_memory_guide_topofpage_cta_click')" style="background:color-mix(in srgb, var(--accent) 15%, transparent);color:var(--text);border:1px solid color-mix(in srgb, var(--accent) 40%, transparent);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;font-size:.88rem;white-space:nowrap;flex-shrink:0">View amux on GitHub <svg class="ic ic-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg></a>
     </div>
 
     <h1>AI Agent Memory Management: How Agents Remember Things Between Sessions</h1>
@@ -345,7 +345,7 @@ Do not mock the database in tests.
       </div>
     </div>
 
-    <div style="background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25);border-radius:8px;padding:1.6rem;margin:3rem 0;">
+    <div style="background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);border-radius:8px;padding:1.6rem;margin:3rem 0;">
       <h3 style="margin:0 0 .5rem;font-size:1rem;">Run a team of agents with shared memory</h3>
       <p style="font-size:.88rem;color:var(--dim);margin:0 0 1.2rem;line-height:1.7;">amux is a self-hosted control plane for running an AI engineering team from one dashboard or your phone. Every agent in a group shares memory, board state, and environment scope. Open source, MIT + Commons Clause, 360+ GitHub stars.</p>
       <pre style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:1rem;font-size:.82rem;overflow-x:auto;margin:0 0 1.2rem;">curl -fsSL https://amux.io/install.sh | bash && amux serve

@@ -24,8 +24,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -115,7 +115,7 @@
   <style>
     .answer-box {
       background: var(--surface-2, var(--panel-2));
-      border-left: 3px solid var(--accent, #7c6af7);
+      border-left: 3px solid var(--accent, var(--accent));
       border-radius: 6px;
       padding: 1.25rem 1.5rem;
       margin: 1.5rem 0 2rem;
@@ -135,9 +135,9 @@
       padding: 1.25rem;
     }
     .agent-card .agent-role {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'IBM Plex Mono', monospace;
       font-size: 0.78rem;
-      color: var(--accent, #7c6af7);
+      color: var(--accent, var(--accent));
       text-transform: uppercase;
       letter-spacing: 0.06em;
       margin-bottom: 0.4rem;
@@ -177,12 +177,12 @@
     .compare-table .col-with { color: var(--success, var(--c-green)); }
     .tag-outcome {
       display: inline-block;
-      background: rgba(124,106,247,0.15);
-      color: var(--accent, #7c6af7);
+      background: color-mix(in srgb, var(--accent) 15%, transparent);
+      color: var(--accent, var(--accent));
       border-radius: 4px;
       padding: 0.15em 0.5em;
       font-size: 0.8rem;
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'IBM Plex Mono', monospace;
       margin-left: 0.4em;
     }
 
@@ -221,9 +221,9 @@
     }
     .phone-mockup .scenario:last-child { margin-bottom: 0; }
     .phone-mockup .scenario-time {
-      font-family: 'JetBrains Mono', monospace;
+      font-family: 'IBM Plex Mono', monospace;
       font-size: 0.75rem;
-      color: var(--accent, #7c6af7);
+      color: var(--accent, var(--accent));
       white-space: nowrap;
       padding-top: 0.1rem;
       min-width: 4.5rem;
@@ -250,8 +250,8 @@
       justify-content: center;
       min-width: 2rem;
       height: 2rem;
-      background: var(--accent, #7c6af7);
-      color: #fff;
+      background: var(--accent, var(--accent));
+      color: var(--on-accent);
       border-radius: 50%;
       font-weight: 700;
       font-size: 0.85rem;
@@ -276,9 +276,9 @@
       .compare-table th, .compare-table td { padding: 0.6rem 0.7rem; }
     }
   </style>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -311,7 +311,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 
@@ -326,7 +326,7 @@
     <div style="background:rgba(74,222,128,.08);border:1px solid rgba(74,222,128,.25);border-radius:8px;padding:0.9rem 1.1rem;margin-bottom:1.5rem;display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap">
       <span style="color:var(--c-green);font-weight:600">Updated September 2026</span>
       <span style="color:var(--text-muted,var(--fg-mute));font-size:0.9rem">Approval memory, vault checkout, workspace isolation, vault secrets — all shipped this month</span>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="margin-left:auto;background:var(--c-green);color:#0a0e1a;padding:0.35rem 0.9rem;border-radius:5px;font-weight:600;font-size:0.9rem;text-decoration:none;white-space:nowrap" data-posthog-event="exp112_solopreneurs_topofpage_cta_click">Star on GitHub</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="margin-left:auto;background:var(--accent);color:var(--on-accent);padding:0.35rem 0.9rem;border-radius:5px;font-weight:600;font-size:0.9rem;text-decoration:none;white-space:nowrap" data-posthog-event="exp112_solopreneurs_topofpage_cta_click">Star on GitHub</a>
     </div>
 
     <h1>Run a 10-Person AI Engineering Team by Yourself</h1>
@@ -466,17 +466,17 @@
 
     <div class="biz-ops-grid">
       <div class="biz-ops-card">
-        <span class="biz-icon">&#x1F9D1;&#x200D;&#x1F4BC;</span>
+        <span class="biz-icon"><svg class="ic ic-pic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /><rect width="20" height="14" x="2" y="6" rx="2" /></svg></span>
         <h3>Built-in CRM</h3>
         <p>Track every customer and prospect with interaction history, follow-up flags, and freeform notes. Agents can log interactions automatically when they process email or support tickets. No separate subscription needed.</p>
       </div>
       <div class="biz-ops-card">
-        <span class="biz-icon">&#x2709;&#xFE0F;</span>
+        <span class="biz-icon"><svg class="ic ic-pic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg></span>
         <h3>Gmail Integration</h3>
         <p>The email API connects to your Gmail account and your real signature. Agents can draft and send status updates, reply to support threads, or notify customers of releases — all without opening a browser tab.</p>
       </div>
       <div class="biz-ops-card">
-        <span class="biz-icon">&#x1F916;</span>
+        <span class="biz-icon"><svg class="ic ic-pic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg></span>
         <h3>Browser Automation</h3>
         <p>A browser automation agent can open Stripe, pull your MRR, check your analytics dashboard, export a CSV, or log into any SaaS tool you use — on a schedule or on demand. No more manual dashboard checking.</p>
       </div>
@@ -626,7 +626,7 @@
       .then(function(r){ return r.json() })
       .then(function(d){
         var el = document.getElementById('gh-stars');
-        if (el && d.stargazers_count) el.textContent = '★ ' + d.stargazers_count;
+        if (el && d.stargazers_count) el.textContent=d.stargazers_count;
       })
       .catch(function(){});
   </script>

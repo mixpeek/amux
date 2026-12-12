@@ -16,19 +16,19 @@
   <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/nav.css?v=20261108">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <link rel="stylesheet" href="/lightbox.css?v=012029f4">
   <script defer src="/lightbox.js?v=012029f4"></script>
   <script type="application/ld+json" id="demo-ld">{"@context": "https://schema.org", "@type": "VideoObject", "name": "Scheduler | amux demo", "description": "Schedule work for your agents in plain words. Pick a worker, write the message, choose Weekdays at 9:00, and amux delivers it on time. A one-off fires once at the time you set.", "thumbnailUrl": "https://amux.io/demos/scheduler/poster.jpg?v=012029f4", "contentUrl": "https://amux.io/demos/scheduler/demo.mp4?v=012029f4", "uploadDate": "2026-11-09", "url": "https://amux.io/demos/scheduler/", "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}}</script>
-  <script src="/site.js?v=20261108"></script>
   <meta property="og:url" content="https://amux.io/demos/scheduler/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/demos-scheduler.jpg">
   <meta name="twitter:title" content="Scheduler | amux demo">
   <meta name="twitter:description" content="Schedule work for your agents in plain words. Pick a worker, write the message, choose Weekdays at 9:00, and amux delivers it on time. A one-off fires once at the time you set.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
 <header class="site-header">
@@ -61,7 +61,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
 <div class="wrap">
@@ -107,6 +107,6 @@
   </div>
 </footer>
 
-<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent='\u2605 '+d.stargazers_count}).catch(function(){})</script>
+<script>fetch('https://api.github.com/repos/mixpeek/amux').then(function(r){return r.json()}).then(function(d){var el=document.getElementById('gh-stars');if(el&&d.stargazers_count) el.textContent=d.stargazers_count}).catch(function(){})</script>
 </body>
 </html>

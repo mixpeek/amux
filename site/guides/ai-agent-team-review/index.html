@@ -21,8 +21,8 @@
   <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
 
   <script type="application/ld+json">
   {
@@ -157,12 +157,12 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="/nav.css?v=20261108">
-  <script src="/site.js?v=20261108"></script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
   <meta property="og:site_name" content="amux">
   <meta name="twitter:image" content="https://amux.io/og/guides-ai-agent-team-review.jpg">
   <meta name="twitter:title" content="How to Review What Your AI Engineering Team Did — amux Trends View &amp; Review Dashboard (2026)">
   <meta name="twitter:description" content="amux Trends view groups agent work into themes, the Review dashboard synthesizes weekly output, and Unblock everything triages every blocker in one session.">
+  <script src="/site.js?v=20261212"></script>
 </head>
 <body>
   <header class="site-header">
@@ -195,7 +195,7 @@
         </div>
       </div>
       <a href="/#get" class="nav-cta nav-cta-primary">Get started</a>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars">★</span></a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
     </nav>
   </header>
   <main>
@@ -204,7 +204,7 @@
     <h1>How to Review What Your AI Engineering Team Did — Trends View &amp; Review Dashboard (2026)</h1>
     <p class="subtitle"><span class="updated-badge">August 2026</span> — Trends view, Review dashboard, Unblock everything, Fleet org chart</p>
 
-    <div style="background:var(--surface-2);border-left:3px solid var(--accent,#c75b2e);padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
+    <div style="background:var(--surface-2);border-left:3px solid var(--accent,var(--accent));padding:1rem 1.25rem;border-radius:0 6px 6px 0;margin:1.5rem 0">
       <strong>Quick answer:</strong> amux gives you three team-level review instruments — the <strong>Trends view</strong> (groups every prompt you sent into themes with per-theme status counts), the <strong>Review dashboard</strong> (weekly synthesis of tasks, tokens, per-epic card counts, and blockers across all sessions), and <strong>Unblock everything</strong> (a single-screen triage of every card waiting for your input). All three update live, work from your phone, and require no manual reporting from any agent.
     </div>
 
@@ -358,59 +358,59 @@
       <tbody>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Works automatically (no manual update)</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Partial</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Groups work by theme/intent</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (Trends)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (Trends)</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Manual</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Inconsistent</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Weekly synthesis across all agents</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (Review tab)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (Review tab)</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Manual</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Tokens required</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Triage blockers in one view</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (Unblock)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (Unblock)</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Filters needed</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Live visual team org chart</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (Fleet graph)</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (Fleet graph)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Works from your phone</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (iOS app + PWA)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (iOS app + PWA)</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Partial</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
         </tr>
         <tr style="border-bottom:1px solid var(--border)">
           <td style="padding:10px 12px">Knows about Claude Code / Codex / Gemini CLI</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg></td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Per-provider</td>
           <td style="text-align:center;padding:10px 12px;color:var(--yellow)">Per-terminal</td>
         </tr>
         <tr>
           <td style="padding:10px 12px">Free, self-hosted, open source</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓ (MIT + Commons Clause)</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--red)">✗ (SaaS)</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓</td>
-          <td style="text-align:center;padding:10px 12px;color:var(--green)">✓</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg> (MIT + Commons Clause)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--red)"><svg class="ic ic-no" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="No"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg> (SaaS)</td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
+          <td style="text-align:center;padding:10px 12px;color:var(--green)"><svg class="ic ic-yes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Yes"><path d="M20 6 9 17l-5-5" /></svg></td>
         </tr>
       </tbody>
     </table>
@@ -441,7 +441,7 @@
     <div class="cta-box" style="margin:2.5rem 0;padding:1.5rem;background:var(--surface-2);border-radius:10px;text-align:center">
       <p style="font-size:1.05rem;margin:0 0 1rem"><strong>Ready to run your AI engineering team from one dashboard?</strong></p>
       <p style="color:var(--fg-dim);margin:0 0 1.25rem;font-size:0.93rem">Open source, single Rust binary, zero external dependencies. 327+ developers shipping overnight with amux.</p>
-      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="display:inline-block;background:var(--accent,#c75b2e);color:var(--bg);padding:12px 28px;border-radius:8px;font-weight:600;text-decoration:none;font-size:0.97rem">⭐ Star amux on GitHub</a>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" style="display:inline-block;background:var(--accent,var(--accent));color:var(--bg);padding:12px 28px;border-radius:8px;font-weight:600;text-decoration:none;font-size:0.97rem">⭐ Star amux on GitHub</a>
     </div>
 
     <h2>Related guides</h2>
