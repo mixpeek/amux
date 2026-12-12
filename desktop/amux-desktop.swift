@@ -253,39 +253,39 @@ func connectPageHTML(_ config: Config) -> String {
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-        background: #0d1117; color: #e6edf3;
+        background: #212121; color: #eeeeee;
         display: flex; align-items: center; justify-content: center;
         min-height: 100vh;
       }
       .container { width: 380px; }
       h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 6px; letter-spacing: -0.02em; }
-      .subtitle { color: #8b949e; font-size: 0.85rem; margin-bottom: 28px; }
+      .subtitle { color: #b0b0b0; font-size: 0.85rem; margin-bottom: 28px; }
       .input-row { display: flex; gap: 8px; margin-bottom: 20px; }
       input[type="text"] {
         flex: 1; padding: 10px 14px; border-radius: 8px;
-        border: 1px solid #30363d; background: #161b22; color: #e6edf3;
+        border: 1px solid #3f3f3f; background: #2a2a2a; color: #eeeeee;
         font-size: 0.9rem; outline: none;
       }
-      input[type="text"]:focus { border-color: #58a6ff; }
+      input[type="text"]:focus { border-color: #14ffec; }
       .btn {
         padding: 10px 20px; border-radius: 8px; border: none;
-        background: #238636; color: #fff; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+        background: #14ffec; color: #212121; font-size: 0.9rem; font-weight: 600; cursor: pointer;
       }
-      .btn:hover { background: #2ea043; }
-      .divider { height: 1px; background: #21262d; margin: 4px 0 16px; }
-      .label { font-size: 0.75rem; color: #8b949e; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
+      .btn:hover { background: #5cfff2; }
+      .divider { height: 1px; background: #3f3f3f; margin: 4px 0 16px; }
+      .label { font-size: 0.75rem; color: #b0b0b0; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
       .conn-item {
         display: flex; align-items: center; gap: 10px; padding: 10px 12px;
         border-radius: 8px; cursor: pointer; border: 1px solid transparent;
       }
-      .conn-item:hover { background: #161b22; border-color: #30363d; }
+      .conn-item:hover { background: #2a2a2a; border-color: #3f3f3f; }
       .conn-info { flex: 1; min-width: 0; }
       .conn-name { font-size: 0.9rem; font-weight: 600; }
-      .conn-url { font-size: 0.78rem; color: #8b949e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .conn-last { font-size: 0.7rem; color: #3fb950; }
-      .conn-remove { background: none; border: none; color: #8b949e; cursor: pointer; font-size: 0.85rem; padding: 4px; }
-      .conn-remove:hover { color: #f85149; }
-      .empty { color: #8b949e; font-size: 0.85rem; }
+      .conn-url { font-size: 0.78rem; color: #b0b0b0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .conn-last { font-size: 0.7rem; color: #4ade80; }
+      .conn-remove { background: none; border: none; color: #b0b0b0; cursor: pointer; font-size: 0.85rem; padding: 4px; }
+      .conn-remove:hover { color: #ff8a8a; }
+      .empty { color: #b0b0b0; font-size: 0.85rem; }
     </style>
     </head>
     <body>
@@ -541,7 +541,7 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         // title bar's height (32 pt) on every launch.
         if let frame = frame { window.setFrame(frame, display: false) }
         window.title = "amux"
-        window.backgroundColor = NSColor(red: 13/255, green: 17/255, blue: 23/255, alpha: 1)
+        window.backgroundColor = NSColor(red: 33/255, green: 33/255, blue: 33/255, alpha: 1)   // amux graphite #212121
         window.minSize = NSSize(width: 480, height: 400)
         window.tabbingIdentifier = "amux"
         // The title bar takes the dashboard's own colour: the page sets

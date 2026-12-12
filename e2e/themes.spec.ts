@@ -235,11 +235,17 @@ test('create: edit a color with live preview, validation blocks a bad one, save 
   const hex = (k: string) => page.locator(`.theme-hex[data-k="${k}"]`);
   await hex('bg').fill('#101820');
   await expect.poll(() => bodyBg(page)).toBe('rgb(16, 24, 32)');   // previewed while editing
-  // Text nearly the background color: refused, nothing can be saved.
-  await hex('text').fill('#151d25');
+  // Text, lines and status colors come from amux (amux.io/brand), so the
+  // editor does not offer them.
+  await expect(hex('text')).toHaveCount(0);
+  await expect(hex('red')).toHaveCount(0);
+  await expect(page.locator('.theme-kept-note')).toBeVisible();
+  // Text on the accent the same color as the accent: refused, nothing can be saved.
+  await hex('accent').fill('#ff4fa3');
+  await hex('onAccent').fill('#ff4fa3');
   await expect(page.locator('.theme-error').first()).toContainText('contrast');
   await expect(page.locator('#theme-edit-use')).toBeDisabled();
-  await hex('text').fill('#e8eef4');
+  await hex('onAccent').fill('#101820');
   await expect(page.locator('.theme-error')).toHaveCount(0);
   await page.locator('#theme-edit-use').click();
   await expect(page.locator('#theme-status')).toContainText('E2E Midnight');
@@ -259,6 +265,31 @@ test('create: edit a color with live preview, validation blocks a bad one, save 
   await page.locator('button[onclick="_modalClose(true)"]', { hasText: 'Delete' }).click();
   await expect(page.locator('.theme-item[data-theme-id="custom-e2e-midnight"]')).toHaveCount(0);
   expect(await active(page)).toBe('amux-dark');
+});
+
+test('a theme sets its ground and accent; amux keeps text, lines and status colors', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const w = window as any;
+    const up = w.themeValidate({ schema: 'amux-theme', version: 1, name: 'Upload', base: 'dark',
+      colors: { bg: '#101820', card: '#18222c', accent: '#ff4fa3', onAccent: '#101820', text: '#ffffff', red: '#00ff00', border: '#ff0000' } });
+    const light = w.themeValidate({ schema: 'amux-theme', version: 1, name: 'Upload light', base: 'light',
+      colors: { bg: '#ffffff', card: '#f4f4f4', accent: '#2b50aa', green: '#ff00ff' } });
+    const dracula = w.themeById('dracula'), amux = w.themeById('amux-dark');
+    return { ok: up.ok, colors: up.theme.colors, warn: up.warnings.join(' '), light: light.theme.colors,
+      dracula: dracula.colors, amux: amux.colors, amuxName: amux.name };
+  });
+  expect(r.ok).toBe(true);
+  // The theme's own ground and accent are used ...
+  expect(r.colors).toMatchObject({ bg: '#101820', card: '#18222c', accent: '#ff4fa3' });
+  // ... and amux's text, lines and status colors, whatever the file says.
+  expect(r.colors).toMatchObject({ text: '#eeeeee', red: '#ff8a8a', border: '#3f3f3f' });
+  expect(r.warn).toContain('come from amux');
+  expect(r.light).toMatchObject({ text: '#212121', green: '#116b2f', accent: '#2b50aa' });
+  // Built-in themes from elsewhere follow the same rule; amux Dark is the brand palette.
+  expect(r.dracula).toMatchObject({ bg: '#282a36', accent: '#bd93f9', red: '#ff8a8a', text: '#eeeeee' });
+  expect(r.amux).toMatchObject({ bg: '#212121', accent: '#14ffec', text: '#eeeeee' });
+  expect(r.amuxName).toBe('amux Dark');
 });
 
 test('export a theme as a file, then import it back (and refuse a broken file)', async ({ page }, info) => {

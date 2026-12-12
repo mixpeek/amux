@@ -25,6 +25,16 @@ Use the existing classes below. Extend a shared component at its source when a
 pattern recurs; do not copy a dialog's HTML/CSS and give it another independent theme.
 Do not replace the owner's original toolbar symbols with a different icon family.
 
+The brand (amux.io/brand) sets the defaults: graphite neutrals, one teal signal,
+IBM Plex Sans for the interface and IBM Plex Mono for code, Lucide icons. amux
+Dark and amux Light are those palettes. Any other theme, built in or uploaded,
+sets the ground, surfaces, accent, categorical and terminal colors; text, lines
+and status colors (`THEME_KEPT` in app.js) always come from amux's palette for
+the theme's base, so Failed reads red and text stays readable in every theme.
+Draw an icon with `_icon(name, cls, label)` (Lucide paths in `_LUCIDE`, stroke
+in the current color, `.ic-ok`/`.ic-warn`/`.ic-err`/`.ic-dim` for status); a
+status gets its own shape: circle-check, circle-alert, octagon-x.
+
 ## Tokens
 
 Defined once, at the top of `app.css` between `── Design tokens ──` and

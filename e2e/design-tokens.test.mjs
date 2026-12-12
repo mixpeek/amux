@@ -66,10 +66,8 @@ test('every built-in theme validates, with the five families asked for', () => {
   for (const t of BUILTIN_THEMES) {
     const v = themeValidate(t);
     assert.ok(v.ok, `${t.name}: ${v.errors.join(' ')}`);
-    // Built-ins are the examples: no warnings either. The one exception is
-    // GitHub's own dark palette (white on its #3fb950 green), kept as amux has
-    // always looked.
-    const known = ['amux-dark', 'github-dark'].includes(t.id) ? v.warnings.filter(w => !/green fill/.test(w)) : v.warnings;
+    // Built-ins are the examples: no warnings either.
+    const known = v.warnings;
     assert.equal(known.length, 0, `${t.name} warnings: ${known.join(" ")}`);
     assert.equal(new Set(BUILTIN_THEMES.map(x => x.id)).size, BUILTIN_THEMES.length, 'theme ids are unique');
   }
@@ -99,7 +97,12 @@ test('validation refuses what would break the UI, before it applies', () => {
   bad({ name: '' }, /name/);
   bad({ colors: { ...ok.colors, accent: 'blue' } }, /hex color/);
   bad({ colors: { ...ok.colors, accent: undefined } }, /accent/);
-  bad({ colors: { ...ok.colors, text: '#151515' } }, /contrast/);
+  bad({ colors: { ...ok.colors, onAccent: '#55aaff' } }, /contrast/);
+  // Text, lines and status colors come from amux (amux.io/brand): a theme's own are not used.
+  const kept = themeValidate({ ...ok, colors: { ...ok.colors, text: '#151515', red: '#00ff00' } });
+  assert.ok(kept.ok, JSON.stringify(kept.errors));
+  assert.ok(kept.theme.colors.text === '#eeeeee' && kept.theme.colors.red === '#ff8a8a', JSON.stringify(kept.theme && kept.theme.colors));
+  assert.ok(kept.warnings.some(w => /come from amux/.test(w)), kept.warnings.join(' '));
   assert.ok(themeValidate({ ...ok, colors: { ...ok.colors, mystery: '#000000' } }).warnings.some(w => /mystery/.test(w)));
 });
 

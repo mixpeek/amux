@@ -11,15 +11,16 @@
      docs/ui-style-guide.md documents every token. */
   :root {
     /* color: surfaces and text */
-    --bg: #0d1117; --bg-inset: #010409; --card: #161b22; --border: #30363d;
-    --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff;
-    --on-accent: #0d1117; --on-solid: #ffffff;
+    /* amux Dark (amux.io/brand): graphite neutrals, one teal signal */
+    --bg: #212121; --bg-inset: #1a1a1a; --card: #2a2a2a; --border: #3f3f3f;
+    --text: #eeeeee; --dim: #b0b0b0; --accent: #14ffec;
+    --on-accent: #212121; --on-solid: #212121;
     /* color: status and categorical */
-    --green: #3fb950; --red: #f85149; --yellow: #d29922; --cyan: #39d2c0;
-    --orange: #f0883e; --purple: #a371f7; --pink: #db61a2;
+    --green: #4ade80; --red: #ff8a8a; --yellow: #fbbf24; --cyan: #93c5fd;
+    --orange: #fb923c; --purple: #c4b5fd; --pink: #f9a8d4;
     /* color: the terminal and code views, dark in every theme */
-    --term-bg: #1c2128; --term-text: #cdd9e5; --term-dim: #8b949e; --term-accent: #58a6ff; --term-border: #30363d;
-    --term-green: #3fb950; --term-red: #f85149; --term-yellow: #d29922; --term-cyan: #39d2c0;
+    --term-bg: #171717; --term-text: #e6e6e6; --term-dim: #a0a0a0; --term-accent: #14ffec; --term-border: #3f3f3f;
+    --term-green: #4ade80; --term-red: #ff8a8a; --term-yellow: #fbbf24; --term-cyan: #67e8f9;
     /* color: the base of shadows and scrims */
     --shade: #000000;
     /* spacing: a 2px grid */
@@ -30,7 +31,7 @@
     --fs-4xs: 0.6rem; --fs-3xs: 0.65rem; --fs-2xs: 0.68rem; --fs-xs: 0.72rem; --fs-sm: 0.75rem; --fs-base: 0.78rem;
     --fs-md: 0.82rem; --fs-lg: 0.85rem; --fs-xl: 0.9rem; --fs-2xl: 1rem; --fs-3xl: 1.1rem; --fs-4xl: 1.25rem;
     --fs-5xl: 1.5rem; --fs-6xl: 2rem; --fs-7xl: 2.5rem; --fs-8xl: 3rem;
-    --font-mono: "SF Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace;
+    --font-mono: "IBM Plex Mono", "SF Mono", "Fira Code", "Cascadia Code", ui-monospace, monospace;
     /* radius */
     --radius-xs: 2px; --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 10px; --radius-2xl: 12px;
     --radius-3xl: 16px; --radius-pill: 999px; --radius-round: 50%;
@@ -49,11 +50,12 @@
   }
   body { --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
   body.light {
-    --bg: #ffffff; --bg-inset: #eaeef2; --card: #f6f8fa; --border: #d0d7de;
-    --text: #1f2328; --dim: #656d76; --accent: #0969da;
-    --green: #1a7f37; --red: #cf222e; --yellow: #9a6700;
-    --cyan: #0550ae; --on-accent: #ffffff;
-    --orange: #bc4c00; --purple: #8250df; --pink: #bf3989;
+    /* amux Light */
+    --bg: #fafafa; --bg-inset: #e8e8e8; --card: #f1f1f1; --border: #dcdcdc;
+    --text: #212121; --dim: #4d4d4d; --accent: #0d7377;
+    --green: #116b2f; --red: #b91c1c; --yellow: #8a4205;
+    --cyan: #1d4ed8; --on-accent: #ffffff; --on-solid: #ffffff;
+    --orange: #c2410c; --purple: #6d28d9; --pink: #be185d;
   }
   /* The theme's own palette under a second name, for a view inside the
      terminal (which re-pins the palette below) that wants the theme back. */
@@ -144,6 +146,9 @@
   @font-face { font-family: "Geist"; src: url("/vendor/fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
   @font-face { font-family: "Inter"; src: url("/vendor/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
   @font-face { font-family: "IBM Plex Sans"; src: url("/vendor/fonts/ibm-plex-sans.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+  @font-face { font-family: "IBM Plex Mono"; src: url("/vendor/fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "IBM Plex Mono"; src: url("/vendor/fonts/ibm-plex-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "IBM Plex Mono"; src: url("/vendor/fonts/ibm-plex-mono-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
   /* Office's fonts for the spreadsheet editor's canvas (2026-10-26). A workbook
      names Calibri or Cambria; on a Mac without Office the canvas fell back to a
      serif, so text was wider than in Excel and a number that fits there (K1's
@@ -162,7 +167,9 @@
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
   @font-face { font-family: "Cambria"; src: local("Cambria"), url("/vendor/fonts/caladea-700-italic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
-  :root { --font-sys: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; --font-ui: var(--font-sys); }
+  /* IBM Plex Sans is amux's face (amux.io/brand); Settings > Font can pick another. */
+  :root { --font-sys: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; --font-ui: "IBM Plex Sans", var(--font-sys); }
+  html[data-font="system"] { --font-ui: var(--font-sys); }
   html[data-font="geist"] { --font-ui: "Geist", var(--font-sys); }
   html[data-font="inter"] { --font-ui: "Inter", var(--font-sys); }
   html[data-font="plex"] { --font-ui: "IBM Plex Sans", var(--font-sys); }
@@ -8333,7 +8340,7 @@ select.input { height:var(--control-height); }
 .rec-screen-state { font-variant-numeric:tabular-nums; color:var(--red); white-space:nowrap; }
 .rec-screen-acts { display:inline-flex; gap:var(--space-2); }
 .rec-screen-help, .rec-screen-consent { line-height:1.4; }
-.rec-video { width:100%; max-height:60vh; background:#000; border-radius:var(--radius-sm); }
+.rec-video { width:100%; max-height:60vh; background:var(--shade); border-radius:var(--radius-sm); }
 .rec-body { display:grid; grid-template-columns:minmax(240px, 300px) minmax(0, 1fr) minmax(260px, 340px); gap:var(--space-3); min-height:0; flex:1; }
 .rec-list-pane, .rec-detail-pane, .rec-side-pane { display:flex; flex-direction:column; gap:var(--space-2); min-width:0; min-height:0; }
 .rec-detail-pane, .rec-side-pane { background:var(--card); border:1px solid var(--border); border-radius:var(--radius-dialog); padding:var(--space-3); }
@@ -9581,7 +9588,7 @@ button.cv-sec:hover { color:var(--text); }
 .vx-log-hear .vx-log-kind, .vx-log-heard .vx-log-kind, .vx-log-speak .vx-log-kind, .vx-log-model .vx-log-kind { color:var(--dim); }
 .vx-log-cut .vx-log-kind { color:var(--yellow); }
 .vx-log-run { color:var(--accent); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.vx-log-run::before { content:''; display:inline-block; width:.5em; height:.5em; margin-right:.3em; border-radius:50%; background:var(--accent); animation:vx-log-pulse 1s ease-in-out infinite; vertical-align:middle; }
+.vx-log-run::before { content:''; display:inline-block; width:.5em; height:.5em; margin-right:.3em; border-radius:var(--radius-round); background:var(--accent); animation:vx-log-pulse 1s ease-in-out infinite; vertical-align:middle; }
 .vx-log-ms { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; font-size:var(--fs-xs); }
 @keyframes vx-log-pulse { 50% { opacity:.25; } }
 @media (prefers-reduced-motion: reduce) { .vx-log-run::before { animation:none; } }
@@ -12578,3 +12585,6 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .dict-dock-zones span[data-p="bottom"] { left: calc(50% - 120px); bottom: 8px; width: 240px; height: 44px; }
 .dict-dock-zones span[data-p="left"] { left: 8px; top: calc(50% - 120px); width: 44px; height: 240px; }
 .dict-dock-zones span[data-p="right"] { right: 8px; top: calc(50% - 120px); width: 44px; height: 240px; }
+  /* Icons (amux.io/brand, Icons): Lucide via _icon(); size follows the text. */
+  .ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; display: inline-block; }
+  .ic-ok { color: var(--green); } .ic-warn { color: var(--yellow); } .ic-err { color: var(--red); } .ic-dim { color: var(--dim); }

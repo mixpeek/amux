@@ -442,8 +442,8 @@ const THEME_VERSION = 1;
 // in every theme; the rest fall back to the base theme's value.
 const THEME_TOKENS = [
   ['bg', '--bg', 'Background', true], ['bgInset', '--bg-inset', 'Inset background'],
-  ['card', '--card', 'Surface', true], ['border', '--border', 'Border', true],
-  ['text', '--text', 'Text', true], ['dim', '--dim', 'Secondary text', true],
+  ['card', '--card', 'Surface', true], ['border', '--border', 'Border'],
+  ['text', '--text', 'Text'], ['dim', '--dim', 'Secondary text'],
   ['accent', '--accent', 'Accent', true], ['onAccent', '--on-accent', 'Text on accent'],
   ['onSolid', '--on-solid', 'Text on status fills'],
   ['green', '--green', 'Success'], ['red', '--red', 'Danger'], ['yellow', '--yellow', 'Warning'],
@@ -455,6 +455,12 @@ const THEME_TOKENS = [
   ['termYellow', '--term-yellow', 'Terminal yellow'], ['termCyan', '--term-cyan', 'Terminal cyan'],
   ['shade', '--shade', 'Shadow and scrim'],
 ];
+// A theme sets the ground, surfaces, accent, categorical and terminal colors.
+// amux keeps text, lines and status colors (amux.io/brand, "Themes people
+// upload"): they come from amux's palette for the theme's base, so Failed reads
+// red and text stays readable in every theme, built in or uploaded.
+const THEME_KEPT = new Set(['text', 'dim', 'border', 'green', 'red', 'yellow', 'cyan', 'onSolid']);
+const _themeOwnsKept = id => id === 'amux-dark' || id === 'amux-light';
 // ── design tokens: theme palettes ── (the built-in themes ARE token values)
 // The terminal and code views stay dark in light themes; these are their colors there.
 const _TERM_GH = { termDim: '#8b949e', termAccent: '#58a6ff', termBorder: '#30363d', termGreen: '#3fb950', termRed: '#f85149', termYellow: '#d29922', termCyan: '#39d2c0' };
@@ -464,13 +470,24 @@ const _GH_DARK = { bg: '#0d1117', bgInset: '#010409', card: '#161b22', border: '
 const _GH_LIGHT = { bg: '#ffffff', bgInset: '#eaeef2', card: '#f6f8fa', border: '#d0d7de', text: '#1f2328', dim: '#656d76',
   accent: '#0969da', onAccent: '#ffffff', onSolid: '#ffffff', green: '#1a7f37', red: '#cf222e', yellow: '#9a6700',
   cyan: '#0550ae', orange: '#bc4c00', purple: '#8250df', pink: '#bf3989', termBg: '#1c2128', termText: '#cdd9e5', ..._TERM_GH, shade: '#000000' };
+// amux's own palettes (the brand page, amux.io/brand): graphite neutrals, one
+// teal signal, status colors that read on every surface. The terminal stays
+// dark in both.
+const _TERM_AMUX = { termBg: '#171717', termText: '#e6e6e6', termDim: '#a0a0a0', termAccent: '#14ffec', termBorder: '#3f3f3f',
+  termGreen: '#4ade80', termRed: '#ff8a8a', termYellow: '#fbbf24', termCyan: '#67e8f9' };
+const _AMUX_DARK = { bg: '#212121', bgInset: '#1a1a1a', card: '#2a2a2a', border: '#3f3f3f', text: '#eeeeee', dim: '#b0b0b0',
+  accent: '#14ffec', onAccent: '#212121', onSolid: '#212121', green: '#4ade80', red: '#ff8a8a', yellow: '#fbbf24',
+  cyan: '#93c5fd', orange: '#fb923c', purple: '#c4b5fd', pink: '#f9a8d4', ..._TERM_AMUX, shade: '#000000' };
+const _AMUX_LIGHT = { bg: '#fafafa', bgInset: '#e8e8e8', card: '#f1f1f1', border: '#dcdcdc', text: '#212121', dim: '#4d4d4d',
+  accent: '#0d7377', onAccent: '#ffffff', onSolid: '#ffffff', green: '#116b2f', red: '#b91c1c', yellow: '#8a4205',
+  cyan: '#1d4ed8', orange: '#c2410c', purple: '#6d28d9', pink: '#be185d', ..._TERM_AMUX, shade: '#000000' };
 const _th = (id, name, base, colors) => ({ schema: THEME_SCHEMA, version: THEME_VERSION, id, name, base, builtin: true, colors });
-// Amux Dark and Amux Light are the looks amux has always had: GitHub's
-// palettes, with the dark one taking the brand color (Settings > Branding,
-// green unless set) as its accent. Their ids predate the engine.
+// amux Dark and amux Light are the brand's own palettes (amux.io/brand). The
+// dark one takes the Settings > Branding color as its accent when one is set.
+// Their ids predate the engine.
 const BUILTIN_THEMES = [
-  _th('amux-dark', 'Amux Dark', 'dark', { ..._GH_DARK, accent: '#3fb950' }),
-  _th('amux-light', 'Amux Light', 'light', _GH_LIGHT),
+  _th('amux-dark', 'amux Dark', 'dark', _AMUX_DARK),
+  _th('amux-light', 'amux Light', 'light', _AMUX_LIGHT),
   _th('github-dark', 'GitHub Dark', 'dark', _GH_DARK),
   _th('github-light', 'GitHub Light', 'light', _GH_LIGHT),
   _th('github-dark-dimmed', 'GitHub Dark Dimmed', 'dark', { bg: '#22272e', bgInset: '#1c2128', card: '#2d333b', border: '#444c56',
@@ -552,8 +569,14 @@ function themeValidate(doc) {
   if (!colors) errors.push('"colors" must be an object of token: "#rrggbb".');
   const known = new Set(THEME_TOKENS.map(t => t[0]));
   const filled = {};
-  const base = doc.base === 'light' ? _GH_LIGHT : _GH_DARK;
+  const base = doc.base === 'light' ? _AMUX_LIGHT : _AMUX_DARK;
+  const owns = _themeOwnsKept(doc.id);
+  const keptSet = [];
   for (const [key, , label, required] of THEME_TOKENS) {
+    if (THEME_KEPT.has(key) && !owns) {
+      if (colors && colors[key] !== undefined && _themeHex(colors[key]) !== base[key]) keptSet.push(key);   // a completed or exported theme carries amux's own value: no warning
+      filled[key] = base[key]; continue;
+    }
     const raw = colors ? colors[key] : undefined;
     if (raw === undefined) { if (required) errors.push('"colors.' + key + '" (' + label + ') is required.'); filled[key] = base[key]; continue; }
     const hex = _themeHex(raw);
@@ -563,9 +586,14 @@ function themeValidate(doc) {
   // A dark theme's terminal uses the theme's own colors unless it names others.
   if (doc.base === 'dark' && colors) {
     const own = { termBg: 'card', termText: 'text', termDim: 'dim', termAccent: 'accent', termBorder: 'border', termGreen: 'green', termRed: 'red', termYellow: 'yellow', termCyan: 'cyan' };
-    for (const [k, from] of Object.entries(own)) if (colors[k] === undefined && colors[from] !== undefined && _themeHex(colors[from])) filled[k] = _themeHex(colors[from]);
+    for (const [k, from] of Object.entries(own)) {
+      if (colors[k] !== undefined) continue;
+      if (THEME_KEPT.has(from) && !owns) { filled[k] = filled[from]; continue; }   // a kept color: the terminal takes amux's
+      if (colors[from] !== undefined && _themeHex(colors[from])) filled[k] = _themeHex(colors[from]);
+    }
   }
   if (colors) for (const k of Object.keys(colors)) if (!known.has(k)) warnings.push('"colors.' + k + '" is not a theme token and is ignored.');
+  if (keptSet.length) warnings.push('Text, lines and status colors come from amux, so ' + keptSet.map(k => '"colors.' + k + '"').join(', ') + (keptSet.length > 1 ? ' are' : ' is') + ' not used.');
   if (!errors.length) {
     const c = filled, need = (a, b, min, what, hard) => {
       const r = _themeContrast(c[a], c[b]);
@@ -610,12 +638,12 @@ function themeCss(t) {
   const decl = THEME_TOKENS.map(([k, prop]) => prop + ':' + v.theme.colors[k]).join(';');
   return 'html body,html body.light{' + decl + ';color-scheme:' + v.theme.base + '}';
 }
-// Settings > Branding's color is Amux Dark's accent (applyBranding sets it).
+// Settings > Branding's color is amux Dark's accent (applyBranding sets it).
 let _themeBrandAccent = '';
 function _themeFullCss(th) {
   let css = themeCss(th);
   const b = _themeHex(_themeBrandAccent);
-  if (b && th.id === 'amux-dark') css += 'html body{--accent:' + b + ';--green:' + b + '}';
+  if (b && th.id === 'amux-dark') css += 'html body{--accent:' + b + '}';   // the accent only: green means Done
   return css;
 }
 function themeSetBrandAccent(color) {
@@ -2386,9 +2414,9 @@ function showConnHistory() {
   const shown = eps.filter((_, i) => kinds[i] !== 'blip');
   let rows = '';
   if (!eps.length) {
-    rows = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-2-5) var(--space-0-5);">No interruptions recorded on this device since ' + _fmtClock(_CONN_SESSION_START) + '. Solid connection. 🟢</div>';
+    rows = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-2-5) var(--space-0-5);">No interruptions recorded on this device since ' + _fmtClock(_CONN_SESSION_START) + '. Solid connection. ' + _icon('circle-check', 'ic-ok') + '</div>';
   } else if (!shown.length) {
-    rows = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-2-5) var(--space-0-5);">No outages on this device since ' + _fmtClock(_CONN_SESSION_START) + '. Solid connection. 🟢</div>';
+    rows = '<div style="color:var(--dim);font-size:var(--fs-lg);padding:var(--space-2-5) var(--space-0-5);">No outages on this device since ' + _fmtClock(_CONN_SESSION_START) + '. Solid connection. ' + _icon('circle-check', 'ic-ok') + '</div>';
   } else {
     rows = shown.map(ep => {
       const kind = _connEpisodeKind(ep, _now);
@@ -2396,7 +2424,7 @@ function showConnHistory() {
       const dur = _fmtDur((ep.end || _now) - ep.start);
       const isOff = ep.worst === 'offline';
       const sleep = kind === 'sleep';
-      const ico = sleep ? '🌙' : isOff ? '🔴' : '🟡';
+      const ico = sleep ? _icon('moon', 'ic-dim', 'Asleep') : isOff ? _icon('octagon-x', 'ic-err', 'Offline') : _icon('circle-alert', 'ic-warn', 'Degraded');
       const label = ep.worst === 'auth' ? 'Workspace access required'
                   : ep.worst === 'error' ? 'Worker updates unavailable'
                   : sleep ? 'Device asleep or app backgrounded'
@@ -2430,7 +2458,7 @@ function showConnHistory() {
   // that starts flapping should show it as a rising number here.
   const blipHtml = blips.length
     ? '<div style="display:flex;gap:var(--space-2);align-items:baseline;padding:var(--space-1-5) var(--space-0-5);border-top:1px solid var(--border);font-size:var(--fs-md);color:var(--dim);">'
-      + '<span style="flex-shrink:0;">✅</span><div style="flex:1;min-width:0;">'
+      + '<span style="flex-shrink:0;">' + _icon('circle-check', 'ic-ok') + '</span><div style="flex:1;min-width:0;">'
       + blips.length + ' momentary fallback' + (blips.length === 1 ? '' : 's') + ' to polling, under '
       + Math.round(_CONN_BLIP_MS / 1000) + 's each, recovered automatically. Not listed above.</div></div>'
     : '';
@@ -2445,7 +2473,7 @@ function showConnHistory() {
       const timeStr = age < 1 ? 'just now' : age + 'm ago';
       const uncertain = _outboxUncertainMessage(q);
       const blocked = q.state === 'blocked' && !uncertain;
-      const ico = blocked ? '🔴' : uncertain ? '🟡' : '⏳';
+      const ico = blocked ? _icon('octagon-x', 'ic-err', 'Failed') : uncertain ? _icon('circle-alert', 'ic-warn', 'Checking') : _icon('clock', 'ic-dim', 'Queued');
       const status = blocked ? 'failed' : uncertain ? 'checking' : 'queued';
       const dismissId = 'conn-dismiss-' + esc(q.id);
       return '<div style="display:flex;gap:var(--space-2);align-items:baseline;padding:var(--space-1) var(--space-0-5);font-size:var(--fs-md);">'
@@ -2460,7 +2488,7 @@ function showConnHistory() {
     }).join('');
     const draftRows = drafts.map(d =>
       '<div style="display:flex;gap:var(--space-2);align-items:baseline;padding:var(--space-1) var(--space-0-5);font-size:var(--fs-md);">'
-        + '<span style="flex-shrink:0;">📝</span>'
+        + '<span style="flex-shrink:0;">' + _icon('file-text', 'ic-dim') + '</span>'
         + '<div style="flex:1;min-width:0;">Create &amp; start ' + esc(d.name) + '</div>'
         + '<span style="color:var(--dim);flex-shrink:0;font-size:var(--fs-sm);">draft</span></div>'
     ).join('');
@@ -2468,7 +2496,7 @@ function showConnHistory() {
     const clipRows = _dictPendingRows.map(c => {
       const age = Math.floor((Date.now() - (c.last || c.started || Date.now())) / 60000);
       return '<div class="conn-clip-row">'
-        + '<span class="conn-clip-ico">' + (c.error ? '🔴' : '🎙') + '</span>'
+        + '<span class="conn-clip-ico">' + (c.error ? _icon('octagon-x', 'ic-err', 'Failed') : _icon('mic', 'ic-dim')) + '</span>'
         + '<div class="conn-clip-body"><div>' + esc(_dictClipLabel(c)) + '</div>'
         + (c.error ? '<div class="conn-clip-err">' + esc(c.error).substring(0, 100) + '</div>' : '')
         + '</div>'
@@ -3748,7 +3776,7 @@ function _themeDialogRender() {
       <span class="theme-name">${esc(t.name)}<span class="ui-help"> ${t.base === 'light' ? 'Light' : 'Dark'}${t.builtin ? '' : ' · yours'}${on ? ' · in use' : ''}</span></span>
       <span class="theme-actions">
         <button class="btn" onclick="_themePreviewToggle('${id}')" aria-pressed="${prev}">${prev ? 'End preview' : 'Preview'}</button>
-        <button class="btn${on ? '' : ' primary'}" onclick="_themeUse('${id}')" ${on ? 'disabled' : ''}>${on ? 'In use' : 'Use'}</button>
+        <button class="btn" onclick="_themeUse('${id}')" ${on ? 'disabled' : ''}>${on ? 'In use' : 'Use'}</button>
         <button class="btn" onclick="_themeEdit('${id}')">${t.builtin ? 'Copy' : 'Edit'}</button>
         <button class="btn" onclick="_themeDownload('${id}')">Export</button>
         ${t.builtin ? '' : `<button class="btn danger" onclick="_themeDelete('${id}')">Delete</button>`}
@@ -3815,7 +3843,8 @@ function _themeEditOpen(doc, isNew) {
       <label class="theme-field"><span>Name</span><input class="input" id="theme-edit-name" maxlength="60" value="${esc(doc.name || '')}"></label>
       <label class="theme-field"><span>Base</span><select class="input" id="theme-edit-base"><option value="dark">Dark</option><option value="light">Light</option></select></label>
     </div>
-    <div class="theme-edit-grid">${THEME_TOKENS.map(([k, , label, req]) => `<label class="theme-color" for="theme-c-${k}">
+    <p class="ui-help theme-kept-note">Text, lines and status colors come from amux, so they read the same in every theme.</p>
+    <div class="theme-edit-grid">${THEME_TOKENS.filter(([k]) => !THEME_KEPT.has(k) || _themeOwnsKept(doc.id)).map(([k, , label, req]) => `<label class="theme-color" for="theme-c-${k}">
       <input type="color" id="theme-c-${k}" data-k="${k}" value="${esc(_themeHex(doc.colors[k]) || '#000000')}"><!-- design-tokens: allow (input type=color needs hex) -->
       <span>${esc(label)}${req ? '' : ' <span class="ui-help">(optional)</span>'}</span>
       <input class="input theme-hex" data-k="${k}" aria-label="${esc(label)} hex" value="${esc(doc.colors[k] || '')}" spellcheck="false"></label>`).join('')}</div>
@@ -11629,7 +11658,7 @@ function _renderBranchBadge(name, sessionBranch) {
   const isMain = _isBranchMain(displayBranch);
   const cls = gi && gi._conflict ? 'conflict' : isMain ? 'on-main' : 'on-branch';
   const tip = gi && gi._conflict ? 'Another worker shares this branch — risk of conflicts' : isMain ? 'On main — click to create a worker branch' : 'Worker branch';
-  const conflictWarn = gi && gi._conflict ? ' ⚠' : '';
+  const conflictWarn = gi && gi._conflict ? ' ' + _icon('triangle-alert', 'ic-warn', 'Conflict') : '';
   return `<div class="card-dir"><span class="branch-badge ${cls}" onclick="event.stopPropagation();showBranchPopover('${name}',event)" title="${tip}">⎇ ${esc(displayBranch)}${conflictWarn}</span></div>`;
 }
 
@@ -30198,7 +30227,7 @@ function _abLoadPos(url) {
 
 function _abUpdateMediaSession(title) {
   if (!('mediaSession' in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: title || 'Amux Audio', artist: 'Amux' });
+  navigator.mediaSession.metadata = new MediaMetadata({ title: title || 'amux audio', artist: 'amux' });
   navigator.mediaSession.setActionHandler('play', () => _abKeeper.play());
   navigator.mediaSession.setActionHandler('pause', () => _abKeeper.pause());
   navigator.mediaSession.setActionHandler('seekbackward', () => { _abAudio.currentTime = Math.max(0, _abAudio.currentTime - 15); });
@@ -44553,7 +44582,7 @@ function _mdaiSrcHtml(prefix) {
   const rows = list.map((s, i) => {
     const id = n => prefix + '-' + n + '-' + i;
     const e = edges[i] && edges[i].raw === s.path ? edges[i] : null;
-    const label = s.kind === 'messages' ? 'Amux message history' : s.kind === 'mdai' ? 'Another .mdai node' : 'File or folder';
+    const label = s.kind === 'messages' ? 'amux message history' : s.kind === 'mdai' ? 'Another .mdai node' : 'File or folder';
     let fields = '';
     if (s.kind === 'messages') {
       const b = _mdaiMsgParse(s.path) || { days: '30', limit: '', offset: '', kb: '', q: '', session: '' };
@@ -44581,7 +44610,7 @@ function _mdaiSrcHtml(prefix) {
   }).join('');
   return (list.length ? rows : '<div class="mdai-src-none">No sources yet. The model will only see the instruction.</div>')
     + '<div class="mdai-add-row">'
-    + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'messages\')">+ Amux message history</button>'
+    + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'messages\')">+ amux message history</button>'
     + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'path\')">+ File or folder</button>'
     + '<button type="button" class="btn" onclick="_mdaiSrcAdd(' + _mdaiQ(prefix) + ',\'mdai\')">+ Another .mdai</button></div>' + dl;
 }
@@ -48840,14 +48869,16 @@ function _applyWorkersPerRow() {
 
 // UI font (Ethan, 2026-10-14: "allow me to swap between: Geist, inter and IBM
 // plex sans"). Per device, like zoom. index.html applies it before first paint.
-const _UI_FONTS = { geist: 'Geist', inter: 'Inter', plex: 'IBM Plex Sans' };
+// IBM Plex Sans is the default (amux.io/brand), so '' means Plex and System is
+// a choice of its own. 'plex' predates that and now means the default.
+const _UI_FONTS = { geist: 'Geist', inter: 'Inter', system: '' };
 function saveUiFont(val) {
   const v = Object.prototype.hasOwnProperty.call(_UI_FONTS, val) ? val : '';
   try { v ? localStorage.setItem('amux_font', v) : localStorage.removeItem('amux_font'); } catch (e) {}
   if (v) document.documentElement.dataset.font = v; else delete document.documentElement.dataset.font;
   // Say whether the face actually loaded: a 404 or a blocked font falls back
   // to the system stack silently, which would read as "the setting does nothing".
-  if (v && document.fonts && document.fonts.load) {
+  if (v && _UI_FONTS[v] && document.fonts && document.fonts.load) {
     document.fonts.load('400 14px "' + _UI_FONTS[v] + '"').then(faces => {
       const ok = faces.length > 0;
       if (!ok) showToast(_UI_FONTS[v] + ' did not load; showing the system font');
@@ -63861,11 +63892,13 @@ async function _initWsTermPane(pid) {
   const container = document.getElementById(sid + '-body');
   if (!container) return;
 
+  try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal font: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
+
   const term = new Terminal({
     cursorBlink: true,
     cursorStyle: 'block',
     fontSize: 13,
-    fontFamily: "'JetBrains Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
     theme: _xtermTheme(),
     scrollback: 5000,
     allowProposedApi: true,
@@ -65444,10 +65477,19 @@ function _timeSince(ts) {
   return Math.floor(s/3600) + 'h ago';
 }
 
+// Icons (amux.io/brand, Icons): Lucide (ISC), stroke drawn in the current text
+// color so every theme recolors them. A status has its own shape as well as its
+// color. The owner's toolbar symbols are not replaced (docs/ui-style-guide.md).
+const _LUCIDE = {"triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/>","circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","octagon-x": "<path d=\"m15 9-6 6\"/><path d=\"M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z\"/><path d=\"m9 9 6 6\"/>","loader": "<path d=\"M12 2v4\"/><path d=\"m16.2 7.8 2.9-2.9\"/><path d=\"M18 12h4\"/><path d=\"m16.2 16.2 2.9 2.9\"/><path d=\"M12 18v4\"/><path d=\"m4.9 19.1 2.9-2.9\"/><path d=\"M2 12h4\"/><path d=\"m4.9 4.9 2.9 2.9\"/>","circle-dashed": "<path d=\"M10.1 2.182a10 10 0 0 1 3.8 0\"/><path d=\"M13.9 21.818a10 10 0 0 1-3.8 0\"/><path d=\"M17.609 3.721a10 10 0 0 1 2.69 2.7\"/><path d=\"M2.182 13.9a10 10 0 0 1 0-3.8\"/><path d=\"M20.279 17.609a10 10 0 0 1-2.7 2.69\"/><path d=\"M21.818 10.1a10 10 0 0 1 0 3.8\"/><path d=\"M3.721 6.391a10 10 0 0 1 2.7-2.69\"/><path d=\"M6.391 20.279a10 10 0 0 1-2.69-2.7\"/>","moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>","file-text": "<path d=\"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z\"/><path d=\"M14 2v4a2 2 0 0 0 2 2h4\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","clock": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/>","mic": "<path d=\"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><line x1=\"12\" x2=\"12\" y1=\"19\" y2=\"22\"/>"};
+function _icon(name, cls, label) {
+  const body = _LUCIDE[name] || '';
+  const a = label ? ' role="img" aria-label="' + esc(label) + '"' : ' aria-hidden="true"';
+  return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
+}
 function renderDebugInfo() {
   const el = document.getElementById('debug-info');
   if (!el) return;
-  const mode = !online ? '🔴 Offline' : _liveSSE ? '🟢 Live (SSE)' : '🟡 Polling (5s)';
+  const mode = !online ? _icon('octagon-x', 'ic-err') + ' Offline' : _liveSSE ? _icon('circle-check', 'ic-ok') + ' Live (SSE)' : _icon('circle-alert', 'ic-warn') + ' Polling (5s)';
   const rows = [
     ['Mode', mode],
     ['Last data', _timeSince(_lastDataTime)],
@@ -66047,7 +66089,7 @@ async function loadBranding() {
 function applyBranding(d) {
   const name = d.name || 'amux';
   const tagline = d.tagline || 'Claude Code Multiplexer';
-  const color = d.color || '#3fb950';   // design-tokens: allow (the brand color is stored data; this is its default)
+  const color = d.color || '#14ffec';   // design-tokens: allow (the brand color is stored data; this is its default, the brand teal)
   // Header
   const nameEl = document.getElementById('brand-name-header');
   if (nameEl) nameEl.textContent = name;
@@ -66077,7 +66119,7 @@ function applyBranding(d) {
     }
   }
   // Accent color
-  themeSetBrandAccent(color);
+  themeSetBrandAccent(d.color || '');   // only a color someone set overrides the theme's accent
   // Favicon
   if (d.icon_url) {
     const _v = '?v=' + Date.now();
@@ -66122,7 +66164,7 @@ async function saveBranding() {
   const color = document.getElementById('brand-color-input').value;
   if (name) body.name = name;
   if (tagline) body.tagline = tagline;
-  if (color && color !== '#3fb950') body.color = color;   // design-tokens: allow (brand data default)
+  if (color && color !== '#14ffec') body.color = color;   // design-tokens: allow (brand data default)
   // Include empty strings to clear values
   if (!name && _brandData.name) body.name = '';
   if (!tagline && _brandData.tagline) body.tagline = '';
@@ -73267,12 +73309,13 @@ async function _termConnect() {
     _termId = null;
   }
 
+  try { await document.fonts.load('400 13px "IBM Plex Mono"'); } catch (e) { console.warn('[amux] terminal font: IBM Plex Mono did not load; the grid is measured in the fallback face', e); }   // measure the grid in the real face
   // Create xterm.js instance
   _term = new Terminal({
     cursorBlink: true,
     cursorStyle: 'block',
     fontSize: fontSize,
-    fontFamily: "'JetBrains Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
+    fontFamily: "'IBM Plex Mono', 'Menlo', 'Monaco', 'Courier New', monospace",
     theme: _xtermTheme(),
     scrollback: 10000,
     allowProposedApi: true,
@@ -77618,7 +77661,7 @@ async function _bwSaveRouting() {
     const response = await fetch('/api/browser/routing/config', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
     const d = await response.json(); if (!response.ok) throw new Error(d.error || 'Save failed');
     _bwRouteConfig = d.config;
-    document.getElementById('bw-routing-status').textContent = 'Saved: Amux → ' + (c.chrome_profile ? 'CDP ' + c.chrome_profile : 'CDP unconfigured') + (c.allow_cua ? ' → CUA' : '');
+    document.getElementById('bw-routing-status').textContent = 'Saved: amux → ' + (c.chrome_profile ? 'CDP ' + c.chrome_profile : 'CDP unconfigured') + (c.allow_cua ? ' → CUA' : '');
   } catch(e) { document.getElementById('bw-routing-status').textContent = 'Save failed: ' + e.message; }
 }
 async function _bwAdvanceRouting() {

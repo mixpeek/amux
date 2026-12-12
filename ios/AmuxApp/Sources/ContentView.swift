@@ -10,7 +10,7 @@ struct ContentView: View {
         // The others stay loaded underneath, hidden from touch and VoiceOver, so switching
         // back to one is instant and keeps the view the owner left from.
         ZStack {
-            Color(red: 0.051, green: 0.067, blue: 0.09).ignoresSafeArea()
+            Color(red: 0.129, green: 0.129, blue: 0.129).ignoresSafeArea()
             ForEach(serverManager.panes.panes) { pane in
                 let active = pane.key == serverManager.panes.active?.key
                 ServerPaneView(pane: pane, isActive: active, showSettings: $showSettings)
@@ -181,7 +181,7 @@ struct ServerPaneView: View {
             .contentShape(Rectangle())
         }
         .background(Color.orange.opacity(0.18).ignoresSafeArea(edges: .top))
-        .background(Color(red: 0.051, green: 0.067, blue: 0.09).ignoresSafeArea(edges: .top))
+        .background(Color(red: 0.129, green: 0.129, blue: 0.129).ignoresSafeArea(edges: .top))
         .accessibilityLabel(OfflineCopy.label(savedAt: badge.savedAt) + ". Retry or switch server")
         .accessibilityIdentifier("offline-badge")
     }

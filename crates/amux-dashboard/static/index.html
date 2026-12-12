@@ -32,7 +32,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>/* UI font before first paint: no flash of the system font */try{var f=localStorage.getItem('amux_font');if(f)document.documentElement.dataset.font=f;}catch(e){}</script>
+<script>/* UI font before first paint: no flash of the system font. 'plex' was a choice before Plex became the default, so it now means the default. */try{var f=localStorage.getItem('amux_font');if(f==='plex'){localStorage.removeItem('amux_font');f=null;}if(f)document.documentElement.dataset.font=f;}catch(e){}</script>
 <script>/* The active theme before first paint (app.js themeActivate caches its CSS) */try{var t=JSON.parse(localStorage.getItem('amux_theme_css')||'null');if(t&&t.css){var e=document.createElement('style');e.id='amux-theme-vars';e.textContent=t.css;document.head.appendChild(e);}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -45,7 +45,7 @@
      on the next COLD start of the installed app. -->
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0d1117"><!-- design-tokens: allow (browser chrome; themeActivate sets it from --bg) -->
+<meta name="theme-color" content="#212121"><!-- design-tokens: allow (browser chrome; themeActivate sets it from --bg) -->
 <link rel="manifest" href="/manifest.json">
 <title>amux</title>
 <script>
@@ -600,7 +600,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
           <p>These actions apply only to this server. Tokens and keys are never saved in the connection list.</p>
           <pre id="connection-security-status">Open Connect to read active security status.</pre>
           <button class="btn" onclick="_connectionSecurityLoad()">Refresh security status</button>
-          <p class="connection-help">Use <code>auth_token</code> from this server’s active Amux home. This is not a provider API key or invite token.</p>
+          <p class="connection-help">Use <code>auth_token</code> from this server’s active amux home. This is not a provider API key or invite token.</p>
           <label class="connection-control">Owner token
             <input id="connection-owner-token" type="password" autocomplete="off" spellcheck="false" class="search-input" onkeydown="if(event.key==='Enter')_connectionSignIn()">
           </label>
@@ -707,10 +707,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
             <label for="settings-font-select" style="font-size:var(--fs-lg);">Font</label>
             <select id="settings-font-select" onchange="saveUiFont(this.value)"
               style="min-height:44px;padding:var(--space-1-5) var(--space-2-5);background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);color:var(--text);font-size:var(--fs-md);">
-              <option value="">System</option>
+              <option value="">IBM Plex Sans (amux)</option>
+              <option value="system">System</option>
               <option value="geist">Geist</option>
               <option value="inter">Inter</option>
-              <option value="plex">IBM Plex Sans</option>
             </select>
           </div>
           <div class="settings-row" style="justify-content:space-between;align-items:center;margin-top:var(--space-2);">
@@ -1967,7 +1967,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <input id="map-tag-name" class="map-modal-input" placeholder="Group name *" autocomplete="off">
     <div class="map-tag-color-row">
       <label>Color:</label>
-      <input type="color" id="map-tag-color" value="#58a6ff"><!-- design-tokens: allow (input type=color needs hex) -->
+      <input type="color" id="map-tag-color" value="#14ffec"><!-- design-tokens: allow (input type=color needs hex) -->
       <span id="map-tag-color-preview" style="font-size:var(--fs-md);color:var(--dim)"></span>
     </div>
     <div class="map-modal-label">Category</div>
@@ -2601,7 +2601,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <!-- Nav row -->
   <div class="bw-row" style="padding-top:var(--space-2);">
     <select id="bw-backend" class="bw-in" style="min-width:104px;max-width:100%;" onchange="_bwOnBackend()" aria-label="Browser operating system and device" title="Browser on the server machine">
-      <option value="">Amux → CDP → CUA</option>
+      <option value="">amux → CDP → CUA</option>
     </select>
     <button id="bw-ios-stop" class="bw-btn" style="display:none;" onclick="_bwStopIos()">Stop Safari</button>
     <select id="bw-profile" class="bw-in" style="min-width:120px;max-width:100%;" onchange="_bwRoutingProfileChanged()" title="Profile identity and purpose — select before Go">
@@ -2626,7 +2626,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
       <button class="bw-btn" onclick="_bwSaveRouting()">Save route</button>
       <button class="bw-btn" onclick="_bwAdvanceRouting()" title="When the browser works but cannot complete the goal, advance to the next configured route without repeating an action">Try next route</button>
     </div>
-    <p style="font-size:var(--fs-sm);color:var(--dim);">Fallback choices are saved per Amux profile. CDP keeps an isolated copy of its matching Chrome account. If the goal remains blocked, try the next route, then observe again. CUA transfers saved cookies; verify live access when opened.</p>
+    <p style="font-size:var(--fs-sm);color:var(--dim);">Fallback choices are saved per amux profile. CDP keeps an isolated copy of its matching Chrome account. If the goal remains blocked, try the next route, then observe again. CUA transfers saved cookies; verify live access when opened.</p>
     <div id="bw-routing-status" role="status" style="font-size:var(--fs-sm);"></div>
   </details>
   <!-- Status / logged-in indicator -->
@@ -4174,7 +4174,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <input id="brand-tagline-input" class="search-input" type="text" placeholder="Tagline (default: Claude Code Multiplexer)" style="width:100%;font-size:var(--fs-sm);padding:var(--space-1-5) var(--space-2);box-sizing:border-box;">
         <div style="display:flex;gap:var(--space-1-5);align-items:center;">
           <label style="font-size:var(--fs-xs);color:var(--dim);flex-shrink:0;">Accent</label>
-          <input id="brand-color-input" type="color" value="#3fb950" style="width:32px;height:24px;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;cursor:pointer;"><!-- design-tokens: allow (input type=color needs hex) -->
+          <input id="brand-color-input" type="color" value="#14ffec" style="width:32px;height:24px;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;cursor:pointer;"><!-- design-tokens: allow (input type=color needs hex) -->
           <span id="brand-color-hex" style="font-size:var(--fs-xs);font-family:var(--font-mono);color:var(--dim);">#3fb950</span><!-- design-tokens: allow (shows the brand color value) -->
         </div>
         <div style="display:flex;gap:var(--space-1-5);">
