@@ -24486,7 +24486,13 @@ function _peekPromptNormalized(text) {
   // the "[amux-origin:" marker, was what the text started with).
   return String(text || '').replace(glyph, '')
     .replace(/^\s*<pasted_content\b[^>]*>\s*/i, '').replace(/\s*<\/pasted_content\b[^>]*>\s*$/i, '')
-    .replace(/^\[\d{1,2}:\d{2}(?:\s*[AP]M)?\]\s*/i, '').replace(/\s+/g, ' ').trim();
+    .replace(/^\[\d{1,2}:\d{2}(?:\s*[AP]M)?\]\s*/i, '').replace(/\s+/g, ' ').trim()
+    // CLAUDE CODE FOLDS A LONG PROMPT when it redraws at another width (Ethan,
+    // 2026-12-12 1:00 PM: a queued message read Human in peek and Unclassified
+    // after `amux attach`, drawn as its first lines and "… +5 lines"). The
+    // marker is not the sender's text; without it the drawn part is a prefix
+    // of the recorded message and matches it.
+    .replace(/\s*…\s*\+\d+\s+lines?(?:\s*\([^)]*\))?$/i, '');
 }
 // CLASSIFICATION MUST NOT WAIT ON THE MESSAGES TAB'S FULL PAGE.
 // _peekMessagesLoad fetches 200 rows so the tab can render, and under fleet
