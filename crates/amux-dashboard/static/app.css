@@ -8895,7 +8895,7 @@ body.light .bd-answer-head { color: var(--orange); }
 /* One row on a phone (css-mobile.md): the three answers share the width. */
 @media (max-width: 600px) {
   .bd-answer-actions { flex-wrap: nowrap; }
-  .bd-answer-actions .btn { flex: 1 1 0; min-width: 0; padding-left: var(--space-1-5); padding-right: var(--space-1-5); white-space: nowrap; }
+  .bd-answer-actions .btn { flex: 1 1 auto; min-width: 0; padding-left: var(--space-2); padding-right: var(--space-2); white-space: nowrap; }
 }
 .bd-answer-to { font-size: var(--fs-sm); color: var(--dim); }
 /* The queue sits in the box's head row (one row of actions below on a phone). */

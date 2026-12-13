@@ -213,6 +213,9 @@ test('answering a card opens the next one waiting on you; skip and the end of th
   const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#bd-answer .bd-answer-actions button')]
     .map(b => Math.round((b as HTMLElement).getBoundingClientRect().top))).size);
   expect(rows, 'the answer actions are one row').toBe(1);
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('#bd-answer .bd-answer-actions button')]
+    .filter(b => (b as HTMLElement).scrollWidth > (b as HTMLElement).clientWidth + 1).map(b => b.textContent));
+  expect(clipped, 'no answer label is cut off').toEqual([]);
 
   // Approve: the next card opens with its answer box, and the toast says both.
   await page.click('#bd-answer-approve');
