@@ -2597,6 +2597,16 @@ worktree_trash_delete_bg() { # [reaped into it this tick]
   echo "mac-cleanup: worktree trash: $now reaped this tick moved there; $n entr(ies) in $t, deleting in the background (pid $pid, nice 15, outside the tick's budget) (verdict=worktree_trash_delete_started)"
 }
 
+# wt_list_once <toplevel> <cache dir>: `git worktree list --porcelain`, read once
+# per repository per tick. A worktree this tick removes stays listed; the list is
+# only read to confirm a candidate is a real worktree, and `git worktree remove`
+# re-checks it.
+wt_list_once() {
+  local f="$2/$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_')"
+  [ -f "$f" ] || git -C "$1" worktree list --porcelain > "$f" 2>/dev/null || true
+  cat "$f"
+}
+
 reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local roots=$1 idle_h=$2 dry=${3:-0}
   local cands lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
@@ -2605,6 +2615,9 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
   cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
+  # One `git worktree list` per repository per tick, not per candidate: 1.1 s
+  # each on mixpeek's 208 worktrees, a third of a judgment (RCA 20261213-071129).
+  local wtlists; wtlists=$(mktemp -d "${TMPDIR:-/tmp}/wt-lists.XXXXXX")
   find_detached_worktrees "$roots" "$WORKTREE_DEPTH" "$WORKTREE_SCAN_S" > "$cands"
   sort -u "$cands" -o "$cands"
   judged_now=$(mktemp "${TMPDIR:-/tmp}/wt-judged.XXXXXX")
@@ -2620,7 +2633,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   if $LSOF_CMD > "$lsofsnap" 2>/dev/null && [ -s "$lsofsnap" ]; then :; else handles=UNMEASURED; fi
   if [ "$handles" = UNMEASURED ]; then
     echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE}, open handles UNMEASURED (lsof produced nothing): reaped 0, nothing is deleted without it"
-    rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:-}"; return 0
+    rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:-}"; rm -rf -- "${wtlists:?}"; return 0
   fi
   while IFS= read -r d; do
     [ -d "$d" ] || continue
@@ -2647,7 +2660,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       case "$wt_line" in worktree\ *) wt_path=${wt_line#worktree } ;; *) continue ;; esac
       real_wt=$(cd "$wt_path" 2>/dev/null && pwd -P) || continue
       if [ "$real_wt" = "$real_d" ]; then found_self=yes; break; fi
-    done < <(git -C "$toplevel" worktree list --porcelain 2>/dev/null)
+    done < <(wt_list_once "$toplevel" "$wtlists")
     [ "$found_self" = yes ] || { n_notreal=$((n_notreal+1)); continue; }
     head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
     [ -n "$head" ] || { n_dirty=$((n_dirty+1)); continue; }
@@ -2717,7 +2730,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
         !($2 in now) && ($2 in cur)' "$judged_db"
     } > "$judged_db.tmp.$$" && mv -f "$judged_db.tmp.$$" "$judged_db"
   fi
-  rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:?}"
+  rm -f -- "${cands:?}" "${lsofsnap:?}" "${judged_now:?}"; rm -rf -- "${wtlists:?}"
 }
 
 # ── Claude Code session temp dirs (DESKT-77) ────────────────────────────────
@@ -3986,6 +3999,21 @@ effective_target_idle_h() { # <disk_free_gb> <normal_h> <tight_free_gb> <tight_h
   awk -v f="$1" -v n="$2" -v t="$3" -v h="$4" 'BEGIN{ if (f >= 0 && f < t && h < n) print h; else print n }'
 }
 
+# arm_plan_for_disk <free_gb> <floor_gb> <plan>: with the disk under its floor,
+# the worktrees arm moves to the front of the plan at WORKTREE_TIGHT_WEIGHT, and
+# the tick runs it before the cargo-target arm (Mac RCA 20261213-071129). It ran
+# last on a weight of 50: each hourly tick judged about 20 of 101-118 detached
+# checkouts (about 3.5 s each), reaped 0-7, and skipped the arm outright when the
+# arms before it used the time, while lanes made a 4.3 GB checkout every 15-30
+# minutes and free fell 30 G an hour. The cargo-target arm found nothing then.
+arm_plan_for_disk() {
+  awk -v f="$1" -v t="$2" -v plan="$3" -v w="${WORKTREE_TIGHT_WEIGHT:-150}" 'BEGIN{
+    if (!(f >= 0 && f < t)) { print plan; exit }
+    n = split(plan, e, " "); out = "worktrees:" w
+    for (i = 1; i <= n; i++) if (e[i] !~ /^worktrees:/ && e[i] != "") out = out " " e[i]
+    print out }'
+}
+
 [ "${AMUX_CLEANUP_LIB_ONLY:-0}" = "1" ] && return 0 2>/dev/null
 
 # Counters the cleanup arms set. Zero here, because tick_arm can skip any arm and
@@ -4189,6 +4217,14 @@ tgt_idle=$(effective_target_idle_h "$tgt_free" "$TARGET_IDLE_H" "$TARGET_TIGHT_F
 if [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then
   echo "mac-cleanup: disk tight (${tgt_free}G free, under ${TARGET_TIGHT_FREE_GB}G): build output idle ${tgt_idle}h is reclaimable this tick, not ${TARGET_IDLE_H}h"
 fi
+WORKTREES_RAN=0
+plan_now=$(arm_plan_for_disk "$tgt_free" "$DISK_FLOOR_GB" "$TICK_ARM_PLAN")
+if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
+  TICK_ARM_PLAN=$plan_now
+  echo "mac-cleanup: disk under its ${DISK_FLOOR_GB}G floor (${tgt_free}G free): the worktrees arm runs first, at ${WORKTREE_TIGHT_WEIGHT:-150} of the plan (verdict=worktree_arm_first_disk_tight)"
+  tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
+  WORKTREES_RAN=1
+fi
 tick_arm "cargo targets" TARGET_SCAN_S TARGET_BUDGET_S && reap_idle_cargo_targets "$TARGET_ROOTS" "$tgt_idle" "$DRY"
 tick_arm "superseded artifacts" TARGET_SCAN_S TARGET_BUDGET_S && superseded_keep "$SUPERSEDED_KEEP" "$TARGET_KEEP" "$(( ${AMUX_CARGO_MAX_TARGET_GB:-64} * 1048576 ))" \
   && prune_superseded_artifacts "$TARGET_ROOTS" "$SUPERSEDED_KEEP_EFFECTIVE" "$SUPERSEDED_MIN_AGE_MIN" "$DRY" "$TARGET_BUDGET_S" \
@@ -4227,7 +4263,7 @@ if [ "$vm_level" -ge 2 ]; then stop_idle_vms "$DRY" "memory pressure $vm_level";
 elif [ "$tgt_idle" != "$TARGET_IDLE_H" ]; then stop_idle_vms "$DRY" "disk under ${TARGET_TIGHT_FREE_GB}G"; fi
 # The scan is capped with the budget (Mac self RCA 20261127-095953): only the
 # budget was, so a 60s scan ran on a 23-28s share and skipped the census after it.
-tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
+[ "$WORKTREES_RAN" = 1 ] || { tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"; }
 
 # ── act: thin APFS local snapshots when the disk is tight ────────────────────
 disk_free_gb=$(df -k /System/Volumes/Data 2>/dev/null | awk 'NR==2{ printf "%.1f", $4/1048576 }')
