@@ -260,8 +260,8 @@ check "and not via the trash" "no" "$(yn grep -q 'moved to the trash' "$FIX/out1
 echo "-- disk under its floor: the worktrees arm leads the plan (RCA 20261213-071129)"
 P="cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 worktrees:50 fseventsd_churn_census:20"
 check "over the floor: the plan is unchanged" "$P" "$(arm_plan_for_disk 180.0 150 "$P")"
-check "under the floor: worktrees first at 150, nothing else moved or lost" \
-  "worktrees:150 cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 fseventsd_churn_census:20" "$(arm_plan_for_disk 72.0 150 "$P")"
+check "under the floor: worktrees first at 600, nothing else moved or lost" \
+  "worktrees:600 cargo_targets:75 superseded_artifacts:75 claude_tmp:100 user_tmp:30 lane_tmp:30 fseventsd_churn_census:20" "$(arm_plan_for_disk 72.0 150 "$P")"
 check "an unmeasured disk (-1) leaves the plan alone" "$P" "$(arm_plan_for_disk -1 150 "$P")"
 check "WORKTREE_TIGHT_WEIGHT sets the weight" "worktrees:400 cargo_targets:75" "$(WORKTREE_TIGHT_WEIGHT=400 arm_plan_for_disk 10 150 "cargo_targets:75 worktrees:50")"
 

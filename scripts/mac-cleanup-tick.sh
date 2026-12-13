@@ -4006,8 +4006,10 @@ effective_target_idle_h() { # <disk_free_gb> <normal_h> <tight_free_gb> <tight_h
 # checkouts (about 3.5 s each), reaped 0-7, and skipped the arm outright when the
 # arms before it used the time, while lanes made a 4.3 GB checkout every 15-30
 # minutes and free fell 30 G an hour. The cargo-target arm found nothing then.
+# 600, not 150: at 150 the first tick after bb97508c2 gave it 57 s of the 185 s
+# left, its scan took nearly all of that, and it judged 2 of 114.
 arm_plan_for_disk() {
-  awk -v f="$1" -v t="$2" -v plan="$3" -v w="${WORKTREE_TIGHT_WEIGHT:-150}" 'BEGIN{
+  awk -v f="$1" -v t="$2" -v plan="$3" -v w="${WORKTREE_TIGHT_WEIGHT:-600}" 'BEGIN{
     if (!(f >= 0 && f < t)) { print plan; exit }
     n = split(plan, e, " "); out = "worktrees:" w
     for (i = 1; i <= n; i++) if (e[i] !~ /^worktrees:/ && e[i] != "") out = out " " e[i]
@@ -4221,7 +4223,7 @@ WORKTREES_RAN=0
 plan_now=$(arm_plan_for_disk "$tgt_free" "$DISK_FLOOR_GB" "$TICK_ARM_PLAN")
 if [ "$plan_now" != "$TICK_ARM_PLAN" ]; then
   TICK_ARM_PLAN=$plan_now
-  echo "mac-cleanup: disk under its ${DISK_FLOOR_GB}G floor (${tgt_free}G free): the worktrees arm runs first, at ${WORKTREE_TIGHT_WEIGHT:-150} of the plan (verdict=worktree_arm_first_disk_tight)"
+  echo "mac-cleanup: disk under its ${DISK_FLOOR_GB}G floor (${tgt_free}G free): the worktrees arm runs first, at ${WORKTREE_TIGHT_WEIGHT:-600} of the plan (verdict=worktree_arm_first_disk_tight)"
   tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S && reap_idle_worktrees "$WORKTREE_ROOTS" "$WORKTREE_IDLE_H" "$DRY"
   WORKTREES_RAN=1
 fi
