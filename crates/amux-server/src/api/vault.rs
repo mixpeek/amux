@@ -869,6 +869,25 @@ pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
   return { url: location.href, errors, heading, success, failed, fields: errors.length ? fields() : [] };
 })()"#;
 
+/// The submit outcome from what one read of the page showed, in rank order
+/// (land review F1, F2): an error, a success heading, a failure heading or
+/// address, a new page. None means keep watching.
+fn decide_order_outcome(has_error: bool, success: bool, failed: bool, moved: bool, timed_out: bool) -> Option<&'static str> {
+    if has_error {
+        Some("rejected")
+    } else if success {
+        Some("confirmed")
+    } else if failed {
+        Some("rejected")
+    } else if moved {
+        Some("confirmed")
+    } else if timed_out {
+        Some("unconfirmed")
+    } else {
+        None
+    }
+}
+
 /// An address that names a failed or abandoned checkout (a cancel_url, a
 /// /payment-failed page). Read on the path, never the query.
 fn failure_address(url: &str) -> bool {
@@ -922,21 +941,17 @@ async fn order_outcome(
         let moved = !now.is_empty() && !before.is_empty() && page_of(&now) != page_of(before);
         // A REFUSAL OUTRANKS A NEW PAGE (land review F1): a checkout that
         // declines can redirect to its cancel or failure page, and that is a
-        // move. An error on the page, a failure heading, or a failure address
-        // is `rejected` before anything counts as confirmed.
+        // move. In order: an error on the page or in a payment frame is
+        // `rejected`; a success heading is `confirmed`, even one that also
+        // says "you can cancel anytime" (land review F2); a failure heading
+        // or a failure address is `rejected`; then a new page is `confirmed`.
+        let success = last["success"].as_bool() == Some(true);
         let failed = last["failed"].as_bool() == Some(true) || failure_address(&now);
-        if failed && errors.is_empty() {
+        let outcome = decide_order_outcome(!errors.is_empty(), success, failed, moved,
+            std::time::Instant::now() >= deadline);
+        if outcome == Some("rejected") && errors.is_empty() {
             errors.push(last["heading"].as_str().filter(|h| !h.is_empty()).unwrap_or("the page moved to a failure address").to_string());
         }
-        let outcome = if !errors.is_empty() {
-            Some("rejected")
-        } else if moved || last["success"].as_bool() == Some(true) {
-            Some("confirmed")
-        } else if std::time::Instant::now() >= deadline {
-            Some("unconfirmed")
-        } else {
-            None
-        };
         if let Some(o) = outcome {
             return json!({"outcome": o, "url_after": now, "heading": last["heading"],
                 "page_errors": errors, "fields": if o == "rejected" { json!(fields) } else { json!([]) }, "polls": polls});
@@ -1722,6 +1737,21 @@ mod tests {
         assert!(failure_address("https://shop.example/payment-failed"));
         assert!(!failure_address("https://mixpeek.com/billing/success?session_id=cs_1"));
         assert!(!failure_address("https://shop.example/thanks?note=no-errors"));
+    }
+
+    /// Land review F1 and F2, one read at a time: an error rejects; a success
+    /// heading confirms even when the same heading also matched a failure
+    /// word ("you can cancel anytime"); a failure page rejects though it moved;
+    /// a plain new page confirms; nothing yet keeps watching until time is up.
+    #[test]
+    fn a_submit_outcome_ranks_error_success_failure_then_a_new_page() {
+        //                         error  success failed moved  timed_out
+        assert_eq!(decide_order_outcome(true, true, false, true, false), Some("rejected"));
+        assert_eq!(decide_order_outcome(false, true, true, true, false), Some("confirmed"), "a thank-you heading that mentions cancel");
+        assert_eq!(decide_order_outcome(false, false, true, true, false), Some("rejected"), "a redirect to a cancel page");
+        assert_eq!(decide_order_outcome(false, false, false, true, false), Some("confirmed"));
+        assert_eq!(decide_order_outcome(false, false, false, false, false), None);
+        assert_eq!(decide_order_outcome(false, false, false, false, true), Some("unconfirmed"));
     }
 
     #[test]
