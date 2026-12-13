@@ -600,7 +600,9 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
       expect(ctl.y, 'the controls are the one row below').toBeGreaterThanOrEqual(live.y + live.height - 1);
       expect(ctl.height, 'one row of controls').toBeLessThanOrEqual(130);
       const callBox = (await page.locator('#vx-call').boundingBox())!;
-      expect(callBox.width, 'one big control').toBeGreaterThanOrEqual(80);
+      // Compact on purpose (owner, 2026-12-13: "too much real estate"); still a touch target.
+      expect(callBox.width, 'the call control is a real touch target').toBeGreaterThanOrEqual(44);
+      expect(callBox.width, 'and no longer oversized').toBeLessThanOrEqual(72);
       expect(live.x + live.width).toBeLessThanOrEqual((page.viewportSize()?.width || 375) + 1);
     } else {
       await expect(panel.locator('.vx-side')).toBeVisible();
@@ -892,7 +894,9 @@ test('Converse: per-worker settings stick, an idle call ends itself, typing reac
       const r = await (await request.get(`/api/converse/search?worker=${worker}&q=elephant+purple`, { headers: auth })).json();
       return (r.results || []).length;
     }, { message: 'the saved conversation is found by search', timeout: 15_000 }).toBeGreaterThan(0);
-    await expect.poll(async () => (await (await request.get(`/api/converse/search?worker=${worker}&q=Ends+by+itself`, { headers: auth })).json()).results?.[0]?.match?.where,
+    // A call where nobody spoke is not saved, so the searchable log line is
+    // the one from the saved call ("Auto end is off for this worker").
+    await expect.poll(async () => (await (await request.get(`/api/converse/search?worker=${worker}&q=auto+end+off`, { headers: auth })).json()).results?.[0]?.match?.where,
       { message: 'log events are searchable too', timeout: 10_000 }).toBe('event');
     await page.locator('#vx-search').fill('elephant purple');
     const hit = page.locator('.vx-row.vx-hit').first();
