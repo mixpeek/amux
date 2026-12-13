@@ -311,3 +311,34 @@ The after column is a projection, not a measurement; the next audit after this l
 real `legs_p50_s.load_wait` and the p90 land gate. The compile itself stays open: one shared
 target directory serialises every lane's cargo, and a quieter or dedicated build host is the
 owner's call (money).
+
+### 2026-12-13, second audit: the rust leg was under-reported
+
+The audit again names `rust` slowest (p50 2148 s, e2e 752 s). The legs run beside each other
+(`legs_wall_s` is the longest, not the sum), and the receipts disagree with it. Three lands from
+today's log, in seconds:
+
+| land | `legs_wall_s` | leg `secs` in the receipt (rust / e2e / review) |
+|---|---|---|
+| 17:41 amux-frustrations | 4214 | 2829 / 1209 / 134 |
+| 17:52 amux | 3809 | 1852 / 97 / 425 |
+| 17:26 amux | 1439 | 296 / 1019 / 242 |
+
+In the second row nothing in the receipt accounts for the wall clock: the longest leg is 1852 s and
+the gate waited 3809 s. The likely gap is the Rust leg's lib-harness prebuild
+(`prebuild_lib_harnesses`, one `cargo test --no-run -p <crate> --lib` per package, run before the
+nextest build of the whole workspace): `nextest()` started its timer after it, so the receipt's
+`rust.secs` and the audit's `slowest_land_leg` left it out. The next receipts will confirm or
+refute this. The 17:41 and 17:52 lands also logged a memory-stop retry at half the build jobs.
+
+Nextest's own `Summary [..s]` on recent receipts is 18 to 78 s: nearly all of every Rust leg is
+build and wait, none of it test time.
+
+Change: the leg's timer starts before the prebuild, and a prebuild of 5 s or more logs
+`verdict=rust_prebuild_secs prebuild_s=N`. This fixes the measurement, not the speed; it makes the
+next audit's rust number the real one and names the prebuild's share, which is the cost to attack
+next (candidates: skip the prebuild when memory is `ok`, or build lib and integration binaries in
+one invocation on a host with headroom). No before-and-after speed claim is made for this change.
+
+The 12-13 load-wait cut (1200 s to 300 s, e38496958) has not fired since it landed: the 13 gates
+after it all saw load `ok`, waited 0 to 3 s, so it has no after number yet.

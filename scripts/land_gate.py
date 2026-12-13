@@ -610,13 +610,19 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=os.path.expanduser(
         os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target")))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
+    # t0 starts BEFORE the prebuild: the leg's secs used to start after it, so a
+    # land whose lib-harness prebuild took 20 minutes reported a 5-minute rust leg
+    # while the gate's wall clock said 70 (2026-12-13, docs/design/cicd-two-minutes.md).
+    t0 = time.time()
     scope = build_scope(expr)
     if scope != ["--workspace"]:
         log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
     else:
         prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
+    prebuild_s = time.time() - t0
+    if prebuild_s >= 5:
+        log("verdict=rust_prebuild_secs prebuild_s=%d" % prebuild_s)
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
-    t0 = time.time()
     try:
         r = sh(cmd, cwd=tree, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
