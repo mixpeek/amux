@@ -1187,6 +1187,7 @@
      document glyph, so a reader knows it navigates within, not to the browser. */
   .md-file-link { color: var(--accent); text-decoration: none; border-bottom: 1px dashed var(--accent); cursor: pointer; }
   /* @worker in a markdown file's preview: opens the worker (2026-10-29). */
+  .card-id-link { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; font-weight: 600; }
   .md-worker-link { color: var(--accent); text-decoration: none; font-weight: 600; padding: 0 var(--space-0-5); border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent) 12%, transparent); cursor: pointer; }
   .md-worker-link:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -7770,6 +7771,16 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 #board-view .board-col:not(.col-collapsed) { flex:0 0 310px; min-width:310px; max-width:360px; padding:var(--space-2-5); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-3xl); }
 #board-view .board-col-header { min-height:48px; font-size:var(--fs-2xl); padding:var(--space-0-5) var(--space-1) var(--space-3); }
 #board-view .board-card { border-radius:var(--radius-3xl); padding:var(--space-3-5); margin-bottom:var(--space-2-5); background:var(--card); box-shadow:var(--shadow-sm); }
+/* Active cards stand out: In progress carries an accent edge, a card a worker
+   is on right now keeps its green glow (the rule above would replace it), and
+   one waiting on the owner carries amber. */
+#board-view .board-card--doing { border-left:3px solid var(--accent); }
+#board-view .board-card--needsyou { border-left:3px solid var(--yellow); }
+#board-view .board-card--blocked { border-left:3px solid var(--red); }
+#board-view .board-card.board-card-live { border-color:color-mix(in srgb, var(--green) 55%, transparent); border-left:3px solid var(--green); box-shadow:0 0 0 1px color-mix(in srgb, var(--green) 25%, transparent), 0 0 14px color-mix(in srgb, var(--green) 12%, transparent); }
+#board-view .board-card.board-card-observed { border-left:3px solid var(--yellow); }
+/* A collapsed column's stub reads as one line: "Backlog 876", not "BACKLOG876" or "TO / DO". */
+#board-view .board-col.col-collapsed .board-col-label { white-space:nowrap; margin-right:var(--space-1-5); }
 #board-view .board-card-title { font-size:var(--fs-2xl); font-weight:650; line-height:1.35; letter-spacing:-.02em; padding-top:var(--space-1-5); }
 #board-view .board-card-desc { font-size:var(--fs-lg); line-height:1.45; margin:var(--space-2) 0 var(--space-3); -webkit-line-clamp:3; }
 #board-view .board-card-key { font-family:inherit; font-size:var(--fs-xs); }

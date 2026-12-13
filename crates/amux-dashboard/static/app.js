@@ -31715,14 +31715,21 @@ function _hlSearch(html, query) {
   } catch (e) { return html; }
 }
 
+// CARD IDS ARE LINKS, on every surface that shows text (owner, 2026-12-13:
+// "make sure they're all linked"). An id links when the board has it loaded,
+// or when its prefix is a board's (AMUX-, MF-, BE1-), so a card outside the
+// capped working set still opens: openBoardDetail fetches it. Text inside a
+// link, code or a tag stays as it is.
 function _linkifyCardIds(safeHtml) {
   try {
-    if (typeof boardItems === 'undefined' || !Array.isArray(boardItems) || !boardItems.length) return safeHtml;
-    const ids = new Set(boardItems.map(i => i.id));
-    return safeHtml.replace(/\b([A-Z]{2,8}-\d{1,6})\b/g, (m, id) =>
-      ids.has(id)
-        ? '<a href="javascript:void(0)" onclick="event.stopPropagation();switchView(\'board\');setTimeout(() => openBoardDetail(\'' + id + '\'), 250);" style="color:var(--accent);text-decoration:underline dotted;">' + id + '</a>'
-        : m);
+    const items = (typeof boardItems !== 'undefined' && Array.isArray(boardItems)) ? boardItems : [];
+    if (!items.length) return safeHtml;
+    const ids = new Set(), prefixes = new Set();
+    for (const i of items) { const id = String((i && i.id) || ''); if (id) { ids.add(id); prefixes.add(id.replace(/-\d+$/, '')); } }
+    return String(safeHtml).split(/(<a\b[\s\S]*?<\/a>|<code\b[\s\S]*?<\/code>|<pre\b[\s\S]*?<\/pre>|<[^>]*>)/i).map((seg, n) => n % 2 ? seg
+      : seg.replace(/\b([A-Z][A-Z0-9]{1,7})-(\d{1,6})\b/g, (m, pre) => (ids.has(m) || prefixes.has(pre))
+        ? '<a href="#issue=' + m + '" class="card-id-link" onclick="event.preventDefault();event.stopPropagation();_openIssue(\'' + m + '\')" title="Open ' + m + ' on the board">' + m + '</a>'
+        : m)).join('');
   } catch (e) { return safeHtml; }
 }
 
@@ -59384,6 +59391,15 @@ function _boardWorkerGroupCollapsed(name, items) {
 // title · owner chip · due · status badge, 44px tap target. ONE renderer for
 // the global List view and the peek Board tab, so the two surfaces cannot
 // drift (Ethan 07:17: same UX on both).
+// A status's words. A configured column's label first; then the statuses the
+// server itself sets (needsyou, blocked, armed, quarantined), which have no
+// column on a default board and used to show as a raw id.
+const _BOARD_BUILTIN_STATUS_LABELS = { needsyou: 'Needs you', blocked: 'Blocked', armed: 'Armed', quarantined: 'Quarantined' };
+function _boardStatusLabel(id) {
+  const k = String(id || 'todo');
+  const col = (typeof boardStatuses !== 'undefined' && Array.isArray(boardStatuses)) ? boardStatuses.find(s => s.id === k) : null;
+  return (col && col.label) || _BOARD_BUILTIN_STATUS_LABELS[k] || k;
+}
 function _issueRowHTML(item, opts) {
   opts = opts || {};
   const activity = _boardActivityForCard(item);
@@ -59392,7 +59408,7 @@ function _issueRowHTML(item, opts) {
   const owner = (opts.showOwner && item.session)
     ? '<span class="peek-issue-owner" style="font-size:var(--fs-2xs);color:var(--accent);background:color-mix(in srgb, var(--accent) 12%, transparent);border-radius:var(--radius-lg);padding:1px var(--space-1-5);margin-right:var(--space-1);">' + esc(item.session) + '</span>'
     : '';
-  const badge = '<span class="status-badge" style="background:' + sty.bg + ';color:' + sty.color + ';border:1px solid ' + sty.border + ';font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-xl);">' + esc(item.status || 'todo') + '</span>';
+  const badge = '<span class="status-badge" style="background:' + sty.bg + ';color:' + sty.color + ';border:1px solid ' + sty.border + ';font-size:var(--fs-xs);padding:1px var(--space-1-5);border-radius:var(--radius-xl);">' + esc(_boardStatusLabel(item.status || 'todo')) + '</span>';
   const dot = '<span class="board-status-dot" style="background:' + sty.dot + ';flex:0 0 auto;"></span>';
   const _rq = (typeof _peekIssuesQuery !== 'undefined' && _peekIssuesQuery)
     ? _peekIssuesQuery
@@ -59424,7 +59440,10 @@ function _renderBoardCard(item) {
   const _observedNow = !!(_activity && !_activity.linked);
   // item.session, not the pre-rename item.worker — the dead field rendered
   // 'undefined is working on this right now' in the LIVE tooltip.
-  let h = '<div class="board-card' + (pinned ? ' board-card-pinned' : '') + (_liveNow ? ' board-card-live' : _observedNow ? ' board-card-observed' : '') + '" data-id="' + item.id + '"' + (_liveNow ? ' title="' + esc(item.session) + ' is working on this right now"' : '') + ' onclick="openBoardDetail(\'' + item.id + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">';
+  // The card's status is a class, so the active ones stand out wherever the
+  // card is drawn (owner, 2026-12-13: "make the active issues emphasized").
+  const _stCls = String(item.status || '').replace(/[^a-z0-9_-]/gi, '');
+  let h = '<div class="board-card' + (_stCls ? ' board-card--' + _stCls : '') + (pinned ? ' board-card-pinned' : '') + (_liveNow ? ' board-card-live' : _observedNow ? ' board-card-observed' : '') + '" data-id="' + item.id + '"' + (_liveNow ? ' title="' + esc(item.session) + ' is working on this right now"' : '') + ' onclick="openBoardDetail(\'' + item.id + '\')" oncontextmenu="return _boardCtxMenu(event,\'' + escJs(item.id) + '\')">';
   h += '<div class="board-drag-handle" onclick="event.stopPropagation()" title="Drag to move"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="3.5" cy="2.5" r="1.25"/><circle cx="8.5" cy="2.5" r="1.25"/><circle cx="3.5" cy="6" r="1.25"/><circle cx="8.5" cy="6" r="1.25"/><circle cx="3.5" cy="9.5" r="1.25"/><circle cx="8.5" cy="9.5" r="1.25"/></svg></div>';
   h += '<button class="board-pin-btn' + (pinned ? ' active' : '') + '" onclick="event.stopPropagation();_togglePin(\'' + item.id + '\')" title="' + (pinned ? 'Unpin' : 'Pin to top') + ('">' + _icon('pin') + '</button>');
   const _bq = typeof boardSearchQuery !== 'undefined' ? boardSearchQuery : '';
@@ -59637,7 +59656,16 @@ function _boardBucketByStatus(items) {
   // Synthesised stObjs carry `stray:true` so the header can say what they are
   // rather than passing for a real column.
   return { cols: cols,
-           renderCols: boardStatuses.concat(strayCols.map(id => ({ id: id, label: id, stray: true }))) };
+           renderCols: (() => {
+             // A status the server sets (Needs you, Blocked) is active work, so
+             // its column sits right after In Progress rather than past Discarded.
+             // `server` columns have no gate or delete control: nothing configured them.
+             const extra = strayCols.map(id => ({ id: id, label: _boardStatusLabel(id), stray: !_BOARD_BUILTIN_STATUS_LABELS[id], server: !!_BOARD_BUILTIN_STATUS_LABELS[id] }));
+             const active = extra.filter(c => !c.stray), rest = extra.filter(c => c.stray);
+             const at = boardStatuses.findIndex(c => c.id === 'doing');
+             return at < 0 ? boardStatuses.concat(active, rest)
+               : boardStatuses.slice(0, at + 1).concat(active, boardStatuses.slice(at + 1), rest);
+           })() };
 }
 
 // Fractional position for a card dropped into a column, computed from its DOM
@@ -59782,7 +59810,7 @@ function _renderBoardColumnsInto(host, items, scope) {
     // write a gate for a status that is not in the list, and deleteBoardStatus
     // would try to remove a column that was never configured. Offering either
     // would be a control that cannot do what it says.
-    if (isGlobal && !stObj.stray) {
+    if (isGlobal && !stObj.stray && !stObj.server) {
       const _hasGate = Array.isArray(stObj.gate) && stObj.gate.length;
       html += '<button class="col-gate-btn' + (_hasGate ? ' has-gate' : '') + '" onclick="event.stopPropagation();editStatusGate(\'' + st + ('\')" title="Edit gate checklist for this column">' + _icon('square-check') + '&#xFE0E; Gate</button>');
       if (!builtIn.has(st)) {
@@ -60290,7 +60318,7 @@ function renderBoard() {
     // shared row renderer with the peek Board tab.
     container.classList.remove('board-columns');
     container.classList.add('board-list-mode');
-    const order = ['doing', 'review', 'todo', 'backlog', 'done', 'verified', 'discarded'];
+    const order = ['doing', 'needsyou', 'review', 'todo', 'backlog', 'done', 'verified', 'discarded'];
     const groups = {};
     visible.forEach(i => { const st = _statusCanon(i.status || 'todo'); (groups[st] = groups[st] || []).push(i); });
     let html = '';
@@ -60299,7 +60327,7 @@ function renderBoard() {
       if (!g || !g.length) return;
       const sty = statusStyle(st);
       html += '<div class="board-list-group-head" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2-5) var(--space-1-5) var(--space-1);font-size:var(--fs-sm);font-weight:600;color:' + sty.color + ';text-transform:uppercase;letter-spacing:0.05em;">'
-        + '<span class="board-status-dot" style="background:' + sty.dot + '"></span>' + esc(st)
+        + '<span class="board-status-dot" style="background:' + sty.dot + '"></span>' + esc(_boardStatusLabel(st))
         + '<span style="color:var(--dim);font-weight:400;">' + g.length + '</span></div>';
       html += g.map(i => _issueRowHTML(i, { showOwner: true })).join('');
     });
@@ -62040,6 +62068,10 @@ function boardDetailTab(tab) {
 function _renderDetailStatusBtns() {
   const sty = statusStyle(boardDetailStatus);
   document.getElementById('bd-status-row').innerHTML = '<label class="bd-status-control">Status <select id="bd-status-select" aria-label="Task status" style="background:' + sty.bg + ';color:' + sty.color + '" onchange="boardDetailSetStatus(this.value)">'
+    // The card's own status is always an option: a needsyou card used to show
+    // the first column (Backlog), and Move then sent it there.
+    + (boardStatuses.some(s => s.id === boardDetailStatus) || !boardDetailStatus ? ''
+      : '<option value="' + esc(boardDetailStatus) + '" selected>' + esc(_boardStatusLabel(boardDetailStatus)) + '</option>')
     + boardStatuses.map(s => '<option value="' + esc(s.id) + '"' + (boardDetailStatus === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>').join('')
     + '</select></label><button type="button" class="btn" onclick="boardDetailSave()">Move</button>'
     + (() => {
@@ -63118,7 +63150,7 @@ function _fcInit() {
     eventClick: function(info) {
       const props = info.event.extendedProps;
       if (props._type === 'event') openEventModal(props.evId);
-      else if (props._type === 'issue') { switchView('board'); }
+      else if (props._type === 'issue') { if (props.issueId) _openIssue(props.issueId); else switchView('board'); }
       else if (props._type === 'gcal') openGcalEventModal(info.event);
     },
     // Clicking/selecting an empty slot creates an EVENT (the primary calendar citizen).
@@ -82157,7 +82189,7 @@ function _cvBodyHtml(p) {
   // (_linkifyWorkerNames); a worker it @-mentions links even when it is not in
   // the live list yet. People stay highlighted spans.
   const mentionedWorkers = (p.mentions || []).filter(k => k.indexOf('worker:') === 0).map(k => k.slice(7));
-  h = _linkifyWorkerNames(h, mentionedWorkers);
+  h = _linkifyCardIds(_linkifyWorkerNames(h, mentionedWorkers));
   const names = {};
   (p.mentions || []).forEach(k => { if (k.indexOf('person:') !== 0) return; const n = k.slice(7); names[n.split('@')[0].toLowerCase()] = k; });
   ((_cv.info && _cv.info.people) || []).forEach(pp => { if ((p.mentions || []).includes(pp.key)) names[pp.name.toLowerCase()] = pp.key; });
