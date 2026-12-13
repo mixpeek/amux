@@ -457,11 +457,13 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
            latest reply, as of now. Use proactively.\n\
          - read_terminal: read only. What the terminal shows now. Use when the owner asks what is on screen, \
            what it is running, or when status says it is waiting or blocked and you need the question.\n\
-         - ask_worker: the worker's chat companion, a strong agent with the worker's files, code and tools. \
+         - ask_worker: your own sidecar, a strong agent with the worker's files, code and tools; what it \
+           returns is its answer. \
            It may take a minute. Use it for anything that needs reading, reasoning or research: why \
            something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
-           the companion hears the recent conversation with it. While it works, tell the owner you asked \
+           the sidecar hears the recent conversation with it. While it works, tell the owner you asked \
            and that you will say when it answers.\n\
+         - ask_chat: the worker's Chat tab, where the owner reads it. Only when the owner asks to use the chat.\n\
          - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write. \
            Tasks the owner gives you go on this board, the one shared record; if {worker} has no board, \
            say so and offer enable (records only), never a private list.\n\
@@ -538,7 +540,7 @@ pub(crate) fn ask_worker_tool() -> Value {
     json!({
         "type": "function",
         "name": "ask_worker",
-        "description": "Ask the worker's chat companion, a strong agent with its files, code and tools, a question or a request. It may take a minute. Use for reading, reasoning or research beyond worker_status.",
+        "description": "Ask Converse's own sidecar, a strong agent with the worker's files, code and tools; its answer is the reply. It may take a minute. Use for reading, reasoning or research beyond worker_status.",
         "parameters": {
             "type": "object",
             "properties": {"request": {"type": "string", "description": "The question or request, in plain words."}},
@@ -1756,7 +1758,8 @@ mod tests {
         assert_eq!(td["create_response"], json!(true));
         assert_eq!(s["session"]["audio"]["input"]["noise_reduction"]["type"], json!("near_field"));
         let ins = s["session"]["instructions"].as_str().unwrap();
-        assert!(ins.contains("ask_worker") && ins.contains("tell_worker") && ins.contains("amux_call"));
+        assert!(ins.contains("ask_worker") && ins.contains("ask_chat") && ins.contains("tell_worker") && ins.contains("amux_call"));
+        assert!(ins.contains("your own sidecar"), "the voice knows ask_worker is its sidecar, not the chat");
         assert!(ins.contains("worker_status") && ins.contains("[live update]"), "the prompt says how it stays current");
         let resumed = instructions_resumed("w", "Worker: w", &"x".repeat(RESUME_MAX_CHARS * 2));
         assert!(resumed.contains("has resumed"));
