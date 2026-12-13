@@ -12575,10 +12575,33 @@ const EMPTY_SEND_RESUBMIT_WINDOW_MS: i64 = 30 * 60 * 1000;
 /// True when `typed` (a [`ComposerState::Typed`] text, whitespace removed) is
 /// the start of a message already delivered to the worker. Too short a text
 /// says nothing about where it came from, so it never matches.
+#[cfg(test)]
 fn typed_is_delivered_message(typed: &str, delivered: &[String]) -> bool {
+    delivered_message_matching(typed, delivered).is_some()
+}
+
+/// Which delivered message the input box holds again, if any: the index into
+/// `delivered`. Too short a text says nothing about where it came from.
+fn delivered_message_matching(typed: &str, delivered: &[String]) -> Option<usize> {
     let typed = typed.trim_end_matches('\u{2026}');
-    typed.chars().count() >= 12
-        && delivered.iter().any(|d| d.split_whitespace().collect::<String>().starts_with(typed))
+    if typed.chars().count() < 12 {
+        return None;
+    }
+    delivered.iter().position(|d| d.split_whitespace().collect::<String>().starts_with(typed))
+}
+
+/// Should an empty send refuse to press Enter on a box that holds a message
+/// amux recorded as delivered? Only when the worker's transcript shows it
+/// arrived (submitted or queued), or when the transcript cannot be read.
+///
+/// AF-1834, 12-12 22:59Z: the owner's message was recorded as sent from four
+/// cleared frames, but the worker's transcript never got it (no user record,
+/// no enqueue) and the text sat in the input box. The owner pressed Send to
+/// push it through and was refused as a duplicate, on the strength of the
+/// same wrong record. The record is amux's claim; the transcript is the
+/// worker's receipt.
+fn refuse_resubmit(transcript_has_it: Option<bool>) -> bool {
+    transcript_has_it != Some(false)
 }
 
 pub(crate) fn empty_send_plan(raw_frame: &str) -> EmptySendPlan {
@@ -15201,18 +15224,34 @@ async fn send_text_inner_bound_body(
                     _ => String::new(),
                 };
                 let (sess, since) = (name.to_string(), now_i64() * 1000 - EMPTY_SEND_RESUBMIT_WINDOW_MS);
-                let recent: Vec<String> = state
+                let rows: Vec<(String, i64)> = state
                     .store
                     .read_async(move |conn| {
                         let mut st = conn.prepare(
-                            "SELECT text FROM cmd_history WHERE session=?1 AND ts > ?2 ORDER BY ts DESC LIMIT 20",
+                            "SELECT text, ts FROM cmd_history WHERE session=?1 AND ts > ?2 ORDER BY ts DESC LIMIT 20",
                         )?;
-                        let rows = st.query_map(rusqlite::params![sess, since], |r| r.get::<_, String>(0))?;
+                        let rows = st.query_map(rusqlite::params![sess, since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
                         Ok(rows.filter_map(Result::ok).collect())
                     })
                     .await
                     .unwrap_or_default();
-                if typed_is_delivered_message(&typed, &recent) {
+                let recent: Vec<String> = rows.iter().map(|(t, _)| t.clone()).collect();
+                // The transcript decides whether the matched message arrived:
+                // None when there is no readable transcript, which keeps the
+                // refusal (a duplicate is the harm this guard exists for).
+                let arrived = delivered_message_matching(&typed, &recent).map(|i| {
+                    let (text, ts) = &rows[i];
+                    session_jsonl_path(name).map(|_| jsonl_submission_since(name, text, (*ts as f64) / 1000.0 - 5.0))
+                });
+                if let Some(Some(false)) = arrived {
+                    tracing::warn!(
+                        session = %name, measured = true, n_considered = recent.len(),
+                        verdict = "empty_send_recorded_but_not_received",
+                        "empty send: the input box holds a message amux recorded as sent, but the worker's \
+                         transcript never received it; pressing Enter to deliver it (AF-1834)"
+                    );
+                }
+                if arrived.is_some_and(refuse_resubmit) {
                     tracing::warn!(
                         session = %name, measured = true, n_considered = recent.len(),
                         verdict = "empty_send_resubmit_refused",
@@ -55895,6 +55934,19 @@ mod composer_state_tests {
         assert!(!typed_is_delivered_message("anewquestionaboutthesandbox", &delivered));
         assert!(!typed_is_delivered_message("two", &delivered));
         assert!(!typed_is_delivered_message("twoissueswiththesandboxcloudamux", &[]));
+    }
+
+    /// AF-1834: the transcript, not amux's own delivery row, decides whether a
+    /// message in the box already arrived. Absent from a readable transcript:
+    /// press Enter. Present, or no transcript to read: refuse, as before.
+    #[test]
+    fn an_empty_send_refuses_only_what_the_transcript_received() {
+        assert!(!refuse_resubmit(Some(false)), "recorded as sent but never received: deliver it");
+        assert!(refuse_resubmit(Some(true)), "received: Enter would duplicate it");
+        assert!(refuse_resubmit(None), "no readable transcript: keep refusing");
+        let delivered = vec!["first message".to_string(), "two issues with the sandbox cloud amux".to_string()];
+        assert_eq!(delivered_message_matching("twoissueswiththesandbox", &delivered), Some(1));
+        assert_eq!(delivered_message_matching("short", &delivered), None);
     }
 
     #[test]
