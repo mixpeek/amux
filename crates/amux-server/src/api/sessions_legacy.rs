@@ -2385,6 +2385,9 @@ pub(crate) struct BackgroundJob {
 pub(crate) struct WaitsOn {
     pub pattern: String,
     pub matching_now: usize,
+    /// How many of those matches are other Bash-tool shells whose own text
+    /// names the pattern: wait loops like this one, which pgrep sees too.
+    pub other_loops: usize,
 }
 
 /// The process pattern a wait loop polls: `while pgrep -f "X"` / `until !
@@ -2415,18 +2418,36 @@ fn watch_pgrep_pattern(cmd: &str) -> Option<String> {
 /// beside two running gates. A loop past 30 minutes with matches still
 /// running logs wait_loop_on_shared_pattern.
 fn recount_waits(jobs: &mut BTreeMap<String, Vec<BackgroundJob>>, all_args: &str) {
-    let procs: Vec<&str> = all_args.lines()
-        .map(|l| l.trim_start().split_once(char::is_whitespace).map_or("", |(_, a)| a.trim()))
-        .filter(|a| !a.is_empty())
+    let procs: Vec<(&str, &str)> = all_args.lines()
+        .filter_map(|l| l.trim_start().split_once(char::is_whitespace).map(|(pid, a)| (pid, a.trim())))
+        .filter(|(_, a)| !a.is_empty())
         .collect();
     for (session, list) in jobs.iter_mut() {
         for j in list.iter_mut() {
             let Some(w) = j.waits_on.as_mut() else { continue };
-            w.matching_now = procs.iter()
-                .filter(|a| a.contains(w.pattern.as_str()) && !a.contains("pgrep") && !a.contains("eval '"))
-                .count();
-            j.label = format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now);
-            if j.elapsed_s > 1800 && w.matching_now > 0 {
+            // What the loop's own pgrep sees: everything naming the pattern
+            // but pgrep itself and this loop's shell (its ancestor, which BSD
+            // pgrep skips). OTHER wait loops count: on 12-13 five loops of
+            // mxp-solutions-pages, each `while pgrep -f tiles_round.py`, had
+            // waited 7.5-8.3 h with no tiles_round.py running, each kept alive
+            // by the others' shells. decb2790b left those shells out and read
+            // "0 now" beside them.
+            let hits: Vec<&str> = procs.iter()
+                .filter(|(pid, a)| *pid != j.pid && a.contains(w.pattern.as_str()) && !a.starts_with("pgrep") && !a.contains("/pgrep "))
+                .map(|(_, a)| *a)
+                .collect();
+            w.matching_now = hits.len();
+            w.other_loops = hits.iter().filter(|a| a.contains("eval '") && a.contains("pgrep")).count();
+            j.label = if w.other_loops > 0 {
+                format!("waiting until no {} runs ({} now, {} of them wait loops like this one)", w.pattern, w.matching_now, w.other_loops)
+            } else {
+                format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now)
+            };
+            if j.elapsed_s > 300 && w.matching_now > 0 && w.matching_now == w.other_loops {
+                tracing::warn!(session = %session, pid = %j.pid, pattern = %w.pattern, loops = w.other_loops,
+                    waited_s = j.elapsed_s, measured = true, n_considered = procs.len(), verdict = "wait_loops_hold_each_other",
+                    "wait loops on one pattern are keeping each other alive: each pgrep sees the others' shells, and nothing else matches, so none of them will end");
+            } else if j.elapsed_s > 1800 && w.matching_now > 0 {
                 tracing::warn!(session = %session, pid = %j.pid, pattern = %w.pattern, matching_now = w.matching_now,
                     waited_s = j.elapsed_s, measured = true, n_considered = procs.len(), verdict = "wait_loop_on_shared_pattern",
                     "a worker's wait loop is waiting for a process pattern to vanish machine-wide, and it is still running; other lanes may keep it alive for good");
@@ -2570,7 +2591,7 @@ fn background_jobs_from_ps(shells: &BTreeMap<String, Vec<String>>, ps_args: &str
             // The count needs every process on the machine, which this `ps`
             // (only the lanes' own shells) does not have: recount_waits fills it.
             let waits_on = waiting.then(|| watch_pgrep_pattern(&cmd)).flatten()
-                .map(|pattern| WaitsOn { pattern, matching_now: 0 });
+                .map(|pattern| WaitsOn { pattern, matching_now: 0, other_loops: 0 });
             let label = match &waits_on {
                 Some(w) => format!("waiting until no {} runs", w.pattern),
                 None => job_label(&cmd),
@@ -12004,8 +12025,19 @@ Checked, nothing of mine was at risk, no action needed from you.
         super::recount_waits(&mut jobs, &machine);
         let j = &jobs["tsp"][0];
         assert!(j.waiting);
-        assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2 }),
+        assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2, other_loops: 0 }),
             "the two gates; not the loop's own shell, not pgrep");
+
+        // Loops that hold each other (12-13, mxp-solutions-pages): with no
+        // tiles_round.py running, each loop still sees the other's shell.
+        let a = wrap("while pgrep -f tiles_round.py >/dev/null; do sleep 30; done");
+        let two: std::collections::BTreeMap<String, Vec<String>> = [("msp".to_string(), vec!["501".to_string(), "502".to_string()])].into();
+        let mut jobs = super::background_jobs_from_ps(&two, &format!("501 8:00:00 {a}\n502 7:30:00 {a}\n"));
+        super::recount_waits(&mut jobs, &format!("501 {a}\n502 {a}\n503 pgrep -f tiles_round.py\n"));
+        for j in &jobs["msp"] {
+            assert_eq!(j.waits_on.as_ref().map(|w| (w.matching_now, w.other_loops)), Some((1, 1)), "{}", j.pid);
+            assert_eq!(j.label, "waiting until no tiles_round.py runs (1 now, 1 of them wait loops like this one)");
+        }
         assert_eq!(j.label, "waiting until no land_gate.py runs (2 now)");
         assert_eq!(super::watch_pgrep_pattern("until ! pgrep -f 'cargo test'; do sleep 5; done").as_deref(), Some("cargo test"));
         assert_eq!(super::watch_pgrep_pattern("while pgrep -x node>/dev/null; do sleep 5; done").as_deref(), Some("node"));
