@@ -846,7 +846,10 @@ pub(crate) const FRAME_SUBMIT_JS: &str = r#"(async () => {
     .map(e => (e.innerText || e.textContent || '').trim()).filter(t => t))].slice(0, 6);
   let errors = [];
   for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 500)); errors = seen(); if (errors.length) break; }
-  return { submitted: true, errors, link_unticked, fields: errors.length ? fields() : [] };
+  // Which button it pressed, so an outcome nobody can explain names it (MF-5243).
+  const button = (btn.innerText || btn.textContent || '').trim().slice(0, 40);
+  return { submitted: true, errors, link_unticked, button, testid: btn.getAttribute('data-testid') || '',
+    fields: errors.length ? fields() : [] };
 })()"#;
 
 /// What the page says after a submit (AF-1831): its address, any refusal shown
@@ -866,7 +869,22 @@ pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
       label: (e.getAttribute('aria-label') || e.placeholder || (e.labels && e.labels[0] ? (e.labels[0].innerText || '') : '')).trim().slice(0, 80),
       empty: e.type === 'checkbox' ? !e.checked : !e.value, invalid: e.getAttribute('aria-invalid') === 'true' }))
     .slice(0, 30);
-  return { url: location.href, errors, heading, success, failed, fields: errors.length ? fields() : [] };
+  // What a checkout that neither confirmed nor refused is showing (MF-5243,
+  // 12-13: 45 s on the same page with no error, and nothing to say whether a
+  // challenge, a code prompt or a spinner held it). Names and states only.
+  const shown = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 40 && r.height > 40 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const challenges = [...document.querySelectorAll('iframe')]
+    .filter(f => /captcha|challenge|3ds|three-ds|acs|authenticat|verif/i.test((f.src || '') + ' ' + (f.name || '')) && shown(f))
+    .map(f => { try { const u = new URL(f.src); return (u.host + u.pathname).slice(0, 80); } catch (e) { return (f.name || 'iframe').slice(0, 80); } })
+    .slice(0, 4);
+  const submit_buttons = [...document.querySelectorAll('button[type="submit"]')].filter(b => b.offsetParent !== null)
+    .map(b => ({ label: txt(b).slice(0, 40), disabled: b.disabled,
+      busy: b.getAttribute('aria-busy') === 'true' || /processing|loading|spinner/i.test(b.className + ' ' + txt(b)) }))
+    .slice(0, 3);
+  const dialogs = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].filter(shown)
+    .map(d => txt(d).split('\n')[0].slice(0, 160)).filter(t => t).slice(0, 2);
+  return { url: location.href, errors, heading, success, failed, fields: fields(), challenges, submit_buttons, dialogs };
 })()"#;
 
 /// The submit outcome from what one read of the page showed, in rank order
@@ -926,12 +944,17 @@ async fn order_outcome(
         let mut errors: Vec<String> = last["errors"].as_array().into_iter().flatten()
             .filter_map(|e| e.as_str().map(str::to_string)).collect();
         let mut fields: Vec<Value> = last["fields"].as_array().cloned().unwrap_or_default();
+        let mut pending = json!({"challenges": last["challenges"], "submit_buttons": last["submit_buttons"], "dialogs": last["dialogs"]});
         if let Ok(frames) = c.attach_frames(std::time::Duration::from_millis(400)).await {
             for (sid, url) in &frames {
                 if payment_frame_host(url, allowed).is_none() { continue; }
                 if let Ok(v) = c.eval_in(sid, ORDER_OUTCOME_JS, 5).await {
                     fields.extend(v["fields"].as_array().cloned().unwrap_or_default());
                     errors.extend(v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)));
+                    for k in ["challenges", "submit_buttons", "dialogs"] {
+                        let more = v[k].as_array().cloned().unwrap_or_default();
+                        if let Some(a) = pending[k].as_array_mut() { a.extend(more); } else if !more.is_empty() { pending[k] = json!(more); }
+                    }
                 }
             }
         }
@@ -954,7 +977,8 @@ async fn order_outcome(
         }
         if let Some(o) = outcome {
             return json!({"outcome": o, "url_after": now, "heading": last["heading"],
-                "page_errors": errors, "fields": if o == "rejected" { json!(fields) } else { json!([]) }, "polls": polls});
+                "page_errors": errors, "fields": if o == "confirmed" { json!([]) } else { json!(fields) },
+                "pending": if o == "unconfirmed" { pending } else { json!({}) }, "polls": polls});
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
@@ -1566,8 +1590,13 @@ async fn complete_order(headers: HeaderMap, Json(body): Json<Value>) -> Response
                     r["errors"] = o["page_errors"].clone();
                     r["fields"] = o["fields"].clone();
                 }
+                if o["outcome"] == "unconfirmed" {
+                    r["fields"] = o["fields"].clone();
+                    r["pending"] = o["pending"].clone();
+                }
                 tracing::info!(item = %id, session = %session, outcome = %o["outcome"], url_after = %o["url_after"],
-                    heading = %o["heading"], page_errors = %o["page_errors"], measured = true, n_considered = o["polls"].as_u64().unwrap_or(0),
+                    heading = %o["heading"], page_errors = %o["page_errors"], pending = %o["pending"], fields = %o["fields"],
+                    button = %r["button"], measured = true, n_considered = o["polls"].as_u64().unwrap_or(0),
                     verdict = "order_submit_outcome", "what the page showed after the submit (values not logged)");
                 r["outcome"] = o["outcome"].clone();
                 r["url_after"] = o["url_after"].clone();

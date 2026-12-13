@@ -232,3 +232,25 @@ test('a PIPO-style checkout: the slash card label opens the fields, and MM/YY, p
     assert.deepEqual(got, { exp: '03/29', name: 'Test Buyer', zip: '10001', city: 'Testville' });
   } finally { await browser.close(); }
 });
+
+// MF-5243: a submit that neither confirms nor refuses says what is holding it.
+const ORDER_OUTCOME_JS = rs.match(/pub\(crate\) const ORDER_OUTCOME_JS: &str = r#"([\s\S]*?)"#;/)[1];
+test('the outcome read names a visible challenge, a busy button and an open dialog, never a hidden frame', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<h1>Subscribe to Mixpeek</h1>
+      <iframe name="hcaptcha-invisible" src="about:blank#captcha" style="display:none"></iframe>
+      <iframe title="challenge" src="https://acs.bank.test/3ds/challenge" style="width:400px;height:400px"></iframe>
+      <div role="dialog" style="width:300px;height:200px"><p>Enter the code sent to your phone</p><p>Resend</p></div>
+      <form><input name="phoneNumber" aria-label="Phone"><button type="submit" disabled aria-busy="true">Processing</button></form>`);
+    const r = await page.evaluate(ORDER_OUTCOME_JS);
+    assert.deepEqual(r.challenges, ['acs.bank.test/3ds/challenge'], JSON.stringify(r));
+    assert.deepEqual(r.submit_buttons, [{ label: 'Processing', disabled: true, busy: true }], JSON.stringify(r));
+    assert.deepEqual(r.dialogs, ['Enter the code sent to your phone'], JSON.stringify(r));
+    assert.deepEqual(r.fields.map(f => [f.name, f.empty]), [['phoneNumber', true]], JSON.stringify(r));
+    assert.equal(JSON.stringify(r).includes('4242'), false, 'never a value');
+  } finally {
+    await browser.close();
+  }
+});
