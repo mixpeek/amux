@@ -102,7 +102,18 @@ jobs:
           fi
           echo "simulator: $UDID"
           OUT=$(mktemp)
-          xcodebuild test -project AmuxApp.xcodeproj -scheme AmuxAppTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$OUT" | grep -E "Test Case|Executed|error:|Skipped|TEST (SUCCEEDED|FAILED)" | tail -30
+          # THE FAILING TEST MUST BE NAMED (AF-1842). Under pipefail a red
+          # xcodebuild ended the step on this line, so the log held only the
+          # tail below, and on 12-11 and 12-12 that tail was 30 passing cases
+          # and "1 failure" with no name. The status is kept, the failures are
+          # printed from the full output, and the step exits with it after.
+          STATUS=0
+          xcodebuild test -project AmuxApp.xcodeproj -scheme AmuxAppTests -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$OUT" | grep -E "Test Case|Executed|error:|Skipped|TEST (SUCCEEDED|FAILED)" | tail -30 || STATUS=$?
+          FAILED=$(grep -E "Test Case '.*' failed|\.swift:[0-9]+: error" "$OUT" || true)
+          if [ -n "$FAILED" ]; then
+            echo "failing tests and assertions:"
+            echo "$FAILED" | while IFS= read -r line; do echo "::error::$line"; done
+          fi
           # A bundle that SELECTS NOTHING exits 0 and still prints "TEST
           # SUCCEEDED", so the line above is a pass either way. If project.yml
           # ever stops compiling AmuxClient.swift into the test target, or the
@@ -125,6 +136,10 @@ jobs:
           # without one, which is correct on a hosted runner. Said out loud so
           # nobody reads this step as covering the authentication path.
           echo "note: the live-server tests (AmuxClientLiveTests) skip here by design. They are run against a real server before release."
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::xcodebuild test exited $STATUS"
+            exit "$STATUS"
+          fi
 
       # A build that silently stopped producing the extension would still be
       # "BUILD SUCCEEDED", and the share feature would ship broken. Name the
