@@ -514,6 +514,23 @@ pub fn tool_uses_since(records: &[Value], since: f64) -> usize {
         .sum()
 }
 
+/// Shell calls after `since` that commit, land or push: progress toward a
+/// checker-backed goal even before its checker reruns.
+pub fn commits_since(records: &[Value], since: f64) -> usize {
+    const COMMIT: [&str; 3] = ["git commit", "amux land", "git push"];
+    records
+        .iter()
+        .filter(|r| r["type"] == "assistant" && r["isSidechain"] != true && ts_of(r) > since)
+        .map(|r| {
+            r["message"]["content"]
+                .as_array()
+                .map(|c| c.iter().filter(|p| p["type"] == "tool_use" && p["name"] == "Bash"
+                    && p["input"]["command"].as_str().is_some_and(|cmd| COMMIT.iter().any(|w| cmd.contains(w)))).count())
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
 /// Tool calls after `since` that did WORK ([`did_work`]): what counts as
 /// progress after a continue. A read-only check is not progress.
 pub fn work_since(records: &[Value], since: f64) -> usize {
@@ -576,6 +593,10 @@ struct Keep {
     /// may rightly wait on them, so that turn is not a no-progress turn: the
     /// two-strike budget would stop the keeper before the wait ended.
     background_live: bool,
+    /// When the goal's checker last moved (its progress_changed_at), when a
+    /// checker is configured. Set each tick beside `background_live`.
+    #[serde(skip)]
+    checker_moved_at: Option<f64>,
     /// The first-seen time of the permission prompt last reported.
     prompt_reported: f64,
     /// The goal record of the error clear already told about. A cleared goal
@@ -1005,10 +1026,20 @@ fn decide_with(k: &mut Keep, goal: &Goal, res: &Resolved, records: &[Value], now
         k.no_progress = 0;
         k.exhausted_logged = false;
     } else if k.last_sent > 0.0 && limit != LimitGate::Over && !k.background_live && !limit_hit_since(records, k.last_sent) {
-        if work_since(records, k.last_sent) == 0 {
-            k.no_progress += 1;
-        } else {
+        // A goal with a checker progresses when the checker moves or a commit
+        // lands. A status message, a note or a relay answering the continue
+        // is not progress toward it: mongo-migrate, 12-13, answered eight
+        // continues in a row with messages saying every step left was dated
+        // or the owner's, each counted as work, and the two-strike stop never
+        // came while its checker sat at 106 of 322.
+        let progressed = match k.checker_moved_at {
+            Some(moved) => moved > k.last_sent || commits_since(records, k.last_sent) > 0,
+            None => work_since(records, k.last_sent) > 0,
+        };
+        if progressed {
             k.no_progress = 0;
+        } else {
+            k.no_progress += 1;
         }
     }
     if k.no_progress >= 2 {
@@ -1247,6 +1278,8 @@ async fn tick(app: crate::api::AppState) {
             let Ok(mut map) = state().lock() else { return };
             let k = map.entry(name.clone()).or_default();
             k.background_live = background_live(s);
+            k.checker_moved_at = (checker["configured"] == true)
+                .then(|| checker["progress_changed_at"].as_f64().unwrap_or(0.0));
             let d = decide_with(k, &goal, &res, &records, now, gate);
             if let LimitGate::Holding { reset_at } = gate {
                 if k.held_for_reset != reset_at {
@@ -1534,6 +1567,29 @@ mod tests {
         };
         assert_eq!(run(true), 0);
         assert_eq!(run(false), 1, "with nothing running it still counts");
+    }
+
+    /// mongo-migrate, 12-13: eight continues in a row, each answered by a
+    /// message saying every step left was dated or the owner's. A message is
+    /// work by `did_work`, so the two-strike stop never came. With a checker
+    /// configured, only the checker moving or a commit counts.
+    #[test]
+    fn a_checker_backed_goal_counts_only_the_checker_or_a_commit_as_progress() {
+        use serde_json::json;
+        let goal = super::Goal { met: false, condition: "ship".into(), ts: 1.0, cleared: None };
+        let res = super::Resolved { state: "unmet", why: String::new(), active: true, footer: Some(true) };
+        let bash = |cmd: &str| vec![json!({"type": "assistant", "timestamp": "1970-01-01T00:20:00Z",
+            "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": cmd}}]}})];
+        let run = |moved: Option<f64>, recs: Vec<serde_json::Value>| {
+            let mut k = super::Keep { condition: "ship".into(), last_sent: 1000.0, checker_moved_at: moved, ..Default::default() };
+            let _ = super::decide(&mut k, &goal, &res, &recs, 1000.0 + super::interval_s() + 1.0);
+            k.no_progress
+        };
+        let send = || bash("amux send meta --file /tmp/status.txt");
+        assert_eq!(run(Some(500.0), send()), 1, "a status message does not move a checker-backed goal");
+        assert_eq!(run(Some(1100.0), send()), 0, "the checker moved after the continue");
+        assert_eq!(run(Some(500.0), bash("git commit -m fix && amux land")), 0, "a commit is progress before the checker reruns");
+        assert_eq!(run(None, send()), 0, "without a checker, any work still counts");
     }
 
     #[test]
