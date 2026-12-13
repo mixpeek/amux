@@ -187,15 +187,80 @@ fn group_id() -> String {
     format!("sg-{}-{}", social::now(), b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
+/// With worker posts no longer held, a post that was held before the switch
+/// goes to the queue at its own time, and its approval card closes saying so.
+/// 12-13: twelve Mixpeek posts sat `held` after the owner said they need no
+/// approval, one pair due that evening.
+/// Only a post whose time is still ahead is released. One whose time passed
+/// while it waited stays held for the owner: released now it would publish at
+/// once, days late (rows 16-21 were due 12-10 and 12-11).
+async fn release_held(state: &AppState, at: i64) {
+    let (ids, stale): (Vec<i64>, i64) = state.store.read().ok().and_then(|c| {
+        let mut st = c.prepare("SELECT id FROM social_queue WHERE status = 'held' AND scheduled_at >= ?1 ORDER BY id").ok()?;
+        let v: Vec<i64> = st.query_map([at], |r| r.get(0)).ok()?.flatten().collect();
+        let stale: i64 = c.query_row("SELECT COUNT(*) FROM social_queue WHERE status = 'held' AND scheduled_at < ?1", [at], |r| r.get(0)).ok()?;
+        Some((v, stale))
+    }).unwrap_or_default();
+    if stale > 0 && STALE_HELD_LOGGED.swap(stale, std::sync::atomic::Ordering::Relaxed) != stale {
+        tracing::warn!(job = "social-publish", stale, measured = true, n_considered = stale, verdict = "social_hold_stale_kept",
+            "held social posts whose time has passed stay held: released they would publish at once; the owner approves or cancels them");
+    }
+    if ids.is_empty() {
+        return;
+    }
+    let n = ids.len();
+    let w = ids.clone();
+    let released = state.store.write_async(move |conn| {
+        let mut n = 0;
+        for id in &w {
+            n += conn.execute(
+                "UPDATE social_queue SET status = 'queued', next_attempt_at = scheduled_at, updated_at = ?1 WHERE id = ?2 AND status = 'held'",
+                rusqlite::params![at, id],
+            )?;
+        }
+        Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+    }).await;
+    if let Err(e) = released {
+        tracing::warn!(job = "social-publish", error = %e, verdict = "social_hold_release_failed", "could not release held posts");
+        return;
+    }
+    for id in &ids {
+        crate::api::approval_cards::resolved("social", &id.to_string(), "approved", "policy",
+            Some("worker posts are not held for approval (owner, 2026-12-13); queued for its scheduled time".into())).await;
+    }
+    tracing::info!(job = "social-publish", n, ids = ?ids, verdict = "social_hold_released", measured = true, n_considered = n,
+        "held social posts released to the queue: worker posts are not held (AMUX_SOCIAL_HOLD_WORKER_POSTS off)");
+}
+
 /// Queue drafts to publish at `when`. Every draft is checked first, so a bad
 /// one refuses the whole request and nothing is half-queued.
-/// A worker's post that would be public: it waits for the owner. With
+/// A worker's post that would be public, while worker posts are held
+/// (`AMUX_SOCIAL_HOLD_WORKER_POSTS=1`): it waits for the owner. Off by
+/// default since the owner's 2026-12-13 decision (MSG-149283, MSG-149291:
+/// "social posts don't need explicit approval they go into schedule queue"),
+/// so a worker's post is queued and shows in the social scheduler. With
 /// AMUX_SOCIAL_PUBLIC off nothing goes public (a private upload or a draft),
 /// and the owner's own posts carry no worker header.
 pub fn needs_owner(ctx: &SocialCtx, headers: &HeaderMap, drafts: &[Draft]) -> bool {
+    hold_worker_posts(ctx) && worker_public(ctx, headers, drafts)
+}
+
+/// The last stale-held count logged, so the warning fires when it changes
+/// rather than every pass.
+static STALE_HELD_LOGGED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A worker's post that would be public. It always goes through the queue,
+/// so it shows in the social scheduler; it waits for the owner only while
+/// worker posts are held.
+pub fn worker_public(ctx: &SocialCtx, headers: &HeaderMap, drafts: &[Draft]) -> bool {
     !social::caller(headers).trim().is_empty()
         && social::env_val(ctx, "AMUX_SOCIAL_PUBLIC").as_deref() == Some("1")
         && drafts.iter().any(|d| d.privacy.as_deref() != Some("private"))
+}
+
+/// Whether a worker's public post waits for the owner (default no).
+pub fn hold_worker_posts(ctx: &SocialCtx) -> bool {
+    matches!(social::env_val(ctx, "AMUX_SOCIAL_HOLD_WORKER_POSTS").as_deref().map(str::trim), Some("1" | "true" | "on" | "yes"))
 }
 
 /// When queued rows publish: one time for every draft, or each draft in its
@@ -570,6 +635,9 @@ const PUBLISH_HUNG_S: i64 = 1800;
 /// as uncertain, then publish every due row. Returns a summary for the log.
 pub async fn publish_pass(ctx: &SocialCtx, state: &AppState) -> Value {
     let at = social::now();
+    if !hold_worker_posts(ctx) {
+        release_held(state, at).await;
+    }
     let me = boot_id().to_string();
     let orphaned = state
         .store
@@ -826,19 +894,23 @@ mod hold_tests {
         Draft { platform: "x".into(), account: "ethan".into(), caption: "hello".into(), privacy: privacy.map(String::from), ..Default::default() }
     }
 
-    /// Owner, 2026-11-25: every direct outbound goes through the approval
-    /// flow. A worker's post that would be public waits; the owner's own
-    /// post, a private one, and anything while posting is private do not.
+    /// Owner, 2026-12-13: a worker's post is queued, not held. With holding
+    /// turned back on (AMUX_SOCIAL_HOLD_WORKER_POSTS=1), the 2026-11-25 rule
+    /// applies: a worker's public post waits; the owner's own post, a private
+    /// one, and anything while posting is private do not.
     #[test]
     fn only_a_workers_public_post_waits_for_the_owner() {
-        let public = ctx(&[("AMUX_SOCIAL_PUBLIC", "1")]);
+        let mut worker0 = HeaderMap::new();
+        worker0.insert("x-amux-session", HeaderValue::from_static("gtm"));
+        assert!(!needs_owner(&ctx(&[("AMUX_SOCIAL_PUBLIC", "1")]), &worker0, &[draft(None)]), "by default a worker's post is not held");
+        let public = ctx(&[("AMUX_SOCIAL_PUBLIC", "1"), ("AMUX_SOCIAL_HOLD_WORKER_POSTS", "1")]);
         let mut worker = HeaderMap::new();
         worker.insert("x-amux-session", HeaderValue::from_static("gtm"));
         assert!(needs_owner(&public, &worker, &[draft(None)]));
         assert!(needs_owner(&public, &worker, &[draft(Some("private")), draft(Some("public"))]), "one public draft is enough");
         assert!(!needs_owner(&public, &worker, &[draft(Some("private"))]));
         assert!(!needs_owner(&public, &HeaderMap::new(), &[draft(None)]), "the owner's own post is not held");
-        assert!(!needs_owner(&ctx(&[]), &worker, &[draft(None)]), "with posting private nothing goes public");
+        assert!(!needs_owner(&ctx(&[("AMUX_SOCIAL_HOLD_WORKER_POSTS", "1")]), &worker, &[draft(None)]), "with posting private nothing goes public");
     }
 }
 

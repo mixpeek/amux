@@ -390,14 +390,14 @@ async fn publish(
             tags: body.tags.clone(),
         })
         .collect();
-    // A worker's public post waits in the queue for the owner's approval
-    // (social_publish::needs_owner), so it goes through enqueue even when it
-    // was asked for now.
+    // A worker's public post goes through the queue even when it was asked
+    // for now, so it shows in the social scheduler; it waits for the owner
+    // only while worker posts are held (social_publish::needs_owner).
     let next = body.scheduled_at.as_ref().and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("next"));
     if body.slot && body.scheduled_at.is_some() && !next {
         return err(StatusCode::BAD_REQUEST, "slot: true picks the time; leave scheduled_at out (or set it to \"next\")");
     }
-    if next || body.slot || body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::needs_owner(&ctx, &headers, &drafts) {
+    if next || body.slot || body.scheduled_at.is_some() || body.platforms.len() > 1 || social_publish::worker_public(&ctx, &headers, &drafts) {
         let when = if next || body.slot {
             social_publish::When::NextSlot(body.tz.clone())
         } else {

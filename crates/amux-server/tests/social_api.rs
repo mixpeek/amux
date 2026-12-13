@@ -504,3 +504,44 @@ async fn analytics_route_sums_stored_windows_per_account() {
     let (_, none) = call(&app, "GET", "/api/social/analytics?platform=instagram", None).await;
     assert_eq!((none["measured"].clone(), none["n_considered"].clone()), (json!(true), json!(0)), "an empty answer still says it measured");
 }
+
+/// Owner, 2026-12-13 (MSG-149283, MSG-149291): a worker's post needs no
+/// approval; it goes into the schedule queue. A post held before that change
+/// is released to its own time on the next pass, unless its time has already
+/// passed: released then it would publish at once, days late.
+#[tokio::test]
+async fn a_workers_public_post_is_queued_and_a_held_one_still_ahead_is_released() {
+    use amux_server::api::social_publish;
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(&dir);
+    let ctx = SocialCtx::fake("http://127.0.0.1:9", "t", &[("AMUX_SOCIAL_PUBLIC", "1"), ("DEVTO_API_KEY", "dk-1")]);
+    let app = Router::new().nest("/api/social", social::routes_with(ctx.clone())).with_state(st.clone());
+    let later = chrono::Utc::now().timestamp() + 3600;
+    let (code, v) = call(&app, "POST", "/api/social/posts", Some(json!({
+        "platforms": ["devto"], "scheduled_at": later, "title": "t", "caption": "a worker's public post",
+    }))).await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["held_for_owner"], false, "{v}");
+    assert_eq!(v["queued"][0]["status"], "queued", "{v}");
+
+    // Two posts held under the old rule: one still ahead, one whose time passed.
+    let now = chrono::Utc::now().timestamp();
+    st.store
+        .write_async(move |c| {
+            for (id, at) in [(901_i64, now + 7200), (902, now - 3 * 86400)] {
+                c.execute(
+                    "INSERT INTO social_queue (id, group_id, platform, account, draft, scheduled_at, next_attempt_at, session, created_at, updated_at, status)
+                     VALUES (?1, 'g', 'devto', '', '{}', ?2, ?2, 'gtm', ?3, ?3, 'held')",
+                    rusqlite::params![id, at, now],
+                )?;
+            }
+            Ok(amux_server::db::WriteOutcome { applied: true, events: vec![] })
+        })
+        .await
+        .unwrap();
+    social_publish::publish_pass(&ctx, &st).await;
+    let ahead = queue_row(&app, 901).await;
+    let late = queue_row(&app, 902).await;
+    assert_eq!((ahead["status"].clone(), ahead["scheduled_at"].clone()), (json!("queued"), json!(now + 7200)), "released to its own time: {ahead}");
+    assert_eq!(late["status"], "held", "a post past its time is not published days late: {late}");
+}
