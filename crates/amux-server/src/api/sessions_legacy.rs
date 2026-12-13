@@ -7066,8 +7066,11 @@ pub(super) fn python_fleet_sessions(signals: &FleetSignals) -> Vec<serde_json::V
             // Why a `waiting` lane is waiting, and proof a lane is genuinely
             // busy: the dashboard renders both — a status with no visible
             // reason is a status nobody can act on (ethos rule 4).
-            "composer_stuck_since": meta["composer_stuck_since"].as_i64().unwrap_or(0),
-            "composer_preview": meta["composer_preview"].as_str().unwrap_or(""),
+            // Only while the lane runs: a stopped lane has no composer, and its
+            // last stamp read as stuck text for 43 and 89 days (mxp-gs12
+            // "/exit", lifecycle-haiku-r3-0915 a shell job line; 12-13).
+            "composer_stuck_since": if is_running { meta["composer_stuck_since"].as_i64().unwrap_or(0) } else { 0 },
+            "composer_preview": if is_running { meta["composer_preview"].as_str().unwrap_or("") } else { "" },
             "agents_working": signals.subagents_working(&name),
             // Published so the toggle can render its CURRENT state instead of
             // guessing, and so a value supplied by a group or global layer shows
