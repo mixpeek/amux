@@ -462,7 +462,9 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
            something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
            the companion hears the recent conversation with it. While it works, tell the owner you asked \
            and that you will say when it answers.\n\
-         - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write.\n\
+         - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write. \
+           Tasks the owner gives you go on this board, the one shared record; if {worker} has no board, \
+           say so and offer enable (records only), never a private list.\n\
          - tell_worker: types into {worker}'s own terminal. Only when the owner explicitly says to tell, \
            send or have the worker do something. Say what you will send, in a sentence, then send it.\n\
          - amux_ tools: the amux API as {worker} (schedules, messages, memories, sessions, the workers in \
@@ -1739,7 +1741,7 @@ mod tests {
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
         let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let mut want: Vec<String> = ["ask_worker", "worker_status", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
+        let mut want: Vec<String> = ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
         want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
         assert_eq!(names, want);
         assert!(names.contains(&"amux_call"));

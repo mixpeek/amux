@@ -143,15 +143,16 @@ pub(crate) fn voice_tools() -> Vec<Value> {
         json!({
             "type": "function",
             "name": "worker_board",
-            "description": "The worker's own board: list its cards, add one, add a note to one, or move one to another status.",
+            "description": "The worker's own board: list, add, note or move its cards; enable turns its board on (records only) when it has none.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "add", "note", "move"]},
+                    "action": {"type": "string", "enum": ["list", "add", "note", "move", "enable"]},
                     "title": {"type": "string", "description": "add: the card's title"},
                     "id": {"type": "string", "description": "note, move: the card id"},
                     "text": {"type": "string", "description": "note: the text to append"},
                     "status": {"type": "string", "description": "add, move: todo, doing, done, backlog"},
+                    "reason": {"type": "string", "description": "enable: why, in the owner's words"},
                 },
                 "required": ["action"],
             },
@@ -366,6 +367,14 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
             let status = s("status");
             match s("action").as_str() {
                 "list" => Plan::Board { method: "GET".into(), path: format!("/api/board?session={enc}"), body: None, card: None },
+                // One shared task record (docs/design/task-handoff.md): a worker
+                // with no board gets one, explicitly, rather than a private ledger.
+                "enable" => {
+                    let reason = s("reason");
+                    let reason = if reason.chars().count() < 10 { "the owner asked by voice in Converse".to_string() } else { reason };
+                    Plan::Board { method: "PATCH".into(), path: format!("/api/sessions/{enc}/config"),
+                                  body: Some(json!({"board_enabled": true, "reason": reason})), card: None }
+                }
                 "add" => {
                     let title = s("title");
                     if title.is_empty() {
@@ -394,7 +403,7 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
                     };
                     Plan::Board { method: "PATCH".into(), path: format!("/api/board/{id}"), body: Some(body), card: Some(id) }
                 }
-                other => Plan::Refuse { code: "converse_tool_bad_args", why: format!("worker_board has no action {other:?}: list, add, note or move") },
+                other => Plan::Refuse { code: "converse_tool_bad_args", why: format!("worker_board has no action {other:?}: list, add, note, move or enable") },
             }
         }
         _ => {
@@ -922,6 +931,13 @@ mod tests {
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({"lines": 5})), Plan::Peek { lines: 20 });
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({})), Plan::Peek { lines: 120 });
         assert_eq!(plan(&registry(), "w1", "worker_status", &json!({})), Plan::Status);
+        match plan(&registry(), "w1", "worker_board", &json!({"action": "enable"})) {
+            Plan::Board { method, path, body, card } => {
+                assert_eq!((method.as_str(), path.as_str(), card), ("PATCH", "/api/sessions/w1/config", None));
+                assert_eq!(body.unwrap()["board_enabled"], json!(true), "its own board, records only");
+            }
+            p => panic!("{p:?}"),
+        }
         assert_eq!(plan(&registry(), "w1", "ask_worker", &json!({"request": "why?"})), Plan::Ask { request: "why?".into(), chat: false }, "the sidecar by default");
         assert_eq!(plan(&registry(), "w1", "ask_chat", &json!({"request": "why?"})), Plan::Ask { request: "why?".into(), chat: true });
         assert_eq!(with_conversation("why did it fail?", "  "), "why did it fail?");

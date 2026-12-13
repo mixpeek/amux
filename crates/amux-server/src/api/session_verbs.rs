@@ -36650,6 +36650,32 @@ pub(crate) async fn report_post(
 
 async fn patch_dispatch(state: &AppState, name: &str, action: &str, body: &Value, headers: &HeaderMap) -> Response {
     if let Some(refusal) = membership_patch_refusal(headers, body.get("tags").is_some() || body.get("tag_expires").is_some()) { return refusal; }
+    if action == "config" && body.get("board_enabled").is_some() {
+        let caller = hdr_worker(headers);
+        let owner = caller.is_empty() || super::org::local_member_actor(headers).is_some() || speaks_for_owner(&caller);
+        match board_grant_decision(&caller, owner, name, body) {
+            BoardGrant::Refuse(status, code, why) => {
+                tracing::warn!(caller = %caller, target = %name, code, measured = true, n_considered = 1,
+                    verdict = "board_grant_refused", "a worker's board switch change was refused: {why}");
+                return jresp(status, json!({"ok": false, "code": code, "error": why}));
+            }
+            BoardGrant::Peer(reason) => {
+                // THE RECORD: who turned this worker's board on, why and when,
+                // kept in its own env file beside the switch (and logged), so
+                // the owner can see it in the worker's settings and undo it.
+                let f = env_path(name);
+                let mut cfg = EnvFile::load(&f);
+                let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+                cfg.set(BOARD_GRANT_KEY, &format!("{caller} at {stamp}: {}", reason.replace(['\n', '"'], " ")));
+                if let Err(e) = cfg.write(&f) {
+                    return jresp(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": env_write_error(&f, &e)}));
+                }
+                tracing::info!(caller = %caller, target = %name, reason = %reason, measured = true, n_considered = 1,
+                    verdict = "board_granted_by_worker", "a worker turned on another worker's board (records only), with a reason");
+            }
+            BoardGrant::Allow => {}
+        }
+    }
     match action {
         "commit-guard" => commit_guard_patch_verb(name, body),
         "config" => config_patch(state, name, &with_desc_writer(body, headers)).await,
@@ -38044,6 +38070,57 @@ pub(crate) fn with_desc_writer(body: &Value, headers: &HeaderMap) -> Value {
 
 fn desc_writer(body: &Value) -> String {
     body.get("_desc_by").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("owner").to_string()
+}
+
+/// Who turned a worker's board on, when another worker did it.
+pub(crate) const BOARD_GRANT_KEY: &str = "AMUX_BOARD_GRANTED_BY";
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum BoardGrant {
+    Allow,
+    /// Another worker turns this worker's board on, with this reason.
+    Peer(String),
+    Refuse(StatusCode, &'static str, String),
+}
+
+/// A WORKER MAY TURN ON ANOTHER WORKER'S BOARD, EXPLICITLY (owner,
+/// 2026-12-13: "workers should if they need to be able to turn on the board
+/// of another worker, but that should obviously be explicit"). One shared task
+/// record beats private ledgers that drift (docs/design/task-handoff.md), so a
+/// worker with no board is not told to keep its own files when a peer needs to
+/// hand it work. The board this turns on records only: it never types into the
+/// worker unless the owner set AMUX_BOARD_STEERS.
+///
+/// - The owner (no worker header, a signed-in member, or a lane that speaks
+///   for the owner) may set it any way: unchanged.
+/// - A worker may turn its OWN board on or off.
+/// - A worker may turn ANOTHER worker's board on only with a reason, only for
+///   a worker in its reach (the send path's check), and never for an isolated
+///   worker (isolation is the owner's). The grant is recorded on the target.
+/// - Turning another worker's board off, or back to inherited, is the owner's.
+///   Before this, any worker could flip any worker's board silently.
+pub(crate) fn board_grant_decision(caller: &str, owner: bool, target: &str, body: &Value) -> BoardGrant {
+    if owner || caller == target {
+        return BoardGrant::Allow;
+    }
+    let on = body.get("board_enabled").is_some_and(|v| !v.is_null() && py_truthy(v));
+    if !on {
+        return BoardGrant::Refuse(StatusCode::FORBIDDEN, "board_off_owner_only",
+            format!("only the owner or {target} itself can turn {target}'s board off; you may turn it on, with a reason"));
+    }
+    let reason = body.get("reason").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
+    if reason.chars().count() < 10 {
+        return BoardGrant::Refuse(StatusCode::BAD_REQUEST, "board_grant_reason_required",
+            format!("turning on {target}'s board needs a reason (\"reason\": what you are handing it and why), which is recorded on {target}"));
+    }
+    if session_is_isolated(target) && !is_admin_worker(target) {
+        return BoardGrant::Refuse(StatusCode::FORBIDDEN, "board_grant_isolated_owner_only",
+            format!("{target} is isolated; only the owner can give it a board"));
+    }
+    if let Err(why) = cross_group_send_ok(caller, target) {
+        return BoardGrant::Refuse(StatusCode::FORBIDDEN, "board_grant_out_of_reach", why);
+    }
+    BoardGrant::Peer(reason.chars().take(300).collect())
 }
 
 pub(crate) fn membership_patch_refusal(headers: &HeaderMap, membership_named: bool) -> Option<Response> {
@@ -51054,6 +51131,46 @@ with open(sys.argv[1],'ab',buffering=0) as log:
         assert_eq!(st, StatusCode::OK, "{v}");
         assert!(!rules().is_empty(), "the rules file was rewritten");
         assert!(!rules().contains("# Board off for this worker"), "board back on: the section is gone: {}", rules());
+    }
+
+    /// Owner, 2026-12-13: a worker may turn on another worker's board, but
+    /// explicitly: with a reason, within its reach, never an isolated one, and
+    /// recorded on the target. Turning a peer's board off stays the owner's.
+    #[tokio::test]
+    async fn a_worker_turns_on_a_peers_board_only_explicitly() {
+        let home = tempfile::tempdir().unwrap();
+        let s = home.path().join("sessions");
+        std::fs::create_dir_all(&s).unwrap();
+        for (n, extra) in [("ga", "CC_TAGS=\"team\"\n"), ("gb", "CC_TAGS=\"team\"\n"), ("gc", "CC_TAGS=\"elsewhere\"\n"),
+                           ("giso", "CC_TAGS=\"team\"\nCC_ISOLATED=1\n")] {
+            std::fs::write(s.join(format!("{n}.env")), format!("CC_DIR=\"/tmp\"\n{extra}")).unwrap();
+        }
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let (state, _dir) = state();
+        let app: Router = routes().with_state(state);
+        let as_ga = [("x-amux-session", "ga"), ("x-amux-worker", "ga")];
+        let on = |reason: Option<&str>| match reason { Some(r) => json!({"board_enabled": true, "reason": r}), None => json!({"board_enabled": true}) };
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(on(None)), &as_ga).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("board_grant_reason_required")), "{v}");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(on(Some("handing it the release checklist"))), &as_ga).await;
+        assert_eq!(st, StatusCode::OK, "a reasoned grant within reach: {v}");
+        let env = std::fs::read_to_string(s.join("gb.env")).unwrap();
+        assert!(env.contains(BOARD_GRANT_KEY) && env.contains("ga at ") && env.contains("release checklist"), "recorded on the target: {env}");
+        assert!(!crate::api::board_lifecycle::board_unused("gb"), "gb has a board now");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(json!({"board_enabled": false})), &as_ga).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_off_owner_only")), "{v}");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(json!({"board_enabled": null})), &as_ga).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "back to inherited is the owner's too: {v}");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/giso/config", Some(on(Some("handing it the release checklist"))), &as_ga).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_grant_isolated_owner_only")), "{v}");
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gc/config", Some(on(Some("handing it the release checklist"))), &as_ga).await;
+        assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("board_grant_out_of_reach")), "another group: {v}");
+        // A worker's own board, and the owner, are unchanged.
+        let as_gb = [("x-amux-session", "gb"), ("x-amux-worker", "gb")];
+        let (st, v) = call_with(&app, "PATCH", "/api/sessions/gb/config", Some(json!({"board_enabled": false})), &as_gb).await;
+        assert_eq!(st, StatusCode::OK, "its own board: {v}");
+        let (st, v) = call(&app, "PATCH", "/api/sessions/gc/config", Some(json!({"board_enabled": true}))).await;
+        assert_eq!(st, StatusCode::OK, "the owner needs no reason: {v}");
     }
 
     /// Ethan, 2026-10-17: one switch for "all the board stuff". `board_enabled`

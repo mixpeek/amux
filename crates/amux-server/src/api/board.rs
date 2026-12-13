@@ -183,7 +183,12 @@ async fn refuse_isolated_caller(
             return err(StatusCode::FORBIDDEN, json!({
                 "error": format!("'{name}' has every board switch off, so it has no board"),
                 "code": "board_off",
-                "how": "Keep task state in your own files. The owner can turn the board back on in the worker's Board tab.",
+                // ONE SHARED RECORD (owner, 2026-12-13; docs/design/task-handoff.md):
+                // private task files drift from the board and nobody can see a
+                // lost task, so the remedy is the explicit switch, not a ledger.
+                "how": format!("Turn your board on explicitly: PATCH /api/sessions/{name}/config {{\"board_enabled\": true, \"reason\": \"<why>\"}}. \
+                                It records only and never types into you. A peer in your reach can do the same for you with a reason, \
+                                and the owner can in the worker's Board tab."),
             }));
         }
         if !name.is_empty() && crate::api::session_verbs::session_is_isolated(&name)

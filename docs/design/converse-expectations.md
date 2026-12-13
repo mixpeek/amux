@@ -52,7 +52,12 @@ Set by the owner, 2026-12-12 (17:49, and restated the same evening).
 How to verify: an isolated worker can record and read a Converse issue with no
 board call, and the record is a file in the repo.
 
-Status: in use (this file).
+Status: superseded 2026-12-13 (owner: Converse should not keep "its own
+ledger independent of the board"). Tasks go on the worker's board, the one
+shared record. A worker without a board gets one explicitly (records only),
+from itself, from a peer with a reason, or from the owner. See
+`docs/design/task-handoff.md`. This file stays as the owner's specification
+for Converse, not as a task tracker.
 
 ## 4. Every worker capability, as chat has
 
