@@ -33234,7 +33234,7 @@ function _dictLetGoMic() {
 function _dictReleaseMic(why) {
   if (_dictWarmTimer) { clearTimeout(_dictWarmTimer); _dictWarmTimer = 0; }
   const had = !!_dictStream;
-  try { (_dictStream?.getTracks() || []).forEach(t => t.stop()); } catch(e) {}
+  try { (_dictStream?.getTracks() || []).forEach(t => t.stop()); } catch(e) { console.warn('dictation: a mic track would not stop', e); }
   _dictStream = null;
   // In the iOS app the app ends its audio session and tells iOS so, and what
   // was playing resumes; Safari does the same itself once the track stops.
@@ -33569,7 +33569,7 @@ async function _dictRecoverLive() {
     if (e && e.message === 'dict_write_timeout') _dictStoreHung('dict_write_timeout');
     _dictBeacon('dict_live_recover_failed', { stage: 'write', error: String((e && e.message) || e).slice(0, 120), bytes: blob.size });
     // The live copy stays for the next load to try again.
-    try { localStorage.setItem(key, JSON.stringify(seen.filter(x => x !== started))); } catch (_) {}
+    try { localStorage.setItem(key, JSON.stringify(seen.filter(x => x !== started))); } catch (e2) { console.warn('dictation: could not unmark the take for the next try', e2); }
     return;
   }
   await _dictLiveClear();
