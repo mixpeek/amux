@@ -578,6 +578,34 @@ def build_scope(expr):
     return ["-p", pkgs.pop(), *[f for flag in flags for f in flag]]
 
 
+LIB_UNITS = re.compile(r"package\(=([^)]+)\) & kind\(lib\)")
+
+
+def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
+    """Build each selected package's unit-test harness on its own, before the run.
+
+    A workspace build that wants a crate's unit tests AND its integration tests
+    compiles the library and its unit-test harness side by side. For amux-server
+    those are two ~10 GB rustc processes: 19.6 GB in amux-cloud's gate on 12-13
+    (Mac RCA 20261213-001140, family 17% of RAM against a 15% share). Built first
+    and alone, the harness is cached, and the run's own build then peaks at one
+    whole-crate compile. The run reports any build error, so a failure here only
+    loses the head start. Returns the packages it built."""
+    pkgs = sorted(set(LIB_UNITS.findall(expr)))
+    built = []
+    for pkg in pkgs:
+        try:
+            r = sh([*cargo, "test", "--no-run", "-p", pkg, "--lib"], cwd=tree, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log("verdict=rust_lib_harness_prebuild_timeout package=%s" % pkg)
+            continue
+        if r.returncode == 0:
+            built.append(pkg)
+    if pkgs:
+        log("verdict=rust_lib_harness_prebuilt packages=%s built=%s" % (",".join(pkgs), ",".join(built) or "-"))
+    return built
+
+
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=os.path.expanduser(
         os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target")))
@@ -585,6 +613,8 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     scope = build_scope(expr)
     if scope != ["--workspace"]:
         log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
+    else:
+        prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
     t0 = time.time()
     try:

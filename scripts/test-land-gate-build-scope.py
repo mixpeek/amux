@@ -44,8 +44,20 @@ check("--workspace" not in seen[-1] and seen[-1][seen[-1].index("run") + 1:][:2]
       "the rerun command carries the scope in place of --workspace")
 check("verdict=rust_build_scoped targets=-p amux-server --test board_contract_filters" in open(LOGP).read(),
       "the scoped build is logged with its verdict")
-g.nextest("tree", "(package(=amux-server) & kind(lib))")
-check("--workspace" in seen[-1], "the first pass still builds the workspace")
+n0 = len(seen)
+g.nextest("tree", "(package(=amux-server) & kind(lib) & test(/^api::x::tests::/)) | (package(=amux-server) & kind(test))")
+first = seen[n0:]
+check(len(first) == 2 and first[0][first[0].index("test"):] == ["test", "--no-run", "-p", "amux-server", "--lib"],
+      "a first pass that wants unit tests builds that package's harness alone first (Mac RCA 20261213-001140)")
+check("--workspace" in first[-1] and "nextest" in first[-1], "then the first pass builds the workspace")
+check("verdict=rust_lib_harness_prebuilt packages=amux-server built=amux-server" in open(LOGP).read(),
+      "the prebuild is logged with its verdict")
+n1 = len(seen)
+g.nextest("tree", two)
+check(len(seen) - n1 == 1, "a scoped rerun prebuilds nothing")
+n2 = len(seen)
+g.nextest("tree", "(package(=amux-cli) & kind(test))")
+check(len(seen) - n2 == 1, "a pass with no unit tests prebuilds nothing")
 
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)
