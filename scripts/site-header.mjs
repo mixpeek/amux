@@ -14,8 +14,9 @@
 // the version whenever nav.css or site.js changes, then run --fix.
 //
 // The homepage is the one allowed variant: it renders the star count inside
-// .nav-stars. Pages in NO_GET_STARTED drop the Get started link and keep the
-// rest of the header.
+// .nav-stars. Pages in BOOK_A_CALL add a Book a call button before GitHub.
+// No page has a Get started button: the owner removed it from every header
+// on 2026-12-13 (MSG-149204), matching the homepage.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,15 +37,8 @@ const navCss = rel => `<link rel="stylesheet" href="/nav.css?v=${assetV(rel)}">`
 const siteJs = rel => `<script src="/site.js?v=${assetV(rel)}"></script>`;
 const FONT = '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">';
 
-// Pages whose header has no Get started link, each for a reason of its own.
-export const NO_GET_STARTED = new Map([
-  ['index.html', "the hero's own buttons cover it (homepage redesign, 2026-11-03)"],
-  ['start/index.html', 'no exits above the signup form (EXP-157)'],
-]);
-const GET_STARTED = /\n\s*<a href="\/#get" class="nav-cta nav-cta-primary">Get started<\/a>/;
-
-// Pages written for a business buyer, not a developer: Get started would send
-// them to the install steps on the homepage, so their header books a call.
+// Pages written for a business buyer, not a developer: their header books a
+// call, the one primary button any header carries.
 export const BOOK_A_CALL = new Set([
   'concierge/index.html',
   ...['accounting-firms', 'skilled-nursing-facilities', 'healthcare-recruiting', 'dental-practices',
@@ -59,9 +53,10 @@ const bookACall = rel => {
 // replaces it with GitHub's live count. Keep equal to site.js STARS_FALLBACK.
 export const STARS = '555';
 
+const GH_BUTTON = /\n\s*<a href="https:\/\/github\.com\/mixpeek\/amux"[^>]*class="nav-cta nav-gh"/;
+
 export function expectedHeader(rel) {
-  const base = NO_GET_STARTED.has(rel) ? CANONICAL.replace(GET_STARTED, '')
-    : BOOK_A_CALL.has(rel) ? CANONICAL.replace(GET_STARTED, m => m.replace(/<a [\s\S]*$/, bookACall(rel)))
+  const base = BOOK_A_CALL.has(rel) ? CANONICAL.replace(GH_BUTTON, m => m.replace(/<a /, `${bookACall(rel)}\n      <a `))
     : CANONICAL;
   if (rel !== 'index.html') return base;
   return base

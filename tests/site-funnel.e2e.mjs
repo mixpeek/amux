@@ -61,9 +61,7 @@ ok(c.find(x => x[0] === 'register_once')?.[1].first_source === 'search', 'google
 await p.click('.site-header a[href*="github.com/mixpeek/amux"]');
 cta = await evs(p, 'cta_click');
 ok(cta.length === 1 && cta[0].goal === 'github' && cta[0].spot === 'header', 'mobile guide header star -> github/header');
-await p.click('.site-header a[href="/#get"]');
-cta = await evs(p, 'cta_click');
-ok(cta.some(e => e.goal === 'pricing' && e.spot === 'header'), 'guide header Get started -> goal pricing, spot header');
+ok(await p.locator('.site-header a[href="/#get"]').count() === 0, 'guide header has no Get started (MSG-149204)');
 ok(p.errs.length === 0, 'no JS errors on guide');
 
 // Internal navigation does not overwrite first touch

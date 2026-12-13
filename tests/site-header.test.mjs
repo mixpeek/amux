@@ -17,9 +17,12 @@ test('every page has the standard header, nav.css and site.js in <head>', () => 
   assert.deepEqual(bad.map(([rel, p]) => `${rel}: ${p.join('; ')}`), [], 'run: node scripts/site-header.mjs --fix');
 });
 
-test('the header has the theme picker and the two CTAs', () => {
-  for (const s of ['class="theme-btn"', 'data-theme-set="system"', 'data-theme-set="light"', 'data-theme-set="dark"', 'nav-cta-primary', 'github.com/mixpeek/amux'])
+test('the header has the theme picker and GitHub, and no Get started', () => {
+  for (const s of ['class="theme-btn"', 'data-theme-set="system"', 'data-theme-set="light"', 'data-theme-set="dark"', 'github.com/mixpeek/amux'])
     assert.ok(CANONICAL.includes(s), s);
+  // Ethan, 2026-12-13 (MSG-149204): no page's header has Get started, as on the homepage.
+  const withGet = pages().filter(rel => (fs.readFileSync(path.join(SITE, rel), 'utf8').match(/<header class="site-header">[\s\S]*?<\/header>/) || [''])[0].includes('>Get started</a>'));
+  assert.deepEqual(withGet, [], 'pages whose header still has Get started');
 });
 
 test('the checker catches an old header and --fix repairs it', () => {
