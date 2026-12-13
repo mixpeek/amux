@@ -981,7 +981,10 @@ def wait_for_load():
     run anyway and record that it ran loaded, since a gate that never runs
     holds the lane forever."""
     limit = float(os.environ.get("AMUX_LAND_GATE_MAX_LOAD_PER_CORE", "2.0"))
-    budget = int(os.environ.get("AMUX_LAND_GATE_LOAD_WAIT_S", "1200"))
+    # 300 s, was 1200 (2026-12-13, docs/design/cicd-two-minutes.md): of 46 lands
+    # that waited past 5 minutes, 26 ran anyway after the full 1200 s (31380 s
+    # of waiting that bought nothing); the other 20 cleared at a median of ~700 s.
+    budget = int(os.environ.get("AMUX_LAND_GATE_LOAD_WAIT_S", "300"))
     cores = os.cpu_count() or 1
     t0 = time.time()
     told = False

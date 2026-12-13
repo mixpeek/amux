@@ -286,3 +286,28 @@ The Rust path is now the compile on a shared, loaded machine: the Mac runs the f
 115, mixpeek-dev runs Mixpeek at load 20 to 120. The no-spend levers are spent. What would move it
 further needs the owner: a quieter or dedicated build machine (an Apple Silicon one for the Mac
 binary), or splitting amux-server into crates so a change recompiles less.
+
+## 2026-12-13 audit: land gate p50 2202 s, p90 5456 s
+
+`scripts/cicd-audit.py` over 61 lands in 24 h: the land gate p50 is 2202 s (6 under 120 s), and
+the slowest leg is `rust` (p50 2417 s). The tests are not the cost: receipt 8ae62f10 spent 37 s in
+nextest and 2418 s in the leg, so about 98 percent of it is compiling and waiting on a shared
+target directory under load (the Mac sits at load 15 to 20, memory "strained"). A second cost sits
+before any leg: the load wait.
+
+Measured from the 26 receipts that ran loaded (all of `receipts/`): every one waited the full
+1200 s and then ran anyway, 31380 s in total, and 13 of them were "strained" by memory
+while load per core was under 2.0 (7 more were critical). The 20 waits that cleared after more
+than 300 s did so at a median of about 700 s, so a longer wait never made a gate faster than running.
+
+Change: `AMUX_LAND_GATE_LOAD_WAIT_S` defaults to 300 s, not 1200 s.
+
+| | before | after (projected from the receipts) |
+|---|---|---|
+| wait of a gate that runs anyway | 1200 s | 300 s |
+| total waiting of those 26 | 31380 s | 7800 s |
+
+The after column is a projection, not a measurement; the next audit after this lands reports the
+real `legs_p50_s.load_wait` and the p90 land gate. The compile itself stays open: one shared
+target directory serialises every lane's cargo, and a quieter or dedicated build host is the
+owner's call (money).
