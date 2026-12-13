@@ -5879,7 +5879,7 @@ pub(crate) fn invalidate_if_built_before(ts: f64) -> bool {
 /// same isolation and local-member filters apply as on the full list.
 /// True for a Chat tab's companion session, which the share picker hides.
 fn is_chat_companion_row(name: &str, companion_of: Option<&str>) -> bool {
-    name.ends_with("@chat") || companion_of.is_some_and(|c| !c.trim().is_empty())
+    super::chat_worker::companion_parent(name).is_some() || companion_of.is_some_and(|c| !c.trim().is_empty())
 }
 
 async fn picker_sessions() -> String {

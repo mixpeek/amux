@@ -85,7 +85,28 @@ pub(crate) fn companion_key(worker: &str) -> String {
 /// The worker a lane key is the Chat tab of, or None for any other key.
 pub(crate) fn companion_parent(key: &str) -> Option<&str> {
     key.strip_suffix(COMPANION_SUFFIX)
+        .or_else(|| key.strip_suffix(CONVERSE_SUFFIX))
         .filter(|w| super::session_verbs::valid_session_name(w))
+}
+
+/// CONVERSE'S OWN SIDECAR (owner, 2026-12-12 and 12-13: "by default Converse
+/// talks to its own sidecar, separate from the worker's chat and its
+/// terminal"). `<worker>@converse` is a second companion lane on the same
+/// engine as the Chat tab: the worker's directory, provider, model, launch
+/// flags, rules and vault, with its own conversation and state
+/// (`chat/companions/<worker>.converse.meta.json`), so a voice question never
+/// lands in the Chat tab the owner reads.
+pub(crate) const CONVERSE_SUFFIX: &str = "@converse";
+
+/// The lane key of a worker's Converse sidecar.
+pub(crate) fn converse_key(worker: &str) -> String {
+    format!("{worker}{CONVERSE_SUFFIX}")
+}
+
+/// The worker a companion key (Chat tab or Converse sidecar) belongs to, or
+/// the name itself. For attributing a companion's sends to its worker.
+pub(crate) fn lane_owner(name: &str) -> &str {
+    companion_parent(name).unwrap_or(name)
 }
 
 fn companions_dir() -> std::path::PathBuf {
@@ -94,6 +115,17 @@ fn companions_dir() -> std::path::PathBuf {
 
 fn companion_meta_path(worker: &str) -> std::path::PathBuf {
     companions_dir().join(format!("{worker}.meta.json"))
+}
+
+/// A companion lane's meta file, by its key: the Chat tab's is
+/// `<worker>.meta.json`, the Converse sidecar's `<worker>.converse.meta.json`.
+fn companion_meta_path_for(key: &str) -> Option<std::path::PathBuf> {
+    let worker = companion_parent(key)?;
+    Some(if key.ends_with(CONVERSE_SUFFIX) {
+        companions_dir().join(format!("{worker}.converse.meta.json"))
+    } else {
+        companion_meta_path(worker)
+    })
 }
 
 /// A chat lane's settings. A companion's are derived from its worker: the
@@ -138,10 +170,10 @@ fn parse_env(name: &str) -> super::session_verbs::EnvFile {
 
 /// A chat lane's meta: the worker meta, or a companion's own file.
 pub(crate) fn load_meta(name: &str) -> serde_json::Map<String, Value> {
-    let Some(worker) = companion_parent(name) else {
+    let Some(path) = companion_meta_path_for(name) else {
         return super::session_verbs::load_meta(name);
     };
-    std::fs::read_to_string(companion_meta_path(worker))
+    std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.as_object().cloned())
@@ -149,14 +181,13 @@ pub(crate) fn load_meta(name: &str) -> serde_json::Map<String, Value> {
 }
 
 fn update_meta(name: &str, updates: &[(&str, Value)]) {
-    let Some(worker) = companion_parent(name) else {
+    let Some(path) = companion_meta_path_for(name) else {
         return super::session_verbs::update_meta(name, updates);
     };
     let mut meta = load_meta(name);
     for (k, v) in updates {
         meta.insert((*k).to_string(), v.clone());
     }
-    let path = companion_meta_path(worker);
     let _ = std::fs::create_dir_all(companions_dir());
     let tmp = path.with_extension(format!("json.{}.tmp", ulid::Ulid::new()));
     let body = serde_json::to_string_pretty(&Value::Object(meta)).unwrap_or_default();
@@ -184,7 +215,7 @@ pub(crate) fn caller_is_person(headers: &axum::http::HeaderMap, caller: &str) ->
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn companion_route(
     state: &AppState,
-    worker: &str,
+    lane: &str,
     is_post: bool,
     action: &str,
     receipt_msg_id: Option<&str>,
@@ -192,7 +223,11 @@ pub(crate) async fn companion_route(
     caller: &str,
     person: bool,
 ) -> Response {
-    let key = companion_key(worker);
+    let key = lane.to_string();
+    let Some(worker) = companion_parent(lane) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("{lane} is not a companion lane")}))).into_response();
+    };
+    let converse = lane.ends_with(CONVERSE_SUFFIX);
     if !env_path(worker).exists() {
         return (StatusCode::NOT_FOUND, Json(json!({"error": format!("worker '{worker}' not found")}))).into_response();
     }
@@ -271,8 +306,8 @@ pub(crate) async fn companion_route(
         state,
         worker,
         &text,
-        "chat",
-        if caller.trim().is_empty() { "chat-companion" } else { caller },
+        if converse { "converse" } else { "chat" },
+        if caller.trim().is_empty() { if converse { "converse-sidecar" } else { "chat-companion" } } else { caller },
         true,
         super::session_verbs::DeliveryMeta::default(),
     )
@@ -1273,7 +1308,14 @@ the owner's words listed above with their time; do not restate a ruling from you
 scope or goal question, read the governing spec section itself, not a list derived from it. When you have not \
 checked something, say so and name the check. Do not save notes to any memory folder.\n";
 
+#[cfg(test)]
 pub(crate) async fn companion_prompt(state: &AppState, worker: &str, fresh: bool, text: &str) -> String {
+    companion_prompt_for(state, &companion_key(worker), worker, fresh, text).await
+}
+
+/// [`companion_prompt`] for a named companion lane: the Chat tab or the
+/// Converse sidecar carry over their OWN last exchanges.
+pub(crate) async fn companion_prompt_for(state: &AppState, lane: &str, worker: &str, fresh: bool, text: &str) -> String {
     let wenv = parse_env(worker);
     let dir = wenv.get_or("CC_DIR", "").to_string();
     let mut out = String::new();
@@ -1369,7 +1411,7 @@ pub(crate) async fn companion_prompt(state: &AppState, worker: &str, fresh: bool
     let owner_said = state.store.read_async(move |c| Ok(owner_words(c, &w3, 12)?)).await.unwrap_or_default();
     // A fresh conversation (first turn, rotation, reset) carries the last
     // exchanges of this Chat tab over verbatim.
-    let carried: Vec<Value> = if fresh { read_messages(state, &companion_key(worker), 8, None) } else { Vec::new() };
+    let carried: Vec<Value> = if fresh { read_messages(state, lane, 8, None) } else { Vec::new() };
     let last = super::session_verbs::last_assistant_message(worker, 1500);
     let (prompt_state, background) = background_context(state, worker, running, &last).await;
     let touched = touched_cards(state, worker, &last, &activity_log).await;
@@ -1854,7 +1896,7 @@ async fn execute(
     let text: String = if companion_of.is_empty() {
         text.to_string()
     } else {
-        companion_prompt(state, &companion_of, fresh, text).await
+        companion_prompt_for(state, name, &companion_of, fresh, text).await
     };
     let files = TurnFiles::new(turn_id, u32::from(force_fresh));
     let pgid = match spawn_detached(&files, &prelude, provider, &args, &work_dir, &text, &vault_env).await {
@@ -2379,12 +2421,16 @@ pub async fn recover_all(state: &AppState) -> (usize, usize, usize) {
     if let Ok(rd) = std::fs::read_dir(companions_dir()) {
         for e in rd.flatten() {
             let fname = e.file_name().to_string_lossy().into_owned();
-            let Some(worker) = fname.strip_suffix(".meta.json") else { continue };
+            let Some(stem) = fname.strip_suffix(".meta.json") else { continue };
+            let (worker, key) = match stem.strip_suffix(".converse") {
+                Some(w) => (w, converse_key(w)),
+                None => (stem, companion_key(stem)),
+            };
             if !env_path(worker).exists() {
                 continue;
             }
             workers += 1;
-            let (i, r) = recover(state, &companion_key(worker)).await;
+            let (i, r) = recover(state, &key).await;
             interrupted += i;
             resumed += r;
         }
@@ -3074,6 +3120,13 @@ mod tests {
         assert_eq!(companion_parent("mixpeek-override-chat"), None);
         assert_eq!(companion_parent("mixpeek-override"), None);
         assert_eq!(companion_parent("@chat"), None);
+        assert_eq!(companion_parent(&converse_key("mixpeek-override")), Some("mixpeek-override"));
+        assert_eq!(companion_parent("@converse"), None);
+        assert_eq!(lane_owner("w1@converse"), "w1");
+        assert_eq!(lane_owner("w1@chat"), "w1");
+        assert_eq!(lane_owner("w1"), "w1");
+        let (c, v) = (companion_meta_path_for("w1@chat").unwrap(), companion_meta_path_for("w1@converse").unwrap());
+        assert!(c.ends_with("w1.meta.json") && v.ends_with("w1.converse.meta.json"), "separate state: {c:?} {v:?}");
         assert_eq!(companion_parent("../x@chat"), None);
     }
 
@@ -3436,13 +3489,13 @@ mod companion_tests {
         };
         let key = companion_key(w);
         let body = json!({"text": "is the page public?", "msg_id": "m-1"});
-        let r = companion_route(&state, w, true, "send", None, &body, "some-helper", false).await;
+        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "some-helper", false).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN, "a lane cannot send into a Chat tab at all");
         assert!(!running(&key));
-        let r = companion_route(&state, w, true, "send", None, &body, "member:ethan@x.com", true).await;
+        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:ethan@x.com", true).await;
         assert_eq!(r.status(), StatusCode::OK, "a signed-in member is a person and starts it");
         assert!(running(&key), "the Chat tab is running after the member's send");
-        let r = companion_route(&state, w, true, "send", None, &body, "member:ethan@x.com", true).await;
+        let r = companion_route(&state, &companion_key(w), true, "send", None, &body, "member:ethan@x.com", true).await;
         let b = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&b).unwrap()["deduped"], true, "a retry of the same msg_id runs nothing twice");
     }

@@ -107,6 +107,16 @@ pub(crate) fn voice_tools() -> Vec<Value> {
         super::converse::ask_worker_tool(),
         json!({
             "type": "function",
+            "name": "ask_chat",
+            "description": "Put a question or request into the worker's Chat tab, where the owner reads it, and hear the answer. Only when the owner asks to use the chat.",
+            "parameters": {
+                "type": "object",
+                "properties": {"request": {"type": "string", "description": "The question or request, in plain words."}},
+                "required": ["request"],
+            },
+        }),
+        json!({
+            "type": "function",
             "name": "worker_status",
             "description": "Instant, read only: the worker's status now (working, idle, waiting, blocked), its current card, open cards, recent messages and latest reply.",
             "parameters": {"type": "object", "properties": {}},
@@ -172,8 +182,8 @@ pub(crate) enum Plan {
     Refuse { code: &'static str, why: String },
     /// One of the MCP tools, run as the worker.
     Mcp { tool: String, args: Value },
-    /// The chat companion, as the owner.
-    Ask { request: String },
+    /// The Converse sidecar (`chat` false) or the Chat tab (`chat` true), as the owner.
+    Ask { request: String, chat: bool },
     /// The worker's terminal, as the owner.
     Tell { text: String },
     /// The worker's terminal, read only.
@@ -338,9 +348,9 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
     let args = parse_args(raw_args);
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
     match name {
-        "ask_worker" => {
+        "ask_worker" | "ask_chat" => {
             let r = s("request");
-            if r.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "ask_worker needs a request".into() } } else { Plan::Ask { request: r } }
+            if r.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: format!("{name} needs a request") } } else { Plan::Ask { request: r, chat: name == "ask_chat" } }
         }
         "tell_worker" => {
             let t = s("text");
@@ -536,8 +546,8 @@ pub(crate) fn read_tool_log(dir: &Path, conversation_id: &str) -> Vec<Value> {
 
 /// `ask_worker` server-side: send to the chat companion as the owner, then
 /// wait for the assistant message of that turn.
-async fn ask_companion(state: &AppState, ident: &[(String, String)], worker: &str, request: &str) -> (bool, u16, Value) {
-    let key = super::chat_worker::companion_key(worker);
+async fn ask_companion(state: &AppState, ident: &[(String, String)], key: &str, request: &str) -> (bool, u16, Value) {
+    let key = key.to_string();
     let msg_id = format!("cv-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
     let text = format!("{request}\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)");
     let (code, body) = super::discover::local(ident, "POST", &format!("/api/sessions/{key}/send"), Some(json!({"text": text, "msg_id": msg_id}))).await;
@@ -613,10 +623,12 @@ pub(crate) async fn tool_route(
             let map: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
             (!facts.is_empty(), false, String::new(), 200, json!({"as_of": "now", "state": super::converse::render_facts(&facts), "facts": map}))
         }
-        Plan::Ask { request } => {
+        Plan::Ask { request, chat } => {
             let ident = caller_ident(&state, &headers, &uri, &worker);
             let heard = conversation_id.as_deref().map(|c| super::converse::recent_turns_text(&worker, c, ASK_CONTEXT_CHARS)).unwrap_or_default();
-            let (ok, status, r) = ask_companion(&state, &ident, &worker, &with_conversation(&request, &heard)).await;
+            // The sidecar by default; the Chat tab only when the owner asked for it.
+            let key = if chat { super::chat_worker::companion_key(&worker) } else { super::chat_worker::converse_key(&worker) };
+            let (ok, status, r) = ask_companion(&state, &ident, &key, &with_conversation(&request, &heard)).await;
             (ok, false, String::new(), status, r)
         }
         Plan::Peek { lines } => {
@@ -697,7 +709,7 @@ pub(crate) async fn tool_route(
     Json(json!({
         "ok": ok, "refused": refused, "code": code, "status": status, "tool": name, "call_id": call_id,
         "output": output, "truncated": truncated, "full_chars": full_chars, "ms": ms,
-        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker" | "read_terminal" | "worker_status") { "owner".to_string() } else { worker.clone() },
+        "as": if matches!(name.as_str(), "ask_worker" | "ask_chat" | "tell_worker" | "read_terminal" | "worker_status") { "owner".to_string() } else { worker.clone() },
         "via": format!("{}{worker}", super::mcp_lineage::CONVERSE_PREFIX),
     }))
     .into_response()
@@ -716,8 +728,8 @@ mod tests {
         let tools = voice_tools();
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         let mcp: Vec<String> = super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())).collect();
-        assert_eq!(&names[..5], ["ask_worker", "worker_status", "tell_worker", "read_terminal", "worker_board"]);
-        assert_eq!(names[5..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
+        assert_eq!(&names[..6], ["ask_worker", "ask_chat", "worker_status", "tell_worker", "read_terminal", "worker_board"]);
+        assert_eq!(names[6..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
         for t in &tools {
             assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
         }
@@ -803,7 +815,7 @@ mod tests {
         assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/mcp-server"})), Plan::Refuse { code: "mcp_call_refused", .. }));
         assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/../oauth/token"})), Plan::Refuse { code: "mcp_call_refused", .. }));
         assert_eq!(plan(&registry(), "w", "tell_worker", &json!({"text": "run the tests"})), Plan::Tell { text: "run the tests".into() });
-        assert_eq!(plan(&registry(), "w", "ask_worker", &json!(r#"{"request":"status?"}"#)), Plan::Ask { request: "status?".into() });
+        assert_eq!(plan(&registry(), "w", "ask_worker", &json!(r#"{"request":"status?"}"#)), Plan::Ask { request: "status?".into(), chat: false });
     }
 
     #[test]
@@ -910,6 +922,8 @@ mod tests {
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({"lines": 5})), Plan::Peek { lines: 20 });
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({})), Plan::Peek { lines: 120 });
         assert_eq!(plan(&registry(), "w1", "worker_status", &json!({})), Plan::Status);
+        assert_eq!(plan(&registry(), "w1", "ask_worker", &json!({"request": "why?"})), Plan::Ask { request: "why?".into(), chat: false }, "the sidecar by default");
+        assert_eq!(plan(&registry(), "w1", "ask_chat", &json!({"request": "why?"})), Plan::Ask { request: "why?".into(), chat: true });
         assert_eq!(with_conversation("why did it fail?", "  "), "why did it fail?");
         let asked = with_conversation("why did it fail?", "Owner: the deploy one\nVoice: Checking.");
         assert!(asked.starts_with("why did it fail?") && asked.contains("Owner: the deploy one"), "{asked}");

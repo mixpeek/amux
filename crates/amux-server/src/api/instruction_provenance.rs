@@ -130,7 +130,7 @@ pub fn classify(ctype: &str, origin: &str, src: &Source) -> Provenance {
         return p("app", id.to_string());
     }
     if ctype == "session" && !o.is_empty() {
-        let name = o.strip_suffix("@chat").unwrap_or(o);
+        let name = super::chat_worker::lane_owner(o);
         // A name only the request claimed is recorded as such, not as proof.
         let proven = actor == format!("worker:{name}") || actor == "owner" || actor.starts_with("policy:");
         let reference = if proven || actor.is_empty() { name.to_string() } else { format!("{name} (unproven)") };

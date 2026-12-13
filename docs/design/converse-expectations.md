@@ -36,7 +36,9 @@ How to verify: start Converse on a worker and confirm nothing reaches the
 terminal or chat until the owner asks; confirm each exchange appears in the
 Converse log.
 
-Status: open.
+Status: open (2026-12-12).
+
+Status: built 2026-12-13. Converse's questions go to its own sidecar, `<worker>@converse`, which runs on the Chat tab's engine (the worker's directory, model, flags, rules and vault) with its own conversation and state. `ask_chat` uses the Chat tab and `tell_worker` uses the terminal, and each only when the owner asks. Every exchange, tool call and log event is saved with the conversation.
 
 ## 3. Without a board, an internal ledger
 
@@ -64,7 +66,9 @@ How to verify: from Converse, peek a worker, start a dictation, create and
 list a schedule, send to the terminal on request, and read the worker's tasks;
 each succeeds and is logged.
 
-Status: open.
+Status: open (2026-12-12).
+
+Status: built 2026-12-13. The voice has the worker's amux tools (`amux_*` as the worker, scoped by its reach and boundaries), `worker_status`, `read_terminal`, `worker_board`, `ask_worker` (sidecar), `ask_chat` and `tell_worker`. Typed text reaches the voice the same way speech does, in the browser and in the iOS app.
 
 ## 5. The live output comes first
 
@@ -78,7 +82,9 @@ Set by the owner, 2026-12-12.
 How to verify: during a Converse run the live output updates as speech and
 actions happen, with no visible lag, on a 375 px phone and a desktop.
 
-Status: open.
+Status: open (2026-12-12).
+
+Status: built 2026-12-13. The hero (robot, title and chips) is gone. One slim status row sits above the transcript, which shows the whole conversation (up to 200 turns) and gets most of the height. The settings start folded behind Voice, and the retention notice moved inside them. On a phone, Type swaps the controls row for a typing bar, so there is still one row below.
 
 ## 6. Search and history
 
@@ -90,7 +96,9 @@ Set by the owner, 2026-12-12.
 How to verify: a phrase from a past run is found by search, and that run opens
 from the worker's history by its date.
 
-Status: open.
+Status: open (2026-12-12).
+
+Status: built 2026-12-13. `GET /api/converse/search?q=&worker=` matches every word of the query against what was said, the log events and the tool calls. The history sidebar has a search box whose results open the run.
 
 ## 7. A global Converse page
 
@@ -101,7 +109,9 @@ Set by the owner, 2026-12-12.
 How to verify: runs from two workers both appear on the page, newest first,
 and each opens.
 
-Status: open.
+Status: open (2026-12-12).
+
+Status: API built 2026-12-13 (`GET /api/converse/conversations`, every worker's runs, newest first). The page itself is still open.
 
 ## 8. A robust peek
 
@@ -166,3 +176,32 @@ Status: built 2026-12-13. Open items:
   next step is to make it asynchronous: return at once, then add the answer
   and a reply when it lands.
 - The native iOS `inject` op needs the next iOS build.
+
+## 10. Per-worker settings, and the microphone is never left on
+
+Set by the owner, 2026-12-13.
+
+- Voice, personality and an idle auto end are set per worker, with sensible
+  defaults: the server's voice (marin), the default personality, and 5
+  minutes. Every one of them reaches the call. The OpenAI voice and the tone
+  of the instructions come from the mint, and the idle clock runs on the page
+  and natively in the iOS app.
+- A call ends by itself after the idle time with no one talking, no reply
+  playing and no tool running. 0 means never.
+- On iOS the call keeps running while the app is minimized (the native call
+  runs under the audio background mode). The app polls the worker's live
+  context itself, so that continues in the background too.
+- Dictation releases the microphone when the take ends, on the Mac (the bar
+  listens only while fn is held) and on the iPhone (the page stops its tracks,
+  and the app deactivates its audio session so other audio resumes).
+
+How to verify: `e2e/converse.spec.ts` ("per-worker settings stick ...")
+checks the defaults, changes every setting through the form, checks that
+each one sticks after a reload and that a bad value is refused, ends an idle
+call by itself, sends typed text to the voice, and finds the run by search.
+`ConverseCoreTests` checks the native idle clock, typed text and the
+changed-facts diff.
+
+Status: built 2026-12-13. The native pieces (idle end, context polling,
+typing, releasing the audio session after dictation) reach the phone with
+the next iOS app build.

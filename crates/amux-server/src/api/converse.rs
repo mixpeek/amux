@@ -82,6 +82,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/converse/{worker}/realtime-session", post(realtime_session_route))
         .route("/api/converse/{worker}/tool", post(super::converse_tools::tool_route))
         .route("/api/converse/{worker}/context", get(context_route))
+        .route("/api/converse/{worker}/settings", get(settings_get).put(settings_put))
+        .route("/api/converse/search", get(search))
+        .route("/api/converse/conversations", get(list_all))
         .route(
             "/api/converse/{worker}/conversations",
             get(list).post(upsert),
@@ -423,14 +426,21 @@ async fn context_route(State(state): State<AppState>, AxPath(worker): AxPath<Str
     Json(json!({"ok": true, "worker": worker, "at": now_ms(), "measured": true, "n_considered": facts.len(), "facts": map, "stable": stable, "context": text})).into_response()
 }
 
+#[cfg(test)]
 pub(crate) fn instructions(worker: &str, context: &str) -> String {
+    instructions_with(worker, context, "default")
+}
+
+/// The instructions with the worker's chosen personality as the tone.
+pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) -> String {
+    let tone = PERSONALITIES.iter().find(|(k, _, _)| *k == personality).unwrap_or(&PERSONALITIES[0]).2;
     format!(
         "# Role and objective\n\
          You are the voice of the amux worker \"{worker}\", talking hands-free with its owner. You know what \
          {worker} is doing and you act with its tools. Success is the owner hearing the true, current state \
          and getting things done without touching a screen.\n\n\
          # Personality and tone\n\
-         Calm, direct, a colleague who knows the work. Short spoken sentences, usually one to three. No \
+         {tone} No \
          markdown, lists, code, ids read letter by letter, or URLs unless asked. Say numbers and card ids \
          naturally (\"card forty-two\"). Vary your phrasing; do not repeat the same opener.\n\n\
          # Keeping current\n\
@@ -479,8 +489,13 @@ pub(crate) fn instructions(worker: &str, context: &str) -> String {
 
 /// The instructions for a resumed conversation (a reconnect after a network
 /// change re-mints the secret): the transcript so far, bounded, newest kept.
+#[cfg(test)]
 pub(crate) fn instructions_resumed(worker: &str, context: &str, resume: &str) -> String {
-    let base = instructions(worker, context);
+    instructions_resumed_with(worker, context, resume, "default")
+}
+
+pub(crate) fn instructions_resumed_with(worker: &str, context: &str, resume: &str, personality: &str) -> String {
+    let base = instructions_with(worker, context, personality);
     let r = resume.trim();
     if r.is_empty() {
         return base;
@@ -638,25 +653,31 @@ async fn realtime_session_route(
         }))).into_response();
     };
     let model = knob(&home, MODEL_KEY, DEFAULT_MODEL);
-    let voice = knob(&home, VOICE_KEY, DEFAULT_VOICE);
+    // The worker's own settings: its voice, personality and idle timeout.
+    let cfg = settings(&home, &worker);
+    let voice = cfg["voice"].as_str().unwrap_or(DEFAULT_VOICE).to_string();
+    let personality = cfg["personality"].as_str().unwrap_or("default").to_string();
     let transcribe = knob(&home, TRANSCRIBE_KEY, DEFAULT_TRANSCRIBE);
     let base = knob(&home, BASE_KEY, OPENAI_BASE);
     let (st, w) = (state.clone(), worker.clone());
     let context = tokio::task::spawn_blocking(move || render_facts(&live_facts(&st, &w)))
     .await
     .unwrap_or_else(|_| format!("Worker: {worker}"));
-    let body = realtime_session(&model, &voice, &transcribe, &instructions_resumed(&worker, &context, &resume));
+    let body = realtime_session(&model, &voice, &transcribe, &instructions_resumed_with(&worker, &context, &resume, &personality));
     let tool_names: Vec<Value> = body["session"]["tools"].as_array().map(|a| a.iter().map(|t| t["name"].clone()).collect()).unwrap_or_default();
     let started = std::time::Instant::now();
     match mint(&base, &key, &body).await {
         Ok(mut out) => {
-            tracing::info!(worker = %worker, model = %model, voice = %voice, context_chars = context.chars().count(),
+            tracing::info!(worker = %worker, model = %model, voice = %voice, personality = %personality,
+                idle_minutes = cfg["idle_minutes"].as_f64().unwrap_or(0.0), context_chars = context.chars().count(),
                 transport = %transport, resumed = !resume.trim().is_empty(), tools = tool_names.len(),
                 mint_ms = started.elapsed().as_millis() as u64, verdict = "realtime_secret_minted",
                 "[converse] OpenAI Realtime client secret minted (key not logged)");
             out["ok"] = json!(true);
             out["model"] = json!(model);
             out["voice"] = json!(voice);
+            out["personality"] = json!(personality);
+            out["idle_minutes"] = cfg["idle_minutes"].clone();
             out["calls_url"] = json!(format!("{base}/realtime/calls"));
             out["ws_url"] = json!(ws_url(&base, &model));
             out["transport"] = json!(transport);
@@ -675,6 +696,277 @@ async fn realtime_session_route(
             }))).into_response()
         }
     }
+}
+
+// ---- per-worker settings ------------------------------------------------------
+//
+// Owner, 2026-12-13: Converse settings are per worker, with sensible defaults,
+// and every one of them reaches the call. They live on the server (the native
+// iOS call reads them as well as the page): one file per worker under
+// `<AMUX_HOME>/converse-settings/`, holding only what the owner changed. A
+// missing key is the default, so changing a default changes every worker that
+// never set it.
+
+/// The OpenAI Realtime voices a worker may speak with.
+pub(crate) const REALTIME_VOICES: &[&str] = &["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
+/// How the voice talks: the tone section of its instructions.
+pub(crate) const PERSONALITIES: &[(&str, &str, &str)] = &[
+    ("default", "Default", "Calm, direct, a colleague who knows the work. Short spoken sentences, usually one to three."),
+    ("detailed", "Detailed", "Thorough and precise. Explain fully in plain spoken prose when the owner needs detail, still without lists or code."),
+    ("casual", "Casual", "Relaxed and friendly, like a teammate. Brief and informal."),
+];
+/// A call with no speech from either side and no tool running ends itself
+/// after this many minutes (0: never), so the microphone is never left on.
+pub(crate) const DEFAULT_IDLE_MINUTES: f64 = 5.0;
+const MAX_IDLE_MINUTES: f64 = 240.0;
+/// The choices the settings form offers; the API takes any value in range.
+const IDLE_CHOICES: &[f64] = &[0.0, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0];
+
+fn settings_path(home: &Path, worker: &str) -> PathBuf {
+    home.join("converse-settings").join(format!("{worker}.json"))
+}
+
+/// What the owner set for this worker (only the keys they changed).
+fn stored_settings(home: &Path, worker: &str) -> serde_json::Map<String, Value> {
+    read_record(&settings_path(home, worker)).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+/// The worker's effective settings: what was set, else the default.
+pub(crate) fn settings(home: &Path, worker: &str) -> Value {
+    let set = stored_settings(home, worker);
+    let voice_default = knob(home, VOICE_KEY, DEFAULT_VOICE);
+    let voice = set.get("voice").and_then(Value::as_str).filter(|v| REALTIME_VOICES.contains(v)).map(str::to_string).unwrap_or(voice_default);
+    let personality = set.get("personality").and_then(Value::as_str)
+        .filter(|p| PERSONALITIES.iter().any(|(k, _, _)| k == p)).unwrap_or("default").to_string();
+    let idle = set.get("idle_minutes").and_then(Value::as_f64).filter(|m| (0.0..=MAX_IDLE_MINUTES).contains(m)).unwrap_or(DEFAULT_IDLE_MINUTES);
+    json!({"voice": voice, "personality": personality, "idle_minutes": idle})
+}
+
+fn settings_body(home: &Path, worker: &str) -> Value {
+    let set = stored_settings(home, worker);
+    json!({
+        "ok": true, "worker": worker, "measured": true, "n_considered": 3,
+        "settings": settings(home, worker),
+        "set": {"voice": set.contains_key("voice"), "personality": set.contains_key("personality"), "idle_minutes": set.contains_key("idle_minutes")},
+        "defaults": {"voice": knob(home, VOICE_KEY, DEFAULT_VOICE), "personality": "default", "idle_minutes": DEFAULT_IDLE_MINUTES},
+        "options": {
+            "voices": REALTIME_VOICES,
+            "personalities": PERSONALITIES.iter().map(|(k, l, _)| json!({"id": k, "label": l})).collect::<Vec<_>>(),
+            "idle_minutes": IDLE_CHOICES,
+        },
+    })
+}
+
+/// Apply a settings patch: a valid value is stored, `null` returns the key to
+/// its default, anything else is refused with the reason.
+pub(crate) fn patch_settings(current: &serde_json::Map<String, Value>, patch: &Value) -> Result<serde_json::Map<String, Value>, String> {
+    let Some(p) = patch.as_object() else { return Err("the body must be a JSON object".into()) };
+    let mut out = current.clone();
+    for (k, v) in p {
+        if v.is_null() {
+            out.remove(k);
+            continue;
+        }
+        match k.as_str() {
+            "voice" => {
+                let s = v.as_str().unwrap_or("");
+                if !REALTIME_VOICES.contains(&s) {
+                    return Err(format!("voice must be one of {}", REALTIME_VOICES.join(", ")));
+                }
+            }
+            "personality" => {
+                let s = v.as_str().unwrap_or("");
+                if !PERSONALITIES.iter().any(|(id, _, _)| *id == s) {
+                    return Err("personality must be default, detailed or casual".into());
+                }
+            }
+            "idle_minutes" => {
+                let m = v.as_f64().unwrap_or(-1.0);
+                if !(0.0..=MAX_IDLE_MINUTES).contains(&m) {
+                    return Err(format!("idle_minutes must be 0 (never) to {MAX_IDLE_MINUTES}"));
+                }
+            }
+            other => return Err(format!("no setting {other:?}: voice, personality or idle_minutes")),
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    Ok(out)
+}
+
+async fn settings_get(AxPath(worker): AxPath<String>, headers: HeaderMap) -> Response {
+    if !valid_worker(&worker) || worker.contains('@') {
+        return err(StatusCode::BAD_REQUEST, "invalid worker name");
+    }
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "settings") {
+        return refused;
+    }
+    Json(settings_body(&crate::config::amux_home(), &worker)).into_response()
+}
+
+async fn settings_put(AxPath(worker): AxPath<String>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !valid_worker(&worker) || worker.contains('@') {
+        return err(StatusCode::BAD_REQUEST, "invalid worker name");
+    }
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "settings") {
+        return refused;
+    }
+    if !super::session_verbs::env_path(&worker).exists() {
+        return err(StatusCode::NOT_FOUND, format!("worker '{worker}' not found"));
+    }
+    let home = crate::config::amux_home();
+    let next = match patch_settings(&stored_settings(&home, &worker), &body) {
+        Ok(n) => n,
+        Err(why) => {
+            tracing::info!(worker = %worker, verdict = "converse_settings_refused", "[converse] a settings change was refused: {why}");
+            return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": why, "code": "converse_settings_invalid"}))).into_response();
+        }
+    };
+    let path = settings_path(&home, &worker);
+    let wrote = std::fs::create_dir_all(path.parent().unwrap_or(&home))
+        .and_then(|_| write_atomic(&path, serde_json::to_string_pretty(&Value::Object(next.clone())).unwrap_or_default().as_bytes()));
+    if let Err(e) = wrote {
+        tracing::warn!(worker = %worker, error = %e, verdict = "converse_settings_write_failed", "[converse] settings could not be saved");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}"));
+    }
+    let keys: Vec<&String> = body.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+    tracing::info!(worker = %worker, keys = ?keys, verdict = "converse_settings_saved", measured = true, n_considered = keys.len(),
+        "[converse] a worker's Converse settings changed");
+    Json(settings_body(&home, &worker)).into_response()
+}
+
+// ---- search and the all-workers list --------------------------------------------
+
+#[derive(Deserialize, Default)]
+struct SearchQuery {
+    q: Option<String>,
+    worker: Option<String>,
+    limit: Option<usize>,
+}
+
+/// The first place a conversation matches every word of the query, as
+/// `(where, snippet)`: a turn, a log event, or a tool call in its tool log.
+pub(crate) fn match_conversation(rec: &Value, tools: &[Value], words: &[String]) -> Option<(&'static str, String)> {
+    let hit = |t: &str| {
+        let l = t.to_lowercase();
+        words.iter().all(|w| l.contains(w.as_str()))
+    };
+    let snip = |t: &str| {
+        let l = t.to_lowercase();
+        // Character positions, never byte slices: lowercasing can change a
+        // string's byte length.
+        let at = words.first().and_then(|w| l.find(w.as_str())).map(|b| l[..b].chars().count()).unwrap_or(0);
+        let start = at.saturating_sub(60);
+        let s: String = t.chars().skip(start).take(200).collect();
+        if start > 0 { format!("...{s}") } else { s }
+    };
+    let title = rec["title"].as_str().unwrap_or("");
+    if !title.is_empty() && hit(title) {
+        return Some(("title", snip(title)));
+    }
+    for t in rec["turns"].as_array().into_iter().flatten() {
+        let text = t["text"].as_str().unwrap_or("");
+        if hit(text) {
+            return Some(("turn", snip(text)));
+        }
+    }
+    for e in rec["events"].as_array().into_iter().flatten() {
+        let text = format!("{} {}", e["text"].as_str().unwrap_or(""), e["detail"].as_str().unwrap_or(""));
+        if hit(&text) {
+            return Some(("event", snip(&text)));
+        }
+    }
+    for t in tools {
+        let text = serde_json::to_string(t).unwrap_or_default();
+        if hit(&text) {
+            return Some(("tool", snip(&text)));
+        }
+    }
+    None
+}
+
+/// Every worker's conversations, or one worker's, newest first.
+fn all_rows(home: &Path, only: Option<&str>, days: u32, now: i64) -> (Vec<(String, Value)>, usize) {
+    let root = store_root(home);
+    let mut rows = Vec::new();
+    let mut considered = 0;
+    let workers: Vec<String> = match only {
+        Some(w) => vec![w.to_string()],
+        None => std::fs::read_dir(&root).map(|rd| rd.flatten().filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|w| valid_worker(w)).collect()).unwrap_or_default(),
+    };
+    for w in workers {
+        if let Ok(l) = list_dir(&root.join(&w), &w, days, now) {
+            considered += l.n_considered;
+            rows.extend(l.rows.into_iter().map(|r| (w.clone(), r)));
+        }
+    }
+    rows.sort_by_key(|(_, v)| std::cmp::Reverse(v["started_at"].as_i64().unwrap_or(0)));
+    (rows, considered)
+}
+
+/// `GET /api/converse/search?q=&worker=&limit=`: conversations whose
+/// transcript, log or tool calls hold every word of `q`, newest first.
+async fn search(Query(q): Query<SearchQuery>, headers: HeaderMap) -> Response {
+    let worker = q.worker.filter(|w| !w.trim().is_empty());
+    if let Some(w) = worker.as_deref() {
+        if !valid_worker(w) {
+            return err(StatusCode::BAD_REQUEST, "invalid worker name");
+        }
+    }
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, worker.as_deref().unwrap_or("*"), "search") {
+        return refused;
+    }
+    let words: Vec<String> = q.q.unwrap_or_default().split_whitespace().map(|w| w.to_lowercase()).collect();
+    if words.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "q is required");
+    }
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let started = std::time::Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
+        let home = crate::config::amux_home();
+        let (days, _) = retention_days(&home);
+        let (rows, considered) = all_rows(&home, worker.as_deref(), days, now_ms());
+        let mut hits = Vec::new();
+        for (w, rec) in &rows {
+            let id = rec["id"].as_str().unwrap_or("");
+            let tools = super::converse_tools::read_tool_log(&store_root(&home).join(w), id);
+            if let Some((place, snippet)) = match_conversation(rec, &tools, &words) {
+                let mut s = summary(rec);
+                s["worker"] = json!(w);
+                s["match"] = json!({"where": place, "snippet": snippet});
+                hits.push(s);
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+        (hits, rows.len(), considered)
+    })
+    .await
+    .unwrap_or_default();
+    let (hits, searched, considered) = out;
+    tracing::info!(n = hits.len(), searched, ms = started.elapsed().as_millis() as u64, measured = true, n_considered = considered,
+        verdict = "converse_search", "[converse] conversations searched");
+    Json(json!({"ok": true, "measured": true, "n_considered": considered, "searched": searched, "results": hits})).into_response()
+}
+
+/// `GET /api/converse/conversations?limit=`: every worker's conversations,
+/// newest first (the all-workers Converse page).
+async fn list_all(Query(q): Query<ListQuery>, headers: HeaderMap) -> Response {
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, "*", "list-all") {
+        return refused;
+    }
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    let (rows, considered) = tokio::task::spawn_blocking(move || {
+        let home = crate::config::amux_home();
+        let (days, _) = retention_days(&home);
+        all_rows(&home, None, days, now_ms())
+    })
+    .await
+    .unwrap_or_default();
+    let total = rows.len();
+    let list: Vec<Value> = rows.into_iter().take(limit).map(|(w, r)| { let mut s = summary(&r); s["worker"] = json!(w); s }).collect();
+    Json(json!({"ok": true, "measured": true, "n_considered": considered, "total": total, "conversations": list})).into_response()
 }
 
 // ---- list / read ------------------------------------------------------------
@@ -1472,6 +1764,47 @@ mod tests {
         assert_eq!(ws_url("http://127.0.0.1:9/v1", "m"), "ws://127.0.0.1:9/v1/realtime?model=m");
         assert_eq!(latency_summary(&[json!({"first_audio_ms": 900}), json!({}), json!({"first_audio_ms": 300})]),
             json!({"n": 2, "median_ms": 900, "max_ms": 900}));
+    }
+
+    #[test]
+    fn settings_have_defaults_validate_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let d = settings(home, "w1");
+        assert_eq!(d, json!({"voice": DEFAULT_VOICE, "personality": "default", "idle_minutes": DEFAULT_IDLE_MINUTES}));
+        let cur = serde_json::Map::new();
+        let next = patch_settings(&cur, &json!({"voice": "cedar", "personality": "casual", "idle_minutes": 0})).unwrap();
+        std::fs::create_dir_all(home.join("converse-settings")).unwrap();
+        write_atomic(&settings_path(home, "w1"), serde_json::to_string(&Value::Object(next.clone())).unwrap().as_bytes()).unwrap();
+        assert_eq!(settings(home, "w1"), json!({"voice": "cedar", "personality": "casual", "idle_minutes": 0.0}), "0 means never");
+        assert_eq!(settings(home, "w2")["voice"], json!(DEFAULT_VOICE), "one worker's settings are its own");
+        let back = patch_settings(&next, &json!({"voice": null})).unwrap();
+        assert!(!back.contains_key("voice") && back.contains_key("personality"), "null returns a key to its default");
+        assert!(patch_settings(&cur, &json!({"voice": "robot"})).unwrap_err().contains("voice must be"));
+        assert!(patch_settings(&cur, &json!({"idle_minutes": -1})).is_err());
+        assert!(patch_settings(&cur, &json!({"idle_minutes": 999})).is_err());
+        assert!(patch_settings(&cur, &json!({"personality": "grumpy"})).is_err());
+        assert!(patch_settings(&cur, &json!({"color": "red"})).unwrap_err().contains("no setting"));
+        assert!(patch_settings(&cur, &json!([1])).is_err());
+        // The personality reaches the instructions as their tone.
+        assert!(instructions_with("w", "c", "casual").contains("Relaxed and friendly"));
+        assert!(instructions_with("w", "c", "nonsense").contains(PERSONALITIES[0].2), "an unknown personality is the default");
+        assert_eq!(instructions("w", "c"), instructions_with("w", "c", "default"));
+    }
+
+    #[test]
+    fn search_matches_turns_events_and_tool_calls() {
+        let rec = json!({"title": "", "turns": [{"role": "user", "text": "Deploy the Billing service please"}],
+                         "events": [{"text": "Done board add", "detail": "{\"title\":\"Rotate keys\"}"}]});
+        let w = |q: &str| q.split_whitespace().map(|x| x.to_lowercase()).collect::<Vec<_>>();
+        assert_eq!(match_conversation(&rec, &[], &w("billing deploy")).unwrap().0, "turn", "every word, any order, any case");
+        assert_eq!(match_conversation(&rec, &[], &w("rotate keys")).unwrap().0, "event");
+        let tools = vec![json!({"name": "amux_call", "arguments": {"path": "/api/schedules"}})];
+        assert_eq!(match_conversation(&rec, &tools, &w("schedules")).unwrap().0, "tool");
+        assert!(match_conversation(&rec, &tools, &w("billing nothere")).is_none());
+        let long = json!({"turns": [{"text": format!("{}ÄÖ needle tail", "é".repeat(300))}]});
+        let (_, snip) = match_conversation(&long, &[], &w("needle")).unwrap();
+        assert!(snip.starts_with("...") && snip.contains("needle"), "a snippet around the hit, safe on multibyte text: {snip}");
     }
 
     #[test]

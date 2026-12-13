@@ -141,4 +141,39 @@ final class ConverseCoreTests: XCTestCase {
         XCTAssertEqual((live["turns"] as? [[String: Any]])?.first?["role"] as? String, "user")
         XCTAssertNotNil(c.record(id: "cvn-abcdef", rev: 4, ended: Date())["ended_at"])
     }
+
+    func testAnIdleCallEndsAfterItsLimitAndActivityResetsIt() {
+        let c = ConverseCore()
+        XCTAssertFalse(c.idleExpired(now: 10_000_000), "0 means never")
+        c.idleLimitMs = 60_000
+        XCTAssertFalse(c.idleExpired(now: 59_000))
+        XCTAssertTrue(c.idleExpired(now: 60_000))
+        _ = c.handle(["type": "input_audio_buffer.speech_started", "item_id": "u1"], now: 70_000)
+        XCTAssertFalse(c.idleExpired(now: 100_000), "speech resets the clock")
+        XCTAssertTrue(c.idleExpired(now: 130_000))
+        _ = c.handle(["type": "response.function_call_arguments.done", "call_id": "c1", "name": "worker_status", "arguments": "{}"], now: 131_000)
+        XCTAssertFalse(c.idleExpired(now: 900_000), "a running tool is not idle")
+        _ = c.toolResult(callId: "c1", name: "worker_status", output: "{}", now: 900_000)
+        _ = c.handle(["type": "response.done", "response": [:] as [String: Any]], now: 900_000)
+        XCTAssertFalse(c.idleExpired(now: 959_000))
+        XCTAssertTrue(c.idleExpired(now: 960_000))
+    }
+
+    func testTypedTextIsAUserTurnAndAReply() {
+        let c = ConverseCore()
+        let a = c.typed("  list my schedules ", now: 5)
+        XCTAssertEqual(c.turns.last?.text, "list my schedules")
+        XCTAssertEqual(c.turns.last?.role, "user")
+        guard case .send(let item) = a[0], case .send(let reply) = a[1] else { return XCTFail("\(a)") }
+        XCTAssertEqual(item["type"] as? String, "conversation.item.create")
+        XCTAssertEqual(reply["type"] as? String, "response.create")
+        XCTAssertTrue(c.typed("   ").isEmpty)
+    }
+
+    func testOnlyChangedFactsAreSent() {
+        XCTAssertEqual(ConverseCore.changedFacts(old: nil, new: ["status": "a"]), [], "the first read is the baseline")
+        XCTAssertEqual(ConverseCore.changedFacts(old: ["status": "a", "card": "x", "worker": "w"], new: ["status": "b", "card": "x", "worker": "v"]), ["status"])
+        let item = ConverseCore.contextItem("[live update] Status: idle")
+        XCTAssertEqual((item["item"] as? [String: AnyHashable])?["role"] as? String, "system")
+    }
 }

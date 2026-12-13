@@ -58,6 +58,14 @@ final class ConverseCore {
         ] as [String: AnyHashable],
     ]
 
+    /// Server events that mean someone is talking or something is happening.
+    static let activityEvents: Set<String> = [
+        "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+        "conversation.item.input_audio_transcription.completed", "response.created",
+        "response.output_audio.delta", "response.output_audio_transcript.delta",
+        "response.function_call_arguments.done", "response.done",
+    ]
+
     /// Resume context handed to a re-mint after a reconnect, bounded.
     static let resumeMaxChars = 4000
 
@@ -84,6 +92,65 @@ final class ConverseCore {
     private var pendingActions: [ConverseAction] = []
 
     init(startedAt: Date = Date()) { self.startedAt = startedAt }
+
+    // MARK: idle auto end (owner, 2026-12-13: "the microphone shouldn't stay
+    // on forever"; a per-worker idle timeout, default 5 minutes, 0 = never).
+
+    /// End the call after this long with no speech either way, nothing
+    /// playing and no tool running. 0: never. Set from the mint's `idle_minutes`.
+    var idleLimitMs = 0
+    private(set) var lastActivityMs = 0
+
+    func touch(_ t: Int) { lastActivityMs = max(lastActivityMs, t) }
+
+    /// Whether the call has sat idle past its limit. Anything still in flight
+    /// (a reply, audio playing, a tool) counts as activity.
+    func idleExpired(now t: Int) -> Bool {
+        guard idleLimitMs > 0 else { return false }
+        if playing || responseActive || !openCalls.isEmpty {
+            touch(t)
+            return false
+        }
+        return t - lastActivityMs >= idleLimitMs
+    }
+
+    /// Text the owner typed: a user turn, then a reply.
+    func typed(_ text: String, now tMs: Int? = nil) -> [ConverseAction] {
+        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return [] }
+        let t = tMs ?? elapsedMs
+        touch(t)
+        turns.append(ConverseTurn(role: "user", text: s, tMs: t))
+        return [
+            .send([
+                "type": "conversation.item.create",
+                "item": [
+                    "type": "message", "role": "user",
+                    "content": [["type": "input_text", "text": s] as [String: AnyHashable]] as [AnyHashable],
+                ] as [String: AnyHashable],
+            ]),
+            .send(["type": "response.create"]),
+            .save,
+        ]
+    }
+
+    /// A live update about the worker: a system item that asks for no reply.
+    static func contextItem(_ text: String) -> [String: AnyHashable] {
+        [
+            "type": "conversation.item.create",
+            "item": [
+                "type": "message", "role": "system",
+                "content": [["type": "input_text", "text": String(text.prefix(4000))] as [String: AnyHashable]] as [AnyHashable],
+            ] as [String: AnyHashable],
+        ]
+    }
+
+    /// Which facts changed between two `/context` reads (`stable` maps, ages
+    /// removed), skipping the ones that never change mid-call.
+    static func changedFacts(old: [String: String]?, new: [String: String]) -> [String] {
+        guard let old else { return [] }
+        return new.keys.sorted().filter { $0 != "worker" && $0 != "does" && new[$0] != old[$0] }
+    }
 
     var elapsedMs: Int { max(0, Int(Date().timeIntervalSince(startedAt) * 1000)) }
 
@@ -121,6 +188,7 @@ final class ConverseCore {
         let t = tMs ?? elapsedMs
         var out: [ConverseAction] = []
         let type = ev["type"] as? String ?? ""
+        if Self.activityEvents.contains(type) { touch(t) }
         switch type {
         case "input_audio_buffer.speech_started":
             if let item = ev["item_id"] as? String { userTurnT[item] = t }
@@ -210,6 +278,7 @@ final class ConverseCore {
     /// The tool route answered: give the model its output and let it speak.
     func toolResult(callId: String, name: String, output: String, now tMs: Int? = nil) -> [ConverseAction] {
         let t = tMs ?? elapsedMs
+        touch(t)
         turns.append(ConverseTurn(role: "system", text: "\(name) answered: " + String(output.prefix(600)), tMs: t))
         openCalls.remove(callId)
         var out: [ConverseAction] = [

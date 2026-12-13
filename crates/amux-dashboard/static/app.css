@@ -9563,23 +9563,13 @@ button.cv-sec:hover { color:var(--text); }
 .vx-conn.on { color:var(--green); border-color:color-mix(in srgb, var(--green) 45%, transparent); background:color-mix(in srgb, var(--green) 10%, transparent); }
 .vx-conn.on .vx-dot { background:var(--green); }
 .vx-powered b { color:var(--text); }
-.vx-hero { display:flex; flex-direction:column; align-items:center; text-align:center; gap:var(--space-1-5); }
-.vx-avatar { width:104px; height:104px; border-radius:var(--radius-round); display:flex; align-items:center; justify-content:center; background:color-mix(in srgb, var(--accent) 10%, transparent); box-shadow:0 0 0 12px color-mix(in srgb, var(--accent) 6%, transparent); color:var(--accent); transition:box-shadow .3s; margin:var(--space-3) 0 var(--space-1); }
-.vx-avatar-in { width:68px; height:68px; border-radius:var(--radius-round); display:flex; align-items:center; justify-content:center; background:color-mix(in srgb, var(--accent) 16%, var(--card)); }
-.vx-avatar.listening { animation:vx-pulse 1.8s ease-in-out infinite; }
-.vx-avatar.speaking { box-shadow:0 0 0 14px color-mix(in srgb, var(--accent) 18%, transparent), 0 0 0 26px color-mix(in srgb, var(--accent) 8%, transparent); }
 @keyframes vx-pulse { 0%,100% { box-shadow:0 0 0 10px color-mix(in srgb, var(--accent) 6%, transparent); } 50% { box-shadow:0 0 0 20px color-mix(in srgb, var(--accent) 12%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .vx-avatar.listening { animation:none; } }
-.vx-title { margin:var(--space-1-5) 0 0; font-size:var(--fs-3xl); }
-.vx-sub { margin:0; color:var(--dim); font-size:var(--fs-lg); }
-.vx-chips { display:flex; flex-wrap:wrap; justify-content:center; gap:var(--space-1-5); margin-top:var(--space-1-5); }
-.vx-chip { font-size:var(--fs-sm); padding:var(--space-1) var(--space-2-5); border-radius:var(--radius-lg); border:1px solid var(--border); color:var(--dim); white-space:nowrap; }
 .vx-wave-row { display:flex; align-items:center; gap:var(--space-2-5); min-width:0; }
 .vx-elapsed { font-variant-numeric:tabular-nums; font-size:var(--fs-md); color:var(--dim); min-width:36px; }
 .vx-wave { flex:1; min-width:0; width:100%; height:44px; }
 .vx-state { font-size:var(--fs-sm); padding:var(--space-1) var(--space-2-5); border-radius:var(--radius-pill); background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent); white-space:nowrap; max-width:46%; overflow:hidden; text-overflow:ellipsis; }
-.vx-live { max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:var(--space-2); font-size:var(--fs-lg); }
-.vx-log { max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-sm); border:1px solid var(--border); border-radius:var(--radius-xl); padding:var(--space-1-5); background:var(--bg); }
+.vx-live { min-height:220px; max-height:min(60vh, 560px); overflow-y:auto; display:flex; flex-direction:column; gap:var(--space-2); font-size:var(--fs-lg); }
+.vx-log { max-height:min(50vh, 480px); overflow-y:auto; display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--fs-sm); border:1px solid var(--border); border-radius:var(--radius-xl); padding:var(--space-1-5); background:var(--bg); }
 .vx-log-row { display:grid; grid-template-columns:auto auto minmax(0, 1fr); gap:var(--space-1-5); align-items:baseline; padding:var(--space-0-5) var(--space-1); border-radius:var(--radius-lg); }
 .vx-log-row time { font-variant-numeric:tabular-nums; color:var(--dim); white-space:nowrap; }
 .vx-log-kind { font-size:var(--fs-xs); text-transform:uppercase; letter-spacing:.03em; color:var(--accent); white-space:nowrap; }
@@ -9613,6 +9603,10 @@ button.cv-sec:hover { color:var(--text); }
 .vx-call { width:64px; height:64px; font-size:var(--fs-5xl); background:var(--green); border-color:var(--green); color:var(--on-solid); }
 .vx-call.vx-end { background:var(--red); border-color:var(--red); }
 .vx-type { display:flex; gap:var(--space-2); }
+.vx-ctl-type, .vx-type-close { display:none; }
+.vx-search { width:100%; min-height:44px; }
+.vx-snippet { color:var(--dim); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
+.vx-settings .vx-foot { grid-column:1 / -1; }
 .vx-type .input { flex:1; min-width:0; min-height:44px; }
 .vx-type .btn { min-height:44px; }
 .vx-settings { display:grid; grid-template-columns:1fr; gap:var(--space-2); }
@@ -9679,13 +9673,21 @@ button.cv-sec:hover { color:var(--text); }
 @media (max-width: 600px) {
   .vx-wrap { padding:var(--space-2); padding-left:max(var(--space-2), env(safe-area-inset-left)); padding-right:max(var(--space-2), env(safe-area-inset-right)); }
   .vx-main { padding:var(--space-2-5); }
-  .vx-title, .vx-sub, .vx-chips, .vx-type, .vx-engine-note { display:none; }
-  .vx-avatar { width:76px; height:76px; margin:var(--space-1) 0 0; box-shadow:0 0 0 8px color-mix(in srgb, var(--accent) 6%, transparent); }
-  .vx-avatar-in { width:52px; height:52px; }
-  .vx-call { width:76px; height:76px; }
+  /* One slim status row (clock, wave, state); the engine badge and the
+     retention note live in the Voice settings. */
+  .vx-top, .vx-engine-note { display:none; }
+  .vx-type { display:none; }
+  .vx-wrap.vx-typing .vx-type { display:flex; }
+  .vx-wrap.vx-typing .vx-controls { display:none; }
+  .vx-ctl-type, .vx-type-close { display:flex; }
+  .vx-round { width:46px; height:46px; }
+  .vx-call { width:56px; height:56px; }
+  .vx-ctl { font-size:var(--fs-xs); gap:var(--space-1); }
+  .vx-wave { height:32px; }
+  .vx-live { min-height:160px; }
   .vx-wrap.vx-on { min-height:calc(100dvh - 160px); padding-bottom:max(var(--space-2), env(safe-area-inset-bottom)); }
   .vx-wrap.vx-on .vx-main { flex:1; min-height:0; }
-  .vx-wrap.vx-on :is(.vx-top, .vx-hero, .vx-settings, .vx-foot, .vx-retention, .vx-side) { display:none; }
+  .vx-wrap.vx-on :is(.vx-top, .vx-settings, .vx-side) { display:none; }
   .vx-wrap.vx-on .vx-ctl:has(#vx-voice-btn) { display:none; }
   .vx-wrap.vx-on .vx-live { flex:1; max-height:none; min-height:0; }
   /* Transcript and log share the area; the Log control in the row swaps them. */
@@ -9694,9 +9696,9 @@ button.cv-sec:hover { color:var(--text); }
   .vx-wrap.vx-show-log .vx-live { display:none; }
   .vx-wrap.vx-show-log.vx-on .vx-log { flex:1; max-height:none; min-height:0; }
   .vx-controls { gap:var(--space-4); }
-  .vx-wrap.vx-on .vx-controls { gap:var(--space-8); }
-  .vx-wrap.vx-on .vx-call { width:88px; height:88px; }
-  .vx-wrap.vx-on #vx-mute { width:64px; height:64px; }
+  .vx-wrap.vx-on .vx-controls { gap:var(--space-5); }
+  .vx-wrap.vx-on .vx-call { width:64px; height:64px; }
+  .vx-wrap.vx-on #vx-mute { width:52px; height:52px; }
 }
 /* ── Scheduler page (redesign 2026-10-11): list, details, create ─────────────
    Theme tokens only, so light and dark both follow. Rows are a CSS grid that

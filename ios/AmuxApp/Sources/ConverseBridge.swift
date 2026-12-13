@@ -52,6 +52,12 @@ final class ConverseBridge: NSObject {
     private var pathMonitor: NWPathMonitor?
     private var lastPathKey = ""
     private var pushTimer: Timer?   // main thread
+    /// Every 5 s on `q` while a call runs, in the background too: the idle
+    /// check, and every third tick the worker's live context.
+    private var tick: DispatchSourceTimer?
+    private var tickCount = 0
+    private var ctxStable: [String: String]?
+    private var ctxBusy = false
     private var observersInstalled = false
 
     // Audio (touched on `q`, the engine calls back on its own threads).
@@ -117,6 +123,15 @@ final class ConverseBridge: NSObject {
         case "stop": q.async { self.stop(reason: "page") }
         case "mute": q.async { self.setMuted(true) }
         case "unmute": q.async { self.setMuted(false) }
+        case "say":
+            // The owner typed to the voice: a user turn and a reply.
+            let text = String((body["text"] as? String ?? "").prefix(8000))
+            q.async {
+                guard self.active, let core = self.core else { return }
+                self.apply(core.typed(text))
+                cvLog.info("converse_native verdict=typed chars=\(text.count, privacy: .public)")
+                self.push()
+            }
         case "inject":
             // A live update from the page (the worker's state changed): a
             // system item that asks for no reply.
@@ -181,6 +196,7 @@ final class ConverseBridge: NSObject {
         setUpRemoteCommands()
         connect(resume: "")
         syncPushTimer()
+        startTick()
     }
 
     private func stop(reason: String) {
@@ -192,6 +208,7 @@ final class ConverseBridge: NSObject {
         socket = nil
         stopAudio()
         pathMonitor?.cancel(); pathMonitor = nil
+        tick?.cancel(); tick = nil
         save(final: true)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         DispatchQueue.main.async {
@@ -255,6 +272,9 @@ final class ConverseBridge: NSObject {
                     let why = err?.localizedDescription ?? (d["reason"] as? String) ?? "HTTP \(code)"
                     self.retryOrFail("mint: " + why)
                     return
+                }
+                if let m = d["idle_minutes"] as? Double, let core = self.core {
+                    core.idleLimitMs = max(0, Int(m * 60_000))
                 }
                 self.open(ws: ws, secret: secret)
             }
@@ -599,6 +619,60 @@ final class ConverseBridge: NSObject {
 
     // MARK: status to the page
 
+    // MARK: idle end + live context
+
+    private func startTick() {
+        tick?.cancel()
+        tickCount = 0
+        ctxStable = nil
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + 5, repeating: 5, leeway: .seconds(1))
+        t.setEventHandler { [weak self] in self?.onTick() }
+        t.resume()
+        tick = t
+        pollContext()
+    }
+
+    private func onTick() {
+        guard active, let core else { return }
+        tickCount += 1
+        if core.idleExpired(now: core.elapsedMs) {
+            let mins = Double(core.idleLimitMs) / 60_000
+            core.note(String(format: "Ended after %g minutes with no one talking (auto end; change it in Voice settings)", mins))
+            cvLog.info("converse_native verdict=idle_ended worker=\(self.worker, privacy: .public) idle_minutes=\(mins, privacy: .public)")
+            stop(reason: "idle")
+            return
+        }
+        if tickCount % 3 == 0 { pollContext() }
+    }
+
+    /// Read the worker's state; tell the model only what changed.
+    private func pollContext() {
+        guard active, !ctxBusy, let req = request(workerPath("context"), method: "GET", json: nil) else { return }
+        ctxBusy = true
+        amuxSession.dataTask(with: req) { [weak self] data, resp, _ in
+            guard let self else { return }
+            self.q.async {
+                self.ctxBusy = false
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard self.active, (200..<300).contains(code),
+                      let d = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }),
+                      let stable = d["stable"] as? [String: String], let facts = d["facts"] as? [String: String] else {
+                    if code != 0 { cvLog.error("converse_native verdict=context_failed status=\(code, privacy: .public)") }
+                    return
+                }
+                let changed = ConverseCore.changedFacts(old: self.ctxStable, new: stable)
+                self.ctxStable = stable
+                guard !changed.isEmpty else { return }
+                let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+                let text = "[live update \(stamp)] " + changed.compactMap { facts[$0] }.joined(separator: "\n")
+                self.send(ConverseCore.contextItem(text))
+                self.core?.note("Told the voice what changed: " + changed.joined(separator: ", "))
+                cvLog.info("converse_native verdict=context_pushed keys=\(changed.joined(separator: ","), privacy: .public)")
+            }
+        }.resume()
+    }
+
     private func status(state override: String? = nil) -> [String: Any] {
         let turns = (core?.turns ?? []).suffix(20).map(\.json)
         return [
@@ -609,6 +683,8 @@ final class ConverseBridge: NSObject {
             "conversation_id": conversationId,
             "turns": Array(turns),
             "error": lastError,
+            // What this build does itself, so the page does not do it twice.
+            "caps": ["context", "idle", "say"],
         ]
     }
 

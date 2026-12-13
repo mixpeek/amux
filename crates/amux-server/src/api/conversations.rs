@@ -125,7 +125,7 @@ fn who(headers: &HeaderMap, lanes: &[Lane]) -> Who {
     // through to the owner, so "send this to @doron" from mtp-demo's chat went
     // out as the owner person, in a thread the member who asked could not see
     // (2026-10-27).
-    let base = claimed.strip_suffix("@chat").unwrap_or(&claimed);
+    let base = super::chat_worker::lane_owner(&claimed);
     if let Some(lane) = lanes.iter().find(|l| l.name == base) {
         return Who::Worker { name: lane.name.clone(), groups: lane.groups.clone() };
     }
@@ -313,7 +313,7 @@ pub(crate) fn history_author(mtype: &str, origin: &str, names: &HashMap<String, 
     };
     if t == "session" && !o.is_empty() {
         // A worker's Chat companion sends as `<worker>@chat`.
-        let base = o.strip_suffix("@chat").unwrap_or(o);
+        let base = super::chat_worker::lane_owner(o);
         return HistoryAuthor { key: format!("worker:{base}"), name: base.to_string(), verdict: "worker" };
     }
     if t == "schedule" {

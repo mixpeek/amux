@@ -965,6 +965,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | + New | `_vxNew` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_vxPlayToggle` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | + | `_vxSelect` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | + | `_vxSelect` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Play  | `_vxSelect` | async (writes) | outline pulse while running; no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Delete expired now | `_vxSweepNow` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Mute | `_vxToggleMute` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1822,6 +1823,8 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Show log | `_vxToggleLog` | onclick |
 | app.js | More actions | `_vxToggleMenu` | onclick |
 | app.js | Voice settings | `_vxToggleSettings` | onclick |
+| app.js | Close typing | `_vxToggleType` | onclick |
+| app.js | Type to the voice | `_vxToggleType` | onclick |
 | app.js | Back | `_wfwBack` | onclick |
 | app.js | Back | `_wfwBack` | onclick |
 | app.js | Copy | `_wfwCopy` | onclick |

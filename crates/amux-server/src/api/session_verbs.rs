@@ -81,7 +81,7 @@ macro_rules! cached_re {
 /// local owner carries none and is left alone, as is an isolated worker
 /// (direct owner-to-CLI transport) and a worker's chat tab.
 fn stamp_human_author(name: &str, headers: &HeaderMap, text: &mut String) {
-    if !hdr_worker(headers).is_empty() || session_is_isolated(name) || name.ends_with("@chat") {
+    if !hdr_worker(headers).is_empty() || session_is_isolated(name) || super::chat_worker::companion_parent(name).is_some() {
         return;
     }
     let email = headers
@@ -28258,8 +28258,7 @@ async fn dispatch_named(
     // cascade can finish the remainder (owner addendum, AMUX-2598).
     // A worker's Chat tab (`<worker>@chat`) is not a worker; its few routes
     // are served by the chat module (AMUX-5350 redesign, 2026-09-30).
-    if let Some(worker) = super::chat_worker::companion_parent(&name) {
-        let worker = worker.to_string();
+    if super::chat_worker::companion_parent(&name).is_some() {
         let receipt = qs_get(&qs, "msg_id");
         let caller = headers
             .get("x-amux-session")
@@ -28269,7 +28268,7 @@ async fn dispatch_named(
             .to_string();
         let person = super::chat_worker::caller_is_person(&headers, &caller);
         return super::chat_worker::companion_route(
-            &state, &worker, method == Method::POST, &action, receipt, &body, &caller, person,
+            &state, &name, method == Method::POST, &action, receipt, &body, &caller, person,
         )
         .await;
     }

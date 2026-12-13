@@ -98,7 +98,7 @@ function chatStub(page: Page, worker: string, opts: { reply: (text: string) => s
   const state = { sends: [] as string[], terminal: 0, released: [] as any[], seq: 0, doneReleasedAt: 0, waiters: [] as (() => void)[] };
   const epoch = 'E2E' + Date.now();
   const push = (ev: any) => { state.seq++; state.released.push({ ...ev, seq: state.seq, epoch }); state.waiters.splice(0).forEach(f => f()); };
-  const isChat = (u: URL, tail: string) => decodeURIComponent(u.pathname) === `/api/sessions/${worker}@chat/${tail}`;
+  const isChat = (u: URL, tail: string) => decodeURIComponent(u.pathname) === `/api/sessions/${worker}@converse/${tail}`;
   return {
     state,
     async install() {
@@ -176,7 +176,9 @@ async function openConverse(page: Page, worker: string) {
   await tab.click();
   const panel = page.locator('#peek-converse-panel');
   await expect(panel).toHaveClass(/active/);
-  await expect(panel.locator('.vx-title')).toHaveText('Chat with your worker');
+  // No hero (owner, 2026-12-13: "too much real estate", "the big robot icon").
+  await expect(panel.locator('#vx-call')).toBeVisible();
+  await expect(panel.locator('.vx-avatar, .vx-hero, .vx-title')).toHaveCount(0);
   return panel;
 }
 
@@ -588,7 +590,7 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     await expect(page.locator('#vx-mute')).toBeVisible();
     await expect(page.locator('#vx-live')).toBeVisible();
     if (phone) {
-      for (const sel of ['.vx-hero', '.vx-side', '.vx-settings', '.vx-type', '.vx-foot', '.vx-top', '#vx-voice-btn']) {
+      for (const sel of ['.vx-side', '.vx-settings', '.vx-type', '.vx-foot', '.vx-top', '#vx-voice-btn']) {
         await expect(panel.locator(sel).first(), `${sel} is hidden in a call on a phone`).toBeHidden();
       }
       const live = (await page.locator('#vx-live').boundingBox())!;
@@ -601,8 +603,8 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
       expect(callBox.width, 'one big control').toBeGreaterThanOrEqual(80);
       expect(live.x + live.width).toBeLessThanOrEqual((page.viewportSize()?.width || 375) + 1);
     } else {
-      await expect(panel.locator('.vx-hero')).toBeVisible();
       await expect(panel.locator('.vx-side')).toBeVisible();
+      await expect(panel.locator('.vx-type'), 'desktop keeps the typing bar').toBeVisible();
     }
 
     // ── barge-in: the owner talking over the voice cuts it at once ────────
@@ -758,6 +760,152 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     expect(full.events.some((e: any) => e.kind === 'tool' && e.call_id === 'call_board' && (e.detail || '').includes('/api/board'))).toBe(true);
     expect(full.events.some((e: any) => ['result', 'error'].includes(e.kind) && e.call_id === 'call_board')).toBe(true);
     if (cardId) await safeCleanup('delete the e2e card', () => request.delete(`/api/board/${cardId}`, { headers: auth }));
+  } finally {
+    await cleanup();
+  }
+});
+
+// Owner, 2026-12-13: per-worker settings with sensible defaults, each one
+// changed and seen to stick; an idle call ends itself so the microphone is
+// never left on; typing reaches the voice like typing into a terminal; and
+// the log is searchable. REAL: the dashboard, the settings and search routes,
+// the saved conversation. STUBBED: OpenAI (mint, SDP, RTCPeerConnection).
+test('Converse: per-worker settings stick, an idle call ends itself, typing reaches the voice, and the log is searchable', async ({ page, request }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.__dcSent = [];
+    class FakeDC {
+      label: string; readyState = 'connecting'; onmessage: any = null; onopen: any = null;
+      constructor(l: string) { this.label = l; w.__dc = this; }
+      send(s: string) { w.__dcSent.push(JSON.parse(s)); }
+      close() { this.readyState = 'closed'; }
+    }
+    class FakePC {
+      ontrack: any = null; onconnectionstatechange: any = null; connectionState = 'new';
+      addTrack() {}
+      addTransceiver() {}
+      createDataChannel(l: string) { return new FakeDC(l); }
+      async createOffer() { return { type: 'offer', sdp: 'v=0 e2e-offer' }; }
+      async setLocalDescription() {}
+      async setRemoteDescription() {
+        setTimeout(() => {
+          const st = w.__tone();
+          this.connectionState = 'connected';
+          this.ontrack && this.ontrack({ streams: [st], track: st.getAudioTracks()[0] });
+          w.__dc.readyState = 'open';
+          w.__dc.onopen && w.__dc.onopen({});
+        }, 50);
+      }
+      close() {}
+    }
+    w.RTCPeerConnection = FakePC;
+  });
+  const { auth, worker, cleanup } = await boot(page, request, testInfo, 'cfg');
+  const settingsUrl = `/api/converse/${worker}/settings`;
+  await page.route('**/api/converse/config*', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    measured: true, n_considered: 2, retention_days: 30, retention_source: 'default',
+    engines: [{ id: 'openai', label: 'OpenAI Realtime', available: true, default: true, model: 'gpt-realtime-2.1', voice: 'marin', reason: 'stub' },
+              { id: 'browser', label: 'Browser speech', available: true }] }) }));
+  await page.route(`**/api/converse/${worker}/realtime-session`, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    ok: true, client_secret: 'ek_e2e_stub', expires_at: 0, model: 'gpt-realtime-2.1', voice: 'marin',
+    calls_url: 'https://api.openai.com/v1/realtime/calls', tools: ['ask_worker'] }) }));
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+  await page.route('https://api.openai.com/**', async r => {
+    if (r.request().method() === 'OPTIONS') { await r.fulfill({ status: 204, headers: cors }); return; }
+    await r.fulfill({ status: 201, headers: { ...cors, 'Content-Type': 'application/sdp' }, body: 'v=0 e2e-answer' });
+  });
+  const phone = (page.viewportSize()?.width || 1280) <= 600;
+  const get = async () => (await (await request.get(settingsUrl, { headers: auth })).json());
+  try {
+    // ── sensible defaults, before anything is set ────────────────────────
+    const d0 = await get();
+    expect(d0.settings).toEqual({ voice: 'marin', personality: 'default', idle_minutes: 5 });
+    expect(d0.set).toEqual({ voice: false, personality: false, idle_minutes: false });
+    expect(d0.options.voices).toContain('cedar');
+
+    const panel = await openConverse(page, worker);
+    await expect(panel.locator('#vx-settings'), 'settings start folded: the conversation gets the room').toBeHidden();
+    await page.locator('#vx-voice-btn').click();
+    await expect(panel.locator('#vx-settings')).toBeVisible();
+    await expect(page.locator('#vx-idle')).toHaveValue('5');
+    await expect(page.locator('#vx-voice')).toHaveValue('marin');
+    await expect(page.locator('#vx-personality')).toHaveValue('default');
+    await expect(panel.locator('#vx-settings #vx-retention-line'), 'retention lives in the settings').toContainText('30 days');
+
+    // ── change every setting through the form; each one sticks ──────────
+    const saved = (k: string) => page.waitForResponse(r => r.url().endsWith(settingsUrl) && r.request().method() === 'PUT' && (r.request().postData() || '').includes(k));
+    let w8 = saved('voice'); await page.locator('#vx-voice').selectOption('cedar'); await w8;
+    w8 = saved('personality'); await page.locator('#vx-personality').selectOption('casual'); await w8;
+    w8 = saved('idle_minutes'); await page.locator('#vx-idle').selectOption('10'); await w8;
+    const d1 = await get();
+    expect(d1.settings).toEqual({ voice: 'cedar', personality: 'casual', idle_minutes: 10 });
+    expect(d1.set).toEqual({ voice: true, personality: true, idle_minutes: true });
+    // ...and the form shows them after a fresh render of another worker's view and back.
+    await page.reload();
+    const panel2 = await openConverse(page, worker);
+    await page.locator('#vx-voice-btn').click();
+    await expect(page.locator('#vx-voice')).toHaveValue('cedar');
+    await expect(page.locator('#vx-personality')).toHaveValue('casual');
+    await expect(page.locator('#vx-idle')).toHaveValue('10');
+    // Bad values are refused with the reason; null returns to the default.
+    const bad = await request.put(settingsUrl, { headers: auth, data: { voice: 'robot' } });
+    expect(bad.status()).toBe(400);
+    expect((await bad.json()).error).toContain('voice must be');
+    expect((await (await request.put(settingsUrl, { headers: auth, data: { voice: null } })).json()).settings.voice).toBe('marin');
+    expect((await request.get('/api/converse/some-other-worker-x/settings', { headers: auth }).then(r => r.json())).settings.personality,
+      'one worker\'s settings are its own').toBe('default');
+
+    // ── an idle call ends itself (the microphone is not left on) ─────────
+    await request.put(settingsUrl, { headers: auth, data: { idle_minutes: 0.05 } });
+    await page.evaluate(w => (0, eval)('_vxLoadSettings')(w), worker);
+    await page.locator('#vx-call').click();
+    await page.waitForFunction(() => (window as any).__dc?.readyState === 'open', null, { timeout: 10_000 });
+    await expect(page.locator('#vx-log')).toContainText('Ends by itself after 3 seconds');
+    await expect(page.locator('#vx-call-lbl'), 'the call ended on its own').toHaveText('Start', { timeout: 15_000 });
+    expect(await page.evaluate(() => (0, eval)('_vx').active)).toBe(false);
+
+    // ── typing reaches the voice, as typing into a terminal would ────────
+    await request.put(settingsUrl, { headers: auth, data: { idle_minutes: 0 } });
+    await page.evaluate(w => (0, eval)('_vxLoadSettings')(w), worker);
+    await page.evaluate(() => { (window as any).__dcSent = []; });
+    await page.locator('#vx-call').click();
+    await page.waitForFunction(() => (window as any).__dc?.readyState === 'open', null, { timeout: 10_000 });
+    if (phone) {
+      await expect(page.locator('#vx-type-input'), 'on a phone the typing bar is behind Type').toBeHidden();
+      await page.locator('#vx-type-btn').click();
+      await expect(page.locator('.vx-controls'), 'it takes the controls row, so still one row below').toBeHidden();
+    }
+    const said = 'list my schedules and the purple elephant budget';
+    await page.locator('#vx-type-input').fill(said);
+    await page.locator('#vx-type-input').press('Enter');
+    await expect.poll(async () => (await page.evaluate(() => (window as any).__dcSent as any[]))
+      .filter(e => !(e.item && e.item.role === 'system')).map(e => e.type + ':' + (e.item?.content?.[0]?.text || '')), { timeout: 5_000 })
+      .toEqual(['conversation.item.create:' + said, 'response.create:']);
+    await expect(page.locator('#vx-live')).toContainText('purple elephant');
+    if (phone) await page.locator('.vx-type-close').click();
+    await page.locator('#vx-call').click();
+    await expect(page.locator('#vx-call-lbl')).toHaveText('Start');
+
+    // ── the log is searchable: words in any order, from what was said ────
+    await expect.poll(async () => {
+      const r = await (await request.get(`/api/converse/search?worker=${worker}&q=elephant+purple`, { headers: auth })).json();
+      return (r.results || []).length;
+    }, { message: 'the saved conversation is found by search', timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await (await request.get(`/api/converse/search?worker=${worker}&q=Ends+by+itself`, { headers: auth })).json()).results?.[0]?.match?.where,
+      { message: 'log events are searchable too', timeout: 10_000 }).toBe('event');
+    await page.locator('#vx-search').fill('elephant purple');
+    const hit = page.locator('.vx-row.vx-hit').first();
+    await expect(hit).toContainText('purple elephant');
+    await hit.locator('.vx-row-main').click();
+    await expect(page.locator('#vx-player')).toContainText('purple elephant');
+    await page.locator('#vx-search').fill('zzqx nothing here');
+    await expect(page.locator('#vx-list')).toContainText('Nothing matches');
+    await page.locator('#vx-search').fill('');
+    await expect(page.locator('.vx-row.vx-hit')).toHaveCount(0);
+    const all = await (await request.get('/api/converse/conversations', { headers: auth })).json();
+    expect(all.conversations.some((c: any) => c.worker === worker), 'the all-workers list has this worker\'s runs').toBe(true);
+    void panel2;
   } finally {
     await cleanup();
   }

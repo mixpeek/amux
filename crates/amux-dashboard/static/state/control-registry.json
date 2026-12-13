@@ -7170,6 +7170,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxIdleCheck": {
+      "kind": "command._vxIdleCheck",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxLinkOpen": {
       "kind": "command._vxLinkOpen",
       "feedback_required": true,
@@ -7178,6 +7184,12 @@
     },
     "_vxLoadHistory": {
       "kind": "command._vxLoadHistory",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxLoadSettings": {
+      "kind": "command._vxLoadSettings",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7302,6 +7314,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxSaveSetting": {
+      "kind": "command._vxSaveSetting",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxSay": {
       "kind": "command._vxSay",
       "feedback_required": true,
@@ -7346,6 +7364,12 @@
     },
     "_vxTypeSend": {
       "kind": "command._vxTypeSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxVoiceChanged": {
+      "kind": "command._vxVoiceChanged",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
