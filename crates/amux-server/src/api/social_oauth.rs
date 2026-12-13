@@ -567,7 +567,10 @@ pub(crate) async fn sweep_in(home: &std::path::Path, http: &dyn HttpTransport, r
     // removed) never warned: 12-13, Instagram @mixpeekai had 9 posts in 30
     // days and no token, warn was empty, and video 139 missed its 9:00 slot.
     for (platform, account, n, last) in unconnected_posting_accounts(home, &before) {
-        let p = format!("posted {n} times in the last 30 days (last {last}) and has no stored token, so amux cannot post or refresh for it");
+        // Some of these still post, through the browser publisher or from
+        // outside amux (12-13: linkedin/amux posted 3 times from the queue
+        // with no token), so say what is missing, not that posting fails.
+        let p = format!("posted {n} times in the last 30 days (last {last}) with no stored API token: its posts depend on a browser sign-in or a tool outside amux, and amux cannot refresh either");
         tracing::warn!(platform = %platform, account = %account, posts = n, verdict = "social_account_not_connected",
             "a social account that posts has no stored token: POST /api/connectors/{platform}/auth");
         warn.push(json!({
