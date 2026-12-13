@@ -49634,7 +49634,7 @@ async function _ensureArchived(opts) {
         boardArchived = [...byId.values()];
         _archivedScopesAt.set(want.key, Date.now());
         _archivedAt = Date.now();
-        try { window._clientDebug?.('board-archived-load', {scope: want.key.split(':')[0], rows: got.length, held: boardArchived.length, measured: true, n_considered: d.length}); } catch (_) {}
+        try { window._clientDebug?.('board-archived-load', {scope: want.key.split(':')[0], rows: got.length, held: boardArchived.length, measured: true, n_considered: d.length}); } catch (e) { console.warn('[board] archived-load beacon not sent', e); }
         boardItems = _mergeArchived(boardItems.filter(i => !i.archived));
         renderBoard();
         if (typeof renderPeekIssues === 'function' && document.getElementById('peek-issues-list')) {
@@ -59994,7 +59994,7 @@ function _boardEnsureFull() {
       const byId = new Map((boardItems || []).map(i => [i.id, i]));
       d.forEach(i => byId.set(i.id, i));
       boardItems = [...byId.values()]; _boardFullTs = Date.now(); _boardFullWords = wordsNow; renderBoard(); _nudgeWorkersOnBoardChange();
-      try { window._clientDebug?.('board-search-load', {rows: d.length, held: boardItems.length, measured: true, n_considered: d.length}); } catch (_) {}
+      try { window._clientDebug?.('board-search-load', {rows: d.length, held: boardItems.length, measured: true, n_considered: d.length}); } catch (e) { console.warn('[board] search-load beacon not sent', e); }
     })
     .catch(() => {})
     .finally(() => { _boardFullLoading = false; });
