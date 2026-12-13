@@ -49442,6 +49442,9 @@ async function _loadArchivedSlice() {
       const d = await r.json();
       if (Array.isArray(d)) {
         boardArchived = d.filter(i => i.archived);
+        // A whole replace drops whatever a scoped load added, so no scope may
+        // still read as loaded within its minute (land review F1/F2).
+        _archivedScopesAt.clear();
         _archivedSliceAt = Date.now();
         _archivedSliceScope = sc;
         renderBoard();
