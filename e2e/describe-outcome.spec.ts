@@ -420,10 +420,10 @@ test('Attachments in Describe what you want preview by kind: image, video first 
 
   const chip = (name: RegExp | string) => chips.filter({ hasText: name });
   await expect(chip(/pasted-.*\.png/).locator('.chip-thumb img')).toHaveAttribute('src', /^blob:/);
-  await expect(chip('voice-memo.m4a').locator('.chip-icon')).toHaveText('\u{1F3B5}');
-  await expect(chip('onboarding-spec.pdf').locator('.chip-icon')).toHaveText('\u{1F4C4}');
-  await expect(chip('notes.txt').locator('.chip-icon')).toHaveText('\u{1F4DD}');
-  await expect(chip('design-export.zip').locator('.chip-icon')).toHaveText('\u{1F4CE}');
+  await expect(chip('voice-memo.m4a').locator('.chip-icon svg[data-ic="music"]')).toHaveCount(1);
+  await expect(chip('onboarding-spec.pdf').locator('.chip-icon svg[data-ic="file-text"]')).toHaveCount(1);
+  await expect(chip('notes.txt').locator('.chip-icon svg[data-ic="notebook-pen"]')).toHaveCount(1);
+  await expect(chip('design-export.zip').locator('.chip-icon svg[data-ic="paperclip"]')).toHaveCount(1);
   // Chromium records and decodes webm here, so the frame must be captured;
   // every engine shows the play mark either way.
   const chromium = test.info().project.name !== 'ios-safari';

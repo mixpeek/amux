@@ -435,7 +435,7 @@ const _LUCIDE = {"alarm-clock": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"
 function _icon(name, cls, label) {
   const body = _LUCIDE[name] || '';
   const a = label ? ' role="img" aria-label="' + esc(label) + '"' : ' aria-hidden="true"';
-  return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
+  return '<svg class="ic' + (cls ? ' ' + cls : '') + '" data-ic="' + name + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"' + a + '>' + body + '</svg>';
 }
 
 // ── Theme ──

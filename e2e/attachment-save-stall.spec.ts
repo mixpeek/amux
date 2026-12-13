@@ -38,7 +38,7 @@ test('a local save that never completes does not hold the attachment or the send
   await page.locator('#peek-file-input').setInputFiles(png);
   await expect(chip(page)).toContainText('Saving locally');
   await page.clock.fastForward(9000);
-  await expect(chip(page)).toContainText('✓', {timeout: 15000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 15000});
   expect(diag.some(d => d.kind === 'attachment-upload' && d.action === 'attachment-save-stalled' && d.reason === 'local_save_stalled' && d.noLocalCopy)).toBe(true);
   await page.locator('#peek-cmd-input').fill('still buggy');
   await page.locator('#peek-overlay .send-split-main').click();
@@ -49,7 +49,7 @@ test('control: a local save that completes stores the file and sends', async ({p
   const sends: string[] = [], diag: any[] = [];
   await setup(page, sends, diag);
   await page.locator('#peek-file-input').setInputFiles(png);
-  await expect(chip(page)).toContainText('✓', {timeout: 15000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 15000});
   expect(diag.some(d => d.action === 'attachment-save-stalled')).toBe(false);
   await page.locator('#peek-cmd-input').fill('ok');
   await page.locator('#peek-overlay .send-split-main').click();

@@ -55,7 +55,7 @@ test('closing Describe what you want keeps its defaults and constraints, and Cle
   // The Clear button sits on the title row, with an icon.
   const clear = page.locator('#outcome-clear');
   await expect(clear).toBeVisible();
-  await expect(clear).toHaveText('✕ Clear');
+  await expect(clear).toHaveText('Clear');
   const [tb, rb] = [await page.locator('.outcome-title').boundingBox(), await clear.boundingBox()];
   expect(rb!.y).toBeGreaterThanOrEqual(tb!.y - 1);
   expect(rb!.y + rb!.height).toBeLessThanOrEqual(tb!.y + tb!.height + 1);

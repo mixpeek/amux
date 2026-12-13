@@ -64,7 +64,7 @@ test('large mobile file survives interrupted upload and reload with bounded stor
     await expect(chip).toContainText('large-evidence.bin');
     offline = false;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(chip).toContainText('✓',{timeout:120000});
+    await expect(chip.locator('svg[data-ic="check"]').first()).toBeVisible({timeout:120000});
     await expect.poll(() => !!uploaded).toBe(true);
     expect((await stat(uploaded.path)).size).toBe(size);
     expect(await hashFile(uploaded.path)).toBe(expected);

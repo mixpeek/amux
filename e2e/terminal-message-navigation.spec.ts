@@ -284,8 +284,8 @@ test('toolbar has one horizontal row, explicit filters and reachable named actio
   // Empty loaded output may still have earlier messages; these remain actions.
   await expect(page.getByRole('button', { name: 'Previous message', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   await page.locator('#peek-overlay').getByRole('button', { name: 'Worker actions', exact: true }).click();
-  await expect(page.locator('#peek-more-dropdown [data-worker-action="directory"]')).toHaveText('📁Change directory');
-  await expect(page.locator('#peek-more-dropdown [data-worker-action="copy-directory-link"]')).toHaveText('🔗Copy directory link');
+  await expect(page.locator('#peek-more-dropdown [data-worker-action="directory"]')).toHaveText('Change directory');
+  await expect(page.locator('#peek-more-dropdown [data-worker-action="copy-directory-link"]')).toHaveText('Copy directory link');
   await expect(page.locator('.peek-dir-bar .card-dir-edit')).toHaveCount(0);
   // An action stops event propagation. Its outside-click listener must still
   // be retired, or the next opening click immediately dismisses the menu.

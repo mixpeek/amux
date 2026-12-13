@@ -35,7 +35,7 @@ test('a stalled start times out, retries and preserves both image chips',async({
   await page.clock.fastForward(45001);
   await expect(chips(page).first()).toContainText('Retrying');
   await page.clock.fastForward(1001);
-  await expect(chips(page).filter({hasText:'✓'})).toHaveCount(2);
+  await expect(chips(page).filter({has:page.locator('svg[data-ic="check"]')})).toHaveCount(2);
   await expect(page.locator('#peek-cmd-input')).toHaveValue('Keep my message');
   expect(starts).toBe(4);
 });
@@ -50,7 +50,7 @@ test('persistent failure is bounded and the same chip can be retried',async({pag
   expect(starts).toBe(3);
   await page.screenshot({path:info.outputPath('upload-retry.png')});
   fail=false;await chips(page).locator('.chip-retry').click();
-  await expect(chips(page)).toContainText('✓');expect(starts).toBe(4);
+  await expect(chips(page).locator('svg[data-ic="check"]').first()).toBeVisible();expect(starts).toBe(4);
 });
 test('queued files stay with their worker and can be cancelled before starting',async({page})=>{
   let release!:()=>void;const held=new Promise<void>(r=>release=r);let starts=0;
@@ -65,7 +65,7 @@ test('queued files stay with their worker and can be cancelled before starting',
   await expect(chips(page)).toHaveCount(0);
   release();await expect.poll(()=>starts).toBe(5);
   await page.evaluate(()=>(window as any).openPeek('upload-a'));
-  await expect(chips(page).filter({hasText:'✓'})).toHaveCount(5);
+  await expect(chips(page).filter({has:page.locator('svg[data-ic="check"]')})).toHaveCount(5);
 });
 test('removing a stalled upload releases its slot without retrying or losing other chips',async({page})=>{
   let starts=0;
@@ -102,7 +102,7 @@ test('a server restart during chunk upload recovers with a fresh upload ID',asyn
   expect(await page.evaluate(()=>document.readyState)).toBe('interactive');
   console.log('[upload-readiness] upload UI ready while unrelated image keeps load pending');
   await page.locator('#peek-file-input').setInputFiles(file());
-  await expect(chips(page)).toContainText('✓');expect(starts).toBe(2);expect(chunks).toBe(2);
+  await expect(chips(page).locator('svg[data-ic="check"]').first()).toBeVisible();expect(starts).toBe(2);expect(chunks).toBe(2);
 });
 test('the timeout also covers a response body that never finishes',async({page})=>{
   await setup(page);await page.clock.install();
@@ -126,7 +126,7 @@ test('the timeout also covers a response body that never finishes',async({page})
   await page.locator('#peek-file-input').setInputFiles(file());
   await expect(chips(page)).toContainText('Starting');
   await page.clock.fastForward(45001);await expect(chips(page)).toContainText('Retrying');
-  await page.clock.fastForward(1001);await expect(chips(page)).toContainText('✓');
+  await page.clock.fastForward(1001);await expect(chips(page).locator('svg[data-ic="check"]').first()).toBeVisible();
 });
 
 test('two images upload through the real API and download byte-for-byte',async({page},info)=>{
@@ -134,7 +134,7 @@ test('two images upload through the real API and download byte-for-byte',async({
   const completed:any[]=[];
   page.on('response',async r=>{if(r.url().includes('/api/upload/') && r.url().endsWith('/finish') && r.ok())completed.push(await r.json());});
   await page.locator('#peek-file-input').setInputFiles([file('roundtrip-one.png'),file('roundtrip-two.png')]);
-  await expect(chips(page).filter({hasText:'✓'})).toHaveCount(2,{timeout:20000});
+  await expect(chips(page).filter({has:page.locator('svg[data-ic="check"]')})).toHaveCount(2,{timeout:20000});
   await expect.poll(()=>completed.length).toBe(2);
   const headers=await auth(page);
   for(const result of completed){const r=await page.request.get(result.url,{headers});expect(r.status(),`authenticated download: ${result.url}`).toBe(200);expect(await r.body()).toEqual(png);}

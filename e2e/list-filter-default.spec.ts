@@ -39,7 +39,7 @@ test('a saved default is what a new tab starts with, not the tab it came from', 
   await page.evaluate(filterTo('alpha', 'working'));
   await pressDefault(page);
   await page.evaluate('openFiltersModal()');
-  await expect(page.locator('#filter-default-btn')).toHaveText('Default ✓ (tap to clear)');
+  await expect(page.locator('#filter-default-btn')).toHaveText('Default (tap to clear)');
   await page.evaluate('closeFiltersModal()');
 
   // The page moves on; the default must not follow it.
@@ -78,7 +78,7 @@ test('pressing Save as default again clears it, and clear all never changes it',
   // Set the same filter again: the button now reads as the saved default, and pressing it clears the default.
   await page.evaluate(filterTo('', 'waiting'));
   await page.evaluate('openFiltersModal()');
-  await expect(page.locator('#filter-default-btn')).toHaveText('Default ✓ (tap to clear)');
+  await expect(page.locator('#filter-default-btn')).toHaveText('Default (tap to clear)');
   await page.locator('#filter-default-btn').click();
   await expect(page.locator('#filter-default-btn')).toHaveText('Save as default');
   expect(await page.evaluate(() => localStorage.getItem('amux_list_default_v1'))).toBeNull();
@@ -95,7 +95,7 @@ test('on a phone the filters panel carries Save as default inside the screen', a
   await btn.scrollIntoViewIfNeeded();
   await expect(btn).toBeVisible();
   await btn.click();
-  await expect(btn).toHaveText('Default ✓ (tap to clear)');
+  await expect(btn).toHaveText('Default (tap to clear)');
   const box = await btn.boundingBox();
   const width = page.viewportSize()!.width;
   expect(box!.x).toBeGreaterThanOrEqual(0);

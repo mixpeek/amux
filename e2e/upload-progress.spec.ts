@@ -54,7 +54,7 @@ test('progress is shown in bytes and moves chunk by chunk (1 MB pieces, not 5 MB
   // Chunk 1 is held: the chip already shows a third done, in bytes.
   await expect(chip(page)).toContainText(/Uploading 33% · 1\.0 \/ 3\.0 MB/);
   release();
-  await expect(chip(page)).toContainText('✓');
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible();
   expect(log.chunks).toEqual(['up1:0', 'up1:1', 'up1:2']);
 });
 
@@ -68,7 +68,7 @@ test('a first chunk that stalls restarts with smaller pieces instead of failing 
   await expect.poll(() => log.chunks.length, {timeout: 30000}).toBe(1);
   await page.clock.fastForward(20001);   // no progress for the stall window
   await page.clock.fastForward(1001);    // retry backoff
-  await expect(chip(page)).toContainText('✓', {timeout: 15000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 15000});
   // Second upload ID, twice the chunk count: 512 KB pieces.
   expect(log.starts.map(s => s.chunks)).toEqual([2, 4]);
   expect(diag.some(d => d.action === 'chunk-size-reduced' && d.stalled === true && d.chunkSize === 1024 * 1024)).toBe(true);
@@ -83,7 +83,7 @@ test('a stall after acknowledged chunks resumes at the next chunk, never from 0'
   await expect.poll(() => log.chunks.length, {timeout: 30000}).toBe(3);
   await page.clock.fastForward(20001);
   await page.clock.fastForward(1001);
-  await expect(chip(page)).toContainText('✓', {timeout: 15000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 15000});
   expect(log.starts.length).toBe(1);                       // same upload ID
   expect(log.chunks).toEqual(['up1:0', 'up1:1', 'up1:2', 'up1:2', 'up1:3']);  // 0 and 1 never re-sent
 });
@@ -95,7 +95,7 @@ test('a failed local save still uploads from the original file and says so', asy
   await setup(page);
   await page.evaluate(() => { (0, eval)('_idb').putUpload = () => Promise.reject(new Error('QuotaExceededError')); });
   await page.locator('#peek-file-input').setInputFiles(blob(2 * MB));
-  await expect(chip(page)).toContainText('✓');
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible();
   expect(log.chunks).toEqual(['up1:0', 'up1:1']);
   expect(diag.some(d => d.action === 'cache-fallback' && d.noLocalCopy === true && d.reason === 'local_save_failed')).toBe(true);
 });
@@ -116,7 +116,7 @@ test('a restarted upload gives every chunk an interaction id that names the new 
   });
   await setup(page);
   await page.locator('#peek-file-input').setInputFiles(blob(1 * MB));
-  await expect(chip(page)).toContainText('✓', {timeout: 30000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 30000});
   expect(ids.length).toBe(2);
   expect(ids[0]).toContain('_gone1_chunk_0');
   expect(ids[1]).toContain('_fresh2_chunk_0');
@@ -141,7 +141,7 @@ test('a restarted upload gives finish an interaction id that names the new uploa
   });
   await setup(page);
   await page.locator('#peek-file-input').setInputFiles(blob(1 * MB));
-  await expect(chip(page)).toContainText('✓', {timeout: 30000});
+  await expect(chip(page).locator('svg[data-ic="check"]').first()).toBeVisible({timeout: 30000});
   expect(finishes.length).toBe(2);
   expect(finishes[0]).toContain('_gone1_finish_');
   expect(finishes[1]).toContain('_fresh2_finish_');

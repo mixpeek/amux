@@ -15,7 +15,7 @@ for (const status of [200, 503]) {
     await page.evaluate(() => (window as any).openPeek('mobile-ack'));
     await page.locator('#peek-cmd-input').fill('Review this evidence');
     await page.locator('#peek-file-input').setInputFiles({name:'accepted-evidence.txt',mimeType:'text/plain',buffer:Buffer.from('retained server artifact')});
-    await expect(page.locator('#peek-attach-bar')).toContainText('✓');
+    await expect(page.locator('#peek-attach-bar').locator('svg[data-ic="check"]').first()).toBeVisible();
     const stored = await page.evaluate(async () => (await _idb.getUploads())[0]);
     expect(stored.path).toBeTruthy();
     await page.locator('#peek-overlay .send-split-main').click();

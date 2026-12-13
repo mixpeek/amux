@@ -39,7 +39,7 @@ test('a worker mention in a DM renders and its receipt says where the answer is'
   // A worker mention is a link to the worker (messages-worker-name-links.spec.ts); a person stays a chip.
   await expect(post.locator('a.wk-name-link[data-worker="amux-helper"]', { hasText: '@amux-helper' })).toBeVisible();
   await expect(post.locator('.cv-mention', { hasText: '@doron' })).toBeVisible();
-  await expect(post.locator('.cv-deliv')).toHaveText('✓ delivered to amux-helper; it answers in its terminal');
+  await expect(post.locator('.cv-deliv')).toHaveText('delivered to amux-helper; it answers in its terminal');
 });
 
 test('a DM offers workers in the @ picker', async ({ page }) => {

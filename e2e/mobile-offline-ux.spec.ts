@@ -75,7 +75,7 @@ test('mobile composer restores attachment bytes after reload and can remove them
   await expect(page.locator('#peek-cmd-input')).toHaveValue('Review the attached output');
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(chips).toContainText('✓',{timeout:15000});
+  await expect(chips.locator('svg[data-ic="check"]').first()).toBeVisible({timeout:15000});
   expect(await page.evaluate(async () => {
     const rows = await _idb.getUploads();
     const row = rows.find((r:any) => r.name === 'persist-me.txt');
