@@ -12019,11 +12019,11 @@ Checked, nothing of mine was at risk, no action needed from you.
         let loop_cmd = wrap("while pgrep -f \"land_gate.py\" >/dev/null; do sleep 15; done");
         let args = format!("102 6:11:39 {loop_cmd}\n");
         let only_tsp: std::collections::BTreeMap<String, Vec<String>> = [("tsp".to_string(), vec!["102".to_string()])].into();
-        let mut jobs = super::background_jobs_from_ps(&only_tsp, &args);
-        assert_eq!(jobs["tsp"][0].label, "waiting until no land_gate.py runs", "no count before the machine-wide read");
+        let mut waits = super::background_jobs_from_ps(&only_tsp, &args);
+        assert_eq!(waits["tsp"][0].label, "waiting until no land_gate.py runs", "no count before the machine-wide read");
         let machine = format!("102 {loop_cmd}\n301 python3 scripts/land_gate.py\n302 /usr/bin/Python scripts/land_gate.py\n303 pgrep -f land_gate.py\n304 /bin/zsh\n");
-        super::recount_waits(&mut jobs, &machine);
-        let j = &jobs["tsp"][0];
+        super::recount_waits(&mut waits, &machine);
+        let j = &waits["tsp"][0];
         assert!(j.waiting);
         assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2, other_loops: 0 }),
             "the two gates; not the loop's own shell, not pgrep");
@@ -12032,9 +12032,9 @@ Checked, nothing of mine was at risk, no action needed from you.
         // tiles_round.py running, each loop still sees the other's shell.
         let a = wrap("while pgrep -f tiles_round.py >/dev/null; do sleep 30; done");
         let two: std::collections::BTreeMap<String, Vec<String>> = [("msp".to_string(), vec!["501".to_string(), "502".to_string()])].into();
-        let mut jobs = super::background_jobs_from_ps(&two, &format!("501 8:00:00 {a}\n502 7:30:00 {a}\n"));
-        super::recount_waits(&mut jobs, &format!("501 {a}\n502 {a}\n503 pgrep -f tiles_round.py\n"));
-        for j in &jobs["msp"] {
+        let mut held = super::background_jobs_from_ps(&two, &format!("501 8:00:00 {a}\n502 7:30:00 {a}\n"));
+        super::recount_waits(&mut held, &format!("501 {a}\n502 {a}\n503 pgrep -f tiles_round.py\n"));
+        for j in &held["msp"] {
             assert_eq!(j.waits_on.as_ref().map(|w| (w.matching_now, w.other_loops)), Some((1, 1)), "{}", j.pid);
             assert_eq!(j.label, "waiting until no tiles_round.py runs (1 now, 1 of them wait loops like this one)");
         }
