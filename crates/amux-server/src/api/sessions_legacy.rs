@@ -2407,6 +2407,34 @@ fn watch_pgrep_pattern(cmd: &str) -> Option<String> {
     (!pat.is_empty()).then(|| pat.to_string())
 }
 
+/// Count, from `ps -axo pid=,args=` over the WHOLE machine, the processes each
+/// pgrep wait loop is waiting out, and say it in the label. A process counts
+/// when its command line holds the pattern and it is neither a pgrep nor a
+/// Bash-tool shell whose own text names the pattern (the loop itself and its
+/// kin). af2ae34c5 counted from the lanes' own shells only and said "0 now"
+/// beside two running gates. A loop past 30 minutes with matches still
+/// running logs wait_loop_on_shared_pattern.
+fn recount_waits(jobs: &mut BTreeMap<String, Vec<BackgroundJob>>, all_args: &str) {
+    let procs: Vec<&str> = all_args.lines()
+        .map(|l| l.trim_start().split_once(char::is_whitespace).map_or("", |(_, a)| a.trim()))
+        .filter(|a| !a.is_empty())
+        .collect();
+    for (session, list) in jobs.iter_mut() {
+        for j in list.iter_mut() {
+            let Some(w) = j.waits_on.as_mut() else { continue };
+            w.matching_now = procs.iter()
+                .filter(|a| a.contains(w.pattern.as_str()) && !a.contains("pgrep") && !a.contains("eval '"))
+                .count();
+            j.label = format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now);
+            if j.elapsed_s > 1800 && w.matching_now > 0 {
+                tracing::warn!(session = %session, pid = %j.pid, pattern = %w.pattern, matching_now = w.matching_now,
+                    waited_s = j.elapsed_s, measured = true, n_considered = procs.len(), verdict = "wait_loop_on_shared_pattern",
+                    "a worker's wait loop is waiting for a process pattern to vanish machine-wide, and it is still running; other lanes may keep it alive for good");
+            }
+        }
+    }
+}
+
 /// session -> the pids of the Bash-tool shells directly under its `claude`.
 fn claude_shell_pids(pane_roots: &[(String, String)], ps_output: &str) -> BTreeMap<String, Vec<String>> {
     let base = |c: &str| Path::new(c).file_name().and_then(|n| n.to_str()).unwrap_or(c).trim_start_matches('-').to_string();
@@ -2539,24 +2567,14 @@ fn background_jobs_from_ps(shells: &BTreeMap<String, Vec<String>>, ps_args: &str
         let mut jobs: Vec<BackgroundJob> = pids.iter().filter_map(|p| by_pid.get(p).map(|(secs, args)| {
             let cmd = shell_command(args);
             let waiting = is_watch_command(&cmd);
-            let waits_on = waiting.then(|| watch_pgrep_pattern(&cmd)).flatten().map(|pattern| {
-                // Count the processes the loop is waiting out, leaving out
-                // pgrep itself and any shell whose own text names the pattern
-                // (this loop, and others like it).
-                let matching_now = by_pid.values()
-                    .filter(|(_, a)| a.contains(&pattern) && !a.contains("pgrep") && !a.contains("eval '"))
-                    .count();
-                WaitsOn { pattern, matching_now }
-            });
+            // The count needs every process on the machine, which this `ps`
+            // (only the lanes' own shells) does not have: recount_waits fills it.
+            let waits_on = waiting.then(|| watch_pgrep_pattern(&cmd)).flatten()
+                .map(|pattern| WaitsOn { pattern, matching_now: 0 });
             let label = match &waits_on {
-                Some(w) => format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now),
+                Some(w) => format!("waiting until no {} runs", w.pattern),
                 None => job_label(&cmd),
             };
-            if let Some(w) = waits_on.as_ref().filter(|w| *secs > 1800 && w.matching_now > 0) {
-                tracing::warn!(session = %session, pid = %p, pattern = %w.pattern, matching_now = w.matching_now,
-                    waited_s = *secs, measured = true, n_considered = by_pid.len(), verdict = "wait_loop_on_shared_pattern",
-                    "a worker's wait loop is waiting for a process pattern to vanish machine-wide, and it is still running; other lanes may keep it alive for good");
-            }
             BackgroundJob { pid: p.clone(), label, elapsed_s: *secs, waiting, waits_on }
         })).collect();
         jobs.sort_by_key(|j| std::cmp::Reverse(j.elapsed_s));
@@ -3118,6 +3136,15 @@ impl FleetSignals {
                             .stderr(std::process::Stdio::null());
                         if let Some(args_out) = run_bounded(c, probe_budget(), "ps/jobs") {
                             background_jobs = background_jobs_from_ps(&shells, &args_out);
+                            if background_jobs.values().flatten().any(|j| j.waits_on.is_some()) {
+                                let mut all = std::process::Command::new("ps");
+                                all.args(["-axo", "pid=,args="])
+                                    .stdout(std::process::Stdio::piped())
+                                    .stderr(std::process::Stdio::null());
+                                if let Some(all_args) = run_bounded(all, probe_budget(), "ps/wait-patterns") {
+                                    recount_waits(&mut background_jobs, &all_args);
+                                }
+                            }
                             // A shell running a script is work even while that
                             // script sleeps between writes; only lanes whose
                             // every job is a watch loop stay "only waiting".
@@ -11965,13 +11992,20 @@ Checked, nothing of mine was at risk, no action needed from you.
         // AF-1843: a loop waiting for a pattern to vanish machine-wide says
         // so, with how many processes match now (two other lanes' gates here),
         // instead of wearing the name of the script it waits on.
-        let args = format!("102 6:11:39 {}\n301 40:00 python3 scripts/land_gate.py\n302 10:00 python3 scripts/land_gate.py\n",
-            wrap("while pgrep -f \"land_gate.py\" >/dev/null; do sleep 15; done"));
+        // The jobs `ps` holds ONLY the lanes' own shells, as in production;
+        // af2ae34c5's fixture put the gates in that same text and passed while
+        // the live count read 0 beside two running gates.
+        let loop_cmd = wrap("while pgrep -f \"land_gate.py\" >/dev/null; do sleep 15; done");
+        let args = format!("102 6:11:39 {loop_cmd}\n");
         let only_tsp: std::collections::BTreeMap<String, Vec<String>> = [("tsp".to_string(), vec!["102".to_string()])].into();
-        let jobs = super::background_jobs_from_ps(&only_tsp, &args);
+        let mut jobs = super::background_jobs_from_ps(&only_tsp, &args);
+        assert_eq!(jobs["tsp"][0].label, "waiting until no land_gate.py runs", "no count before the machine-wide read");
+        let machine = format!("102 {loop_cmd}\n301 python3 scripts/land_gate.py\n302 /usr/bin/Python scripts/land_gate.py\n303 pgrep -f land_gate.py\n304 /bin/zsh\n");
+        super::recount_waits(&mut jobs, &machine);
         let j = &jobs["tsp"][0];
         assert!(j.waiting);
-        assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2 }));
+        assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2 }),
+            "the two gates; not the loop's own shell, not pgrep");
         assert_eq!(j.label, "waiting until no land_gate.py runs (2 now)");
         assert_eq!(super::watch_pgrep_pattern("until ! pgrep -f 'cargo test'; do sleep 5; done").as_deref(), Some("cargo test"));
         assert_eq!(super::watch_pgrep_pattern("while pgrep -x node>/dev/null; do sleep 5; done").as_deref(), Some("node"));
