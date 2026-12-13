@@ -60,6 +60,19 @@ pub(crate) const VOICE_OUTPUT_CHARS: usize = 2000;
 const DESC_MAX_CHARS: usize = 220;
 /// How long a server-side `ask_worker` waits for the chat companion.
 const ASK_WAIT: Duration = Duration::from_secs(150);
+/// How much of the voice conversation an `ask_worker` request carries.
+pub(crate) const ASK_CONTEXT_CHARS: usize = 3000;
+
+/// An `ask_worker` request with the conversation it came from, so the
+/// companion answers the question the owner actually asked.
+pub(crate) fn with_conversation(request: &str, heard: &str) -> String {
+    let heard = heard.trim();
+    if heard.is_empty() {
+        request.to_string()
+    } else {
+        format!("{request}\n\n(The voice conversation so far, for context:\n{heard})")
+    }
+}
 /// One tool result kept in the conversation's tool log.
 const LOG_RESULT_MAX_BYTES: usize = 200_000;
 
@@ -92,6 +105,12 @@ fn compact(desc: &str) -> String {
 pub(crate) fn voice_tools() -> Vec<Value> {
     let mut out = vec![
         super::converse::ask_worker_tool(),
+        json!({
+            "type": "function",
+            "name": "worker_status",
+            "description": "Instant, read only: the worker's status now (working, idle, waiting, blocked), its current card, open cards, recent messages and latest reply.",
+            "parameters": {"type": "object", "properties": {}},
+        }),
         json!({
             "type": "function",
             "name": "tell_worker",
@@ -159,6 +178,8 @@ pub(crate) enum Plan {
     Tell { text: String },
     /// The worker's terminal, read only.
     Peek { lines: u32 },
+    /// The worker's live state, computed from amux's records.
+    Status,
     /// The worker's own board, as the worker. `method`/`path`/`body` is the
     /// request; `card` is the card it must belong to the worker (note, move).
     Board { method: String, path: String, body: Option<Value>, card: Option<String> },
@@ -325,6 +346,7 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
             let t = s("text");
             if t.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker needs the text to send".into() } } else { Plan::Tell { text: t } }
         }
+        "worker_status" => Plan::Status,
         "read_terminal" => {
             let n = args.get("lines").and_then(Value::as_f64).unwrap_or(120.0).clamp(20.0, 400.0) as u32;
             Plan::Peek { lines: n }
@@ -463,15 +485,21 @@ pub(crate) fn lane_caller_refusal(headers: &HeaderMap, worker: &str, route: &'st
 /// The text the model hears: the result as compact JSON (or its text),
 /// truncated with a note when it was longer.
 pub(crate) fn voice_output(result: &Value) -> (String, bool, usize) {
+    voice_output_capped(result, VOICE_OUTPUT_CHARS)
+}
+
+/// [`voice_output`] with a cap of its own: `worker_status` is the voice's
+/// whole picture of the worker and is already bounded where it is built.
+pub(crate) fn voice_output_capped(result: &Value, cap: usize) -> (String, bool, usize) {
     let full = match result {
         Value::String(s) => s.clone(),
         v => serde_json::to_string(v).unwrap_or_default(),
     };
     let n = full.chars().count();
-    if n <= VOICE_OUTPUT_CHARS {
+    if n <= cap {
         return (full, false, n);
     }
-    let head: String = full.chars().take(VOICE_OUTPUT_CHARS).collect();
+    let head: String = full.chars().take(cap).collect();
     (format!("{head} ... (truncated for voice: {n} characters in full, kept in the conversation log)"), true, n)
 }
 
@@ -563,6 +591,7 @@ pub(crate) async fn tool_route(
     let (registry, _, _) = super::boundaries::load();
 
     let plan = plan(&registry, &worker, &name, &raw_args);
+    let is_status = matches!(plan, Plan::Status);
     let (ok, refused, code, status, result): (bool, bool, String, u16, Value) = match plan {
         Plan::Refuse { code, why } => (false, true, code.to_string(), 0, json!({"error": why, "code": code})),
         Plan::Mcp { .. } if member => (false, true, "converse_tool_member_refused".into(), 0,
@@ -578,9 +607,16 @@ pub(crate) async fn tool_route(
             let code = out["body"]["code"].as_str().or_else(|| out["code"].as_str()).unwrap_or("").to_string();
             (!is_err, false, code, status, out)
         }
+        Plan::Status => {
+            let (st, w) = (state.clone(), worker.clone());
+            let facts = tokio::task::spawn_blocking(move || super::converse::live_facts(&st, &w)).await.unwrap_or_default();
+            let map: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+            (!facts.is_empty(), false, String::new(), 200, json!({"as_of": "now", "state": super::converse::render_facts(&facts), "facts": map}))
+        }
         Plan::Ask { request } => {
             let ident = caller_ident(&state, &headers, &uri, &worker);
-            let (ok, status, r) = ask_companion(&state, &ident, &worker, &request).await;
+            let heard = conversation_id.as_deref().map(|c| super::converse::recent_turns_text(&worker, c, ASK_CONTEXT_CHARS)).unwrap_or_default();
+            let (ok, status, r) = ask_companion(&state, &ident, &worker, &with_conversation(&request, &heard)).await;
             (ok, false, String::new(), status, r)
         }
         Plan::Peek { lines } => {
@@ -640,7 +676,12 @@ pub(crate) async fn tool_route(
     tracing::info!(worker = %worker, tool = %name, ok, refused, code = %code, status, ms, call_id = %call_id,
         measured = true, n_considered = 1, verdict = "converse_tool_call",
         "[converse] a voice tool call ran as the worker (via converse:{worker})");
-    let (output, truncated, full_chars) = voice_output(&result);
+    // The model hears the status block alone (the keyed facts repeat it).
+    let (output, truncated, full_chars) = if is_status {
+        voice_output_capped(&result["state"], super::converse::CONTEXT_MAX_CHARS + 50)
+    } else {
+        voice_output(&result)
+    };
     if let Some(cid) = conversation_id.as_deref() {
         let mut kept = result.clone();
         if serde_json::to_string(&kept).map(|s| s.len()).unwrap_or(0) > LOG_RESULT_MAX_BYTES {
@@ -656,7 +697,7 @@ pub(crate) async fn tool_route(
     Json(json!({
         "ok": ok, "refused": refused, "code": code, "status": status, "tool": name, "call_id": call_id,
         "output": output, "truncated": truncated, "full_chars": full_chars, "ms": ms,
-        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker" | "read_terminal") { "owner".to_string() } else { worker.clone() },
+        "as": if matches!(name.as_str(), "ask_worker" | "tell_worker" | "read_terminal" | "worker_status") { "owner".to_string() } else { worker.clone() },
         "via": format!("{}{worker}", super::mcp_lineage::CONVERSE_PREFIX),
     }))
     .into_response()
@@ -675,8 +716,8 @@ mod tests {
         let tools = voice_tools();
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         let mcp: Vec<String> = super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())).collect();
-        assert_eq!(&names[..4], ["ask_worker", "tell_worker", "read_terminal", "worker_board"]);
-        assert_eq!(names[4..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
+        assert_eq!(&names[..5], ["ask_worker", "worker_status", "tell_worker", "read_terminal", "worker_board"]);
+        assert_eq!(names[5..].iter().map(|s| s.to_string()).collect::<Vec<_>>(), mcp, "every MCP tool reaches voice");
         for t in &tools {
             assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
         }
@@ -868,5 +909,9 @@ mod tests {
         assert!(matches!(plan(&registry(), "w1", "worker_board", &json!({"action": "move", "id": "A-1"})), Plan::Refuse { .. }));
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({"lines": 5})), Plan::Peek { lines: 20 });
         assert_eq!(plan(&registry(), "w1", "read_terminal", &json!({})), Plan::Peek { lines: 120 });
+        assert_eq!(plan(&registry(), "w1", "worker_status", &json!({})), Plan::Status);
+        assert_eq!(with_conversation("why did it fail?", "  "), "why did it fail?");
+        let asked = with_conversation("why did it fail?", "Owner: the deploy one\nVoice: Checking.");
+        assert!(asked.starts_with("why did it fail?") && asked.contains("Owner: the deploy one"), "{asked}");
     }
 }

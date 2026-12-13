@@ -117,6 +117,21 @@ final class ConverseBridge: NSObject {
         case "stop": q.async { self.stop(reason: "page") }
         case "mute": q.async { self.setMuted(true) }
         case "unmute": q.async { self.setMuted(false) }
+        case "inject":
+            // A live update from the page (the worker's state changed): a
+            // system item that asks for no reply.
+            let text = String((body["text"] as? String ?? "").prefix(4000))
+            guard !text.isEmpty else { break }
+            q.async {
+                self.send([
+                    "type": "conversation.item.create",
+                    "item": [
+                        "type": "message", "role": "system",
+                        "content": [["type": "input_text", "text": text] as [String: AnyHashable]] as [AnyHashable],
+                    ] as [String: AnyHashable],
+                ])
+                cvLog.info("converse_native verdict=context_injected chars=\(text.count, privacy: .public)")
+            }
         default: break
         }
         push()

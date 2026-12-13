@@ -116,3 +116,53 @@ content, and the response says how much it holds (lines, whether it is the
 current screen only).
 
 Status: open.
+
+## 9. Current state and a real understanding of the work
+
+Set by the owner, 2026-12-13.
+
+- Converse answers from the worker's state now, not from a snapshot taken
+  when the call began.
+- It understands what the worker is doing well enough to explain it, and it
+  is powered by the worker's own tools.
+- It follows current practice for voice agents.
+
+How it is built (current practice, 2026):
+
+- A fast voice model holds the conversation and hands anything that needs
+  reading or reasoning to a strong backend agent through a tool. Here the
+  voice is OpenAI Realtime and the backend is the worker's chat companion
+  (`ask_worker`), which has the worker's files, code and tools. OpenAI's
+  voice-agent guide calls this delegation. Speaking rules live in the voice
+  prompt; the work lives in the backend.
+- Live context. The call polls `GET /api/converse/<worker>/context` every 12
+  seconds. When a fact changes (status, card, open cards, messages, latest
+  reply), the page adds a `[live update]` system item that asks for no reply.
+  Facts are compared with their ages removed, so a ticking clock is not
+  counted as a change. The native iOS call gets the same update through the
+  bridge's `inject` op.
+- `worker_status`, an instant read-only tool, gives the voice the same facts
+  whenever it needs them. The prompt tells it to call this tool before
+  answering any "what is it doing" question.
+- The delegate hears the conversation. An `ask_worker` request carries the
+  recent turns (up to 3000 characters), so the chat answers the question the
+  owner actually asked.
+- The prompt follows OpenAI's Realtime prompting structure: role, tone,
+  keeping current, tools with preambles, confirmation (reads freely, writes
+  after one sentence of intent, "done" only after a tool succeeds), and
+  unclear audio.
+- Semantic VAD (`eagerness: auto`) ends a turn when the thought is finished,
+  so a pause mid-sentence is not taken as the end of the turn.
+
+How to verify: `e2e/converse.spec.ts` (OpenAI Realtime test). An age change
+sends nothing. A status change sends one system item holding only that fact.
+An `ask_worker` request carries the owner's transcribed words. On a live
+call, ask "what is it doing right now" while the worker changes state, and
+the answer names the new state.
+
+Status: built 2026-12-13. Open items:
+
+- `ask_worker` still holds the turn while the chat works (up to 150 s). The
+  next step is to make it asynchronous: return at once, then add the answer
+  and a reply when it lands.
+- The native iOS `inject` op needs the next iOS build.

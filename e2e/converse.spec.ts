@@ -363,6 +363,16 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
   const chat = chatStub(page, worker, { reply: () => [CHAT_ANSWER] });
   await chat.install();
   let mintFails = true;
+  // The worker's live state, as GET /context reports it. The ages differ
+  // between reads on purpose: only a real change may reach the model.
+  let ctxStatus = 'Status: idle, waiting for its next message, for 2 minutes.';
+  const ctxReads: number[] = [];
+  await page.route(`**/api/converse/${worker}/context`, r => {
+    ctxReads.push(Date.now());
+    const facts = { worker: `Worker: ${worker}`, status: ctxStatus, card: 'Current card: none in progress.' };
+    const stable = { worker: facts.worker, status: ctxStatus.replace(/\b\d+ (seconds|minutes|hours|days)( ago)?/g, ''), card: facts.card };
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, measured: true, n_considered: 3, facts, stable, context: Object.values(facts).join('\n') }) });
+  });
   const pageErrors: string[] = [];
   page.on('pageerror', e => pageErrors.push(String(e)));
   const sdp: { auth: string; type: string }[] = [];
@@ -416,9 +426,11 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
     await rt({ type: 'response.function_call_arguments.done', call_id: 'call_1', name: 'ask_worker', arguments: JSON.stringify({ request: 'What are you working on?' }) });
     await expect.poll(() => chat.state.sends.length, { message: 'ask_worker reaches the chat companion', timeout: 10_000 }).toBe(1);
     expect(chat.state.sends[0]).toContain('What are you working on?');
-    await expect.poll(async () => (await page.evaluate(() => (window as any).__dcSent as any[])).map(e => e.type), { timeout: 10_000 })
+    expect(chat.state.sends[0], 'the chat hears the conversation it was asked from').toContain('Owner: What is the worker doing right now?');
+    const sentNoCtx = async () => (await page.evaluate(() => (window as any).__dcSent as any[])).filter(e => !(e.item && e.item.role === 'system'));
+    await expect.poll(async () => (await sentNoCtx()).map(e => e.type), { timeout: 10_000 })
       .toEqual(['conversation.item.create', 'response.create']);
-    const out = (await page.evaluate(() => (window as any).__dcSent as any[]))[0];
+    const out = (await sentNoCtx())[0];
     expect(out.item.type).toBe('function_call_output');
     expect(out.item.call_id).toBe('call_1');
     expect(JSON.parse(out.item.output).reply).toBe(CHAT_ANSWER);
@@ -431,6 +443,26 @@ test('Converse (OpenAI Realtime): ask_worker goes to the chat companion, usage a
     await rt({ type: 'response.done', response: { id: 'r2', output: [], usage: {
       input_token_details: { audio_tokens: 120, text_tokens: 800, cached_tokens: 0 }, output_token_details: { audio_tokens: 300, text_tokens: 40 } } } });
     await expect(page.locator('#vx-live')).toContainText('tests are green');
+
+    // ── live context: the call is told what changed, and only that ──────
+    await expect.poll(() => ctxReads.length, { message: 'the call reads the worker state when it starts', timeout: 10_000 }).toBeGreaterThan(0);
+    const ctxItems = async () => (await page.evaluate(() => (window as any).__dcSent as any[])).filter(e => e.item && e.item.role === 'system');
+    ctxStatus = 'Status: idle, waiting for its next message, for 7 minutes.';
+    await page.evaluate(() => (0, eval)('_vxCtxPoll(_vx)'));
+    await page.waitForTimeout(300);
+    expect(await ctxItems(), 'an age ticking is not a change').toHaveLength(0);
+    ctxStatus = 'Status: blocked on a permission or approval dialog, for 5 seconds.';
+    await page.evaluate(() => (0, eval)('_vxCtxPoll(_vx)'));
+    await expect.poll(async () => (await ctxItems()).length, { message: 'a status change reaches the model', timeout: 5_000 }).toBe(1);
+    const upd = (await ctxItems())[0];
+    expect(upd.type).toBe('conversation.item.create');
+    expect(upd.item.content[0].text).toContain('[live update');
+    expect(upd.item.content[0].text).toContain('blocked on a permission');
+    expect(upd.item.content[0].text, 'only the changed fact is sent').not.toContain('Current card');
+    const after = (await page.evaluate(() => (window as any).__dcSent as any[])).slice(-1)[0];
+    expect(after.type, 'a live update asks for no reply').toBe('conversation.item.create');
+    await expect(page.locator('#vx-log')).toContainText('Told the voice what changed: status');
+
     await page.locator('#vx-call').click();
     await expect(page.locator('#vx-call-lbl')).toHaveText('Start');
     expect(chat.state.terminal, 'the worker terminal send path was never called').toBe(0);
@@ -687,6 +719,7 @@ test('Converse (OpenAI Realtime): amux tools run as the worker end to end, barge
     expect(cards.as, 'the board is used as the worker').toBe(worker);
     await expect.poll(async () => (await outputs()).filter(o => ['call_term', 'call_cards'].includes(o.item.call_id)).length, { timeout: 10_000 }).toBe(2);
     const after = (await page.evaluate(() => (window as any).__dcSent as any[])).slice(sentBefore)
+      .filter(e => !(e.item && e.item.role === 'system'))   // a live update can land any time
       .map(e => e.type === 'conversation.item.create' ? 'output' : e.type);
     expect(after.filter(t => t === 'response.create'), 'one follow-up reply for two calls: ' + after.join(',')).toHaveLength(1);
     expect(after[after.length - 1], 'asked only after the last output').toBe('response.create');

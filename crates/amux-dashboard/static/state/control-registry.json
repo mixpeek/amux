@@ -7128,6 +7128,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_vxCtxPoll": {
+      "kind": "command._vxCtxPoll",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_vxCtxStart": {
+      "kind": "command._vxCtxStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_vxDelete": {
       "kind": "command._vxDelete",
       "feedback_required": true,

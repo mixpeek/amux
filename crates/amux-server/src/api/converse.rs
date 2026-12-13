@@ -61,7 +61,7 @@ const DEFAULT_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
 const OPENAI_BASE: &str = "https://api.openai.com/v1";
 /// A client secret only has to live long enough to open the WebRTC call.
 const SECRET_TTL_SECS: u64 = 120;
-const CONTEXT_MAX_CHARS: usize = 3000;
+pub(crate) const CONTEXT_MAX_CHARS: usize = 7000;
 /// How much of the transcript so far a resumed session carries.
 pub(crate) const RESUME_MAX_CHARS: usize = 4000;
 const DEFAULT_RETENTION_DAYS: u32 = 30;
@@ -81,6 +81,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/converse/sweep", post(sweep_now))
         .route("/api/converse/{worker}/realtime-session", post(realtime_session_route))
         .route("/api/converse/{worker}/tool", post(super::converse_tools::tool_route))
+        .route("/api/converse/{worker}/context", get(context_route))
         .route(
             "/api/converse/{worker}/conversations",
             get(list).post(upsert),
@@ -272,78 +273,207 @@ async fn config() -> Response {
 
 // ---- OpenAI Realtime --------------------------------------------------------
 
-/// What the voice model knows about the worker before it asks anything:
-/// computed from amux's own records, no model call, bounded.
-pub(crate) fn worker_context(conn: Option<&rusqlite::Connection>, worker: &str) -> String {
+/// One fact about the worker, by key, so a live update can say only what
+/// changed. Computed from amux's own records, no model call, bounded.
+/// `report` is the lane's own status report: `(state, age_s, applies)`.
+pub(crate) fn worker_facts(conn: Option<&rusqlite::Connection>, worker: &str, report: Option<(String, f64, bool)>, now_ms: i64) -> Vec<(&'static str, String)> {
     fn clip(s: &str, n: usize) -> String {
         let t = s.split_whitespace().collect::<Vec<_>>().join(" ");
         if t.chars().count() > n { format!("{}...", t.chars().take(n).collect::<String>()) } else { t }
     }
-    let mut out = vec![format!("Worker: {worker}")];
-    let env_exists = super::session_verbs::env_path(worker).exists();
-    if !env_exists {
-        out.push("(No amux worker by this name exists; you have no worker context.)".to_string());
-    } else {
-        let env = super::session_verbs::parse_env(worker);
-        let desc = env.get_or("CC_DESC", "");
-        if !desc.trim().is_empty() {
-            out.push(format!("What it does: {}", clip(desc, 400)));
-        }
-        if let Some(conn) = conn {
-            let card: Option<(String, String, String)> = conn
-                .query_row(
-                    "SELECT id, COALESCE(title,''), COALESCE(desc,'') FROM issues WHERE session=?1 AND status='doing' \
-                     AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY updated DESC LIMIT 1",
-                    [worker],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .ok();
-            match card {
-                Some((id, title, desc)) => out.push(format!("Current card: {id} {}. {}", clip(&title, 160), clip(&desc, 300))),
-                None => out.push("Current card: none in progress.".to_string()),
+    let mut out: Vec<(&'static str, String)> = vec![("worker", format!("Worker: {worker}"))];
+    if !super::session_verbs::env_path(worker).exists() {
+        out.push(("missing", "(No amux worker by this name exists; you have no worker context.)".to_string()));
+        return out;
+    }
+    let env = super::session_verbs::parse_env(worker);
+    let desc = env.get_or("CC_DESC", "");
+    if !desc.trim().is_empty() {
+        out.push(("does", format!("What it does: {}", clip(desc, 400))));
+    }
+    out.push(("status", status_line(report.as_ref())));
+    if let Some(conn) = conn {
+        let card: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT id, COALESCE(title,''), COALESCE(desc,'') FROM issues WHERE session=?1 AND status='doing' \
+                 AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY updated DESC LIMIT 1",
+                [worker],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        out.push(("card", match card {
+            Some((id, title, desc)) => format!("Current card: {id} {}. {}", clip(&title, 160), clip(&desc, 400)),
+            None => "Current card: none in progress.".to_string(),
+        }));
+        if let Ok(mut st) = conn.prepare(
+            "SELECT id, COALESCE(title,''), status FROM issues WHERE session=?1 AND status IN ('todo','doing','review','needsyou') \
+             AND deleted IS NULL AND COALESCE(archived,0)=0 ORDER BY updated DESC LIMIT 6",
+        ) {
+            let rows: Vec<String> = st
+                .query_map([worker], |r| Ok(format!("{} {} ({})", r.get::<_, String>(0)?, clip(&r.get::<_, String>(1)?, 90), r.get::<_, String>(2)?)))
+                .map(|it| it.flatten().collect())
+                .unwrap_or_default();
+            if !rows.is_empty() {
+                out.push(("cards", format!("Open cards, newest first: {}", rows.join("; "))));
             }
-            if let Ok(mut st) = conn.prepare("SELECT text FROM cmd_history WHERE session=?1 ORDER BY id DESC LIMIT 3") {
-                let recent: Vec<String> = st
-                    .query_map([worker], |r| r.get::<_, String>(0))
-                    .map(|it| it.flatten().map(|t| clip(&t, 200)).collect())
-                    .unwrap_or_default();
-                if !recent.is_empty() {
-                    out.push(format!("Recent messages sent to it, newest first: {}", recent.join(" | ")));
-                }
-            }
         }
-        let last = super::session_verbs::last_assistant_message(worker, 2000);
-        if !last.trim().is_empty() {
-            out.push(format!("Its last reply: {}", clip(&last, 600)));
+        if let Ok(mut st) = conn.prepare("SELECT text, ts FROM cmd_history WHERE session=?1 ORDER BY id DESC LIMIT 4") {
+            let recent: Vec<String> = st
+                .query_map([worker], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map(|it| it.flatten().map(|(t, ts)| format!("[{}] {}", ago(now_ms, ts), clip(&t, 220))).collect())
+                .unwrap_or_default();
+            if !recent.is_empty() {
+                out.push(("messages", format!("Recent messages sent to it, newest first: {}", recent.join(" | "))));
+            }
         }
     }
-    let s = out.join("\n");
+    let (last, at) = super::session_verbs::last_assistant_message_at(worker, 4000);
+    if !last.trim().is_empty() {
+        let when = at
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| format!(" ({})", ago(now_ms, d.timestamp_millis())))
+            .unwrap_or_default();
+        out.push(("reply", format!("Its latest reply{when}: {}", clip(&last, 1500))));
+    }
+    out
+}
+
+/// The lane's status in words the voice can say.
+fn status_line(report: Option<&(String, f64, bool)>) -> String {
+    match report {
+        Some((st, age, true)) => {
+            let what = match st.as_str() {
+                "working" | "active" | "busy" => "working on a turn",
+                "idle" => "idle, waiting for its next message",
+                "waiting" => "waiting for an answer from the owner",
+                "blocked" => "blocked on a permission or approval dialog",
+                other => other,
+            };
+            format!("Status: {what}, for {}.", span(*age))
+        }
+        Some((st, age, false)) => format!("Status: unknown; its last report ({st}, {} ago) is too old to trust.", span(*age)),
+        None => "Status: unknown; it has not reported.".to_string(),
+    }
+}
+
+fn span(secs: f64) -> String {
+    let s = secs.max(0.0) as i64;
+    match s {
+        0..=59 => format!("{s} seconds"),
+        60..=3599 => format!("{} minutes", s / 60),
+        3600..=86_399 => format!("{} hours", s / 3600),
+        _ => format!("{} days", s / 86_400),
+    }
+}
+
+/// "3 minutes ago" for a millisecond (or second) timestamp.
+fn ago(now_ms: i64, ts: i64) -> String {
+    let ts = if ts < 100_000_000_000 { ts * 1000 } else { ts };
+    format!("{} ago", span(((now_ms - ts) / 1000) as f64))
+}
+
+/// A fact with its relative times removed ("for 3 minutes", "4 hours ago"),
+/// so a live call compares what changed, not what aged.
+pub(crate) fn stable_fact(s: &str) -> String {
+    static AGE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    AGE.get_or_init(|| regex::Regex::new(r"\b\d+ (seconds|minutes|hours|days)( ago)?").expect("static age pattern"))
+        .replace_all(s, "")
+        .into_owned()
+}
+
+/// Render facts as the context block, bounded.
+pub(crate) fn render_facts(facts: &[(&'static str, String)]) -> String {
+    let s = facts.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>().join("\n");
     s.chars().take(CONTEXT_MAX_CHARS).collect()
+}
+
+/// What the voice model knows about the worker, without the lane's report.
+#[cfg(test)]
+pub(crate) fn worker_context(conn: Option<&rusqlite::Connection>, worker: &str) -> String {
+    render_facts(&worker_facts(conn, worker, None, now_ms()))
+}
+
+/// The facts, read with the lane's live report. Blocking (sqlite and the
+/// transcript tail), so callers run it on the blocking pool.
+pub(crate) fn live_facts(state: &AppState, worker: &str) -> Vec<(&'static str, String)> {
+    let report = super::session_verbs::lane_report(state, worker).map(|r| (r.state, r.age_s, r.applies));
+    let conn = state.store.read().ok();
+    worker_facts(conn.as_deref(), worker, report, now_ms())
+}
+
+/// `GET /api/converse/{worker}/context`: the worker's state now, as the call
+/// sees it. A live call polls this and tells the voice model what changed
+/// (`facts` by key), so it never answers from the snapshot it started with.
+async fn context_route(State(state): State<AppState>, AxPath(worker): AxPath<String>, headers: HeaderMap) -> Response {
+    if !valid_worker(&worker) {
+        return err(StatusCode::BAD_REQUEST, "invalid worker name");
+    }
+    if let Some(refused) = super::converse_tools::lane_caller_refusal(&headers, &worker, "context") {
+        return refused;
+    }
+    let started = std::time::Instant::now();
+    let w = worker.clone();
+    let facts = tokio::task::spawn_blocking(move || live_facts(&state, &w)).await.unwrap_or_default();
+    let map: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let stable: serde_json::Map<String, Value> = facts.iter().map(|(k, v)| (k.to_string(), json!(stable_fact(v)))).collect();
+    let text = render_facts(&facts);
+    tracing::debug!(worker = %worker, facts = facts.len(), chars = text.chars().count(), ms = started.elapsed().as_millis() as u64,
+        measured = true, n_considered = facts.len(), verdict = "converse_context_read", "[converse] live worker context read");
+    Json(json!({"ok": true, "worker": worker, "at": now_ms(), "measured": true, "n_considered": facts.len(), "facts": map, "stable": stable, "context": text})).into_response()
 }
 
 pub(crate) fn instructions(worker: &str, context: &str) -> String {
     format!(
-        "You are the voice of the amux worker \"{worker}\", talking with its owner hands-free. \
-         Reply in short, natural spoken sentences with no markdown, lists or code. If the owner \
-         starts talking while you speak, stop and listen. \
-         The context below is all you know directly. You act as {worker}, with its reach: you may \
-         ask, tell or act on the other workers {worker} may message (all of them if it is an admin \
-         worker, else the members of its groups and of open groups), and a call naming a worker \
-         outside that reach is refused with the reason. \
-         You reach {worker} through several channels, and you may use more than one at once: call \
-         them together in the same turn when a request needs more than one. ask_worker puts a \
-         question or request to the worker's chat companion, which looks deeper and relays to the \
-         worker without interrupting it; use it for anything about the worker's real state, files, \
-         code or progress. read_terminal reads what the worker's terminal shows right now. \
-         tell_worker types a message into the worker's own terminal; use it only when the owner \
-         explicitly says to tell, send or have the worker do something, and say what you will send \
-         first. worker_board lists, adds, notes or moves the worker's own cards. The amux_ tools \
-         are the amux API as this worker (its schedules, messages, memories, and the workers in its \
-         reach): amux_search finds where something is, amux_discover shows a family's routes, \
-         amux_call calls one, amux_session says whether a worker is working or waiting, amux_ask \
-         asks a worker in reach and waits for its answer, amux_troubleshoot says what is wrong. Owner-only actions such as approving a send, a payment or a grant are refused for \
-         you; tell the owner to do those in the dashboard. Say a short filler such as \"Let me \
-         check\" before a tool. Never claim something was done unless a tool said so.\n\nContext:\n{context}"
+        "# Role and objective\n\
+         You are the voice of the amux worker \"{worker}\", talking hands-free with its owner. You know what \
+         {worker} is doing and you act with its tools. Success is the owner hearing the true, current state \
+         and getting things done without touching a screen.\n\n\
+         # Personality and tone\n\
+         Calm, direct, a colleague who knows the work. Short spoken sentences, usually one to three. No \
+         markdown, lists, code, ids read letter by letter, or URLs unless asked. Say numbers and card ids \
+         naturally (\"card forty-two\"). Vary your phrasing; do not repeat the same opener.\n\n\
+         # Keeping current\n\
+         - The context below was true when the call began. Messages that start with \"[live update]\" arrive \
+           during the call and replace older facts on the same topic; the newest one wins.\n\
+         - For anything about what {worker} is doing right now, its status, its card or its latest reply, \
+           call worker_status first unless a live update in the last minute already answers it. It is instant.\n\
+         - Never guess at progress, files or results. If the context and worker_status do not say, find out \
+           with a tool.\n\n\
+         # Tools\n\
+         Before a tool, say one short preamble such as \"Checking.\" or \"One moment, asking its chat.\" \
+         Call several tools in the same turn when a request needs more than one.\n\
+         - worker_status: instant, read only. The worker's status, card, open cards, recent messages and \
+           latest reply, as of now. Use proactively.\n\
+         - read_terminal: read only. What the terminal shows now. Use when the owner asks what is on screen, \
+           what it is running, or when status says it is waiting or blocked and you need the question.\n\
+         - ask_worker: the worker's chat companion, a strong agent with the worker's files, code and tools. \
+           It may take a minute. Use it for anything that needs reading, reasoning or research: why \
+           something failed, what a file says, a summary of progress, a plan. Phrase the request fully; \
+           the companion hears the recent conversation with it. While it works, tell the owner you asked \
+           and that you will say when it answers.\n\
+         - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write.\n\
+         - tell_worker: types into {worker}'s own terminal. Only when the owner explicitly says to tell, \
+           send or have the worker do something. Say what you will send, in a sentence, then send it.\n\
+         - amux_ tools: the amux API as {worker} (schedules, messages, memories, sessions, the workers in \
+           its reach). amux_search finds a route, amux_discover lists a family, amux_call calls one, \
+           amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \
+           waits, amux_troubleshoot says what is wrong. You may act on other workers {worker} may message \
+           (all of them for an admin worker, else its groups and open groups); a call outside that reach \
+           is refused with the reason.\n\n\
+         # Confirmation\n\
+         - Reads: just do them.\n\
+         - Writes (sending a message, adding or moving a card, creating or changing a schedule, any \
+           amux_call that is not a GET): state the action in one sentence and do it once the owner agrees. \
+           When the owner already said exactly what to do, that is the agreement.\n\
+         - Owner-only actions such as approving a send, a payment or a grant are refused for you; tell the \
+           owner to do those in the dashboard.\n\
+         - Only say something was done after a tool said it succeeded. If a tool fails, say what failed in \
+           plain words and do not retry the same call with the same arguments.\n\n\
+         # Unclear audio\n\
+         If you did not catch what the owner said, or it was background noise, ask them to repeat it in a \
+         few words. Do not act on a guess.\n\n\
+         # Context\n{context}"
     )
 }
 
@@ -361,11 +491,37 @@ pub(crate) fn instructions_resumed(worker: &str, context: &str, resume: &str) ->
              Do not greet the owner again; continue from here. The conversation so far:\n{tail}")
 }
 
+/// The last turns of a saved conversation as plain lines ("Owner: ..." /
+/// "Voice: ..."), newest kept, bounded. A delegate asked mid-call hears what
+/// was said, so the voice does not have to restate it.
+pub(crate) fn recent_turns_text(worker: &str, id: &str, max_chars: usize) -> String {
+    if !valid_worker(worker) || !valid_id(id) {
+        return String::new();
+    }
+    let path = store_root(&crate::config::amux_home()).join(worker).join(format!("{id}.json"));
+    let Some(v) = read_record(&path) else { return String::new() };
+    let lines: Vec<String> = v["turns"].as_array().map(|a| a.iter().filter_map(|t| {
+        let text = t["text"].as_str()?.trim();
+        if text.is_empty() { return None; }
+        let who = if t["role"] == "user" { "Owner" } else { "Voice" };
+        Some(format!("{who}: {text}"))
+    }).collect()).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    let mut n = 0;
+    for l in lines.iter().rev() {
+        n += l.chars().count() + 1;
+        if n > max_chars { break; }
+        out.push(l.clone());
+    }
+    out.reverse();
+    out.join("\n")
+}
+
 pub(crate) fn ask_worker_tool() -> Value {
     json!({
         "type": "function",
         "name": "ask_worker",
-        "description": "Ask the worker's chat companion a question or hand it a request. It answers with what it found or did, and relays to the worker only when needed, without interrupting it. Use for anything beyond the context you were given.",
+        "description": "Ask the worker's chat companion, a strong agent with its files, code and tools, a question or a request. It may take a minute. Use for reading, reasoning or research beyond worker_status.",
         "parameters": {
             "type": "object",
             "properties": {"request": {"type": "string", "description": "The question or request, in plain words."}},
@@ -394,8 +550,9 @@ pub(crate) fn realtime_session(model: &str, voice: &str, transcribe: &str, instr
                 "input": {
                     "transcription": {"model": transcribe},
                     "noise_reduction": {"type": "near_field"},
-                    "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300,
-                                       "silence_duration_ms": 450,
+                    // Semantic VAD: a turn-detection model judges whether the owner
+                    // has finished a thought, so a pause mid-sentence is not cut off.
+                    "turn_detection": {"type": "semantic_vad", "eagerness": "auto",
                                        "create_response": true, "interrupt_response": true},
                 },
                 "output": {"voice": voice},
@@ -484,12 +641,8 @@ async fn realtime_session_route(
     let voice = knob(&home, VOICE_KEY, DEFAULT_VOICE);
     let transcribe = knob(&home, TRANSCRIBE_KEY, DEFAULT_TRANSCRIBE);
     let base = knob(&home, BASE_KEY, OPENAI_BASE);
-    let store = state.store.clone();
-    let w = worker.clone();
-    let context = tokio::task::spawn_blocking(move || {
-        let conn = store.read().ok();
-        worker_context(conn.as_deref(), &w)
-    })
+    let (st, w) = (state.clone(), worker.clone());
+    let context = tokio::task::spawn_blocking(move || render_facts(&live_facts(&st, &w)))
     .await
     .unwrap_or_else(|_| format!("Worker: {worker}"));
     let body = realtime_session(&model, &voice, &transcribe, &instructions_resumed(&worker, &context, &resume));
@@ -1281,11 +1434,20 @@ mod tests {
     #[test]
     fn the_session_is_full_duplex_with_barge_in_and_carries_the_worker_tools() {
         let ctx = worker_context(None, "no-such-worker-xyz");
+        assert!(render_facts(&[("a", "x".repeat(CONTEXT_MAX_CHARS * 2))]).chars().count() == CONTEXT_MAX_CHARS);
+        assert!(status_line(Some(&("idle".into(), 125.0, true))).contains("idle, waiting for its next message, for 2 minutes"));
+        assert!(status_line(Some(&("working".into(), 9.0, false))).contains("too old to trust"));
+        assert!(status_line(None).contains("has not reported"));
+        assert_eq!(stable_fact("Status: idle, for 2 minutes."), stable_fact("Status: idle, for 9 minutes."));
+        assert_ne!(stable_fact("Status: idle, for 2 minutes."), stable_fact("Status: working on a turn, for 2 minutes."));
+        assert_eq!(stable_fact("[3 hours ago] fix it | [1 days ago] ship"), "[] fix it | [] ship");
+        assert_eq!(ago(1_000_000_000_000, 1_000_000_000_000 - 3_600_000), "1 hours ago");
+        assert_eq!(ago(1_000_000_000_000, 1_000_000_000 - 30), "30 seconds ago", "a seconds timestamp reads as seconds");
         assert!(ctx.contains("No amux worker by this name exists"));
         assert!(ctx.chars().count() <= CONTEXT_MAX_CHARS);
         let s = realtime_session("m", "v", "t", &instructions("no-such-worker-xyz", &ctx));
         let names: Vec<&str> = s["session"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let mut want: Vec<String> = ["ask_worker", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
+        let mut want: Vec<String> = ["ask_worker", "worker_status", "tell_worker", "read_terminal", "worker_board"].map(String::from).to_vec();
         want.extend(super::super::discover::tool_defs().as_array().unwrap().iter().map(|d| format!("amux_{}", d["name"].as_str().unwrap())));
         assert_eq!(names, want);
         assert!(names.contains(&"amux_call"));
@@ -1295,12 +1457,13 @@ mod tests {
             assert_eq!(t["parameters"]["type"], json!("object"), "{t}");
         }
         let td = &s["session"]["audio"]["input"]["turn_detection"];
-        assert_eq!(td["type"], json!("server_vad"), "no push to talk: the server detects turns");
+        assert_eq!(td["type"], json!("semantic_vad"), "no push to talk: the server detects turns, by meaning");
         assert_eq!(td["interrupt_response"], json!(true), "barge-in: speech cancels the reply");
         assert_eq!(td["create_response"], json!(true));
         assert_eq!(s["session"]["audio"]["input"]["noise_reduction"]["type"], json!("near_field"));
         let ins = s["session"]["instructions"].as_str().unwrap();
         assert!(ins.contains("ask_worker") && ins.contains("tell_worker") && ins.contains("amux_call"));
+        assert!(ins.contains("worker_status") && ins.contains("[live update]"), "the prompt says how it stays current");
         let resumed = instructions_resumed("w", "Worker: w", &"x".repeat(RESUME_MAX_CHARS * 2));
         assert!(resumed.contains("has resumed"));
         assert!(resumed.chars().count() <= instructions("w", "Worker: w").chars().count() + RESUME_MAX_CHARS + 200);

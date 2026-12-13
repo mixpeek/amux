@@ -83323,6 +83323,7 @@ async function _vxStart() {
       const el = document.getElementById('vx-elapsed');
       if (el && _vx.active) el.textContent = _vxClock(_vxT());
     }, 500);
+    _vxCtxStart(_vx);
     _vxMediaSession(true);
     return;
   }
@@ -83372,6 +83373,7 @@ async function _vxStart() {
   if (want === 'openai') engine = (await _vxRtStart(id)) ? 'openai' : 'browser';
   if (_vx.id !== id) return;
   _vx.engine = engine;
+  if (engine === 'openai') _vxCtxStart(_vx);
   if (engine === 'browser') {
     if (_vxRecognitionCtor()) _vxRecStart();
     else _vxNote('No speech recognition in this browser; type below.');
@@ -84086,6 +84088,51 @@ function _vxRtEvent(m) {
       break;
   }
 }
+// LIVE CONTEXT (owner, 2026-12-13: Converse answered from the snapshot it was
+// started with). While a Realtime call runs, the page polls the worker's state
+// (GET /api/converse/<worker>/context) and tells the model what changed, as a
+// system item that asks for no reply. Facts are compared with their ages
+// removed (`stable`), so a clock ticking is not a change.
+const _VX_CTX_MS = 12000;
+function _vxCtxStart(c) {
+  clearInterval(c.ctxTimer);
+  c.ctxStable = null;
+  c.ctxPushes = 0;
+  _vxCtxPoll(c);
+  c.ctxTimer = setInterval(() => _vxCtxPoll(c), _VX_CTX_MS);
+}
+async function _vxCtxPoll(c) {
+  if (!c.active || c.ctxBusy || _vx !== c) { if (!c.active) clearInterval(c.ctxTimer); return; }
+  c.ctxBusy = true;
+  try {
+    const r = await fetch(API + '/api/converse/' + encodeURIComponent(c.worker) + '/context', { headers: _authHeaders(), _skipOutbox: true });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.facts || !d.stable) { _vxTrack('converse_context_failed', { status: r.status }); return; }
+    const prev = c.ctxStable;
+    c.ctxStable = d.stable;
+    if (!prev || !c.active || _vx !== c) return;
+    const changed = Object.keys(d.stable).filter(k => k !== 'worker' && k !== 'does' && d.stable[k] !== prev[k]);
+    if (!changed.length) return;
+    const text = '[live update ' + new Date().toLocaleTimeString() + '] ' + changed.map(k => d.facts[k]).join('\n');
+    const sent = c.engine === 'openai-native' ? _vxNativePost({ op: 'inject', text })
+      : _vxRtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text }] } });
+    c.ctxPushes += 1;
+    _vxEvent(sent ? 'context' : 'error', (sent ? 'Told the voice what changed: ' : 'Could not tell the voice what changed: ') + changed.join(', '),
+      { detail: text.slice(0, 2000), ok: !!sent });
+    _vxTrack('converse_context_pushed', { keys: changed.join(','), sent: !!sent, engine: c.engine || '' });
+  } catch (e) {
+    _vxTrack('converse_context_failed', { error: String(e && e.message || e) });
+  } finally { c.ctxBusy = false; }
+}
+// The conversation so far as plain lines, newest kept, for a delegate.
+function _vxHeard(max) {
+  const lines = (_vx.turns || []).filter(t => (t.role === 'user' || t.role === 'worker') && (t.text || '').trim())
+    .map(t => (t.role === 'user' ? 'Owner: ' : 'Voice: ') + t.text.trim());
+  const out = [];
+  let n = 0;
+  for (let i = lines.length - 1; i >= 0; i--) { n += lines[i].length + 1; if (n > max) break; out.unshift(lines[i]); }
+  return out.join('\n');
+}
 // The model's one tool. The request goes to the worker's chat companion, never
 // to the worker's terminal, and the chat's answer goes back to the model.
 // SEVERAL CHANNELS AT ONCE (owner, 12-11): one reply can call ask_worker,
@@ -84118,7 +84165,9 @@ async function _vxRtTool(callId, name, args) {
   _vxSetState('Asking ' + worker + '...');
   _vxPaintLive();
   // The chat's answer streams into the same row as it is written.
-  const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)',
+  const heard = _vxHeard(3000);
+  const res = await _vxAskChat((request || 'What is your status?') + '\n\n(Asked by voice from the Converse tab. Answer in a few plain sentences.)'
+      + (heard ? '\n\n(The voice conversation so far, for context:\n' + heard + ')' : ''),
     (sofar) => _vxEventUpdate(row, { text: 'ask_worker: ' + worker + "'s chat is answering", detail: String(sofar || '').slice(-2000) }));
   if (!_vx.active) return;
   // The start row stays (the log keeps the call AND its outcome); it stops
@@ -84228,6 +84277,7 @@ async function _vxSaveNow(final, c, rev) {
 async function _vxEnd() {
   if (!_vx.active) return;
   const c = _vx;
+  clearInterval(c.ctxTimer);
   _vxMediaSession(false);
   if (c.engine === 'openai-native') {
     // The app hangs up and saves the log itself (it has the full transcript
