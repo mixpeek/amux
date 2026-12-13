@@ -1,5 +1,82 @@
 [
   {
+    "hash": "461c6993fb4a361403c1d64f5a4a9c00a0eea518",
+    "short": "461c6993",
+    "title": "The dashboard, Mac app and iPhone app in the new amux brand",
+    "date": "2026-12-12",
+    "type": "feat",
+    "tags": [
+      "design",
+      "themes",
+      "mobile"
+    ],
+    "description": "Every amux app now follows the brand at amux.io/brand: new amux Dark and amux Light palettes, IBM Plex Sans and Plex Mono, and Lucide icons in place of emoji. Other themes still set the background and accent, but text and status colors stay amux's, so a failed worker always reads red and text stays readable."
+  },
+  {
+    "hash": "c8c4c968c85a5cfee25bb524f39c23263191248f",
+    "short": "c8c4c968",
+    "title": "Dictate into any Mac app from a floating bar",
+    "date": "2026-12-12",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "mac",
+      "voice"
+    ],
+    "description": "The Mac app adds a small dictation bar that floats on every Space without taking focus. Hold fn in any app and speak: the text is transcribed on device and pasted at the cursor, typically in 100 to 500 ms after you let go. Click the bar to start and stop instead, and drag it to the bottom, left or right of the screen."
+  },
+  {
+    "hash": "ecf295b5733b5cf99167b0ab3911155c9f3db530",
+    "short": "ecf295b5",
+    "title": "Dictation learns a word the moment you correct it",
+    "date": "2026-12-12",
+    "type": "feat",
+    "tags": [
+      "dictation",
+      "voice",
+      "ux"
+    ],
+    "description": "Fix a word dictation got wrong and amux adds it to your dictionary straight away, with Undo in a toast instead of a question. Only real fixes count, such as names, casing and terms. It works in the dashboard, the iPhone app and, through the Mac dictation bar, in any Mac app; password fields are never read."
+  },
+  {
+    "hash": "e7028d8d9ac233cfc85af7881fa3f09f9bbe8cf2",
+    "short": "e7028d8d",
+    "title": "The board on your phone loads only what you look at",
+    "date": "2026-12-12",
+    "type": "fix",
+    "tags": [
+      "board",
+      "mobile",
+      "performance"
+    ],
+    "description": "Opening a worker's board or searching the board used to download every card with its full history, which could make the iPhone app reload. Now the archive loads only the scope you are looking at and searches run on the server, so the board stays fast on a phone however large it grows."
+  },
+  {
+    "hash": "3253c49b027ef195e983901c49deea116518cb8b",
+    "short": "3253c49b",
+    "title": "One-off schedules run on time, once",
+    "date": "2026-12-12",
+    "type": "fix",
+    "tags": [
+      "scheduler",
+      "reliability"
+    ],
+    "description": "A one-off schedule no longer waits behind busy recurring runs: two run slots are kept for one-offs. A one-off you run by hand now counts as done, so it does not fire a second time."
+  },
+  {
+    "hash": "42c8c17d8bfe6024efa13f202253e4cc4b3a0070",
+    "short": "42c8c17d",
+    "title": "A worker can save a token it creates to the vault",
+    "date": "2026-12-11",
+    "type": "feat",
+    "tags": [
+      "vault",
+      "secrets",
+      "security"
+    ],
+    "description": "When a worker mints or receives a token, such as an API key, it can now store it in the vault under its own scope. It cannot change or shadow anything you or another worker set, and no reply ever shows the value: only you can reveal it."
+  },
+  {
     "hash": "9bb92b92c4c4aa2a9228d4bda35675dd58c2d912",
     "short": "9bb92b92",
     "title": "A worker's name is a link to that worker",
