@@ -3236,16 +3236,14 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="board-detail-status-row" id="bd-status-row"></div>
     <textarea id="bd-title" class="board-detail-title-input" placeholder="Untitled" autocomplete="off" autocorrect="on" spellcheck="true" rows="1" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'"></textarea>
     <section id="bd-answer" class="bd-answer" hidden aria-label="Answer this card">
-      <div class="bd-answer-head"><span>Waiting on you</span><button type="button" class="bd-answer-x" id="bd-answer-cancel" aria-label="Dismiss this ask for good" title="Dismiss this ask for good. Asks you to confirm, then the card stops waiting on you. Nothing is sent to the worker." onclick="_bdAnswerCancel()"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
+      <div class="bd-answer-head"><span>Waiting on you</span><span id="bd-answer-left" class="bd-answer-left" aria-live="polite"></span><button type="button" class="bd-answer-skip" id="bd-answer-skip" onclick="_bdSkip()" title="The next card waiting on you, answering nothing">Skip &#x2192;</button><button type="button" class="bd-answer-x" id="bd-answer-cancel" aria-label="Dismiss this ask for good" title="Dismiss this ask for good. Asks you to confirm, then the card stops waiting on you. Nothing is sent to the worker." onclick="_bdAnswerCancel()"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
       <div id="bd-answer-ask" class="bd-answer-ask"></div>
       <textarea id="bd-answer-text" class="input bd-answer-text" rows="3" placeholder="Your answer…" aria-label="Your answer"></textarea>
       <div class="bd-answer-actions">
         <button type="button" class="btn primary" id="bd-answer-send" onclick="_bdAnswer('reply')">Send answer</button>
         <button type="button" class="btn" id="bd-answer-approve" onclick="_bdAnswer('approve')">Approve</button>
         <button type="button" class="btn" id="bd-answer-decline" onclick="_bdAnswer('decline')">Decline</button>
-        <button type="button" class="btn bd-answer-skip" id="bd-answer-skip" onclick="_bdSkip()" title="The next card waiting on you, answering nothing">Skip &#x2192;</button>
       </div>
-      <div id="bd-answer-left" class="bd-answer-left" aria-live="polite"></div>
       <div id="bd-answer-to" class="bd-answer-to"></div>
     </section>
     <div id="bd-record-summary"></div>

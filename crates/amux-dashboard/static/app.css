@@ -8892,9 +8892,18 @@ body.light .bd-answer-head { color: var(--orange); }
 .bd-answer-text { width: 100%; box-sizing: border-box; min-height: 72px; resize: vertical; font: inherit; }
 .bd-answer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .bd-answer-actions .btn { min-height: 44px; }
+/* One row on a phone (css-mobile.md): the three answers share the width. */
+@media (max-width: 600px) {
+  .bd-answer-actions { flex-wrap: nowrap; }
+  .bd-answer-actions .btn { flex: 1 1 0; min-width: 0; padding-left: var(--space-1-5); padding-right: var(--space-1-5); white-space: nowrap; }
+}
 .bd-answer-to { font-size: var(--fs-sm); color: var(--dim); }
-.bd-answer-left { font-size: var(--fs-sm); color: var(--dim); }
+/* The queue sits in the box's head row (one row of actions below on a phone). */
+.bd-answer-head > span:first-child { margin-right: auto; }
+.bd-answer-left { font-size: var(--fs-xs); font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--dim); white-space: nowrap; }
 .bd-answer-left:empty { display: none; }
+.bd-answer-skip { background: none; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--accent); font: inherit; font-weight: 600; text-transform: none; letter-spacing: 0; min-height: 32px; padding: 0 var(--space-2); cursor: pointer; white-space: nowrap; }
+@media (max-width: 600px) { .bd-answer-skip { min-height: 44px; } }
 /* Worker Messages tab: Ask and Export sit in the row on wide screens and fold
    into an ellipsis menu on a phone. */
 #peek-messages-panel .pm-more { display: none; margin-left: 0; flex: 0 0 auto; }

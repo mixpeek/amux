@@ -60008,13 +60008,18 @@ function _boardTouchDefer() {
   _boardSettleTimer = setTimeout(() => { if (!_boardTouchDefer()) renderBoard(); }, _BOARD_SETTLE_MS);
   return true;
 }
+// A scroll counts only when a finger was on the board in the last 2 s (that
+// covers iOS momentum); a scroll the page does itself (switching views,
+// restoring a position) does not hold renders back.
+let _boardFingerAt = 0;
 (function _boardWatchTouch() {
   const onBoard = t => !!(t && t.closest && t.closest('#board-view'));
-  const mark = e => { if (onBoard(e.target) || (e.type === 'scroll' && (e.target === document || onBoard(e.target)))) _boardTouchAt = Date.now(); };
-  document.addEventListener('touchstart', e => { if (onBoard(e.target)) { _boardTouchDown = true; _boardTouchAt = Date.now(); } }, { passive: true, capture: true });
-  document.addEventListener('touchend', e => { _boardTouchDown = false; mark(e); }, { passive: true, capture: true });
+  const finger = e => { if (onBoard(e.target)) { _boardFingerAt = _boardTouchAt = Date.now(); return true; } return false; };
+  document.addEventListener('touchstart', e => { if (finger(e)) _boardTouchDown = true; }, { passive: true, capture: true });
+  document.addEventListener('touchmove', finger, { passive: true, capture: true });
+  document.addEventListener('touchend', e => { _boardTouchDown = false; finger(e); }, { passive: true, capture: true });
   document.addEventListener('touchcancel', () => { _boardTouchDown = false; }, { passive: true, capture: true });
-  document.addEventListener('scroll', mark, { passive: true, capture: true });
+  document.addEventListener('scroll', () => { if (Date.now() - _boardFingerAt < 2000) _boardTouchAt = Date.now(); }, { passive: true, capture: true });
 })();
 // The board matcher already searches EVERY field, desc and log included — but
 // it scans boardItems, which the SSE cache fills with done_limit=100. So a text
@@ -61838,33 +61843,44 @@ async function _bdAnswer(action) {
 // minus the ones answered in this sitting. Waiting means status needsyou,
 // the same rule that shows the card's answer box (_bdShowAnswer).
 const _bdQueueDone = new Set();
-function _bdWaitingQueue() {
+// The board's order: the cards on screen when the current card is among them,
+// else the filtered list, else every card.
+function _bdBoardOrder(current) {
   const onScreen = [...document.querySelectorAll('#board-columns .board-card[data-id]')].map(e => e.dataset.id);
-  const order = onScreen.length ? onScreen : (_boardLastVisible || boardItems || []).map(i => i.id);
-  const seen = new Set();
-  return order.filter(id => {
-    if (seen.has(id) || _bdQueueDone.has(id)) return false;
-    seen.add(id);
-    const it = (boardItems || []).find(i => i.id === id);
-    return !!it && it.status === 'needsyou';
-  });
+  const visible = (_boardLastVisible || []).map(i => i.id);
+  const order = onScreen.includes(current) ? onScreen : visible.includes(current) ? visible : (boardItems || []).map(i => i.id);
+  return [...new Set(order)];
+}
+function _bdWaiting(id) {
+  const it = (boardItems || []).find(i => i.id === id);
+  return !!it && it.status === 'needsyou' && !_bdQueueDone.has(id);
+}
+function _bdWaitingQueue(current) { return _bdBoardOrder(current || boardDetailId).filter(_bdWaiting); }
+// The next card waiting on you AFTER `from` in board order (wrapping), so the
+// queue moves forward past an answered card as well as a skipped one.
+function _bdNextAfter(from) {
+  const order = _bdBoardOrder(from);
+  const i = order.indexOf(from);
+  const ring = i < 0 ? order : order.slice(i + 1).concat(order.slice(0, i));
+  return ring.find(id => id !== from && _bdWaiting(id)) || null;
 }
 async function _bdGoNext(from, said) {
-  const q = _bdWaitingQueue();
-  const i = q.indexOf(from);
-  const next = (i >= 0 ? q[i + 1] : null) || q.find(id => id !== from);
-  try { amuxTrack('board_answer_next', { measured: true, n_considered: q.length, had_next: !!next }); } catch (_) {}
+  const next = _bdNextAfter(from);
+  const left = _bdWaitingQueue(from).filter(id => id !== from).length;
+  try { amuxTrack('board_answer_next', { measured: true, n_considered: left, had_next: !!next }); } catch (_) {}
   if (!next) {
     showToast((said ? said + '. ' : '') + 'Nothing else is waiting on you');
     closeBoardDetail();
     return;
   }
-  if (said) showToast(said + '. Next: ' + next + ' (' + (q.filter(id => id !== from).length) + ' left)');
+  if (said) showToast(said + '. Next: ' + next + ' (' + left + ' left)');
   await openBoardDetail(next);
 }
-// Skip: the next card waiting on you, answering nothing.
+// Skip: the next card waiting on you, answering nothing. On the only one left
+// it stays, since this card is still waiting.
 function _bdSkip() {
   if (!boardDetailId || _bdAnswerBusy) return;
+  if (!_bdNextAfter(boardDetailId)) { showToast('This is the only card waiting on you'); return; }
   _bdGoNext(boardDetailId, '');
 }
 

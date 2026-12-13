@@ -185,6 +185,10 @@ test('answering a card opens the next one waiting on you; skip and the end of th
     return r.fulfill({ json: card });
   });
   allowUnusedRoute(page, /\/api\/board\/NI-91\d\d/);
+  // The board list is these cards only: a background board refresh would
+  // otherwise replace them with the server's and empty the queue mid-test.
+  await page.route(/\/api\/board(?:\?.*)?$/, r => r.request().method() === 'GET' ? r.fulfill({ json: cards }) : r.fallback());
+  allowUnusedRoute(page, /\/api\/board(?:\?.*)?$/);
   await page.route('**/api/needs-input/log', r => r.fulfill({ json: { ok: true } }));
   const worker = { name: 'ni-q', running: true, status: 'waiting', waiting_reason: 'owner', lifecycle: 'active', tags: [], dir: '/tmp', flags: '', provider: 'claude', model: 'claude-opus-5-5' };
   const sessionsList = /\/api\/sessions(?:\?.*)?$/;
@@ -205,6 +209,10 @@ test('answering a card opens the next one waiting on you; skip and the end of th
   await expect(ov).toHaveClass(/active/);
   await expect(page.locator('#bd-key')).toContainText('NI-9101');
   await expect(page.locator('#bd-answer-left'), 'how many are waiting').toContainText('3 waiting on you');
+  // One row of actions under the answer, on a phone too (Skip lives in the head row).
+  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#bd-answer .bd-answer-actions button')]
+    .map(b => Math.round((b as HTMLElement).getBoundingClientRect().top))).size);
+  expect(rows, 'the answer actions are one row').toBe(1);
 
   // Approve: the next card opens with its answer box, and the toast says both.
   await page.click('#bd-answer-approve');
@@ -224,8 +232,62 @@ test('answering a card opens the next one waiting on you; skip and the end of th
   await page.fill('#bd-answer-text', 'Hold until Monday.');
   await page.click('#bd-answer-send');
   await expect(page.locator('#bd-key')).toContainText('NI-9102', { timeout: 10000 });
+  // Skip on the only card left stays on it: it is still waiting.
+  await page.click('#bd-answer-skip');
+  await expect(page.locator('#toast')).toContainText('only card waiting on you');
+  await expect(page.locator('#bd-key')).toContainText('NI-9102');
   await page.click('#bd-answer-decline');
   // Nothing left: the card closes and says so.
   await expect(ov).not.toHaveClass(/active/, { timeout: 10000 });
   await expect(page.locator('#toast')).toContainText('Nothing else is waiting on you');
+});
+
+// Review F1: after skipping, answering moves FORWARD (to E), not back to the
+// first skipped card.
+test('the queue moves forward past answered and skipped cards', async ({ page }) => {
+  const ids = ['NI-9201', 'NI-9202', 'NI-9203', 'NI-9204', 'NI-9205'];
+  const cards: any[] = ids.map(id => ({ id, title: 'Call ' + id, status: 'needsyou', session: 'ni-f', desc: '', archived: false }));
+  await page.route('**/api/sessions/ni-f/send', r => r.fulfill({ json: { ok: true, submitted: true } }));
+  await page.route('**/api/sessions/ni-f/**', r => r.request().method() === 'GET' ? r.fulfill({ json: { ok: true, output: '', history: '' } }) : r.fallback());
+  await page.route(/\/api\/board\/NI-92\d\d/, async r => {
+    const id = (r.request().url().match(/NI-92\d\d/) || [''])[0];
+    const card = cards.find(c => c.id === id)!;
+    if (r.request().method() === 'PATCH') {
+      const p = JSON.parse(r.request().postData() || '{}');
+      if (p.desc_append) card.desc += '\n' + p.desc_append;
+      if (p.status) card.status = p.status;
+      return r.fulfill({ json: { ok: true, ...card } });
+    }
+    return r.fulfill({ json: card });
+  });
+  allowUnusedRoute(page, /\/api\/board\/NI-92\d\d/);
+  // The board list is these cards only: a background board refresh would
+  // otherwise replace them with the server's and empty the queue mid-test.
+  await page.route(/\/api\/board(?:\?.*)?$/, r => r.request().method() === 'GET' ? r.fulfill({ json: cards }) : r.fallback());
+  allowUnusedRoute(page, /\/api\/board(?:\?.*)?$/);
+  await page.route('**/api/needs-input/log', r => r.fulfill({ json: { ok: true } }));
+  const worker = { name: 'ni-f', running: true, status: 'waiting', waiting_reason: 'owner', lifecycle: 'active', tags: [], dir: '/tmp', flags: '', provider: 'claude', model: 'claude-opus-5-5' };
+  const sessionsList = /\/api\/sessions(?:\?.*)?$/;
+  await page.route('**/api/events**', r => r.abort());
+  allowUnusedRoute(page, '**/api/events**');
+  await page.route(sessionsList, r => r.request().method() === 'GET' ? r.fulfill({ json: [worker] }) : r.fallback());
+  allowUnusedRoute(page, sessionsList);
+  await boot(page);
+  await page.evaluate(({ cards, worker }) => {
+    const g = globalThis as any;
+    if (!g.eval('sessions').some((x: any) => x.name === worker.name)) g.eval('sessions').push({ ...worker });
+    g.eval('boardItems').push(...cards.map((c: any) => ({ ...c })));
+    g.eval('_boardLastVisible = boardItems.filter(i => i.session === "ni-f")');
+    g._bdOpenAnswer('NI-9201', 'ni-f');
+  }, { cards, worker });
+  const key = page.locator('#bd-key');
+  await expect(key).toContainText('NI-9201');
+  await page.click('#bd-answer-approve');
+  await expect(key).toContainText('NI-9202', { timeout: 10000 });
+  await page.click('#bd-answer-skip');
+  await expect(key).toContainText('NI-9203');
+  await page.click('#bd-answer-skip');
+  await expect(key).toContainText('NI-9204');
+  await page.click('#bd-answer-approve');
+  await expect(key, 'forward to E, not back to the skipped B').toContainText('NI-9205', { timeout: 10000 });
 });
