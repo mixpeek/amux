@@ -274,6 +274,12 @@ git -C "$FIX/toplevel" worktree add -q --detach "$FIX/after-cache" main
 check "a later read is the cached list, not a second git call" "no" "$(yn grep -q after-cache <(wt_list_once "$FIX/toplevel" "$LISTS"))"
 git -C "$FIX/toplevel" worktree remove -f "$FIX/after-cache"
 
+echo "-- an active checkout is told from its reflog before any git call (RCA 20261213-111226)"
+git -C "$FIX/toplevel" worktree add -q --detach "$FIX/root16/fresh" main
+reap_idle_worktrees "$FIX/root16" 2 1 > "$FIX/out16.txt"
+check "the fresh one is counted active early" "yes" "$(yn grep -q '1 active told from their reflog before any git call' "$FIX/out16.txt")"
+check "and kept" "yes" "$(yn [ -d "$FIX/root16/fresh" ])"
+
 if [ "$fails" -eq 0 ]; then
   echo "PASS: mac-cleanup-worktrees — all checks passed"
 else

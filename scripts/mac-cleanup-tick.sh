@@ -2612,6 +2612,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
   local cands lsofsnap t0 d rc n_notreal=0 n_dirty=0 n_unmerged=0 n_active=0 n_open=0 n_unk=0 n_over=0 n_fail=0 handles=measured
   local gitdir toplevel head remote_hit real_d wt_line wt_path real_wt found_self up cherry crc n_landed=0 how trc n_trashed=0
   local judged_db="${STATE_DIR:-${TMPDIR:-/tmp}}/worktree-judged.tsv" judged_now
+  local n_active_early=0
   WORKTREES_FOUND=0; WORKTREES_ELIGIBLE=0; WORKTREES_REAPED=0
   t0=$(date +%s)
   cands=$(mktemp "${TMPDIR:-/tmp}/wt-cands.XXXXXX"); lsofsnap=$(mktemp "${TMPDIR:-/tmp}/wt-lsof.XXXXXX")
@@ -2641,6 +2642,15 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
     printf '%s\t%s\n' "$(date +%s)" "$d" >> "$judged_now"
     gitdir=$(sed -n 's/^gitdir: //p' "$d/.git" 2>/dev/null)
     [ -n "$gitdir" ] && [ -d "$gitdir" ] || { n_notreal=$((n_notreal+1)); continue; }
+    # A checkout whose HEAD or reflog moved inside the idle window is active: say
+    # so before any git command. Judging one costs about 3.5 s of git at load 50
+    # (worktree list, for-each-ref, cherry, status), and the 11:13 tick on 12-13
+    # spent 178 s judging 43 of 120 while landed, idle ones waited for rotation
+    # (Mac RCA 20261213-111226). The same check runs again below; this one only
+    # moves it ahead of the cost.
+    if [ -n "$(find "$gitdir/HEAD" "$gitdir/logs/HEAD" -mmin "-$(( idle_h * 60 ))" -print 2>/dev/null | head -1)" ]; then
+      n_active=$((n_active+1)); n_active_early=$((n_active_early+1)); continue
+    fi
     # The worktree's own admin dir names the real repo toplevel two levels up
     # (.../.git/worktrees/<name>). Resolving it there, not by trusting $d, means
     # a worktree pointed at by a stale or hand-edited .git file cannot walk this
@@ -2717,7 +2727,7 @@ reap_idle_worktrees() { # <roots> <idle_hours> <dry:0|1>
       n_fail=$((n_fail+1)); echo "mac-cleanup:   FAILED to remove worktree $d (git worktree remove refused -- left in place)"
     fi
   done < "$cands"
-  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
+  echo "mac-cleanup: scratch worktrees: found ${WORKTREES_FOUND} under ${WORKTREE_ROOTS_SCANNED} root(s), scan complete=${WORKTREE_SCAN_COMPLETE} (${WORKTREES_FROM_REGISTRY:-0} from git's worktree registry), eligible ${WORKTREES_ELIGIBLE}, reaped ${WORKTREES_REAPED}, kept: not-a-real-worktree ${n_notreal}, dirty ${n_dirty}, unmerged ${n_unmerged}, active ${n_active}, open ${n_open}, unmeasured ${n_unk}, over budget ${n_over}, failed ${n_fail}; ${n_active_early} active told from their reflog before any git call; eligible because their commits landed under new shas ${n_landed}$([ "$n_over" -gt 0 ] && echo "; the ${n_over} not judged go first next tick (verdict=worktree_judged_rotated)")"
   [ "$dry" = 1 ] || worktree_trash_delete_bg "$n_trashed"
   # The ledger keeps this pass's judgements and the earlier ones of candidates
   # still present; a removed or vanished checkout drops out. getline in BEGIN,
