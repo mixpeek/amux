@@ -751,12 +751,33 @@ fn take_carried_draft(conn: &rusqlite::Connection, contact: &str, seq: &str, cha
     Ok(Some(text))
 }
 
+/// A skipped touch's result that says its channel cannot reach the person.
+fn marked_unreachable(result: &str) -> bool {
+    result.trim_start().get(..12).is_some_and(|p| p.eq_ignore_ascii_case("unreachable:"))
+}
+
 /// After the assignee skips a sequence touch: when the person has no step they
 /// could enter at (entry_step), the enrollment reads `unreachable`, so they can
 /// be enrolled again once an address is found. Otherwise it stays as it is.
+///
+/// A skip whose result begins `unreachable:` says the step's channel cannot
+/// reach the person, so their next step is planned. Any other skip (discarded,
+/// stopped, replied, blank) plans nothing. gtm-campaigns, 2026-12-13: a skip
+/// that moves everyone on would send the next step to people a worker meant
+/// to stop.
 pub(crate) fn skip_touch(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Result<bool> {
-    let row: Option<(String, String)> = conn.query_row("SELECT sequence, contact_id FROM crm_touches WHERE id=?1", [touch], |r| Ok((r.get(0)?, r.get(1)?))).ok();
-    let Some((seq, contact)) = row.filter(|(s, c)| !s.is_empty() && !c.is_empty()) else { return Ok(false) };
+    let row: Option<(String, String, String)> = conn
+        .query_row("SELECT sequence, contact_id, result FROM crm_touches WHERE id=?1", [touch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok();
+    let Some((seq, contact, result)) = row.filter(|(s, c, _)| !s.is_empty() && !c.is_empty()) else { return Ok(false) };
+    if marked_unreachable(&result) {
+        let next = advance(conn, touch)?;
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, touch = %touch, planned = next.is_some(), measured = true, n_considered = 1,
+            verdict = "crm_skip_unreachable_advanced", "a step skipped as unreachable moves the person on to their next step");
+        if next.is_some() {
+            return Ok(false);
+        }
+    }
     let Some((steps, _)) = steps_of(conn, &seq) else { return Ok(false) };
     let channels = entry_channels(&steps);
     if entry_step(conn, &contact, &channels).is_some() {
@@ -1694,10 +1715,14 @@ pub(crate) fn replan(conn: &rusqlite::Connection, seq: &str) -> rusqlite::Result
         if open {
             continue;
         }
+        // The last step that went out, or that was skipped as unreachable
+        // (marked_unreachable); any other skip plans nothing.
         let last: Option<String> = conn
-            .query_row("SELECT id FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND deleted IS NULL AND status='done' ORDER BY step DESC LIMIT 1",
-                [seq, contact.as_str()], |r| r.get(0))
-            .ok();
+            .prepare("SELECT id, status, result FROM crm_touches WHERE sequence=?1 AND contact_id=?2 AND deleted IS NULL AND status IN ('done','skipped') ORDER BY step DESC")?
+            .query_map([seq, contact.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+            .filter_map(Result::ok)
+            .find(|(_, st, res)| st == "done" || marked_unreachable(res))
+            .map(|(id, _, _)| id);
         if let Some(t) = last {
             planned.extend(advance(conn, &t)?);
         }
@@ -2142,6 +2167,46 @@ mod tests {
         let (_, t) = call(&app, "GET", &format!("/touches?contact_id={cal}"), &w, None).await;
         let row = t.as_array().unwrap().iter().find(|x| x["id"] == planned[0]).unwrap().clone();
         assert_eq!((row["step"].as_i64(), row["channel"].as_str()), (Some(3), Some("email")), "the email past the held DM: {row}");
+    }
+
+    /// gtm-campaigns, 2026-12-13: only a skip marked `unreachable:` moves the
+    /// person on, on the skip itself and in a replan. Discarded, stopped,
+    /// replied and blank skips plan nothing.
+    #[tokio::test]
+    async fn only_a_skip_marked_unreachable_plans_the_next_step() {
+        let (app, state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "ops")];
+        let steps = json!([
+            {"day": 0, "channel": "linkedin", "action": "connect", "template": "Hi."},
+            {"day": 3, "channel": "email", "action": "email", "template": "Subject: hi\n\nHi."}]);
+        for (n, result, via_replan, plans) in [
+            (0, "discarded", false, false), (1, "stopped", false, false), (2, "stopped: they replied", false, false), (3, "", false, false),
+            (4, "unreachable: LinkedIn required an email to invite", false, true), (5, "Unreachable: no profile", false, true),
+            (6, "", true, false), (7, "discarded", true, false), (8, "unreachable: LinkedIn required an email to invite", true, true)] {
+            let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": format!("skip {n}"), "steps": steps}))).await;
+            let seq = s["id"].as_str().unwrap().to_string();
+            let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": format!("Both {n}"), "email": format!("both{n}@acme.io"), "linkedin": format!("linkedin.com/in/both-{n}")}))).await;
+            let pid = p["id"].as_str().unwrap().to_string();
+            let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [pid.clone()]}))).await;
+            let touch = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+            if via_replan {
+                // A skip recorded before this rule: the replan reads it.
+                let (t, r) = (touch.clone(), result.to_string());
+                state.store.write_async(move |c| {
+                    c.execute("UPDATE crm_touches SET status='skipped', result=?2 WHERE id=?1", [&t, &r])?;
+                    Ok(WriteOutcome { applied: true, events: vec![] })
+                }).await.unwrap();
+                let (st, _) = call(&app, "POST", &format!("/sequences/{seq}/replan"), &owner, None).await;
+                assert_eq!(st, StatusCode::OK);
+            } else {
+                let (st, _) = call(&app, "PATCH", &format!("/touches/{touch}"), &w, Some(json!({"status": "skipped", "result": result}))).await;
+                assert_eq!(st, StatusCode::OK);
+            }
+            let (_, t) = call(&app, "GET", &format!("/touches?contact_id={pid}"), &w, None).await;
+            let step2 = t.as_array().unwrap().iter().any(|x| x["step"].as_i64() == Some(2) && matches!(x["status"].as_str(), Some("planned" | "drafted" | "approved")));
+            assert_eq!(step2, plans, "skip {result:?} (replan: {via_replan}) plans step 2: {plans}; {t}");
+        }
     }
 
     #[tokio::test]
