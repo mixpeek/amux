@@ -8893,6 +8893,8 @@ body.light .bd-answer-head { color: var(--orange); }
 .bd-answer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .bd-answer-actions .btn { min-height: 44px; }
 .bd-answer-to { font-size: var(--fs-sm); color: var(--dim); }
+.bd-answer-left { font-size: var(--fs-sm); color: var(--dim); }
+.bd-answer-left:empty { display: none; }
 /* Worker Messages tab: Ask and Export sit in the row on wide screens and fold
    into an ellipsis menu on a phone. */
 #peek-messages-panel .pm-more { display: none; margin-left: 0; flex: 0 0 auto; }

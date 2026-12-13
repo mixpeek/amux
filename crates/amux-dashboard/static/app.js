@@ -59998,6 +59998,24 @@ function _renderBoardBySession(visible, container) {
 }
 
 let _boardRenderPending = false;
+// When the board was last touched or scrolled, and the render waiting for it to settle.
+let _boardTouchAt = 0, _boardTouchDown = false, _boardSettleTimer = 0;
+const _BOARD_SETTLE_MS = 700;
+function _boardTouchDefer() {
+  const busy = _boardTouchDown || (Date.now() - _boardTouchAt < _BOARD_SETTLE_MS);
+  if (!busy) return false;
+  clearTimeout(_boardSettleTimer);
+  _boardSettleTimer = setTimeout(() => { if (!_boardTouchDefer()) renderBoard(); }, _BOARD_SETTLE_MS);
+  return true;
+}
+(function _boardWatchTouch() {
+  const onBoard = t => !!(t && t.closest && t.closest('#board-view'));
+  const mark = e => { if (onBoard(e.target) || (e.type === 'scroll' && (e.target === document || onBoard(e.target)))) _boardTouchAt = Date.now(); };
+  document.addEventListener('touchstart', e => { if (onBoard(e.target)) { _boardTouchDown = true; _boardTouchAt = Date.now(); } }, { passive: true, capture: true });
+  document.addEventListener('touchend', e => { _boardTouchDown = false; mark(e); }, { passive: true, capture: true });
+  document.addEventListener('touchcancel', () => { _boardTouchDown = false; }, { passive: true, capture: true });
+  document.addEventListener('scroll', mark, { passive: true, capture: true });
+})();
 // The board matcher already searches EVERY field, desc and log included — but
 // it scans boardItems, which the SSE cache fills with done_limit=100. So a text
 // search silently searched a PAGE while presenting itself as searching the
@@ -60215,6 +60233,9 @@ function renderBoard() {
   _boardEnsureFull();
   // Skip re-render while a drag is in progress — queue it for when drag ends
   if (document.body.classList.contains('board-dragging')) { _boardRenderPending = true; return; }
+  // Nor under a finger: replacing the cards mid-scroll stopped momentum and
+  // moved the list (owner, 2026-12-13). Render once the board is still.
+  if (_boardTouchDefer()) return;
   if (_deferForSortableDrag(renderBoard, 'board')) return;
   renderBoardFilters();
   const container = document.getElementById('board-columns');
@@ -60320,6 +60341,8 @@ function renderBoard() {
 
   container.classList.add('board-columns');
   container.classList.remove('board-columns-list');
+  const _keepLeft = container.scrollLeft;
+  requestAnimationFrame(() => { if (_keepLeft && Math.abs(container.scrollLeft - _keepLeft) > 2) container.scrollLeft = _keepLeft; });
 
   // FLIP step 1: snapshot current card positions
   const oldRects = {};
@@ -60359,6 +60382,10 @@ function renderBoard() {
   if (typeof Sortable !== 'undefined') {
     if (_boardColSortable) { try { _boardColSortable.destroy(); } catch(e) {} }
     _boardColSortable = Sortable.create(container, {
+      // A phone's column header is a big block: a scroll that started on it
+      // picked up the whole column (owner, 2026-12-13: "when i scroll it's
+      // buggy"). Reordering columns stays a pointer-and-mouse action.
+      disabled: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches),
       animation: 150,
       handle: '.board-col-header',
       draggable: '.board-col',
@@ -61763,6 +61790,8 @@ function _bdShowAnswer(item, force) {
   const it = _bdAnswerItem(item.id);
   document.getElementById('bd-answer-ask').textContent = _niClip(it.question || item.title || '', 400);
   document.getElementById('bd-answer-to').textContent = it.worker ? 'Goes to ' + it.worker + ' and is noted on ' + item.id : 'Noted on ' + item.id;
+  const left = document.getElementById('bd-answer-left');
+  if (left) { const n = _bdWaitingQueue().length; left.textContent = n > 1 ? n + ' waiting on you' : ''; }
   const ta = document.getElementById('bd-answer-text');
   if (force && ta) { ta.value = ''; setTimeout(() => ta.focus({ preventScroll: false }), 50); }
 }
@@ -61790,14 +61819,53 @@ async function _bdAnswer(action) {
   _niLog(action, it, errs.length ? (done.length ? 'partial' : 'refused') : 'ok', done.concat(errs).join('; '));
   if (errs.length) { showToast((done.length ? done.join(', ') + '. ' : '') + 'Refused: ' + errs.join(' | ')); return; }
   const label = { approve: 'Approved', decline: 'Declined', reply: 'Answered', dismiss: 'Dismissed' }[action];
-  showToast(label + ': ' + done.join(', '));
+  const said = label + ': ' + done.join(', ');
+  showToast(said);
   _niHandled.set(it.key, Date.now() + 5 * 60_000);
   updateNeedsInputPill();
   _bdAnswerCtx = null;
   if (ta) ta.value = '';
   if (action === 'dismiss') _bdAnswerDismissed = card;   // stays closed while this card is open
   document.getElementById('bd-answer').hidden = true;
-  try { _bdHydrate(card); } catch (_) {}
+  _bdQueueDone.add(card);
+  // ONE BY ONE (owner, 2026-12-13: "when i approve it should go to the next
+  // one so i can go thru 1 by 1"): open the next card waiting on you.
+  _bdGoNext(card, said);
+}
+
+// The cards waiting on you, in the order the board shows them (left to
+// right, top to bottom; the filtered list when the board is not on screen),
+// minus the ones answered in this sitting. Waiting means status needsyou,
+// the same rule that shows the card's answer box (_bdShowAnswer).
+const _bdQueueDone = new Set();
+function _bdWaitingQueue() {
+  const onScreen = [...document.querySelectorAll('#board-columns .board-card[data-id]')].map(e => e.dataset.id);
+  const order = onScreen.length ? onScreen : (_boardLastVisible || boardItems || []).map(i => i.id);
+  const seen = new Set();
+  return order.filter(id => {
+    if (seen.has(id) || _bdQueueDone.has(id)) return false;
+    seen.add(id);
+    const it = (boardItems || []).find(i => i.id === id);
+    return !!it && it.status === 'needsyou';
+  });
+}
+async function _bdGoNext(from, said) {
+  const q = _bdWaitingQueue();
+  const i = q.indexOf(from);
+  const next = (i >= 0 ? q[i + 1] : null) || q.find(id => id !== from);
+  try { amuxTrack('board_answer_next', { measured: true, n_considered: q.length, had_next: !!next }); } catch (_) {}
+  if (!next) {
+    showToast((said ? said + '. ' : '') + 'Nothing else is waiting on you');
+    closeBoardDetail();
+    return;
+  }
+  if (said) showToast(said + '. Next: ' + next + ' (' + (q.filter(id => id !== from).length) + ' left)');
+  await openBoardDetail(next);
+}
+// Skip: the next card waiting on you, answering nothing.
+function _bdSkip() {
+  if (!boardDetailId || _bdAnswerBusy) return;
+  _bdGoNext(boardDetailId, '');
 }
 
 // ── Improved detail: status banner, typed History, permalink (AMUX-2178) ───

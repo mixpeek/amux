@@ -216,6 +216,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_bdGoNext": {
+      "kind": "command._bdGoNext",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_bdHydrate": {
       "kind": "command._bdHydrate",
       "feedback_required": true,
@@ -254,6 +260,12 @@
     },
     "_bdRenderMeta": {
       "kind": "command._bdRenderMeta",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_bdSkip": {
+      "kind": "command._bdSkip",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -416,6 +428,12 @@
     },
     "_boardShowMore": {
       "kind": "command._boardShowMore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boardTouchDefer": {
+      "kind": "command._boardTouchDefer",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

@@ -159,3 +159,73 @@ test('group row: Reset is the first control when a group is active, absent other
   expect(f.text).toContain('Reset');
   expect(f.resets).toBe(1);
 });
+
+// Owner, 2026-12-13: "when i approve it should go to the next one so i can go
+// thru 1 by 1". Answering a card opens the next card waiting on you; Skip
+// moves on without answering; the last one closes the card and says so.
+test('answering a card opens the next one waiting on you; skip and the end of the queue', async ({ page }) => {
+  const cards: any[] = [
+    { id: 'NI-9101', title: 'First call', status: 'needsyou', session: 'ni-q', desc: '', archived: false },
+    { id: 'NI-9102', title: 'Second call', status: 'needsyou', session: 'ni-q', desc: '', archived: false },
+    { id: 'NI-9103', title: 'Third call', status: 'needsyou', session: 'ni-q', desc: '', archived: false },
+  ];
+  const patches: Record<string, any[]> = {};
+  await page.route('**/api/sessions/ni-q/send', r => r.fulfill({ json: { ok: true, submitted: true } }));
+  await page.route('**/api/sessions/ni-q/**', r => r.request().method() === 'GET' ? r.fulfill({ json: { ok: true, output: '', history: '' } }) : r.fallback());
+  await page.route(/\/api\/board\/NI-91\d\d/, async r => {
+    const id = (r.request().url().match(/NI-91\d\d/) || [''])[0];
+    const card = cards.find(c => c.id === id)!;
+    if (r.request().method() === 'PATCH') {
+      const p = JSON.parse(r.request().postData() || '{}');
+      (patches[id] = patches[id] || []).push(p);
+      if (p.desc_append) card.desc += '\n' + p.desc_append;
+      if (p.status) card.status = p.status;
+      return r.fulfill({ json: { ok: true, ...card } });
+    }
+    return r.fulfill({ json: card });
+  });
+  allowUnusedRoute(page, /\/api\/board\/NI-91\d\d/);
+  await page.route('**/api/needs-input/log', r => r.fulfill({ json: { ok: true } }));
+  const worker = { name: 'ni-q', running: true, status: 'waiting', waiting_reason: 'owner', lifecycle: 'active', tags: [], dir: '/tmp', flags: '', provider: 'claude', model: 'claude-opus-5-5' };
+  const sessionsList = /\/api\/sessions(?:\?.*)?$/;
+  await page.route('**/api/events**', r => r.abort());
+  allowUnusedRoute(page, '**/api/events**');
+  await page.route(sessionsList, r => r.request().method() === 'GET' ? r.fulfill({ json: [worker] }) : r.fallback());
+  allowUnusedRoute(page, sessionsList);
+  await boot(page);
+  await page.evaluate(({ cards, worker }) => {
+    const g = globalThis as any;
+    if (!g.eval('sessions').some((x: any) => x.name === worker.name)) g.eval('sessions').push({ ...worker });
+    // The board's order is the queue's order; off screen it is the filtered list.
+    g.eval('boardItems').push(...cards.map((c: any) => ({ ...c })));
+    g.eval('_boardLastVisible = boardItems.filter(i => i.session === "ni-q")');
+    g._bdOpenAnswer('NI-9101', 'ni-q');
+  }, { cards, worker });
+  const ov = page.locator('#board-detail-overlay');
+  await expect(ov).toHaveClass(/active/);
+  await expect(page.locator('#bd-key')).toContainText('NI-9101');
+  await expect(page.locator('#bd-answer-left'), 'how many are waiting').toContainText('3 waiting on you');
+
+  // Approve: the next card opens with its answer box, and the toast says both.
+  await page.click('#bd-answer-approve');
+  await expect(page.locator('#bd-key')).toContainText('NI-9102', { timeout: 10000 });
+  await expect(page.locator('#bd-answer')).toBeVisible();
+  await expect(page.locator('#toast')).toContainText('Approved');
+  await expect(page.locator('#toast')).toContainText('Next: NI-9102');
+  await expect(page.locator('#bd-answer-left')).toContainText('2 waiting on you');
+  expect((patches['NI-9101'] || []).length, 'the first card was answered').toBeGreaterThan(0);
+
+  // Skip: on to the third, nothing sent for the second.
+  await page.click('#bd-answer-skip');
+  await expect(page.locator('#bd-key')).toContainText('NI-9103', { timeout: 10000 });
+  expect(patches['NI-9102'] || [], 'skip answers nothing').toHaveLength(0);
+
+  // The last answer: the second (skipped) card is still waiting, so it comes back.
+  await page.fill('#bd-answer-text', 'Hold until Monday.');
+  await page.click('#bd-answer-send');
+  await expect(page.locator('#bd-key')).toContainText('NI-9102', { timeout: 10000 });
+  await page.click('#bd-answer-decline');
+  // Nothing left: the card closes and says so.
+  await expect(ov).not.toHaveClass(/active/, { timeout: 10000 });
+  await expect(page.locator('#toast')).toContainText('Nothing else is waiting on you');
+});

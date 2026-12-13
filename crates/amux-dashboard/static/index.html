@@ -3243,7 +3243,9 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button type="button" class="btn primary" id="bd-answer-send" onclick="_bdAnswer('reply')">Send answer</button>
         <button type="button" class="btn" id="bd-answer-approve" onclick="_bdAnswer('approve')">Approve</button>
         <button type="button" class="btn" id="bd-answer-decline" onclick="_bdAnswer('decline')">Decline</button>
+        <button type="button" class="btn bd-answer-skip" id="bd-answer-skip" onclick="_bdSkip()" title="The next card waiting on you, answering nothing">Skip &#x2192;</button>
       </div>
+      <div id="bd-answer-left" class="bd-answer-left" aria-live="polite"></div>
       <div id="bd-answer-to" class="bd-answer-to"></div>
     </section>
     <div id="bd-record-summary"></div>
