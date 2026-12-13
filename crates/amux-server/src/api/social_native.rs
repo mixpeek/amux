@@ -793,6 +793,14 @@ fn ig_check(ctx: &SocialCtx, d: &Draft) -> Result<(), Failure> {
         return Err(bad(format!("an Instagram carousel holds at most {IG_MAX_ITEMS} items; this one has {}", files.len())));
     }
     files_exist(&files)?;
+    if let Some(t) = d.trial.as_deref() {
+        if !matches!(t, "MANUAL" | "SS_PERFORMANCE") {
+            return Err(bad(format!("an Instagram trial reel graduates MANUAL or SS_PERFORMANCE; not {t}")));
+        }
+        if files.len() != 1 || kind_of(&files[0]) != Some(Kind::Video) {
+            return Err(bad("an Instagram trial reel is one video"));
+        }
+    }
     for f in &files {
         match (kind_of(f), ext(f).as_str()) {
             (Some(Kind::Video), _) | (Some(Kind::Image), "jpg" | "jpeg") => {}
@@ -927,7 +935,12 @@ async fn ig_publish(ctx: &SocialCtx, d: &Draft) -> Result<Published, Failure> {
     let caption = d.caption.trim().to_string();
     let video = |f: &str| kind_of(f) == Some(Kind::Video);
     let (kind, params): (&str, Vec<(&str, String)>) = if files.len() == 1 {
-        if video(&files[0]) {
+        if let (true, Some(t)) = (video(&files[0]), d.trial.as_deref()) {
+            // A trial reel goes to non-followers first; it is not shared to
+            // the feed until it graduates (the Graph API's trial_params).
+            ("trial_reel", vec![("media_type", "REELS".into()), ("video_url", urls[0].clone()), ("caption", caption),
+                ("trial_params", json!({"graduation_strategy": t}).to_string())])
+        } else if video(&files[0]) {
             ("reel", vec![("media_type", "REELS".into()), ("video_url", urls[0].clone()), ("caption", caption), ("share_to_feed", "true".into())])
         } else {
             ("image", vec![("image_url", urls[0].clone()), ("caption", caption)])
@@ -1314,6 +1327,38 @@ mod tests {
         assert_eq!(f["caption"], "a reel");
         assert_eq!(form(&c[3].body)["creation_id"], "c-reel");
         assert_eq!(c[0].headers["authorization"], "Bearer it-1");
+    }
+
+    /// short-form-videos, 12-13: Mixpeek reels post as trial reels, as
+    /// gtm/videos/playbooks/scripts/ig-trial-publish.py does with the Graph API.
+    #[tokio::test]
+    async fn instagram_posts_a_trial_reel_with_its_graduation_strategy() {
+        let (origin, log) = fake().await;
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("trial.mp4");
+        std::fs::write(&clip, b"video").unwrap();
+        let ctx = SocialCtx::fake(&origin, "t", &[
+            ("AMUX_SOCIAL_PUBLIC", "1"), ("INSTAGRAM_ACCESS_TOKEN", "it-1"), ("AMUX_SOCIAL_MEDIA_URL_PREFIX", "https://cdn.test/m"),
+        ]);
+        let mut d = draft("instagram", "mixpeek", "a trial");
+        d.file = clip.to_str().unwrap().into();
+        d.trial = Some("MANUAL".into());
+        let p = Instagram.publish(&ctx, &state(), HeaderMap::new(), &d).await.unwrap();
+        assert_eq!(p.extra["media_kind"], "trial_reel");
+        let c = calls(&log);
+        let f = form(&c[0].body);
+        assert_eq!(f["media_type"], "REELS");
+        assert_eq!(f["trial_params"], r#"{"graduation_strategy":"MANUAL"}"#);
+        assert!(!f.contains_key("share_to_feed"), "a trial reel is not shared to the feed: {f:?}");
+
+        let img = dir.path().join("still.jpg");
+        std::fs::write(&img, b"jpg").unwrap();
+        let mut still = draft("instagram", "mixpeek", "a still");
+        still.file = img.to_str().unwrap().into();
+        still.trial = Some("MANUAL".into());
+        assert!(Instagram.check(&ctx, &still).is_err(), "a trial reel is one video");
+        d.trial = Some("SOON".into());
+        assert!(Instagram.check(&ctx, &d).is_err(), "an unknown graduation strategy is refused");
     }
 
     #[tokio::test]

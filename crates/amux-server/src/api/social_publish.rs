@@ -60,6 +60,10 @@ pub struct Draft {
     pub privacy: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Instagram only: post the Reel as a trial reel, shown to non-followers
+    /// first, with this graduation strategy (`MANUAL` or `SS_PERFORMANCE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<String>,
 }
 
 /// A post the platform accepted.

@@ -342,6 +342,20 @@ struct PublishBody {
     /// Why a worker posts this; shown on the owner's approval card.
     #[serde(default)]
     reason: Option<String>,
+    /// Instagram trial reel: `true` (graduates when the owner says, MANUAL),
+    /// `"MANUAL"` or `"SS_PERFORMANCE"`. Applies to the Instagram draft only.
+    #[serde(default)]
+    trial: Option<Value>,
+}
+
+/// The trial strategy a request asked for: `true` is MANUAL, a string is
+/// passed upper-cased for the publisher to check, `false` or none is no trial.
+fn trial_strategy(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::Bool(true) => Some("MANUAL".into()),
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_ascii_uppercase()),
+        _ => None,
+    }
 }
 
 /// A YouTube title: the given one, else the caption's first line, cut to the
@@ -388,6 +402,7 @@ async fn publish(
             title: body.title.clone(),
             privacy: body.privacy.clone(),
             tags: body.tags.clone(),
+            trial: if p == "instagram" { trial_strategy(body.trial.as_ref()) } else { None },
         })
         .collect();
     // A worker's public post goes through the queue even when it was asked
