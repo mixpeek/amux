@@ -446,6 +446,12 @@ pub(crate) fn first_name(name: &str) -> String {
 /// Whether a person can be reached on a channel at all: an address on their
 /// record for email, X, LinkedIn and phone channels, or a channel row of that
 /// kind for the rest. Offline channels (post, event, in_person) always can.
+/// A channel a step cannot use without an address on file. LinkedIn and X
+/// are not on it: a worker can find the person there by name.
+fn needs_address(channel: &str) -> bool {
+    matches!(channel, "email" | "phone" | "sms" | "whatsapp" | "imessage")
+}
+
 pub(crate) fn reachable(conn: &rusqlite::Connection, contact: &str, channel: &str) -> bool {
     let col = match channel {
         "email" => "email",
@@ -791,6 +797,14 @@ pub(crate) fn advance(conn: &rusqlite::Connection, touch: &str) -> rusqlite::Res
             n += 1;
         } else if waits_for_accept(&steps[n - 1]) && !connect_accepted(conn, &seq, &contact, n - 1) {
             held.get_or_insert(n);
+            n += 1;
+        } else if needs_address(steps[n - 1]["channel"].as_str().unwrap_or("")) && !reachable(conn, &contact, steps[n - 1]["channel"].as_str().unwrap_or("")) {
+            // A step on a channel the person has no address for could never go
+            // out (12-13: replan planned 15 SEQ-34 emails for people with no
+            // email). It is passed over, like a held DM, and named in the log.
+            // LinkedIn and X are left alone: the person can be found by name.
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, measured = true, n_considered = 1,
+                verdict = "crm_sequence_step_unreachable", "step {n} is on a channel this person cannot be reached on; it is passed over");
             n += 1;
         } else {
             break;
@@ -2128,6 +2142,29 @@ mod tests {
         let (_, t) = call(&app, "GET", &format!("/touches?contact_id={cal}"), &w, None).await;
         let row = t.as_array().unwrap().iter().find(|x| x["id"] == planned[0]).unwrap().clone();
         assert_eq!((row["step"].as_i64(), row["channel"].as_str()), (Some(3), Some("email")), "the email past the held DM: {row}");
+    }
+
+    #[tokio::test]
+    async fn a_later_step_the_person_cannot_be_reached_on_is_passed_over() {
+        // 12-13: replan planned SEQ-34's day-7 email for 15 people with no email address.
+        let (app, _state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "ops")];
+        let (_, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "li only", "steps": [
+            {"day": 0, "channel": "linkedin", "action": "connect", "template": "Hi."},
+            {"day": 3, "channel": "email", "action": "email", "template": "Subject: hi\n\nHi."},
+            {"day": 5, "channel": "event", "action": "invite", "template": "Office hours invite."}]}))).await;
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Li Only", "linkedin": "linkedin.com/in/li-only"}))).await;
+        let li = p["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [li]}))).await;
+        let connect = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{connect}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{connect}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let (_, t) = call(&app, "GET", &format!("/touches?contact_id={li}"), &w, None).await;
+        let steps: Vec<i64> = t.as_array().unwrap().iter().filter_map(|x| x["step"].as_i64()).collect();
+        assert!(!steps.contains(&2), "no email for a person with no address: {t}");
+        assert!(steps.contains(&3), "the step after it, on a channel that reaches them, is planned: {t}");
     }
 
     #[tokio::test]
