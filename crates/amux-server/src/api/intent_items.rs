@@ -1282,7 +1282,42 @@ pub(crate) fn judge_parse(answer: &str, n: usize) -> Option<Vec<usize>> {
     Some(nums)
 }
 
+/// Why a goal's card no longer takes checks: archived, deleted or never a goal.
+/// `None` while it is a live goal card.
+fn goal_gone(state: &AppState, id: &str) -> Option<&'static str> {
+    let c = state.store.read().ok()?;
+    let row: Option<(bool, bool, bool)> = c.query_row(
+        "SELECT i.deleted IS NOT NULL, COALESCE(i.archived,0) != 0, \
+         EXISTS(SELECT 1 FROM issue_tags t WHERE t.issue_id = i.id AND t.tag = 'goal') \
+         FROM issues i WHERE i.id = ?1",
+        [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok();
+    match row {
+        None => Some("the goal card does not exist"),
+        Some((true, _, _)) => Some("the goal card was deleted"),
+        Some((_, true, _)) => Some("the goal card was archived"),
+        Some((_, _, false)) => Some("the card is no longer a goal"),
+        Some(_) => None,
+    }
+}
+
 async fn check_goal(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    // A goal disables its check only through patch_goal, so archiving or
+    // deleting the card left the check firing every 2 h for a goal nobody can
+    // see: 129 such schedules, 1515 404s in one day (AF-1853). The check now
+    // retires its own schedule.
+    if let Some(why) = goal_gone(&state, &id) {
+        let sid = goal_schedule(&state, &id);
+        if let Some(sid) = sid.clone() {
+            let reason = format!("goal {id}: {why}");
+            logged("store write", state.store.write_async(move |c| {
+                c.execute("UPDATE schedules SET enabled=0, disabled_reason=?2 WHERE id=?1", rusqlite::params![sid, reason])?;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            }).await);
+        }
+        tracing::warn!(goal = %id, schedule = ?sid, why, verdict = "intent_goal_check_retired", measured = true, n_considered = 1,
+            "intent: a goal check fired for a goal that is gone; its schedule is disabled");
+        return Json(json!({"ok": true, "skipped": true, "why": why, "schedule_disabled": sid, "measured": true, "n_considered": 0})).into_response();
+    }
     let Some(g) = get_item(&state, &id) else { return bad(StatusCode::NOT_FOUND, format!("no goal {id}")) };
     if g["status"] != "active" {
         return Json(json!({"ok": true, "skipped": true, "why": "the goal is not active", "measured": true, "n_considered": 0})).into_response();
@@ -1445,6 +1480,39 @@ mod tests {
         assert_eq!(ask_from_posts(std::slice::from_ref(&w)).as_deref(), Some("May I sign Rafi up for the waitlist call?"));
         assert_eq!(ask_from_posts(&[w.clone(), me.clone()]), None, "her answer closes it");
         assert_eq!(ask_from_posts(&[w, me, json!({"author_key": "worker:family", "body": "Done."})]), None, "no new ask");
+    }
+
+    #[tokio::test]
+    async fn a_check_for_an_archived_or_missing_goal_disables_its_own_schedule() {
+        use crate::api::standing_approvals::tests::{call, test_state};
+        use axum::http::StatusCode;
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(dir.path());
+        let state = test_state();
+        let now = 1_797_000_000i64;
+        state.store.write(move |c| {
+            for (id, archived) in [("G-arch", 1), ("G-live", 0)] {
+                c.execute("INSERT INTO issues (id, title, status, archived, created, updated) VALUES (?1, 'goal', 'doing', ?2, ?3, ?3)",
+                    rusqlite::params![id, archived, now])?;
+                c.execute("INSERT INTO issue_tags (issue_id, tag) VALUES (?1, 'goal')", [id])?;
+            }
+            for id in ["G-arch", "G-live", "G-none"] {
+                c.execute("INSERT INTO schedules (id, title, session, command, enabled, created, updated, kind) VALUES (?1, 'Goal check', '', ?2, 1, ?3, ?3, 'shell')",
+                    rusqlite::params![format!("S-{id}"), format!("curl -sk -X POST https://x/api/intent/goals/{id}/check"), now])?;
+            }
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let app = super::routes().with_state(state.clone());
+        for id in ["G-arch", "G-none"] {
+            let (st, body) = call(&app, "POST", &format!("/api/intent/goals/{id}/check"), &[], None).await;
+            assert_eq!(st, StatusCode::OK, "{id}: {body}");
+            assert_eq!(body["schedule_disabled"], format!("S-{id}"), "{id}: {body}");
+        }
+        let enabled = |sid: &str| -> i64 {
+            state.store.read().unwrap().query_row("SELECT enabled FROM schedules WHERE id=?1", [sid], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((enabled("S-G-arch"), enabled("S-G-none")), (0, 0), "a gone goal's check stops firing");
+        assert_eq!(enabled("S-G-live"), 1, "a live goal keeps its check");
     }
 
     #[test]
