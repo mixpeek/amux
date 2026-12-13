@@ -75,6 +75,9 @@ def push_to_live(url):
 
 def land_gate(since):
     rows, unreadable = [], 0
+    # Measured means the receipts directory could be read; an empty window
+    # then reads n_considered 0, and a missing directory reads unmeasured.
+    readable = os.path.isdir(RECEIPTS) and os.access(RECEIPTS, os.R_OK)
     for f in glob.glob(os.path.join(RECEIPTS, "*.json")):
         try:
             d = json.load(open(f))
@@ -94,7 +97,8 @@ def land_gate(since):
                 legs.setdefault("load_wait", []).append(v["waited_s"])
     secs = [d["secs"] for d in rows]
     return {
-        "measured": True,
+        "measured": readable,
+        "why_unmeasured": "" if readable else "no readable receipts directory at " + RECEIPTS,
         "n_considered": len(rows),
         "unreadable": unreadable,
         "p50_s": pct(secs, 50),
@@ -130,7 +134,7 @@ def main():
         "window_h": a.hours,
         "budget_s": a.budget_s,
         "measured": measured,
-        "why_unmeasured": "" if measured else (why or "no land gate receipts in the window"),
+        "why_unmeasured": "" if measured else (land["why_unmeasured"] or why or "no land gate receipts in the window"),
         "end_to_end_p50_s_estimate": e2e,
         "over_budget": over,
         "land_gate": land,
