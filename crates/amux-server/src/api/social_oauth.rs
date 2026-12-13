@@ -562,6 +562,19 @@ pub(crate) async fn sweep_in(home: &std::path::Path, http: &dyn HttpTransport, r
             }));
         }
     }
+    // An account that posts with no stored token at all. The loop above sees
+    // only tokens that exist, so a platform that was never connected (or was
+    // removed) never warned: 12-13, Instagram @mixpeekai had 9 posts in 30
+    // days and no token, warn was empty, and video 139 missed its 9:00 slot.
+    for (platform, account, n, last) in unconnected_posting_accounts(home, &before) {
+        let p = format!("posted {n} times in the last 30 days (last {last}) and has no stored token, so amux cannot post or refresh for it");
+        tracing::warn!(platform = %platform, account = %account, posts = n, verdict = "social_account_not_connected",
+            "a social account that posts has no stored token: POST /api/connectors/{platform}/auth");
+        warn.push(json!({
+            "platform": platform, "account": account, "problem": p,
+            "reconnect": format!("POST /api/connectors/{platform}/auth{}", if account.is_empty() { String::new() } else { format!("?account={account}") }),
+        }));
+    }
     json!({
         "measured": true,
         "n_considered": tokens.len(),
@@ -570,6 +583,33 @@ pub(crate) async fn sweep_in(home: &std::path::Path, http: &dyn HttpTransport, r
         "warn": warn,
         "note": "Browser-granted x, linkedin and instagram tokens in server.env. A pasted token has no stored expiry (result no_expiry_stored). Google tokens (YouTube) are in GET /api/gmail/accounts health.",
     })
+}
+
+/// Accounts on a token-backed platform (x, linkedin, instagram) that posted
+/// in the last 30 days (`social_posts` in the amux database) with no token in
+/// `env`: neither the account's own key nor the platform's default key.
+/// `(platform, account, posts, last post date)`.
+fn unconnected_posting_accounts(home: &std::path::Path, env: &BTreeMap<String, String>) -> Vec<(String, String, i64, String)> {
+    let Ok(c) = rusqlite::Connection::open_with_flags(home.join("amux.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return vec![];
+    };
+    let since = now_ts() as i64 - 30 * 86400;
+    let Ok(mut st) = c.prepare(
+        "SELECT platform, account, COUNT(*), date(MAX(posted_at), 'unixepoch') FROM social_posts \
+         WHERE posted_at > ?1 GROUP BY platform, account ORDER BY platform, account") else {
+        return vec![];
+    };
+    let rows: Vec<(String, String, i64, String)> = st
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|(platform, account, _, _)| {
+            let Some(s) = SPECS.iter().find(|s| s.id == platform) else { return false };
+            env_val(env, s.token_env).is_none()
+                && (account.is_empty() || env_val(env, &keyed(s.token_env, &account.to_ascii_uppercase())).is_none())
+        })
+        .collect()
 }
 
 /// [`sweep_in`] against the live providers.
@@ -896,6 +936,29 @@ mod tests {
         assert_eq!(warn[0]["platform"], "linkedin");
         assert_eq!(warn[0]["reconnect"], "POST /api/connectors/linkedin/auth?account=amux");
         assert!(!v.to_string().contains("x-at-2"), "no token value is returned");
+    }
+
+    /// 12-13: Instagram @mixpeekai posted 9 times in 30 days with no stored
+    /// token, and warn was empty because the sweep only reads stored tokens.
+    #[tokio::test]
+    async fn an_account_that_posts_with_no_token_is_warned() {
+        let (base, _seen) = fake().await;
+        let h = home(&base, "X_ACCESS_TOKEN_ETHAN=x\n");
+        let c = rusqlite::Connection::open(h.path().join("amux.db")).unwrap();
+        c.execute_batch("CREATE TABLE social_posts (id INTEGER PRIMARY KEY, platform TEXT NOT NULL, account TEXT NOT NULL DEFAULT '', post_id TEXT NOT NULL, posted_at INTEGER NOT NULL);").unwrap();
+        let now = now_ts() as i64;
+        for (i, (p, a, at)) in [("instagram", "mixpeek", now - 86400), ("instagram", "mixpeek", now - 2 * 86400),
+            ("x", "ethan", now - 3600), ("youtube", "hello@amux.io", now - 3600), ("linkedin", "amux", now - 40 * 86400)].iter().enumerate() {
+            c.execute("INSERT INTO social_posts (platform, account, post_id, posted_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![p, a, format!("p{i}"), at]).unwrap();
+        }
+        drop(c);
+        let v = sweep_in(h.path(), &ReqwestTransport::new(), false).await;
+        let warn = v["warn"].as_array().unwrap();
+        assert_eq!(warn.len(), 1, "{v}");
+        assert_eq!((warn[0]["platform"].as_str(), warn[0]["account"].as_str()), (Some("instagram"), Some("mixpeek")));
+        assert!(warn[0]["problem"].as_str().unwrap().starts_with("posted 2 times"), "{v}");
+        assert_eq!(warn[0]["reconnect"], "POST /api/connectors/instagram/auth?account=mixpeek");
     }
 
     #[tokio::test]
