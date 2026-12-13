@@ -857,6 +857,7 @@ pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
     .map(txt).filter(t => t && t.length < 300))].slice(0, 6);
   const heading = [...document.querySelectorAll('h1, h2, [role="status"]')].map(txt).filter(t => t).join(' | ').slice(0, 300);
   const success = /thank|success|confirmed|you('| a)re subscribed|payment (complete|received|successful)|order (received|complete)/i.test(heading);
+  const failed = /declin|fail|unsuccessful|denied|cancel|could not|try again|went wrong|expired/i.test(heading);
   // The form's visible fields by name and label, with whether each is empty
   // or marked invalid. Never a value (AF-1831: which field is left unfilled).
   const fields = () => [...document.querySelectorAll('input, select, textarea')]
@@ -865,8 +866,15 @@ pub(crate) const ORDER_OUTCOME_JS: &str = r#"(() => {
       label: (e.getAttribute('aria-label') || e.placeholder || (e.labels && e.labels[0] ? (e.labels[0].innerText || '') : '')).trim().slice(0, 80),
       empty: e.type === 'checkbox' ? !e.checked : !e.value, invalid: e.getAttribute('aria-invalid') === 'true' }))
     .slice(0, 30);
-  return { url: location.href, errors, heading, success, fields: errors.length ? fields() : [] };
+  return { url: location.href, errors, heading, success, failed, fields: errors.length ? fields() : [] };
 })()"#;
+
+/// An address that names a failed or abandoned checkout (a cancel_url, a
+/// /payment-failed page). Read on the path, never the query.
+fn failure_address(url: &str) -> bool {
+    let p = page_of(url).to_ascii_lowercase();
+    ["cancel", "fail", "declin", "error", "denied"].iter().any(|w| p.contains(w))
+}
 
 /// The page an address names, without its query or fragment: Stripe adds a
 /// fragment as its form changes, which is not the page moving on.
@@ -912,10 +920,18 @@ async fn order_outcome(
         errors.dedup();
         let now = last["url"].as_str().unwrap_or("").to_string();
         let moved = !now.is_empty() && !before.is_empty() && page_of(&now) != page_of(before);
-        let outcome = if moved || last["success"].as_bool() == Some(true) {
-            Some("confirmed")
-        } else if !errors.is_empty() {
+        // A REFUSAL OUTRANKS A NEW PAGE (land review F1): a checkout that
+        // declines can redirect to its cancel or failure page, and that is a
+        // move. An error on the page, a failure heading, or a failure address
+        // is `rejected` before anything counts as confirmed.
+        let failed = last["failed"].as_bool() == Some(true) || failure_address(&now);
+        if failed && errors.is_empty() {
+            errors.push(last["heading"].as_str().filter(|h| !h.is_empty()).unwrap_or("the page moved to a failure address").to_string());
+        }
+        let outcome = if !errors.is_empty() {
             Some("rejected")
+        } else if moved || last["success"].as_bool() == Some(true) {
+            Some("confirmed")
         } else if std::time::Instant::now() >= deadline {
             Some("unconfirmed")
         } else {
@@ -1698,6 +1714,16 @@ mod tests {
 
     /// AF-1831: Stripe rewrites its fragment as the form changes; only a new
     /// page counts as the checkout moving on.
+    /// Land review F1: a redirect to a cancel or failure page is a refusal,
+    /// not a confirmation, though the checkout moved.
+    #[test]
+    fn a_move_to_a_failure_address_is_not_a_confirmation() {
+        assert!(failure_address("https://mixpeek.com/billing/cancel?session_id=cs_1"));
+        assert!(failure_address("https://shop.example/payment-failed"));
+        assert!(!failure_address("https://mixpeek.com/billing/success?session_id=cs_1"));
+        assert!(!failure_address("https://shop.example/thanks?note=no-errors"));
+    }
+
     #[test]
     fn a_fragment_or_query_change_is_the_same_page() {
         let co = "https://pay.mixpeek.com/g/pay/cs_live_1#abc";
