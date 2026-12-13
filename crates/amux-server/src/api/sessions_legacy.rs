@@ -2375,6 +2375,36 @@ pub(crate) struct BackgroundJob {
     pub label: String,
     pub elapsed_s: i64,
     pub waiting: bool,
+    /// A wait loop on a process pattern (`while pgrep -f X`): the pattern and
+    /// how many processes on the machine match it now, any worker's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_on: Option<WaitsOn>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct WaitsOn {
+    pub pattern: String,
+    pub matching_now: usize,
+}
+
+/// The process pattern a wait loop polls: `while pgrep -f "X"` / `until !
+/// pgrep X`. AF-1843, 12-12: amux-app read as "land_gate.py, waiting" for six
+/// hours. The job was `while pgrep -f "land_gate.py"; do sleep 15; done`,
+/// which waits until NO lane on the machine runs a gate, and gates run all
+/// day; the label named the script it waited on as if it were the job.
+fn watch_pgrep_pattern(cmd: &str) -> Option<String> {
+    let c = strip_env_settings(cmd);
+    let mut rest = c[c.find("pgrep ")? + 6..].trim_start();
+    // Skip flags (`-f`, `-x`); the first other word is the pattern.
+    while rest.starts_with('-') {
+        rest = rest.split_once(char::is_whitespace).map_or("", |(_, r)| r).trim_start();
+    }
+    // A quoted pattern may hold spaces: take it to its closing quote.
+    let pat = match rest.chars().next()? {
+        q @ ('"' | '\'') => rest[1..].split(q).next()?,
+        _ => rest.split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '>' | '&' | '|')).next()?,
+    };
+    (!pat.is_empty()).then(|| pat.to_string())
 }
 
 /// session -> the pids of the Bash-tool shells directly under its `claude`.
@@ -2508,7 +2538,26 @@ fn background_jobs_from_ps(shells: &BTreeMap<String, Vec<String>>, ps_args: &str
     for (session, pids) in shells {
         let mut jobs: Vec<BackgroundJob> = pids.iter().filter_map(|p| by_pid.get(p).map(|(secs, args)| {
             let cmd = shell_command(args);
-            BackgroundJob { pid: p.clone(), label: job_label(&cmd), elapsed_s: *secs, waiting: is_watch_command(&cmd) }
+            let waiting = is_watch_command(&cmd);
+            let waits_on = waiting.then(|| watch_pgrep_pattern(&cmd)).flatten().map(|pattern| {
+                // Count the processes the loop is waiting out, leaving out
+                // pgrep itself and any shell whose own text names the pattern
+                // (this loop, and others like it).
+                let matching_now = by_pid.values()
+                    .filter(|(_, a)| a.contains(&pattern) && !a.contains("pgrep") && !a.contains("eval '"))
+                    .count();
+                WaitsOn { pattern, matching_now }
+            });
+            let label = match &waits_on {
+                Some(w) => format!("waiting until no {} runs ({} now)", w.pattern, w.matching_now),
+                None => job_label(&cmd),
+            };
+            if let Some(w) = waits_on.as_ref().filter(|w| *secs > 1800 && w.matching_now > 0) {
+                tracing::warn!(session = %session, pid = %p, pattern = %w.pattern, matching_now = w.matching_now,
+                    waited_s = *secs, measured = true, n_considered = by_pid.len(), verdict = "wait_loop_on_shared_pattern",
+                    "a worker's wait loop is waiting for a process pattern to vanish machine-wide, and it is still running; other lanes may keep it alive for good");
+            }
+            BackgroundJob { pid: p.clone(), label, elapsed_s: *secs, waiting, waits_on }
         })).collect();
         jobs.sort_by_key(|j| std::cmp::Reverse(j.elapsed_s));
         if !jobs.is_empty() { out.insert(session.clone(), jobs); }
@@ -11910,8 +11959,23 @@ Checked, nothing of mine was at risk, no action needed from you.
         let args = format!("102 1:02:05 {}\n202 3:00 {}\n",
             wrap("cd /w && bash etl_rest2.sh"), wrap("until grep -q done log; do sleep 15; done"));
         let jobs = super::background_jobs_from_ps(&shells, &args);
-        assert_eq!(jobs["tsp"], vec![super::BackgroundJob { pid: "102".into(), label: "etl_rest2.sh".into(), elapsed_s: 3725, waiting: false }]);
+        assert_eq!(jobs["tsp"], vec![super::BackgroundJob { pid: "102".into(), label: "etl_rest2.sh".into(), elapsed_s: 3725, waiting: false, waits_on: None }]);
         assert!(jobs["lfv"][0].waiting, "an until/sleep loop only waits");
+
+        // AF-1843: a loop waiting for a pattern to vanish machine-wide says
+        // so, with how many processes match now (two other lanes' gates here),
+        // instead of wearing the name of the script it waits on.
+        let args = format!("102 6:11:39 {}\n301 40:00 python3 scripts/land_gate.py\n302 10:00 python3 scripts/land_gate.py\n",
+            wrap("while pgrep -f \"land_gate.py\" >/dev/null; do sleep 15; done"));
+        let only_tsp: std::collections::BTreeMap<String, Vec<String>> = [("tsp".to_string(), vec!["102".to_string()])].into();
+        let jobs = super::background_jobs_from_ps(&only_tsp, &args);
+        let j = &jobs["tsp"][0];
+        assert!(j.waiting);
+        assert_eq!(j.waits_on, Some(super::WaitsOn { pattern: "land_gate.py".into(), matching_now: 2 }));
+        assert_eq!(j.label, "waiting until no land_gate.py runs (2 now)");
+        assert_eq!(super::watch_pgrep_pattern("until ! pgrep -f 'cargo test'; do sleep 5; done").as_deref(), Some("cargo test"));
+        assert_eq!(super::watch_pgrep_pattern("while pgrep -x node>/dev/null; do sleep 5; done").as_deref(), Some("node"));
+        assert_eq!(super::watch_pgrep_pattern("until grep -q done log; do sleep 15; done"), None);
 
         // On the row: the jobs, with their age.
         let mut s = signals();
@@ -11924,9 +11988,9 @@ Checked, nothing of mine was at risk, no action needed from you.
         // AF-1730: 89 jobs became a 44-65 KB session read. Running ones first, then the oldest, five at most.
         let mut many = Vec::new();
         for i in 0..40 {
-            many.push(super::BackgroundJob { pid: format!("{}", 1000 + i), label: format!("w{i}"), elapsed_s: i, waiting: true });
+            many.push(super::BackgroundJob { pid: format!("{}", 1000 + i), label: format!("w{i}"), elapsed_s: i, waiting: true, waits_on: None });
         }
-        many.push(super::BackgroundJob { pid: "9".into(), label: "build".into(), elapsed_s: 1, waiting: false });
+        many.push(super::BackgroundJob { pid: "9".into(), label: "build".into(), elapsed_s: 1, waiting: false, waits_on: None });
         let mut s = signals();
         s.background_jobs.insert("tsp".into(), many);
         let p = s.status_projection("tsp", "idle", "report", &serde_json::Map::new());
