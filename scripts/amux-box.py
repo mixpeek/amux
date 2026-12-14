@@ -386,17 +386,47 @@ def parse_grant(s: str):
             raise SystemExit(f"amux box: --grant role:{role} refused: {why}. A bucket or registry grant is "
                              "scoped to that resource; allowed project roles: " + ", ".join(ROLE_ALLOW))
         return {"kind": "role", "role": role}
+    if kind == "secret" and rest:
+        # One Secret Manager secret, by name (owner via mxp-tubescience, 2026-12-14): the only other
+        # route to a secret was a project role that reads every secret, which the role allowlist refuses.
+        name, _, proj = rest.partition("@")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", name) or (proj and not re.fullmatch(r"[a-z][a-z0-9-]{4,29}", proj)):
+            raise SystemExit(f"amux box: --grant {s!r} is not secret:<name>[@<project>]")
+        return {"kind": "secret", "secret": name, "secret_project": proj, "role": "roles/secretmanager.secretAccessor"}
     target, _, mode = rest.rpartition(":")
+    if kind == "github" and REPO_OK.match(target) and mode in ("read", "push"):
+        return {"kind": "github", "repo": target, "mode": mode}
     if kind == "bucket" and target and mode in ("read", "write"):
         return {"kind": "bucket", "bucket": target, "role": "roles/storage.objectViewer" if mode == "read" else "roles/storage.objectAdmin"}
     if kind == "registry" and "/" in target and mode in ("read", "push"):
         loc, repo = target.split("/", 1)
         return {"kind": "registry", "location": loc, "repo": repo,
                 "role": "roles/artifactregistry.reader" if mode == "read" else "roles/artifactregistry.writer"}
-    raise SystemExit(f"amux box: --grant {s!r} is not bucket:<name>:read|write, registry:<location>/<repo>:read|push or role:<role>")
+    raise SystemExit(f"amux box: --grant {s!r} is not bucket:<name>:read|write, registry:<location>/<repo>:read|push, "
+                     "secret:<name>[@<project>], github:<owner>/<repo>:read|push or role:<role>")
+
+
+def grant_label(gr) -> str:
+    """A grant as the receipt names it: never a token or a value, only what was granted."""
+    k = gr["kind"]
+    if k == "secret":
+        return f"secret:{gr['secret']}" + (f"@{gr['secret_project']}" if gr.get("secret_project") else "")
+    if k == "github":
+        return f"github:{gr['repo']}:{gr['mode']}"
+    if k == "bucket":
+        return f"bucket:{gr['bucket']}:{gr['role'].rsplit('.', 1)[-1]}"
+    if k == "registry":
+        return f"registry:{gr['location']}/{gr['repo']}:{gr['role'].rsplit('.', 1)[-1]}"
+    return f"role:{gr['role']}"
+
+
+def secret_resource(gr, project):
+    return f"projects/{gr.get('secret_project') or project}/secrets/{gr['secret']}"
 
 
 def grant_args(gr, member, verb, project):
+    if gr["kind"] == "secret":
+        return ["secrets", f"{verb}-iam-policy-binding", secret_resource(gr, project), f"--member={member}", f"--role={gr['role']}"]
     if gr["kind"] == "bucket":
         return ["storage", "buckets", f"{verb}-iam-policy-binding", f"gs://{gr['bucket']}", f"--member={member}", f"--role={gr['role']}"]
     if gr["kind"] == "registry":
@@ -502,12 +532,18 @@ def cmd_up(a):
           "fixed_account": bool(fixed), "bare": bool(a.bare), "with_data": bool(a.with_data)}
     if not a.dry_run:
         save(st)
+    for gr in grants:
+        if gr["kind"] == "secret" and g.run(["secrets", "describe", secret_resource(gr, g.project), "--format=value(name)"],
+                                            check=False, mutate=False) is None and not a.dry_run:
+            raise SystemExit(f"amux box: --grant secret:{gr['secret']} refused: no such secret in "
+                             f"{gr.get('secret_project') or g.project} (or this account cannot see it); nothing was created")
     try:
         if not fixed:
             g.run(["iam", "service-accounts", "create", sa_name, f"--display-name=amux box {box_id}",
                    f"--description=goal: {a.goal[:200]}"])
         for gr in grants:
-            g.run(grant_args(gr, f"serviceAccount:{sa}", "add", g.project))
+            if gr["kind"] != "github":   # a GitHub grant is a token the box gets after it is up
+                g.run(grant_args(gr, f"serviceAccount:{sa}", "add", g.project))
         # The Tailscale key never rides in instance metadata (anyone who can read the project's
         # metadata, and every process on the box, could read it there). It goes to the box over
         # the IAP SSH session's stdin once the box answers (tailscale_join below).
@@ -658,6 +694,10 @@ def cmd_reap(a):
         save(st)
         if r.returncode == 0:
             why = "goal_met"
+    if not why and inst.get("status") == "RUNNING" and any(x["kind"] == "github" for x in st.get("grants", [])):
+        gok, gline = github_grant_push(g, st)
+        if "token on the box" in gline or not gok:
+            say(("verdict=box_github_renewed " if gok else "WARN verdict=box_github_renew_failed ") + f"id={st['id']} {gline}")
     if not why:
         say(f"verdict=box_alive id={st['id']} status={inst.get('status')} left_min={(st['expires'] - now) // 60}")
         return 0
@@ -693,6 +733,8 @@ def teardown(st, why, inst=None) -> bool:
         errors.append(f"transfer bucket {st.get('xfer_bucket')}: {left}")
     member = f"serviceAccount:{st['service_account']}"
     for gr in st.get("grants", []):
+        if gr["kind"] == "github":
+            continue   # its token lived only on the box, which is gone, and expires within the hour
         try:
             g.run(grant_args(gr, member, "remove", st["project"]))
         except RuntimeError as e:
@@ -714,6 +756,7 @@ def teardown(st, why, inst=None) -> bool:
                "spot": st["spot"], "hours": round(hours, 2), "usd": usd, "usd_hour": q.get("usd_hour"),
                "price_source": q.get("source") or q.get("why_unmeasured"), "measured": bool(q.get("measured")),
                "started": started, "ended": stopped, "cleanup_errors": errors,
+               "grants": [grant_label(gr) for gr in st.get("grants", [])],
                "host": "bare" if st.get("bare") else {
                    "provisioned": (st.get("provision") or {}).get("ok"),
                    "failed_steps": (st.get("provision") or {}).get("failed", []),
@@ -1405,7 +1448,7 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
     elif only:
         wanted = ["reach", only]
     else:
-        wanted = ["reach", "ready", "import", "config", "files", "accounts"]
+        wanted = ["reach", "ready", "import", "config", "files", "github", "accounts"]
     deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
     while True:
         rc, _, err = on_box(g, st, "true", timeout=90)
@@ -1470,6 +1513,9 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             return finish()
     if "files" in wanted and (req["dirs"] or req["repos"]):
         if not record("files", *send_files(g, st)):
+            return finish()
+    if "github" in wanted and any(x["kind"] == "github" for x in st.get("grants", [])):
+        if not record("github", *github_grant_push(g, st, force=True)):
             return finish()
     if "accounts" in wanted:
         if getattr(a, "no_accounts", False) or env("AMUX_BOX_CLAUDE_ACCOUNTS") == "0":
@@ -1624,7 +1670,7 @@ def github_app():
     return conf
 
 
-def mint_repo_token(repos: list):
+def mint_repo_token(repos: list, perms=None):
     """An installation token limited to `repos` with contents:read, about an hour long, so a box
     never holds a credential that reaches other repositories or can write."""
     cmd = env("AMUX_BOX_GITHUB_TOKEN_CMD")   # another minting setup (and the tests): prints a token for the repos on argv
@@ -1648,7 +1694,7 @@ def mint_repo_token(repos: list):
         return None, "could not sign the app's JWT: " + sig.stderr.decode(errors="replace")[-200:]
     jwt_ = (signing + b"." + b64(sig.stdout)).decode()
     body = json.dumps({"repositories": [r.split("/", 1)[1] for r in repos],
-                       "permissions": {"contents": "read", "metadata": "read"}}).encode()
+                       "permissions": perms or {"contents": "read", "metadata": "read"}}).encode()
     req = urllib.request.Request(f"https://api.github.com/app/installations/{conf['inst']}/access_tokens", data=body,
                                  method="POST", headers={"Authorization": f"Bearer {jwt_}", "Accept": "application/vnd.github+json"})
     try:
@@ -1699,6 +1745,57 @@ def clone_repos(g, st, specs: list):
     st.setdefault("files", {})["repos"] = res
     bad = [r for r in res if not r["ok"]]
     return not bad, "; ".join(f"{r['repo']} {r['did'] if r['ok'] else 'FAILED: ' + r['err'].strip()[-120:]} to ~/{r['dest']}" for r in res)
+
+
+GITHUB_REFRESH_S = 40 * 60   # installation tokens last an hour; the reaper (every 5 min) renews at 40
+
+GITHUB_ON_BOX = r"""
+import base64, json, os, subprocess
+P = json.loads(base64.b64decode(PAYLOAD))
+d = os.path.join(os.path.expanduser("~"), ".config", "amux-box", "github")
+os.makedirs(d, mode=0o700, exist_ok=True)
+os.chmod(d, 0o700)
+slug = P["repo"].replace("/", "__")
+f = os.path.join(d, slug + ".token")
+tmp = f + ".tmp"
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as h:
+    h.write(P["token"])
+os.replace(tmp, f)
+# git asks this helper only for this one repository's URL; the helper reads the file, so a refresh
+# needs no git change and the token is never in a git config or a command line.
+url = "https://github.com/" + P["repo"] + ".git"
+helper = "!f() { echo username=x-access-token; printf 'password='; cat " + f + "; echo; }; f"
+for k, v in (("credential.useHttpPath", "true"), ("credential." + url + ".helper", helper)):
+    subprocess.run(["git", "config", "--global", k, v], check=True)
+print("AMUX_BOX_GITHUB " + json.dumps({"repo": P["repo"], "file": f}))
+"""
+
+
+def github_grant_push(g, st, force=False) -> tuple:
+    """Mint and deliver each github: grant's token; returns (ok, summary). Skips a token younger than
+    GITHUB_REFRESH_S unless forced."""
+    lines, ok = [], True
+    made = st.setdefault("github_minted", {})
+    for gr in [x for x in st.get("grants", []) if x["kind"] == "github"]:
+        if not force and time.time() - made.get(gr["repo"], 0) < GITHUB_REFRESH_S:
+            continue
+        perms = ({"contents": "read", "metadata": "read"} if gr["mode"] == "read"
+                 else {"contents": "write", "pull_requests": "write", "metadata": "read"})
+        token, why = mint_repo_token([gr["repo"]], perms)
+        if not token:
+            ok = False
+            lines.append(f"{gr['repo']}: {why}")
+            continue
+        payload = base64.b64encode(json.dumps({"repo": gr["repo"], "token": token}).encode()).decode()
+        rc, out, err = on_box(g, st, "sudo -u amux -H python3 -", stdin=f"PAYLOAD = {payload!r}\n{GITHUB_ON_BOX}", timeout=120)
+        if rc != 0 or "AMUX_BOX_GITHUB " not in out:
+            ok = False
+            lines.append(f"{gr['repo']}: delivery exit {rc}: {(out + err).strip()[-200:]}")
+            continue
+        made[gr["repo"]] = int(time.time())
+        lines.append(f"{gr['repo']} {gr['mode']} token on the box (renewed by the reaper every {GITHUB_REFRESH_S // 60} min)")
+    save(st)
+    return ok, "; ".join(lines) or "no github grant"
 
 
 def drop_xfer_bucket(g, st) -> str:
@@ -2054,7 +2151,7 @@ def main(argv=None):
     up.add_argument("--repo", action="append", default=[], help="clone owner/name[:DEST] with a read-only token for it")
     pv = sub.add_parser("provision")
     pv.add_argument("id")
-    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "files", "accounts"])
+    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "files", "github", "accounts"])
     pv.add_argument("--dir", action="append", default=[])
     pv.add_argument("--repo", action="append", default=[])
     pv.add_argument("--no-accounts", action="store_true")

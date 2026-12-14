@@ -59,6 +59,7 @@ if rp == 443:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(os.environ["FAKE_CERT"], os.environ["FAKE_KEY"])
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
 srv.serve_forever()' "$lp" "$rp" ;;
+  *"secrets describe"*) [[ -n "${FAKE_NO_SECRET:-}" ]] && { echo "NOT_FOUND" >&2; exit 1; }; echo "projects/p1/secrets/x" ;;
   *"storage cp - gs://"*) cat > "$(dirname "$FAKE_LOG")/bucket.tgz" ;;
   *"compute ssh"*"tar -czf - --"*) tar -czf - -C "$(dirname "$FAKE_LOG")/boxhome" out ;;
   *"compute ssh"*)
@@ -71,7 +72,7 @@ srv.serve_forever()' "$lp" "$rp" ;;
       *"cat > /opt/amux/bootstrap.sh"*) echo "bootstrap rerun"; rm -f "$raw"; exit "${FAKE_BOOTSTRAP_RC:-0}" ;;
       *"grep -q BOOTSTRAP_FAILED"*) rm -f "$raw"; [[ -n "${FAKE_BOOT_FAILED:-}" ]] && { echo "E: Unable to locate package xrdp"; echo BOOTSTRAP_FAILED; exit 0; }; exit 1 ;;
       *"tar -xzf"*) mv "$raw" "$FAKE_STDIN.tgz" ;;
-      *"python3 -"*) echo 'AMUX_BOX_APPLY {"server_env_keys": 3, "codex_login": "ok", "server_restart": "ok", "health": "ok", "prefs_set": 1, "prefs_wanted": 1}' ;;
+      *"python3 -"*) grep -q GITHUB_ON_BOX_MARK "$raw" 2>/dev/null; grep -q '"repo"' "$raw" && echo 'AMUX_BOX_GITHUB {"repo": "x", "file": "f"}'; echo 'AMUX_BOX_APPLY {"server_env_keys": 3, "codex_login": "ok", "server_restart": "ok", "health": "ok", "prefs_set": 1, "prefs_wanted": 1}' ;;
       *"--command bash -s")
         echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none; echo amux_box_host_verify=1; echo amux_health=ok
         if [[ -n "${FAKE_HOST_PUBLIC:-}" ]]; then echo listen_8824=0.0.0.0:8824; echo listen_public=0.0.0.0:8824
@@ -471,6 +472,18 @@ ok "pull brings a box path back" '[[ $rc == 0 ]] && [[ -f "$T/pulled/out/r.txt" 
 python3 "$BOX" pull "$ID" out --dest "$T/pulled" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "pull never writes over an existing folder without --force" '[[ $rc != 0 ]] && grep -q "exists" "$T/out"'
 python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
+
+# 16. One secret and one repo (owner via mxp-tubescience, 2026-12-14).
+FAKE_NO_SECRET=1 up_host --no-accounts --grant secret:nope --check "exit 1"
+ok "a secret that does not exist is refused before anything is made" '[[ $(cat "$T/rc") != 0 ]] && grep -q "no such secret" "$T/out" && ! grep -q "instances create\|service-accounts create" "$T/log"'
+AMUX_BOX_GITHUB_TOKEN_CMD="$T/bin/fake-mint" up_host --no-accounts --grant secret:s1 --grant secret:s2@other-proj --grant github:mixpeek/mixpeek:push --check "exit 1"; ID=$(box_id)
+ok "secret grants bind secretAccessor on each named secret only" 'grep -q "secrets add-iam-policy-binding projects/p1/secrets/s1 .*roles/secretmanager.secretAccessor" "$T/log" && grep -q "secrets add-iam-policy-binding projects/other-proj/secrets/s2" "$T/log" && ! grep -q "projects add-iam-policy-binding.*secretmanager" "$T/log"'
+ok "the github token reaches the box on stdin, never argv, metadata or output" '! grep -q "fake-repo-token-value" "$T/log" "$T/out" "$T/boxes/$ID.json" && grep -q "verdict=box_step_ok .*step=github: mixpeek/mixpeek push token on the box" "$T/out"'
+ok "a github grant is not a cloud IAM binding" '! grep -q "iam-policy-binding.*github" "$T/log"'
+: > "$T/log"; python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
+ok "every ending removes the secret bindings" 'grep -q "secrets remove-iam-policy-binding projects/p1/secrets/s1" "$T/log" && grep -q "secrets remove-iam-policy-binding projects/other-proj/secrets/s2" "$T/log"'
+ok "the receipt lists the grants and no token" 'tail -1 "$T/boxes/receipts.jsonl" | grep -q "secret:s1" && tail -1 "$T/boxes/receipts.jsonl" | grep -q "github:mixpeek/mixpeek:push" && ! grep -q fake-repo-token-value "$T/boxes/receipts.jsonl"'
+ok "a malformed secret or github grant is refused" '! python3 "$BOX" up --goal g --grant "secret:bad name" --dry-run >/dev/null 2>&1 && ! python3 "$BOX" up --goal g --grant github:nope:admin --dry-run >/dev/null 2>&1'
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

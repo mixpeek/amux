@@ -199,6 +199,22 @@ here, and how many Claude accounts are signed in against the local count. `--jso
 `--bare` makes the old empty machine (Debian, startup script only). `--no-accounts` (or
 `AMUX_BOX_CLAUDE_ACCOUNTS=0`) skips the Claude sign-ins.
 
+## Your files, repos, secrets and GitHub access
+
+Added 2026-12-14 (owner: "How does it work with a local disk? I have tons of files locally", and
+mxp-tubescience's request for one secret and one repository).
+
+| Flag | What the box gets | How |
+|---|---|---|
+| `--dir PATH[:DEST]` | a local folder at `~/DEST` | git's view of a repo (tracked plus untracked, minus ignored), never a credential-shaped file. Up to `AMUX_BOX_TUNNEL_MAX_MB` (1024) over the IAP session; above it through a bucket in the box's project that only the box's account reads, deleted after the transfer and again by teardown |
+| `--repo OWNER/NAME[:DEST]` | a clone at `~/DEST` | an installation token limited to those repositories with contents:read, sent on stdin and used as a git header from the process environment; no clone keeps it |
+| `--grant secret:NAME[@PROJECT]` | read access to that one Secret Manager secret | `secretAccessor` bound on the secret itself. A name that does not exist is refused before anything is made. Removed at every ending and listed in the receipt |
+| `--grant github:OWNER/REPO:read\|push` | git access to that one repository | an installation token for that repository (contents read, or contents and pull requests write for push), sent over SSH stdin to a 0600 file read by a git credential helper scoped to that repository's URL. Never in metadata, a command line, a log or the receipt. It lasts an hour; the reaper renews it every 40 minutes while the box runs, and it dies with the box |
+
+`amux box pull ID PATH [--dest DIR]` brings a path from the box's home back here, and never
+writes over an existing folder without `--force`. `amux box provision ID --only files --dir ...`
+or `--only github` adds to a running box.
+
 ## Spend
 
 - **Spot by default.** `--standard` gives an on-demand machine.
