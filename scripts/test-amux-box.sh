@@ -478,7 +478,9 @@ ok "pull never writes over an existing folder without --force" '[[ $rc != 0 ]] &
 python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
 # 16. One secret and one repo (owner via mxp-tubescience, 2026-12-14).
+n_before=$(ls "$T"/boxes/box-*.json 2>/dev/null | wc -l)
 FAKE_NO_SECRET=1 up_host --no-accounts --grant secret:nope --check "exit 1"
+ok "a refused secret leaves no box record behind (review F1/F2)" '[[ $(ls "$T"/boxes/box-*.json 2>/dev/null | wc -l) == "$n_before" ]]'
 ok "a secret that does not exist is refused before anything is made" '[[ $(cat "$T/rc") != 0 ]] && grep -q "no such secret" "$T/out" && ! grep -q "instances create\|service-accounts create" "$T/log"'
 AMUX_BOX_GITHUB_TOKEN_CMD="$T/bin/fake-mint" up_host --no-accounts --grant secret:s1 --grant secret:s2@other-proj --grant github:mixpeek/mixpeek:push --check "exit 1"; ID=$(box_id)
 ok "secret grants bind secretAccessor on each named secret only" 'grep -q "secrets add-iam-policy-binding projects/p1/secrets/s1 .*roles/secretmanager.secretAccessor" "$T/log" && grep -q "secrets add-iam-policy-binding projects/other-proj/secrets/s2" "$T/log" && ! grep -q "projects add-iam-policy-binding.*secretmanager" "$T/log"'

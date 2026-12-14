@@ -492,6 +492,13 @@ def cmd_up(a):
     spot = not a.standard
     disk_gb = int(env("AMUX_BOX_DISK_GB", "50"))
     grants = [parse_grant(s) for s in a.grant]
+    # A named secret must exist before ANYTHING is made or recorded (review F1/F2: checked after the
+    # box record was saved, a missing secret left a "creating" record that held a fixed account).
+    for gr in grants:
+        if gr["kind"] == "secret" and not a.dry_run and g.run(
+                ["secrets", "describe", secret_resource(gr, g.project), "--format=value(name)"], check=False, mutate=False) is None:
+            raise SystemExit(f"amux box: --grant secret:{gr['secret']} refused: no such secret in "
+                             f"{gr.get('secret_project') or g.project} (or this account cannot see it); nothing was created")
     check = a.check if a.check is not None else env("AMUX_GOAL_CHECK")
     q = quote(g, machine, spot, disk_gb)
     usd_day = round(q["usd_hour"] * 24, 2) if q.get("measured") else None
@@ -540,11 +547,6 @@ def cmd_up(a):
           "fixed_account": bool(fixed), "bare": bool(a.bare), "with_data": bool(a.with_data)}
     if not a.dry_run:
         save(st)
-    for gr in grants:
-        if gr["kind"] == "secret" and g.run(["secrets", "describe", secret_resource(gr, g.project), "--format=value(name)"],
-                                            check=False, mutate=False) is None and not a.dry_run:
-            raise SystemExit(f"amux box: --grant secret:{gr['secret']} refused: no such secret in "
-                             f"{gr.get('secret_project') or g.project} (or this account cannot see it); nothing was created")
     try:
         if not fixed:
             g.run(["iam", "service-accounts", "create", sa_name, f"--display-name=amux box {box_id}",
