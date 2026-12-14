@@ -699,6 +699,11 @@ jobs:
           set -uo pipefail
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
           bash scripts/test-cli-start-after-stop.sh
+      - name: start-all gets past a worker whose folder is gone
+        run: |
+          set -uo pipefail
+          command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; } || exit 1
+          bash scripts/test-cli-start-all-bad-dir.sh
       - name: the commit-intent manifest round-trips
         run: |
           set -uo pipefail

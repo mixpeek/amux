@@ -3648,7 +3648,10 @@ cmd_start_all() {
     fi
     # --detach is mandatory here (see (3) above). `|| true`-style capture keeps
     # one bad worker from taking down the other 55 (see (2) above).
-    if cmd_start "$name" --detach; then
+    # The subshell is load-bearing: cmd_start reports a bad worker with `die`,
+    # which is `exit 1`, and `if` does not catch an exit. Without it one deleted
+    # worktree ended start-all, and every later worker was never tried.
+    if ( cmd_start "$name" --detach ); then
       started=$((started + 1))
       # Stagger. `tmux new-session -d` returns immediately, so with no delay all
       # 56 agent processes begin their startup work in the same instant — and the
