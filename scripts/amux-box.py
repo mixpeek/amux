@@ -60,14 +60,46 @@ SIZES = {  # name -> machine type; any GCP machine type also works as --size
     "m": "n2-standard-8",
     "hm": "n2-highmem-8",
     "l": "n2-standard-16",
+    # GPU (owner, 2026-12-14): Google's G4, NVIDIA RTX PRO 6000 (Blackwell), one
+    # 96 GB GPU per 48 vCPUs. Measured in us-east1 that day: g4-standard-48 is
+    # about 3.40 USD/h on demand and 0.97 USD/h spot, GPU included in G4's rates.
+    "gpu": "g4-standard-48",
+    "gpu2": "g4-standard-96",
+    "gpu4": "g4-standard-192",
+    "gpu8": "g4-standard-384",
 }
+# Machine families that carry GPUs. A GPU machine cannot live-migrate, so it
+# stops for host maintenance, and it boots an image with the NVIDIA driver.
+GPU_FAMILIES = {"g4", "g2", "a2", "a3", "a4", "a4x"}
+# Families that take no Persistent Disk: they boot from Hyperdisk.
+HYPERDISK_FAMILIES = {"g4", "a3", "a4", "a4x"}
+# Deep Learning VM, CUDA 12.9 with NVIDIA driver 580 (Blackwell), Ubuntu 24.04.
+GPU_IMAGE = "projects/deeplearning-platform-release/global/images/family/common-cu129-ubuntu-2404-nvidia-580"
+
+
+def family(machine: str) -> str:
+    return machine.split("-", 1)[0]
+
+
+def is_gpu(machine: str) -> bool:
+    return family(machine) in GPU_FAMILIES
+
+
+def disk_type(machine: str) -> str:
+    return env("AMUX_BOX_DISK_TYPE") or ("hyperdisk-balanced" if family(machine) in HYPERDISK_FAMILIES else "pd-balanced")
 # Catalog name of each machine family's per-vCPU and per-GiB SKUs.
-FAMILY_SKU = {"e2": "E2", "n2": "N2", "n2d": "N2D AMD", "c2d": "C2D AMD", "c3": "C3", "t2d": "T2D AMD"}
+FAMILY_SKU = {"e2": "E2", "n2": "N2", "n2d": "N2D AMD", "c2d": "C2D AMD", "c3": "C3", "t2d": "T2D AMD", "g4": "G4", "g2": "G2"}
 COMPUTE_SERVICE = "6F81-5844-456A"
 PRICE_TTL_S = 86400
 HOURS_PER_MONTH = 730
 
 STARTUP = r"""#!/bin/bash
+# amux box: on a GPU machine, say whether the driver sees the GPU (Secure Boot can
+# refuse an unsigned module, which shows here as box_gpu_missing).
+if lspci 2>/dev/null | grep -qi nvidia; then
+  if nvidia-smi -L >/tmp/amux-box-gpu 2>&1; then logger -t amux-box "verdict=box_gpu_ready $(head -1 /tmp/amux-box-gpu)"
+  else logger -t amux-box "verdict=box_gpu_missing $(head -1 /tmp/amux-box-gpu)"; fi
+fi
 # amux box: power off after IDLE_MIN minutes with no login session and a quiet CPU.
 IDLE_MIN=$(curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/amux-box-idle-min || echo 30)
 TS_KEY=$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/amux-box-ts-key || true)
@@ -244,11 +276,17 @@ def quote(g: Gcloud, machine: str, spot: bool, disk_gb: int) -> dict:
         return {"measured": False, "why_unmeasured": f"price catalog unreadable: {e}"}
     pre = "Spot Preemptible " if spot else ""
     name = FAMILY_SKU[fam]
-    core = prices.get(f"{pre}{name} Instance Core running in Americas")
-    ram = prices.get(f"{pre}{name} Instance Ram running in Americas")
-    disk = prices.get("Balanced PD Capacity")
+    # The table holds only this region's SKUs. Most families are named "running
+    # in Americas", G4 by its region ("running in South Carolina"), so match the
+    # name up to "running in".
+    def sku(prefix: str):
+        hits = sorted(v for k, v in prices.items() if k.startswith(prefix))
+        return hits[0] if hits else None
+    core = sku(f"{pre}{name} Instance Core running in ")
+    ram = sku(f"{pre}{name} Instance Ram running in ")
+    disk = sku("Hyperdisk Balanced Capacity in ") if disk_type(machine) == "hyperdisk-balanced" else prices.get("Balanced PD Capacity")
     if core is None or ram is None or disk is None:
-        return {"measured": False, "why_unmeasured": f"catalog has no {pre}{name} core/ram SKU in {region}"}
+        return {"measured": False, "why_unmeasured": f"catalog has no {pre}{name} core/ram or disk SKU in {region}"}
     vcpus, ram_gb = shape
     usd_h = vcpus * core + ram_gb * ram + disk_gb * disk / HOURS_PER_MONTH
     return {"measured": True, "usd_hour": round(usd_h, 4), "vcpus": vcpus, "ram_gb": ram_gb,
@@ -417,7 +455,8 @@ def cmd_up(a):
                   "--metadata=" + ",".join(f"{k}={v}" for k, v in meta.items()),
                   f"--metadata-from-file=startup-script={script},amux-box-goal={goal_file}",
                   f"--provisioning-model={'SPOT' if spot else 'STANDARD'}", "--instance-termination-action=DELETE",
-                  f"--max-run-duration={ttl}s", f"--boot-disk-size={disk_gb}GB", "--boot-disk-type=pd-balanced",
+                  f"--max-run-duration={ttl}s", f"--boot-disk-size={disk_gb}GB", f"--boot-disk-type={disk_type(machine)}",
+                  *(["--maintenance-policy=TERMINATE"] if is_gpu(machine) else []),
                   # Resource-manager tags (security, 12-09): an IAM condition or deny
                   # exception can match a tag; it cannot match a label.
                   *([f"--resource-manager-tags={rm_tags}"] if rm_tags else []),
@@ -427,7 +466,8 @@ def cmd_up(a):
         if env("AMUX_BOX_SNAPSHOT"):
             create.append(f"--source-snapshot={env('AMUX_BOX_SNAPSHOT')}")
         else:
-            create.append(f"--image={env('AMUX_BOX_IMAGE', 'projects/debian-cloud/global/images/family/debian-12')}")
+            default_image = env("AMUX_BOX_GPU_IMAGE", GPU_IMAGE) if is_gpu(machine) else "projects/debian-cloud/global/images/family/debian-12"
+            create.append(f"--image={env('AMUX_BOX_IMAGE', default_image)}")
         g.run(create)
     except Exception as e:  # noqa: BLE001 - whatever failed, undo what was made and say what
         say(f"WARN verdict=box_create_failed id={box_id} error={e}")

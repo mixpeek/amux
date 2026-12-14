@@ -50,10 +50,29 @@ unset AMUX_GOAL_CHECK AMUX_BOX_CAP_CHECK AMUX_BOX_TAILSCALE_CLIENT_ID AMUX_BOX_T
 python3 - "$T/boxes/prices-us-east1.json" <<'EOF'
 import json, sys
 json.dump({"Spot Preemptible N2 Instance Core running in Americas": 0.02, "Spot Preemptible N2 Instance Ram running in Americas": 0.0025,
-           "N2 Instance Core running in Americas": 0.0316, "N2 Instance Ram running in Americas": 0.0042, "Balanced PD Capacity": 0.1}, open(sys.argv[1], "w"))
+           "N2 Instance Core running in Americas": 0.0316, "N2 Instance Ram running in Americas": 0.0042, "Balanced PD Capacity": 0.1,
+           # G4 is named by region, not "Americas" (catalog, 12-14).
+           "Spot Preemptible G4 Instance Core running in South Carolina": 0.01396, "Spot Preemptible G4 Instance Ram running in South Carolina": 0.001677,
+           "Hyperdisk Balanced Capacity in South Carolina": 0.09}, open(sys.argv[1], "w"))
 EOF
 up() { : > "$T/log"; python3 "$BOX" up --goal "run the bench, then stop" --ttl 4h --size m --grant bucket:b1:read --grant registry:us-east1/r1:push --owner bench-lane "$@" > "$T/out" 2>&1 && echo 0 > "$T/rc" || echo $? > "$T/rc"; }
 box_id() { sed -n 's/.*verdict=box_up id=\([^ ]*\).*/\1/p' "$T/out"; }
+
+# GPU (owner, 12-14): a gpu box is a G4 (RTX PRO 6000) that boots from Hyperdisk
+# (G4 takes no Persistent Disk), stops for host maintenance, boots the NVIDIA image,
+# and is priced from G4's own regional SKUs. A CPU box is unchanged.
+echo RUNNING > "$T/state"; up --check "exit 1" --size gpu
+create=$(grep "instances create" "$T/log")
+ok "a gpu box is a g4-standard-48 on Hyperdisk that stops for maintenance" \
+  '[[ "$create" == *"--machine-type=g4-standard-48"* && "$create" == *"--boot-disk-type=hyperdisk-balanced"* && "$create" == *"--maintenance-policy=TERMINATE"* ]]'
+ok "a gpu box boots the NVIDIA driver image" '[[ "$create" == *"--image=projects/deeplearning-platform-release/global/images/family/common-cu129-ubuntu-2404-nvidia-580"* ]]'
+ok "a gpu box is priced from G4 regional SKUs, disk on Hyperdisk" 'grep -qE "cost: [0-9.]+ USD/h" "$T/out" && ! grep -q "price unmeasured" "$T/out"'
+echo RUNNING > "$T/state"; up --check "exit 1"
+create=$(grep "instances create" "$T/log")
+ok "a cpu box keeps pd-balanced, live migration and Debian" \
+  '[[ "$create" == *"--boot-disk-type=pd-balanced"* && "$create" != *"maintenance-policy"* && "$create" == *"debian-12"* ]]'
+ok "the startup script reports whether the GPU driver loaded" 'grep -q "verdict=box_gpu_ready" "$BOX" && grep -q "verdict=box_gpu_missing" "$BOX"'
+
 
 # 1. Over its cap: refused before anything exists.
 AMUX_BOX_CAP_CHECK='echo "bench-lane at 104% of its daily cap"; exit 1' up

@@ -91,6 +91,29 @@ The account is deleted with the box. No secret reaches the box unless the goal b
 Sizes: `xs` e2-standard-2, `s` e2-standard-4, `m` n2-standard-8, `hm` n2-highmem-8,
 `l` n2-standard-16, or any machine type.
 
+GPU sizes (owner, 2026-12-14): `gpu` g4-standard-48, `gpu2` g4-standard-96, `gpu4`
+g4-standard-192, `gpu8` g4-standard-384. G4 is NVIDIA's RTX PRO 6000 (Blackwell): one
+96 GB GPU per 48 vCPUs and 180 GB of RAM. Measured in us-east1 on 12-14 from the Cloud
+Billing catalog, g4-standard-48 is about 3.40 USD an hour on demand and 0.97 spot; the
+GPU is inside G4's per-core and per-GB rates, so `amux box quote --size gpu` prices it.
+A GPU box differs from a CPU box in three ways, all automatic:
+
+- it boots from Hyperdisk Balanced (`hyperdisk-balanced`), because G4 takes no
+  Persistent Disk (`AMUX_BOX_DISK_TYPE` overrides);
+- it stops for host maintenance (`--maintenance-policy=TERMINATE`), because a GPU
+  machine cannot live-migrate;
+- it boots the Deep Learning VM image with CUDA 12.9 and NVIDIA driver 580
+  (`AMUX_BOX_GPU_IMAGE` overrides; `AMUX_BOX_IMAGE` still wins over both).
+
+Its startup logs `box_gpu_ready` with `nvidia-smi -L`, or `box_gpu_missing` when the
+driver did not load. Boxes boot with Secure Boot on; if the driver is refused there,
+`box_gpu_missing` says so on the first box, and turning Secure Boot off is the owner's call.
+
+What the owner sets, once: GPU quota for G4 in the project and region (often 0 until
+requested), and an `AMUX_BOX_CAP_CHECK` that admits a GPU box's quoted USD a day. G4 is
+in us-east1-b, the default zone, and most other US zones; spot capacity for GPUs is
+scarce at times, and `--standard` asks for an on-demand machine.
+
 ## What the account running it needs
 
 The account in `AMUX_BOX_ACCOUNT` needs these roles on the project:
