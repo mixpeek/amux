@@ -375,3 +375,25 @@ of the land gate there, rather than on this Mac at 93 percent memory, would take
 725 to 853 s to roughly 100 to 300 s by those numbers, and removes the memory stops. It means the
 gate ships the composed tree to another machine, which crosses the Mac-only boundary of the gate
 today. Is that move approved?
+
+### 2026-12-14, fourth audit: the gate linked 127 integration binaries to run 5 to 32
+
+Audit: land gate p50 997 s, p90 3451 s over 35 lands (2 under 120 s); slowest leg `rust`, p50 765 s.
+`rust_filter` has picked which amux-server integration binaries RUN since 12-12, but the first pass
+still built with `nextest run --workspace`, which compiles and links every one of them. The 00:40
+build on 12-14 wrote 127 integration executables, 28.4 GB (224 MB each), finishing over a 45 s span
+at the end of a 427 s leg whose filter named 5.
+
+Change: the first pass builds `-p <changed crates> --lib --bins --test <each binary the filter can
+run>` (`filter_scope`), and keeps `--workspace` for any clause or target name it cannot read. The
+lib-harness prebuild stays. Dependency features are identical for these selections (`cargo tree`,
+392 to 405 packages, no difference), and nextest accepts `!binary(=x)` for a binary it did not build.
+
+| integration binaries built per Rust land | before | after |
+|---|---|---|
+| filters of the last receipts | 127 | 5 to 32 |
+| executables written | 28.4 GB | about 1.1 to 7.2 GB (at 224 MB each) |
+
+The wall-clock gain is not measured yet. The 45 s link span is the visible part; compile time of the
+skipped test crates comes on top. The next audit's `legs_p50_s.rust` and the receipts give the after
+number; `verdict=rust_build_scoped` in the gate log shows the new path ran.

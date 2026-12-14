@@ -59,5 +59,24 @@ n2 = len(seen)
 g.nextest("tree", "(package(=amux-cli) & kind(test))")
 check(len(seen) - n2 == 1, "a pass with no unit tests prebuilds nothing")
 
+tree = tempfile.mkdtemp()
+for rel, body in [("crates/amux-server/Cargo.toml", '[package]\nname = "amux-server"\n'),
+                  ("crates/amux-server/src/lib.rs", ""), ("crates/amux-server/tests/a_guard.rs", ""),
+                  ("crates/amux-server/tests/board_api.rs", ""), ("crates/amux-server/tests/why_api/main.rs", ""),
+                  ("crates/amux-cli/Cargo.toml", '[package]\nname = "amux-cli"\n'),
+                  ("crates/amux-cli/src/main.rs", ""), ("crates/amux-cli/tests/version.rs", "")]:
+    os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
+    open(os.path.join(tree, rel), "w").write(body)
+srv = "(package(=amux-server) & kind(lib) & test(/^api::x::tests::/))"
+check(bs(srv + " | (package(=amux-server) & binary(=a_guard)) | (package(=amux-cli) & binary(=version))", tree)
+      == ["-p", "amux-cli", "-p", "amux-server", "--lib", "--test", "a_guard", "--test", "version"],
+      "a first pass builds the named packages' harness and only the binaries it can run")
+check(bs("(package(=amux-server) & kind(test) & !binary(=board_api))", tree)
+      == ["-p", "amux-server", "--test", "a_guard", "--test", "why_api"],
+      "kind(test) builds every test target but the excluded ones")
+check(bs("(package(=amux-server) & binary(=gone))", tree) == ["--workspace"], "a name with no target keeps the workspace")
+check(bs("(package(=amux-cli) & kind(lib))", tree) == ["--workspace"], "kind(lib) without a library keeps the workspace")
+check(bs(srv + " | (package(=amux-server) & deps(x))", tree) == ["--workspace"], "an unknown clause keeps the workspace")
+
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

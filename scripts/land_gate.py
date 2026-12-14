@@ -544,7 +544,55 @@ SAFE_CARGO = os.path.join(HERE, "safe-cargo.sh")
 BINARY_ID = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=[^)]*\)\)")
 
 
-def build_scope(expr):
+FILTER_CLAUSE = re.compile(r"\(package\(=([^)]+)\) & (?:binary\(=([^)]+)\)|kind\((lib|bin|test)\)"
+                           r"((?: & test\(/[^/]*/\))?(?: & !binary\(=[^)]+\))*))\)")
+
+
+def test_targets(tree, crate_dir):
+    """The integration test target names cargo discovers in one crate."""
+    tdir = os.path.join(tree, "crates", crate_dir, "tests")
+    names = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(tdir, "*.rs"))}
+    return names | {os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(tdir, "*", "main.rs"))}
+
+
+def filter_scope(expr, tree):
+    """build_scope for a first-pass filter (rust_filter's clauses): the
+    packages it names, their library harness, bins and only the integration
+    binaries it can run. `--workspace` compiled and linked all 127 of
+    amux-server's (28 GB of executables) to run 5 to 32 of them
+    (docs/design/cicd-two-minutes.md, 2026-12-14). None when unreadable."""
+    clauses = [c.strip() for c in expr.split(" | ")]
+    parsed = [FILTER_CLAUSE.fullmatch(c) for c in clauses]
+    if not tree or not all(parsed):
+        return None
+    dirs = {v: k for k, v in crate_pkgs(tree).items()}
+    pkgs, lib, bins, tests = set(), False, False, set()
+    for m in parsed:
+        pkg, binary, kind, rest = m.groups()
+        if pkg not in dirs:
+            return None
+        pkgs.add(pkg)
+        if binary:
+            if binary not in test_targets(tree, dirs[pkg]):
+                return None
+            tests.add(binary)
+        elif kind == "lib":
+            if not os.path.isfile(os.path.join(tree, "crates", dirs[pkg], "src", "lib.rs")):
+                return None
+            lib = True
+        elif kind == "bin":
+            bins = True
+        else:
+            tests |= test_targets(tree, dirs[pkg]) - set(re.findall(r"!binary\(=([^)]+)\)", rest))
+    if not (lib or bins or tests):
+        return None
+    out = [f for pkg in sorted(pkgs) for f in ("-p", pkg)]
+    out += ["--lib"] if lib else []
+    out += ["--bins"] if bins else []
+    return out + [f for t in sorted(tests) for f in ("--test", t)]
+
+
+def build_scope(expr, tree=None):
     """Cargo target flags that build only the test binaries `expr` names.
 
     `nextest run --workspace` compiles every test target of every crate before
@@ -558,7 +606,7 @@ def build_scope(expr):
     clauses = [c.strip() for c in expr.split(" | ")]
     ids = [m.group(1) for c in clauses if (m := BINARY_ID.fullmatch(c))]
     if not ids or len(ids) != len(clauses):
-        return ["--workspace"]
+        return filter_scope(expr, tree) or ["--workspace"]
     pkgs, flags = set(), []
     for bid in ids:
         pkg, _, target = bid.partition("::")
@@ -614,11 +662,10 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     # land whose lib-harness prebuild took 20 minutes reported a 5-minute rust leg
     # while the gate's wall clock said 70 (2026-12-13, docs/design/cicd-two-minutes.md).
     t0 = time.time()
-    scope = build_scope(expr)
+    scope = build_scope(expr, tree)
     if scope != ["--workspace"]:
         log("verdict=rust_build_scoped targets=%s" % " ".join(scope))
-    else:
-        prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
+    prebuild_lib_harnesses(cargo, tree, env, expr, timeout)
     prebuild_s = time.time() - t0
     if prebuild_s >= 5:
         log("verdict=rust_prebuild_secs prebuild_s=%d" % prebuild_s)
