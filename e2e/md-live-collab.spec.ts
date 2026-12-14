@@ -25,7 +25,7 @@ async function openLive(p: Page, path: string) {
   await p.goto('/');
   await p.waitForFunction(() => typeof (window as Win).openFilePreview === 'function');
   await p.evaluate(f => (window as Win).openFilePreview(f), path);
-  await p.waitForFunction(f => { const w = window as Win; return w._fileData && w._fileData.path === f; }, path, { timeout: 15_000 });
+  await p.waitForFunction(f => { const d = (window as Win).eval('typeof _fileData === "undefined" ? null : _fileData'); return !!d && d.path === f; }, path, { timeout: 15_000 });
   await p.evaluate(() => (window as Win)._mdxSetMode('edit', false));
   await p.waitForFunction(() => { const l = (window as Win).eval('_mdxLive'); return !!(l.h && l.h.isReady()); }, null, { timeout: 20_000 });
 }
