@@ -224,8 +224,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "craft_tools",
      "description": "One app's tools (names and a line each). Pass `tool` for that tool's full description and "
-                    "input schema. Most apps have open_file, save_file, list_commands, run_command, batch, "
-                    "export and screenshot: open a file, change it, save it, and look at the result as a PNG.",
+                    "input schema. Every app has list_commands, run_command, batch and agent_folders, and tools to "
+                    "open, save, export and render or screenshot its document; their names differ per app "
+                    "(FigCraft open_file/save_file, DeckCraft open_presentation/save_presentation/render_slide), "
+                    "so read the list first.",
      "inputSchema": {"type": "object", "properties": {
          "app": {"type": "string", "description": "An id from craft_apps, e.g. figcraft"},
          "tool": {"type": "string", "description": "One tool's name, for its full schema"}},
@@ -298,12 +300,19 @@ def dispatch(m):
 
 def main():
     threading.Thread(target=reaper, daemon=True).start()
+    running = []
     for line in sys.stdin:
         try:
             m = json.loads(line)
         except ValueError:
             continue
-        threading.Thread(target=dispatch, args=(m,), daemon=True).start()
+        t = threading.Thread(target=dispatch, args=(m,), daemon=True)
+        t.start()
+        running = [x for x in running if x.is_alive()] + [t]
+    # The client closed its side: let calls already started answer (each is
+    # bounded by its own deadline), then stop the apps.
+    for t in running:
+        t.join(CALL_TIMEOUT_S)
     for a in list(APPS.values()):
         a.stop("client_closed")
 

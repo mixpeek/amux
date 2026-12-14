@@ -168,10 +168,19 @@ class Proxy(unittest.TestCase):
         self.n = 0
 
     def tearDown(self):
-        self.p.stdin.close()
+        if not self.p.stdin.closed:
+            self.p.stdin.close()
         self.p.wait(10)
         shutil.rmtree(self.home, ignore_errors=True)
         shutil.rmtree(self.work, ignore_errors=True)
+
+    def test_calls_in_flight_still_answer_after_the_client_closes(self):
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "craft_tools", "arguments": {"app": "figcraft"}}}]
+        self.p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs))
+        self.p.stdin.close()
+        ids = [json.loads(line)["id"] for line in self.p.stdout]
+        self.assertEqual(sorted(ids), [1, 2])
 
     def rpc(self, method, params=None):
         self.n += 1
