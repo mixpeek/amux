@@ -7056,3 +7056,14 @@ CARD: none (this lane's board is off); request MSG-154330
 SYMPTOM: `amux vault add` from inside amux-frustrations answered "this request names worker 'amux-frustrations' without that worker's token" while AMUX_WORKER_TOKEN was set. Ten queued resume calls ran start_session one after another: the first started Claude at 16:01:15Z with token A; the second minted token B over the lane's hash at 16:01:22Z, then logged start_found_live_worker and launched nothing. The live worker kept A, which matched no hash. 11 lanes log worker_identity_would_refuse; report mode lets those requests through everywhere except the vault's worker path, which needs a valid token.
 COST: no long-running worker could store a secret it minted (the owner asked for workers to create vault entries, MSG-154330), and the refusal told it to restart, which only holds until the next duplicate start.
 FIX: start_session reads the lane's hash before minting, and restore_hash puts it back when the start finds the agent alive and launches nothing (verdict worker_token_kept_for_live_worker). Test a_start_that_launches_nothing_keeps_the_running_workers_token. A lane already stale recovers at its next real launch.
+
+## amux cdp type reported "Typed N characters" while nothing editable had focus
+AREA: browser
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-14
+SESSION: mxp-tubescience
+CARD: AF-1884
+SYMPTOM: After the owner approved OUT-25 (a Slack direct message), the worker clicked the composer with `amux cdp click` ("Clicked <DIV>") and typed it with `amux cdp type`, which answered "Typed N characters" each time. The composer read back empty (0 of 1071 characters) twice. A script click does not move focus into a rich editor, so the text went to <body>, and Input.insertText answers {} whether or not anything took it.
+COST: the approved message was not sent; the owner sent it by hand, and the worker could not confirm where it landed. Only the worker's own read-back stopped a false "sent".
+FIX: `type` refuses when nothing editable has focus (cdp_type_no_focus) and fails when the focused field did not grow (cdp_type_not_landed); focus inside an iframe types and says it is unverified. `click <selector>` focuses the field it was aimed at, or the editable inside the wrapper it clicked. skills/chrome-cdp/scripts/cdp-type.test.mjs, run by checks; removing either check fails its test by name.

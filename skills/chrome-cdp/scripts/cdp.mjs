@@ -562,8 +562,11 @@ async function netStr(cdp, sid) {
   ).join('\n');
 }
 
-// Click element by CSS selector
-async function clickStr(cdp, sid, selector) {
+// Click element by CSS selector. A script click does not move focus, so a
+// click on a text field (or the wrapper around a rich editor, as Slack's
+// composer is) left focus where it was and the next `type` went nowhere.
+// Focus the field the click was aimed at, and say which one.
+export async function clickStr(cdp, sid, selector) {
   if (!selector) throw new Error('CSS selector required');
   const expr = `
     (function() {
@@ -571,13 +574,19 @@ async function clickStr(cdp, sid, selector) {
       if (!el) return { ok: false, error: 'Element not found: ' + ${JSON.stringify(selector)} };
       el.scrollIntoView({ block: 'center' });
       el.click();
-      return { ok: true, tag: el.tagName, text: el.textContent.trim().substring(0, 80) };
+      const editable = e => e && (e.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.tagName));
+      let focused = null;
+      if (!editable(document.activeElement)) {
+        const field = editable(el) ? el : el.querySelector('[contenteditable="true"], textarea, input:not([type=hidden])');
+        if (field) { field.focus(); if (document.activeElement === field) focused = field.tagName; }
+      }
+      return { ok: true, tag: el.tagName, text: el.textContent.trim().substring(0, 80), focused };
     })()
   `;
   const result = await evalStr(cdp, sid, expr);
   const r = JSON.parse(result);
   if (!r.ok) throw new Error(r.error);
-  return `Clicked <${r.tag}> "${r.text}"`;
+  return `Clicked <${r.tag}> "${r.text}"` + (r.focused ? `; focused the <${r.focused}> field` : '');
 }
 
 // Click at CSS pixel coordinates using Input.dispatchMouseEvent
@@ -593,11 +602,38 @@ async function clickXyStr(cdp, sid, x, y) {
   return `Clicked at CSS (${cx}, ${cy})`;
 }
 
-// Type text using Input.insertText (works in cross-origin iframes, unlike eval)
-async function typeStr(cdp, sid, text) {
+// What has focus and how much it holds: the field `type` writes into.
+const FOCUS_PROBE = `(() => {
+  const a = document.activeElement;
+  if (!a || a === document.body || a === document.documentElement) return { editable: false, tag: a ? a.tagName : null };
+  if (a.tagName === 'IFRAME') return { frame: true, tag: 'IFRAME' };
+  const field = /^(INPUT|TEXTAREA)$/.test(a.tagName);
+  const v = field ? a.value : a.innerText;
+  return { editable: field || a.isContentEditable, tag: a.tagName, len: (v || '').length };
+})()`;
+
+// Type text using Input.insertText (works in cross-origin iframes, unlike eval).
+// insertText answers {} whether or not anything took the text, so `type`
+// reported "Typed N characters" into a page whose focus was on <body>: on
+// 12-14 a worker typed an owner-approved Slack message six times into a
+// composer that read back empty (mxp-tubescience, OUT-25). It now refuses
+// when nothing editable has focus, and fails when the focused field did not
+// grow. Focus inside an iframe cannot be read from here and says so.
+export async function typeStr(cdp, sid, text) {
   if (text == null || text === '') throw new Error('text required');
+  const before = JSON.parse(await evalStr(cdp, sid, FOCUS_PROBE));
+  if (!before.frame && !before.editable) {
+    throw new Error(`nothing editable has focus (focus is on ${before.tag || 'nothing'}), so the text would go nowhere. `
+      + 'Focus the field first: click <selector> on the field, or clickxy on it (verdict=cdp_type_no_focus)');
+  }
   await cdp.send('Input.insertText', { text }, sid);
-  return `Typed ${text.length} characters`;
+  if (before.frame) return `Typed ${text.length} characters into a frame (not verified: focus is inside an iframe)`;
+  const after = JSON.parse(await evalStr(cdp, sid, FOCUS_PROBE));
+  if (!after.editable || !(after.len > before.len)) {
+    throw new Error(`typed ${text.length} characters but the focused <${before.tag}> did not take them `
+      + `(length ${before.len} -> ${after.editable ? after.len : 'focus lost'}) (verdict=cdp_type_not_landed)`);
+  }
+  return `Typed ${text.length} characters into <${after.tag}> (length ${before.len} -> ${after.len})`;
 }
 
 // Load-more: repeatedly click a button/selector until it disappears
