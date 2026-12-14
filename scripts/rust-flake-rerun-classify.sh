@@ -5,7 +5,11 @@
 # A job is re-runnable when it is an e2e job (a flaky spec), or when its log
 # shows the nextest test archive failed to unpack: the artifact arrived
 # truncated ("incomplete frame"), so not one test ran and the failure says
-# nothing about the code (run 40314557922, shard 3, 2026-10-26). The `test`
+# nothing about the code (run 40314557922, shard 3, 2026-10-26). A job the
+# hosted runner was shut down under ("The runner has received a shutdown
+# signal", exit 143) ran nothing either: 22 of 39 test-build compiles on main
+# from 12-13 to 12-14 died that way 5 to 6 min in, and none was re-run
+# (AF-1873). The `test`
 # job only aggregates the shards, so it is excused when every other failed
 # job is. Anything else (compile, clippy, a unit test) is never re-run.
 #
@@ -23,8 +27,11 @@ while IFS=$'\t' read -r id name; do
     e2e*) excused="$excused$name(e2e);"; continue ;;
     test) aggregate=1; continue ;;
   esac
-  if fetch_log "$id" | grep -q 'failed to unpack .*target/'; then
+  log=$(fetch_log "$id")
+  if printf '%s' "$log" | grep -q 'failed to unpack .*target/'; then
     excused="$excused$name(archive_unpack);"
+  elif printf '%s' "$log" | grep -qF 'The runner has received a shutdown signal'; then
+    excused="$excused$name(runner_shutdown);"
   else
     blocking="$blocking$name;"
   fi
