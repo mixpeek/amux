@@ -239,6 +239,38 @@ pub(crate) fn env_val(ctx: &SocialCtx, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// The longest X post an account may send. X counts 280 for an account
+/// without Premium and 25,000 for one with it; amux cannot read which an
+/// account has, so the owner names the Premium accounts in
+/// `AMUX_SOCIAL_X_LONG_ACCOUNTS` (comma-separated amux account names, e.g.
+/// `ethan`). Owner, 2026-12-14: "Why can't amux scheduler take that? I have a
+/// Premium account" (a 1,221-character post for ethan was refused at 280).
+pub(crate) const X_MAX_CHARS: usize = 280;
+pub(crate) const X_PREMIUM_MAX_CHARS: usize = 25_000;
+pub(crate) fn x_max_chars(ctx: &SocialCtx, account: &str) -> usize {
+    let account = account.trim().to_ascii_lowercase();
+    let long = env_val(ctx, "AMUX_SOCIAL_X_LONG_ACCOUNTS").unwrap_or_default();
+    if !account.is_empty() && long.split(',').any(|a| a.trim().to_ascii_lowercase() == account) {
+        X_PREMIUM_MAX_CHARS
+    } else {
+        X_MAX_CHARS
+    }
+}
+
+/// The over-limit refusal, naming the switch when it is the 280 limit.
+pub(crate) fn x_too_long(ctx: &SocialCtx, account: &str, n: usize) -> Option<String> {
+    let max = x_max_chars(ctx, account);
+    (n > max).then(|| {
+        tracing::info!(target: "amux::social", account, n, max, verdict = "x_post_too_long", measured = true, n_considered = 1,
+            "an X post is over its account's limit");
+        if max == X_MAX_CHARS {
+            format!("an X post is at most {max} characters; this one is {n}. If {account:?} has X Premium, add it to AMUX_SOCIAL_X_LONG_ACCOUNTS (server.env or the Scope tab) for up to {X_PREMIUM_MAX_CHARS}")
+        } else {
+            format!("an X post is at most {max} characters for a Premium account; this one is {n}")
+        }
+    })
+}
+
 /// The account a platform posts as: the request's, else
 /// `AMUX_SOCIAL_<PLATFORM>_ACCOUNT` from server.env.
 pub(crate) fn account_for(ctx: &SocialCtx, platform: &str, requested: Option<&str>) -> Option<String> {

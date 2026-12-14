@@ -245,7 +245,6 @@ fn age(post: &Value) -> i64 {
 
 /// X's append size for a chunked media upload.
 const X_CHUNK: usize = 4 * 1024 * 1024;
-const X_MAX_CHARS: usize = 280;
 /// Polls of a media upload's processing state before giving up.
 const MAX_POLLS: usize = 120;
 
@@ -278,8 +277,8 @@ fn x_check(ctx: &SocialCtx, d: &Draft) -> Result<(), Failure> {
     if n == 0 {
         return Err(bad("an X post needs a caption"));
     }
-    if n > X_MAX_CHARS {
-        return Err(bad(format!("an X post is at most {X_MAX_CHARS} characters; this one is {n}")));
+    if let Some(why) = social::x_too_long(ctx, &d.account, n) {
+        return Err(bad(why));
     }
     let files = media(d);
     files_exist(&files)?;

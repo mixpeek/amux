@@ -685,8 +685,6 @@ fn x_account(ctx: &SocialCtx, account: &str) -> Result<XAccount, Failure> {
     }
 }
 const X_COMPOSE: &str = "https://x.com/compose/post";
-/// The limit for an account without Premium.
-const X_MAX_CHARS: usize = 280;
 const X_EDITOR: &str = "[role=dialog] [data-testid=tweetTextarea_0]";
 const X_POST_JS: &str = "(()=>{const b=document.querySelector('[role=dialog] [data-testid=tweetButton]');return b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'?b:null})()";
 
@@ -743,8 +741,8 @@ impl Publisher for X {
         if n == 0 {
             return Err(Failure::refused(StatusCode::BAD_REQUEST, "an X post needs a caption"));
         }
-        if n > X_MAX_CHARS {
-            return Err(Failure::refused(StatusCode::BAD_REQUEST, format!("an X post is at most {X_MAX_CHARS} characters; this one is {n}")));
+        if let Some(why) = social::x_too_long(ctx, &d.account, n) {
+            return Err(Failure::refused(StatusCode::BAD_REQUEST, why));
         }
         if !d.file.is_empty() && !std::path::Path::new(&d.file).is_file() {
             return Err(Failure::refused(StatusCode::BAD_REQUEST, format!("no such file: {}", d.file)));
@@ -852,6 +850,22 @@ mod x_tests {
         assert!(X.check(&amux, &draft("someone", "hello", None)).is_err(), "an unknown account is refused");
         assert!(X.check(&shut, &draft("ethan", "hello", None)).unwrap_err().error.contains("AMUX_SOCIAL_PUBLIC"));
         assert!(X.check(&shut, &draft("ethan", "hello", Some("draft"))).is_ok());
-        assert!(X.check(&open, &draft("ethan", &"x".repeat(X_MAX_CHARS + 1), None)).is_err());
+        assert!(X.check(&open, &draft("ethan", &"x".repeat(social::X_MAX_CHARS + 1), None)).is_err());
+    }
+
+    /// Owner, 2026-12-14: a Premium account posts long. Only the accounts named
+    /// in AMUX_SOCIAL_X_LONG_ACCOUNTS get 25,000; everyone else keeps 280, and
+    /// the refusal names the switch.
+    #[test]
+    fn a_premium_account_named_by_the_owner_posts_long() {
+        let long = "x".repeat(1221);
+        let plain = ctx(&[("AMUX_SOCIAL_PUBLIC", "1")]);
+        let why = X.check(&plain, &draft("ethan", &long, None)).unwrap_err().error;
+        assert!(why.contains("AMUX_SOCIAL_X_LONG_ACCOUNTS"), "{why}");
+        let premium = ctx(&[("AMUX_SOCIAL_PUBLIC", "1"), ("AMUX_SOCIAL_X_LONG_ACCOUNTS", " Ethan , other")]);
+        assert!(X.check(&premium, &draft("ethan", &long, None)).is_ok(), "a listed account takes a long post");
+        assert!(X.check(&premium, &draft("ethan", &"x".repeat(social::X_PREMIUM_MAX_CHARS + 1), None)).is_err());
+        let amux = ctx(&[("AMUX_SOCIAL_PUBLIC", "1"), ("AMUX_X_AMUX_HANDLE", "@AmuxHQ"), ("AMUX_SOCIAL_X_LONG_ACCOUNTS", "ethan")]);
+        assert!(X.check(&amux, &draft("amux", &long, None)).is_err(), "an account not on the list keeps 280");
     }
 }
