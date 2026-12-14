@@ -123,6 +123,8 @@ jobs:
         run: bash scripts/test-land-ssh-keepalive.sh
       - name: amux box makes a private, expiring, narrowly granted machine and removes all of it
         run: bash scripts/test-amux-box.sh
+      - name: amux export --no-workers leaves workers, cards and schedules out
+        run: python3 scripts/test-amux-export-no-workers.py
       # A strained Mac gets a polite deploy build (nice 10, half the cores).
       - name: deploy build yields on a strained host
         run: bash scripts/test-deploy-strained-yield.sh
