@@ -176,5 +176,28 @@ echo "6. the holder's batch precheck takes no slot and waits on no memory"
 ok "_land_precheck_exec does not admit" '! declare -f _land_precheck_exec | grep -q _land_precheck_admit'
 ok "_land_precheck does" 'declare -f _land_precheck | grep -q _land_precheck_admit'
 
+echo "7. a granted --priority land skips the critical wait and goes first for a slot (meta, 12-14)"
+export AMUX_LAND_PRECHECK_SLOTS=1
+rm -f "$D"/slot-* "$D"/wait-*; : > "$log"; t0=$(date +%s)
+( priority=1; AMUX_LAND_GUARD_LEVEL_CMD="echo critical" AMUX_LAND_PRECHECK_MEM_WAIT_S=30 _land_precheck_admit me "$log" enqueue; _land_precheck_release )
+ok "it does not wait for the critical machine (verdict=land_precheck_priority_skips_mem_wait)" '[ $(( $(date +%s) - t0 )) -le 5 ] && grep -q "verdict=land_precheck_priority_skips_mem_wait" "$log"'
+ok "and land.log names it as a priority land (verdict=land_precheck_priority_first)" 'grep -q "verdict=land_precheck_priority_first" "$log"'
+admit_prio_bg() { # like admit_bg, as a --priority land
+  bash -c 'source "$1"; set +e; priority=1; _land_precheck_admit me "$2" enqueue; echo "got=$_LAND_PC_SLOT $(date +%s%N)" > "$3"; sleep 3; _land_precheck_release' _ "$ROOT/amux" "$log" "$1" &
+}
+sleep 60 & h7=$!
+ln -s "$h7@$(_land_pstart $h7)" "$D/slot-1"
+export AMUX_LAND_PRECHECK_MEM_WAIT_S=0
+admit_bg "$TMP/g7plain"; w7a=$!
+sleep 2
+admit_prio_bg "$TMP/g7prio"; w7b=$!
+sleep 2
+kill "$h7"; wait "$h7" 2>/dev/null
+for _ in $(seq 1 10); do [ -s "$TMP/g7prio" ] && break; sleep 1; done
+ok "the later priority land takes the freed slot first" '[ -s "$TMP/g7prio" ] && [ ! -s "$TMP/g7plain" ]'
+wait "$w7a" "$w7b" 2>/dev/null
+ok "the ordinary waiter runs after it" '[ -s "$TMP/g7plain" ]'
+rm -f "$D"/slot-* "$D"/wait-*
+
 echo "test-land-precheck-bounds: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

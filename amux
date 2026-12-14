@@ -10119,6 +10119,21 @@ _land_precheck_admit() {
     printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck runs at once: this ticket heads the queue, so it takes no slot and waits on no memory (verdict=land_precheck_head_runs)" >> "$log"
     return 0
   fi
+  # A GRANTED --priority LAND GOES FIRST HERE TOO (mixpeek-meta-worker, 12-14
+  # 18:0xZ). Priority ordered the merge queue only: mixpeek-cicd-lag's granted
+  # land, due before an always_on entry expired at 18:00:00Z, waited 600 s on
+  # a critical machine and then sat at place 10 of 10 for a precheck slot,
+  # missed 18:00Z, and main's floors check read red until it landed. A
+  # priority land (cmd_land's priority, or a queued 000... ticket, read
+  # through bash's dynamic scope) skips the critical wait and its slot ticket
+  # sorts ahead of every other waiter, rechecks included. It still takes a
+  # slot, so the machine's bound on prechecks running at once holds.
+  local _prio=0
+  if [ -n "${q:-}" ] && [ -n "${tname:-}" ]; then
+    case "$tname" in 000*) _prio=1 ;; esac
+  elif [ "${priority:-0}" = 1 ]; then
+    _prio=1
+  fi
   while [ "$mw" -gt 0 ]; do
     if _land_pc_is_head; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck stops waiting: this ticket now heads the queue (verdict=land_precheck_head_runs)" >> "$log"
@@ -10130,6 +10145,10 @@ _land_precheck_admit() {
     fi
     lvl="$(_land_guard_level)"
     [ "$lvl" = critical ] || break
+    if [ "$_prio" = 1 ]; then
+      printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck does not wait for the critical machine: this is a granted --priority land (verdict=land_precheck_priority_skips_mem_wait)" >> "$log"
+      break
+    fi
     if [ $(( $(date +%s) - t0 )) -ge "$mw" ]; then
       printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck waited ${mw}s for the machine to leave critical and runs anyway (verdict=land_precheck_mem_bound_passed)" >> "$log"
       break
@@ -10156,6 +10175,9 @@ _land_precheck_admit() {
   # keep arrival order among themselves.
   local _pfx="wait-"
   case "$phase" in recheck|skip-recheck) _pfx="wait-0-" ;; esac
+  # A priority ticket is wait--<ts>-<pid>: the second '-' sorts below the '0'
+  # of both other forms, so it is first in line; priorities keep arrival order.
+  [ "$_prio" = 1 ] && _pfx="wait--"
   _LAND_PC_WAIT="$d/${_pfx}$(printf '%012d' "$(date +%s)")-$$"
   ln -sfn "$mine" "$_LAND_PC_WAIT" 2>/dev/null || _LAND_PC_WAIT=""
   while :; do
@@ -10180,6 +10202,7 @@ _land_precheck_admit() {
         if ln -s "$mine" "$f" 2>/dev/null; then
           _LAND_PC_SLOT="$f"; _land_pc_wait_drop
           [ -z "$said" ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s, at place $place of $live_w in line$([ "$_pfx" = wait-0- ] && printf ', ahead of first prechecks as a recheck') (verdict=land_precheck_slot_taken)" >> "$log"
+          [ "$_prio" != 1 ] || printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$me" "$phase precheck took slot $i of $n after $(( $(date +%s) - t0 ))s as a granted --priority land, ahead of every other waiter (verdict=land_precheck_priority_first)" >> "$log"
           return 0
         fi
       done
