@@ -24,8 +24,17 @@ function seed(home: string, lane: string) {
   const live = `box-${lane}-aaaaaa`, ended = `box-${lane}-bbbbbb`;
   fs.writeFileSync(path.join(dir, `${live}.json`), JSON.stringify({
     id: live, owner: lane, goal: 'run the bench', state: 'running', machine: 'n2-standard-8', spot: true, zone: 'us-east1-b',
-    created: now - 7200, expires: now + 5400, transport: 'iap', check: 'test -f done', quote: { measured: true, usd_hour: 0.5 },
+    created: now - 7200, expires: now + 5400, ttl_s: 12600, transport: 'iap', check: 'test -f done', quote: { measured: true, usd_hour: 0.5 },
     last_seen: { at: now - 60, status: 'RUNNING' },
+    grants: [{ kind: 'secret', secret: 'hf-token' }, { kind: 'github', repo: 'mixpeek/mixpeek', mode: 'push' }],
+    last_verify: { ok: false, at: now - 300, checks: [
+      { name: 'door ready over the tunnel (/_door/status, the amux.io/start check)', ok: true, detail: '' },
+      { name: 'no public IP', ok: true, detail: '' },
+      { name: 'claude CLI installed', ok: true, detail: 'installed' },
+      { name: 'Claude accounts signed in', ok: true, detail: '8 of 8' },
+      { name: 'grok CLI installed', ok: true, detail: 'installed' },
+      { name: 'grok signed in as it is here', ok: false, detail: 'box: no; here: signed in' }],
+      providers: { claude_accounts: { signed_on_box: 8, local: 8 } } },
   }));
   const receipt = { id: ended, owner: lane, goal: 'old bench', why: 'goal_met', machine: 'e2-standard-2', spot: true, hours: 1.5, usd: 0.12,
     started: now - 9000, ended: now - 3600, cleanup_errors: [] };
@@ -74,18 +83,37 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     await expect(body.locator('section', { has: page.locator(`.box-card[data-box="${s.live}"]`) }).locator('h3')).toContainText(s.group);
     await expect(card).toContainText('run the bench');
     await expect(card).toContainText(/1 h (2[89]|30) min left/);
-    await expect(card).toContainText('$1.00 so far');
+    await expect(card).toContainText('$0.50/h · $1.00 so far');
+    await expect(card).toContainText('n2-standard-8 · spot · us-east1-b · IAP');
+    await expect(card.locator('.box-bar')).toBeVisible();
+    await expect(card.locator('.box-idle')).toHaveAttribute('title', /no login session and load under 0\.3/);
+    // Health chips from the last verify; the red one says what failed.
+    await expect(card.locator('[data-chip="ready"]')).toHaveClass(/active/);
+    await expect(card.locator('[data-chip="claude"]')).toHaveText(/claude 8\/8/);
+    await expect(card.locator('[data-chip="codex"]'), 'a provider the verify never checked is not red').toHaveClass(/idle/);
+    await expect(card.locator('[data-chip="grok"]')).toHaveClass(/box-fail/);
+    await card.locator('[data-chip="grok"]').click();
+    await expect(page.locator('#modal-backdrop.open')).toContainText('box: no; here: signed in');
+    await page.locator('#modal-backdrop.open').getByRole('button', { name: 'OK' }).click();
+    // Grants expand to their receipt labels.
+    await card.getByRole('button', { name: 'grants: 2' }).click();
+    await expect(card.locator('.box-grant-list')).toContainText('secret:hf-token');
+    await expect(card.locator('.box-grant-list')).toContainText('github:mixpeek/mixpeek:push');
     await page.screenshot({ path: info.outputPath('boxes-tab.png'), fullPage: false });
-    await expect(card).toContainText('IAP tunnel');
-    await expect(card).toContainText('RUNNING');
-    await expect(card.locator('code')).toHaveText(`amux box ssh ${s.live}`);
-    for (const name of ['Verify', 'Run command', 'Stop']) await expect(card.getByRole('button', { name })).toBeVisible();
-    // An ended box has no actions, and its receipt is listed.
+    for (const name of ['Open', 'Open in window', 'Files', 'Extend', 'Stop']) await expect(card.getByRole('button', { name, exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Extend' }), 'Extend is not built: it says so rather than doing nothing').toBeDisabled();
+    // Ended boxes fold into one line under Running; their cards show under Ended.
+    await expect(body.locator(`.box-card[data-box="${s.ended}"]`)).toHaveCount(0);
+    await expect(body.locator('.box-ended-line')).toContainText(/Ended \(last 7 days\) \d+ boxes/);
+    await body.locator('.box-ended-line').getByRole('button', { name: 'Receipts' }).click();
+    await expect(body.locator('.pol-rec', { hasText: s.ended })).toContainText('$0.12');
+    await expect(page.locator('#box-spend')).toContainText(/\$\d+\.\d\d\/day/);
+    await page.locator('#box-state').selectOption('ended');
     const old = body.locator(`.box-card[data-box="${s.ended}"]`);
     await expect(old).toHaveClass(/ended/);
     await expect(old.getByRole('button', { name: 'Stop' })).toHaveCount(0);
     await expect(old).toContainText('Ended (goal_met) after 1.5 h, $0.12');
-    await expect(body.locator('.pol-rec', { hasText: s.ended })).toContainText('$0.12');
+    await page.locator('#box-state').selectOption('running');
     // Stop asks first; cancelling sends nothing.
     let posted = 0;
     page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/boxes/')) posted++; });
@@ -96,6 +124,12 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     // A re-render (the 15 s poll's path) keeps the card.
     await page.evaluate(() => (window as any)._boxLoad());
     await expect(card).toContainText('$1.00 so far');
+    const listed = await call(page, 'GET', `/api/boxes?worker=${lane}`);
+    const rec = listed.body.boxes.find((b: any) => b.id === s.live);
+    expect(rec.grant_labels).toEqual(['secret:hf-token', 'github:mixpeek/mixpeek:push']);
+    expect(rec.health.measured).toBe(true);
+    expect(listed.body.totals.usd_day, 'one running box at $0.50/h').toBe(12);
+    expect((await call(page, 'GET', `/api/boxes?worker=${lane}&state=running`)).body.boxes.map((b: any) => b.id)).toEqual([s.live]);
 
     // Scoping uses the worker's own groups: a group or worker filter narrows; another one empties.
     const byGroup = await call(page, 'GET', `/api/boxes?group=${s.group}`);
@@ -137,7 +171,7 @@ test('on a phone the Boxes tab keeps one row of controls and the cards fit', asy
     await page.screenshot({ path: info.outputPath('boxes-tab-phone.png') });
     const bar = await page.locator('#boxes-list-bar').boundingBox();
     expect(bar!.height, 'one row of controls (44 px targets plus padding, under two rows)').toBeLessThanOrEqual(64);
-    for (const sel of ['#box-group', '#box-worker', '#boxes-list-bar .btn.primary']) {
+    for (const sel of ['#box-group', '#box-worker', '#box-state', '#boxes-list-bar .btn.primary']) {
       const b = await page.locator(sel).boundingBox();
       expect(b!.y + b!.height / 2, `${sel} sits in the one bar`).toBeLessThan(bar!.y + bar!.height);
       expect(b!.x + b!.width, `${sel} is on screen without scrolling the bar`).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -208,6 +242,7 @@ function getNoCookie(url: string): Promise<number> {
 }
 
 test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, and Back returns to the list', async ({ page }, info) => {
+  test.setTimeout(150_000); // a tunnel and a door sign-in, then a tunnel that fails: real waits, on a loaded host
   const home = String(info.project.metadata?.home || '');
   const lane = `pw-boxui-${info.project.name}-${Math.random().toString(36).slice(2, 7)}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
   const PW = 'pw-' + Math.random().toString(36).slice(2);
@@ -273,7 +308,8 @@ test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, a
       const back = await page.locator('#box-ui-back').boundingBox();
       expect(back!.height, '44 px touch target').toBeGreaterThanOrEqual(44);
       const frame = await page.locator('.box-ui-frame').boundingBox();
-      expect(frame!.width, 'the frame fills the width').toBeGreaterThanOrEqual(page.viewportSize()!.width - 2);
+      const tab = await page.locator('#box-ui').boundingBox();
+      expect(frame!.width, 'the frame fills the tab\'s width').toBeGreaterThanOrEqual(tab!.width - 2);
     }
     // Back returns to the list and hands the tunnel back.
     const released = page.waitForRequest(r => r.url().includes(`/api/boxes/${ok.id}/ui/release`));
@@ -299,3 +335,4 @@ test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, a
     for (const f of [...ok.files, ...bad.files, ...nopw.files]) fs.rmSync(f, { force: true });
   }
 });
+

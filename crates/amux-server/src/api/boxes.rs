@@ -99,6 +99,9 @@ pub(crate) fn read_boxes(home: &Path, dir: &Path) -> Vec<Value> {
             let ended = b["receipt"]["ended"].as_i64();
             let hours = ((ended.unwrap_or(now).min(expires) - created).max(0) as f64) / 3600.0;
             let usd_so_far = b["quote"]["usd_hour"].as_f64().map(|r| (r * hours * 100.0).round() / 100.0);
+            b["usd_hour"] = json!(b["quote"]["usd_hour"].as_f64());
+            b["grant_labels"] = json!(b["grants"].as_array().map(|g| g.iter().map(grant_label).collect::<Vec<_>>()).unwrap_or_default());
+            b["health"] = health_chips(&b["last_verify"]);
             b["groups"] = json!(super::scope::session_tags_of(home, &owner));
             b["left_s"] = json!(if live { (expires - now).max(0) } else { 0 });
             b["live"] = json!(live);
@@ -108,6 +111,58 @@ pub(crate) fn read_boxes(home: &Path, dir: &Path) -> Vec<Value> {
         .collect();
     out.sort_by_key(|b| std::cmp::Reverse(b["created"].as_i64().unwrap_or(0)));
     out
+}
+
+/// A grant as the receipt names it (scripts/amux-box.py `grant_label`): what was granted,
+/// never a token or a value.
+pub(crate) fn grant_label(gr: &Value) -> String {
+    let s = |k: &str| gr[k].as_str().unwrap_or("?").to_string();
+    let short = |k: &str| s(k).rsplit('.').next().unwrap_or("?").to_string();
+    match gr["kind"].as_str().unwrap_or("") {
+        "secret" => format!("secret:{}{}", s("secret"), gr["secret_project"].as_str().map(|p| format!("@{p}")).unwrap_or_default()),
+        "github" => format!("github:{}:{}", s("repo"), s("mode")),
+        "bucket" => format!("bucket:{}:{}", s("bucket"), short("role")),
+        "registry" => format!("registry:{}/{}:{}", s("location"), s("repo"), short("role")),
+        _ => format!("role:{}", s("role")),
+    }
+}
+
+/// The card's health chips from the box's last `amux box verify`: ready (the door answers),
+/// private (the network checks), and each provider signed in. `ok: null` is a chip the
+/// verify did not measure; a failing chip names its failing checks in `detail`.
+pub(crate) fn health_chips(v: &Value) -> Value {
+    let Some(checks) = v["checks"].as_array() else {
+        return json!({"measured": false, "why": "never verified", "at": Value::Null, "chips": []});
+    };
+    let chip = |key: &str, label: String, pick: &dyn Fn(&str) -> bool| {
+        let hit: Vec<&Value> = checks.iter().filter(|c| pick(c["name"].as_str().unwrap_or(""))).collect();
+        let failed: Vec<String> = hit.iter().filter(|c| c["ok"] != json!(true))
+            .map(|c| format!("{}{}", c["name"].as_str().unwrap_or(""), c["detail"].as_str().filter(|d| !d.is_empty()).map(|d| format!(": {d}")).unwrap_or_default()))
+            .collect();
+        json!({"key": key, "label": label, "ok": if hit.is_empty() { Value::Null } else { json!(failed.is_empty()) },
+               "n_considered": hit.len(), "detail": failed.join("; ")})
+    };
+    let mut chips = vec![
+        chip("ready", "ready".into(), &|n: &str| n.starts_with("door ready") || n == "amux answers on the box"),
+        chip("private", "private".into(), &|n: &str| matches!(n, "no public IP" | "the box sees no public IP" | "firewall: only IAP reaches tcp:22"
+            | "nothing but sshd listens off loopback" | "amux listens on loopback only" | "OS Login, no project SSH keys")),
+    ];
+    let p = &v["providers"];
+    for name in ["claude", "codex", "gemini", "grok"] {
+        let label = if name == "claude" {
+            let a = &p["claude_accounts"];
+            match (a["signed_on_box"].as_i64(), a["local"].as_i64()) {
+                (Some(s), Some(l)) => format!("claude {s}/{l}"),
+                _ => "claude".into(),
+            }
+        } else {
+            name.to_string()
+        };
+        let signed = format!("{name} signed in");
+        let installed = format!("{name} CLI installed");
+        chips.push(chip(name, label, &|n: &str| n.starts_with(&signed) || n == installed || (name == "claude" && n == "Claude accounts signed in")));
+    }
+    json!({"measured": true, "at": v["at"], "ok": v["ok"], "n_considered": checks.len(), "chips": chips})
 }
 
 fn read_receipts(dir: &Path) -> Vec<Value> {
@@ -130,13 +185,28 @@ async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
     let group = q.get("group").map(String::as_str).filter(|s| !s.is_empty());
     let all = read_boxes(&home, &dir);
     let n_considered = all.len();
-    let boxes: Vec<Value> = all.into_iter().filter(|b| matches(b, worker, group)).collect();
+    let state = q.get("state").map(String::as_str).filter(|s| !s.is_empty());
+    let scoped: Vec<Value> = all.into_iter().filter(|b| matches(b, worker, group)).collect();
+    // What runs now, for the spend line: whatever the state filter shows.
+    let usd_day: f64 = scoped.iter().filter(|b| b["live"] == json!(true)).filter_map(|b| b["usd_hour"].as_f64()).sum::<f64>() * 24.0;
+    let unpriced_live = scoped.iter().filter(|b| b["live"] == json!(true) && b["usd_hour"].is_null()).count();
+    let boxes: Vec<Value> = scoped.into_iter().filter(|b| match state {
+        Some("running") => b["live"] == json!(true),
+        Some("ended") => b["live"] != json!(true),
+        _ => true,
+    }).collect();
     let receipts: Vec<Value> = read_receipts(&dir)
         .into_iter()
         .filter(|r| worker.is_none_or(|w| r["owner"].as_str() == Some(w)))
         .filter(|r| group.is_none_or(|g| super::scope::session_tags_of(&home, r["owner"].as_str().unwrap_or("")).iter().any(|t| t == g)))
         .collect();
     let usd: f64 = receipts.iter().filter_map(|r| r["usd"].as_f64()).sum();
+    let week_ago = now_s() - 7 * 86400;
+    let week: Vec<&Value> = receipts.iter().filter(|r| r["ended"].as_i64().is_some_and(|e| e >= week_ago)).collect();
+    let cap = crate::integrations::computer::scoped(&home, worker.unwrap_or(""), "AMUX_BOX_FLEET_USD_DAY_MAX")
+        .and_then(|v| v.trim().parse::<f64>().ok());
+    let idle_min = crate::integrations::computer::scoped(&home, worker.unwrap_or(""), "AMUX_BOX_IDLE_MIN")
+        .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(30);
     let unpriced = receipts.iter().filter(|r| r["usd"].is_null()).count();
     let configured: Vec<&str> = BOX_KEYS
         .iter()
@@ -152,7 +222,12 @@ async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
         "boxes": boxes,
         "receipts": receipts,
         "totals": {"usd": (usd * 100.0).round() / 100.0, "receipts": receipts.len(), "unpriced": unpriced,
-                    "live": boxes.iter().filter(|b| b["live"] == json!(true)).count()},
+                    "live": boxes.iter().filter(|b| b["live"] == json!(true)).count(),
+                    "usd_day": (usd_day * 100.0).round() / 100.0, "usd_day_unpriced": unpriced_live, "cap_usd_day": cap,
+                    "ended_7d": {"boxes": week.len(), "hours": (week.iter().filter_map(|r| r["hours"].as_f64()).sum::<f64>() * 10.0).round() / 10.0,
+                                 "usd": (week.iter().filter_map(|r| r["usd"].as_f64()).sum::<f64>() * 100.0).round() / 100.0,
+                                 "unpriced": week.iter().filter(|r| r["usd"].is_null()).count()}},
+        "idle_min": idle_min,
         "configured": configured,
         "project_set": configured.contains(&"AMUX_BOX_PROJECT"),
     }))
@@ -336,6 +411,37 @@ mod tests {
         assert!(all.iter().filter(|b| matches(b, None, Some("mongo"))).all(|b| b["owner"] == "bench"));
         assert_eq!(all.iter().filter(|b| matches(b, Some("other"), None)).count(), 1);
         assert_eq!(all.iter().filter(|b| matches(b, None, Some("nope"))).count(), 0);
+    }
+
+    #[test]
+    fn health_chips_come_from_the_last_verify_and_name_what_failed() {
+        assert_eq!(health_chips(&Value::Null)["measured"], json!(false), "never verified: no chips, said so");
+        let v = json!({"ok": false, "at": 5, "checks": [
+            {"name": "door ready over the tunnel (/_door/status, the amux.io/start check)", "ok": true, "detail": ""},
+            {"name": "no public IP", "ok": true, "detail": ""},
+            {"name": "nothing but sshd listens off loopback", "ok": false, "detail": "0.0.0.0:80"},
+            {"name": "claude CLI installed", "ok": true, "detail": "installed"},
+            {"name": "Claude accounts signed in", "ok": true, "detail": "8 of 8"},
+            {"name": "grok CLI installed", "ok": true, "detail": ""},
+            {"name": "grok signed in as it is here", "ok": false, "detail": "box: no; here: signed in"}],
+            "providers": {"claude_accounts": {"signed_on_box": 8, "local": 8}}});
+        let h = health_chips(&v);
+        let by = |k: &str| h["chips"].as_array().unwrap().iter().find(|c| c["key"] == k).unwrap().clone();
+        assert_eq!(by("ready")["ok"], json!(true));
+        assert_eq!(by("private")["ok"], json!(false));
+        assert!(by("private")["detail"].as_str().unwrap().contains("0.0.0.0:80"));
+        assert_eq!(by("claude")["label"], json!("claude 8/8"));
+        assert_eq!(by("claude")["ok"], json!(true));
+        assert_eq!(by("grok")["ok"], json!(false));
+        assert_eq!(by("codex")["ok"], Value::Null, "a provider the verify never checked is unmeasured, not red");
+    }
+
+    #[test]
+    fn grants_read_as_their_receipt_labels() {
+        let g = [json!({"kind": "secret", "secret": "hf", "secret_project": "p2"}), json!({"kind": "github", "repo": "mixpeek/mixpeek", "mode": "push"}),
+                 json!({"kind": "bucket", "bucket": "b", "role": "roles/storage.objectAdmin"}), json!({"kind": "role", "role": "roles/viewer"})];
+        let l: Vec<String> = g.iter().map(grant_label).collect();
+        assert_eq!(l, vec!["secret:hf@p2", "github:mixpeek/mixpeek:push", "bucket:b:objectAdmin", "role:roles/viewer"]);
     }
 
     #[test]
