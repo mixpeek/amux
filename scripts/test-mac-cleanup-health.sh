@@ -132,6 +132,25 @@ check "the owner's real profile browser is kept"      alive "$(alive "$RCH")"
 check "a young temp-home browser is kept"             alive "$(alive "$YCH")"
 check "the summary counts one stopped"                yes   "$(has "$out" 'found 1, stopped 1')"
 
+echo "2b3. an orphaned repo script test is stopped; one whose gate is alive, a young one and a plain script are kept"
+spawn ST  "$FIX/script-test"
+spawn STP "$FIX/script-test-parented"
+spawn STY "$FIX/script-test-young"
+spawn SP  "$FIX/script-plain"
+{
+  printf '%s 1 %s 21:22:07 /bin/bash scripts/test-mac-cleanup-health.sh\n'    "$ST"  "$ME"
+  printf '%s 4242 %s 21:22:07 /bin/bash scripts/test-mac-cleanup-health.sh\n' "$STP" "$ME"
+  printf '%s 1 %s 05:00 /bin/bash scripts/test-mac-cleanup-tick.sh\n'         "$STY" "$ME"
+  printf '%s 1 %s 21:22:07 /bin/bash scripts/mac-cleanup-tick.sh\n'           "$SP"  "$ME"
+} > "$FIX/ps.orph"
+ORPHAN_PS_CMD="cat $FIX/ps.orph"
+reap_test_orphans 0 > "$FIX/orph.out"; out=$(cat "$FIX/orph.out")
+check "an orphaned script test is stopped"            gone  "$(alive "$ST")"
+check "a script test whose gate is alive is kept"     alive "$(alive "$STP")"
+check "a young orphaned script test is kept"          alive "$(alive "$STY")"
+check "a script that is not a test is kept"           alive "$(alive "$SP")"
+check "the summary counts one stopped"                yes   "$(has "$out" 'found 1, stopped 1')"
+
 echo "2c. background daemons: a listed one of ours at normal priority goes to background policy"
 {
   printf '87198 %s 58 270.0 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd\n' "$ME"
@@ -399,7 +418,7 @@ if [ "$(uname)" = Darwin ]; then
         AMUX_CLEANUP_AGENT_VOLUME_CMD="echo agent-volume: TestVol exists=no" AMUX_CLEANUP_UTIL_CMD=true \
         AMUX_CLEANUP_STATE_DIR="$FIX/tick" AMUX_CLEANUP_TARGET_ROOTS="$FIX/none" AMUX_CLEANUP_PURGE_CMD=true \
         AMUX_CLEANUP_CLAUDE_TMP_ROOT="$FIX/none" AMUX_CLEANUP_LANE_TMP_ROOT="$FIX/none" AMUX_CLEANUP_USER_TMP="$FIX/none" \
-        AMUX_CLEANUP_CHURN_ROOTS="$FIX/none" AMUX_CLEANUP_VM_LIST_CMD=true AMUX_CLEANUP_SESSIONS_CMD=false \
+        AMUX_CLEANUP_CHURN_ROOTS="$FIX/none" AMUX_CLEANUP_WORKTREE_ROOTS="$FIX/none" AMUX_CLEANUP_VM_LIST_CMD=true AMUX_CLEANUP_SESSIONS_CMD=false \
         AMUX_CLEANUP_AGENTS="" AMUX_CLEANUP_REPORT_GB=99999 AMUX_CLEANUP_HISTORY_CMD=true AMUX_CLEANUP_CARD_CMD=true \
         AMUX_CLEANUP_RECLAIM_TRIGGER_CMD="${RECLAIM_TRIGGER_STUB:-echo 204}" AMUX_CLEANUP_DEMOTE_PS_CMD=true AMUX_CLEANUP_ESCALATE_CMD=true bash "$TICK" --dry-run 2>&1)
   check "the tick prints the limits line"             yes   "$(has "$out" 'mac-cleanup: limits: open files 10/1000')"

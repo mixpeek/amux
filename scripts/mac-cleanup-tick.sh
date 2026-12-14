@@ -1430,6 +1430,12 @@ reap_test_orphans() { # <dry:0|1>
       # The owner's real profiles live under ~/.amux/playwright-auth and have
       # no /home/ component, so they cannot match.
       *"--user-data-dir="*"/amux-"*"/home/playwright-auth/profiles/"*) ;;
+      # A repo script test (bash scripts/test-*.sh) whose gate exited. The
+      # pre-push and land gates cap one at 600 s, so past TEST_ORPHAN_MIN it
+      # has no caller left. 2026-12-14: test-mac-cleanup-health.sh from an
+      # amux-local-gate scratch checkout spun one core for 21 h, reported each
+      # tick as a cpu hog and matched by no arm here.
+      *bash" "*"scripts/test-"*".sh"*) ;;
       *) continue ;;
     esac
     s=$(etime_secs "$et"); case "$s" in ''|*[!0-9]*) continue ;; esac
@@ -1444,7 +1450,7 @@ reap_test_orphans() { # <dry:0|1>
     printf '%s\tstopped\t%s\t%s\t%s\n' "$(date '+%F %T')" "$pid" "$et" "${args:0:300}" >> "$STATE_DIR/test-orphans.log"
   done < <($ORPHAN_PS_CMD 2>/dev/null)
   TEST_ORPHANS_STOPPED=$stopped
-  echo "mac-cleanup: leftover test processes (ppid 1, pytest temp dir, cargo test / test binary or a temp-home browser, over ${TEST_ORPHAN_MIN}m): found ${found}, stopped ${stopped}$( [ "$DRY" = 1 ] && [ "$found" -gt 0 ] && echo " (dry run)")"
+  echo "mac-cleanup: leftover test processes (ppid 1, pytest temp dir, cargo test / test binary, a repo script test or a temp-home browser, over ${TEST_ORPHAN_MIN}m): found ${found}, stopped ${stopped}$( [ "$DRY" = 1 ] && [ "$found" -gt 0 ] && echo " (dry run)")"
   [ -z "$ex" ] || echo "mac-cleanup:   e.g. $ex (full list in $STATE_DIR/test-orphans.log)"
 }
 
