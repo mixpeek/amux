@@ -36,6 +36,12 @@ platform :ios do
       UI.message("Enabled Associated Domains on com.EthanSteininger.nextup")
     end
 
+    # Apple Health (HealthSync.swift), read-only, with background delivery.
+    healthkit = Spaceship::ConnectAPI::BundleIdCapability::Type::HEALTHKIT
+    if app_id.get_capabilities.none? { |c| c.capability_type == healthkit }
+      app_id.create_capability(healthkit)
+      UI.message("Enabled HealthKit on com.EthanSteininger.nextup")
+    end
     # Screen recording's broadcast extension (AmuxBroadcast) needs its own App ID
     # with App Groups before match can mint its profile. Idempotent. The App
     # Store Connect API cannot ASSIGN a group to an App ID, so assigning

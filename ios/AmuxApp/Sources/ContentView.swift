@@ -246,6 +246,7 @@ struct SettingsView: View {
             serversSection
             addSection
             LocationSettingsSection()
+            HealthSettingsSection()
             resetSection
         }
         .onAppear { serverManager.checkAllServers() }

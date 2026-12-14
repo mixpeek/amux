@@ -62,7 +62,7 @@ fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
-fn owner_write_allowed(state: &AppState, headers: &HeaderMap, uri: &axum::http::Uri) -> bool {
+pub(crate) fn owner_write_allowed(state: &AppState, headers: &HeaderMap, uri: &axum::http::Uri) -> bool {
     match &state.auth_token {
         Some(expected) => super::auth::provided_owner_token(headers, uri)
             .is_some_and(|t| super::auth::constant_time_eq(t.as_bytes(), expected.as_bytes())),

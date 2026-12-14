@@ -44,6 +44,8 @@ pub mod connector_scope;
 pub mod email_scope;
 pub mod email_welcome;
 pub mod human_proof;
+// Apple Health data (docs/design/health-data.md).
+pub mod healthkit;
 pub mod loopback_trust;
 pub mod contract_fresh;
 pub mod prod_change;
@@ -592,6 +594,8 @@ pub fn router_with_connector_transport(
         .nest("/api/inference", models::routes())
         // Bluetooth sensor readings: the Bluetooth tab and the iPhone app (bluetooth.rs).
         .nest("/api/bluetooth", bluetooth::routes())
+        // Apple Health data from the iPhone app (api/healthkit.rs): owner-only writes, readable by workers.
+        .nest("/api/healthkit", healthkit::routes())
         // A device's push notification, fetched once by its token
         // (push/mod.rs: the push payload itself carries no content).
         .route("/api/share/push/{token}", axum::routing::get(crate::push::shared_notification))

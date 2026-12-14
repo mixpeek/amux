@@ -12,6 +12,7 @@
 
 #if DEBUG && targetEnvironment(simulator)
 import WebKit
+import HealthKit
 
 final class SimTestHarness {
     static let shared = SimTestHarness()
@@ -31,6 +32,7 @@ final class SimTestHarness {
     }
 
     private func poll() {
+        pollHealth()
         let cmd = dir.appendingPathComponent("cmd.js")
         guard let webView, let js = try? String(contentsOf: cmd, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: cmd)
@@ -47,6 +49,46 @@ final class SimTestHarness {
             }
             let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{\"ok\":false,\"error\":\"unserializable\"}".utf8)
             try? data.write(to: out, options: .atomic)
+        }
+    }
+
+    /// Apple Health e2e (AMUX-8650): health.json holds {"action": "enable" |
+    /// "seed" | "sync" | "status", "steps": [n, ...]}; the result goes to
+    /// health-out.json as HealthSync's status plus `seeded` ids.
+    private func pollHealth() {
+        let cmd = dir.appendingPathComponent("health.json")
+        guard let data = try? Data(contentsOf: cmd),
+              let req = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        try? FileManager.default.removeItem(at: cmd)
+        let out = dir.appendingPathComponent("health-out.json")
+        Task { @MainActor in
+            let sync = HealthSync.shared
+            var body: [String: Any] = ["action": req["action"] as? String ?? ""]
+            switch req["action"] as? String {
+            case "enable":
+                sync.setEnabled(true)
+            case "seed":
+                let now = Date()
+                let steps = (req["steps"] as? [Double]) ?? [1000]
+                let objs: [HKQuantitySample] = steps.enumerated().map { i, n in
+                    let start = now.addingTimeInterval(Double(-3600 * (i + 1)))
+                    return HKQuantitySample(type: HKQuantityType(.stepCount), quantity: HKQuantity(unit: .count(), doubleValue: n),
+                                            start: start, end: start.addingTimeInterval(600))
+                } + [HKQuantitySample(type: HKQuantityType(.heartRate),
+                                      quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: 61),
+                                      start: now.addingTimeInterval(-120), end: now.addingTimeInterval(-120))]
+                do {
+                    try await sync.store.save(objs)
+                    body["seeded"] = objs.map { $0.uuid.uuidString }
+                } catch { body["error"] = "seed: \(error.localizedDescription)" }
+            case "sync":
+                await sync.sync(why: "simtest")
+            default:
+                break
+            }
+            body["status"] = sync.status
+            let d = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
+            try? d.write(to: out, options: .atomic)
         }
     }
 }

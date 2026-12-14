@@ -8,6 +8,7 @@ struct AmuxApp: App {
 
     init() {
         LocationRecorder.shared.resumeIfEnabled()
+        HealthSync.shared.resumeIfEnabled()
     }
 
     var body: some Scene {

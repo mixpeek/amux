@@ -109,6 +109,9 @@ targets:
           - location
           - audio
           - bluetooth-central
+        NSHealthShareUsageDescription: "amux reads your Health data (steps, activity, heart, sleep, workouts, body and nutrition) and saves it only on your own amux server, where your workers can use it."
+        # Asked only by a Debug simulator build, where the e2e test seeds samples; the app never writes to Health.
+        NSHealthUpdateUsageDescription: "Test builds of amux add sample Health data in the simulator. The app you install never writes to Health."
         ITSAppUsesNonExemptEncryption: false
         # Downloads from the dashboard are saved in the app's Documents folder
         # (Downloads.swift); these two make that folder show in the Files app
@@ -134,6 +137,11 @@ targets:
         com.apple.developer.associated-domains:
           - applinks:*.amux.io
           - applinks:sandbox.amux.io
+        # Apple Health, read-only (HealthSync.swift). The App ID capability is
+        # enabled by the create_certs lane, which re-mints the profile.
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.developer.healthkit.background-delivery: true
 
   # Unit tests (AMUX-4981). Hostless logic tests: they exercise pure parsing,
   # so they need no app to launch and run in seconds.
@@ -166,6 +174,8 @@ targets:
       - path: AmuxShare/Sources/ShareOutbox.swift
       - path: AmuxApp/Sources/AmuxStore.swift
       - path: AmuxApp/Sources/LocationHistory.swift
+      # Apple Health's upload shape and rules (HealthDataTests).
+      - path: AmuxApp/Sources/HealthData.swift
       - path: AmuxApp/Sources/DeepLink.swift
       - path: AmuxApp/Sources/Downloads.swift
       - path: AmuxApp/Sources/DashboardPage.swift
