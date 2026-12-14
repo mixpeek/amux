@@ -1777,7 +1777,7 @@ async fn upload_video(state: AppState, meta: RecordingMeta, req: Request) -> Res
 /// What a recorder reports about a screen recording the server cannot see:
 /// it started, it stopped, or it failed (a permission macOS or the browser
 /// withheld, an upload that broke). One verdict per event, in the server log
-/// a sweep already reads: `screen_recording_{started,stopped,saved,failed}`.
+/// a sweep already reads: `screen_recording_{started,stopped,saved,failed,interrupted}`.
 async fn screen_event(body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let clip = |k: &str| -> String {
@@ -1789,9 +1789,12 @@ async fn screen_event(body: axum::body::Bytes) -> Response {
         "stopped" => Some("screen_recording_stopped"),
         "saved" => Some("screen_recording_saved"),
         "failed" => Some("screen_recording_failed"),
+        // The capture paused under a recording that is still running: the
+        // window was minimized or hidden (Ethan, 2026-12-14).
+        "interrupted" => Some("screen_recording_interrupted"),
         _ => None,
     }) else {
-        return err(StatusCode::BAD_REQUEST, "event must be started, stopped, saved or failed");
+        return err(StatusCode::BAD_REQUEST, "event must be started, stopped, saved, failed or interrupted");
     };
     let source = clip("source");
     if !SCREEN_SOURCES.contains(&source.as_str()) {
@@ -2243,6 +2246,11 @@ mod tests {
             br#"{"event":"failed","source":"browser","reason":"permission denied"}"#.to_vec()).await;
         assert_eq!(st, StatusCode::OK, "{e}");
         assert_eq!(e["verdict"], "screen_recording_failed");
+        // A capture that paused under a running recording is its own verdict.
+        let (st, e) = call(&app, "POST", "/api/recordings/screen/events", "application/json",
+            br#"{"event":"interrupted","source":"browser","reason":"video_muted hidden=1"}"#.to_vec()).await;
+        assert_eq!(st, StatusCode::OK, "{e}");
+        assert_eq!(e["verdict"], "screen_recording_interrupted");
         let (st, _) = call(&app, "POST", "/api/recordings/screen/events", "application/json",
             br#"{"event":"exploded","source":"browser"}"#.to_vec()).await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
