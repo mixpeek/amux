@@ -961,7 +961,7 @@ async fn put_file(req: Request) -> Response {
     // only formats on BINARY_WRITABLE_EXTS may be written that way.
     let binary = body.get("content_base64").and_then(|v| v.as_str());
     if binary.is_some() {
-        if !BINARY_WRITABLE_EXTS.contains(&ext.as_str()) {
+        if !BINARY_WRITABLE_EXTS.contains(&ext.as_str()) && !crate::api::tools::writable_exts().contains(&ext) {
             return j(
                 400,
                 json!({"error": format!("binary content not writable for: {ext}")}),
@@ -1038,7 +1038,8 @@ async fn put_file(req: Request) -> Response {
 }
 
 /// Formats the viewer may write as bytes. Kept separate from TEXT_UNWRITABLE_EXTS:
-/// those are text the editor round-trips as a string.
+/// those are text the editor round-trips as a string. An installed outside
+/// app's browser build adds the extensions it saves (api/tools.rs).
 const BINARY_WRITABLE_EXTS: &[&str] = &[".xlsx"];
 
 /// The same ETag GET /api/file/raw serves for this path, or None when absent.

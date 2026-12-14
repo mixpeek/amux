@@ -242,6 +242,8 @@ pub mod sync;
 pub mod telegram;
 pub mod tailnet_join;
 pub mod terminal;
+// Outside apps: installed list and each app's browser build (docs/design/external-tools.md).
+pub mod tools;
 pub mod torrents;
 pub mod tts;
 pub mod tunnel;
@@ -455,6 +457,8 @@ pub fn router_with_connector_transport(
         // streaming + vtt + ffmpeg prepare/transcode with durable job state
         // (api/file_viewer.rs; was PROXIED_FAMILIES' /api/file namespace row).
         .nest("/api/file", file_viewer::routes())
+        // Outside apps the installer put on this machine (api/tools.rs).
+        .nest("/api/tools", tools::routes())
         // Ebook library index (calibre metadata.db / opf scan) — top-level
         // path in python, so top-level here.
         .route("/api/library", axum::routing::any(file_viewer::library))

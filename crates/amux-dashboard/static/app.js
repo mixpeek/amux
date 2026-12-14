@@ -35391,7 +35391,7 @@ function _toggleFileMenu(e) {
   const m = document.getElementById('file-actions');
   if (!m) return;
   const open = m.classList.toggle('open');
-  if (open) _fileMenuSync();
+  if (open) { _fileMenuSync(); _toolsMenuSync(_fileData); _toolsList().then(() => { if (m.classList.contains('open')) _toolsMenuSync(_fileData); }); }
   document.removeEventListener('click', _fileMenuOutside);
   if (open) setTimeout(() => document.addEventListener('click', _fileMenuOutside), 0);
 }
@@ -37018,6 +37018,143 @@ function _fileVideoMount(data, body, opts) {
   keeper.load({rawUrl, hlsUrl: data.hls_url ? API + data.hls_url : '', start: saved > 0 ? saved : 0, autoplay: false});
   return keeper;
 }
+// OUTSIDE APPS (docs/design/external-tools.md, owner 2026-12-14: "integrated into
+// our file system, worker integration / collaboration"). An installed app's
+// browser build (GET /api/tools, served at /tools/<id>/) edits a file inside the
+// viewer. It talks craft-web-host: the app posts <app>:ready, we send <app>:open
+// with the file's bytes; it posts <app>:save, we write through PUT /api/file with
+// the ETag we opened and answer <app>:saved. A worker's newer save is never
+// overwritten (409), and a change on disk while the app has no unsaved edits is
+// reopened, so the owner sees a worker's edit to the file they have open.
+let _toolsCache = null, _toolsAt = 0, _toolSess = null;
+async function _toolsList(force) {
+  if (!force && _toolsCache && Date.now() - _toolsAt < 60000) return _toolsCache;
+  try {
+    const d = await (await fetch(API + '/api/tools', { headers: _authHeaders() })).json();
+    _toolsCache = (d && d.tools) || [];
+  } catch (e) { _toolsCache = _toolsCache || []; }
+  _toolsAt = Date.now();
+  return _toolsCache;
+}
+function _toolExt(path) { const m = /(\.[^./]+)$/.exec(String(path || '').toLowerCase()); return m ? m[1] : ''; }
+// The apps that open this file: `own` lists it as its own format (opens straight
+// in the app), `other` can open it too (offered in the ⋯ menu).
+function _toolsFor(path) {
+  const e = _toolExt(path), ts = (_toolsCache || []).filter(t => t.web && t.web_url);
+  return { own: ts.filter(t => (t.native || []).includes(e)), other: ts.filter(t => (t.also || []).includes(e)) };
+}
+function _toolBeacon(verdict, extra) {
+  try { window._clientDebug && window._clientDebug('tool-editor', Object.assign({ measured: true, n_considered: 1, verdict }, extra || {})); } catch (e) { console.warn('[tools] beacon not sent', verdict, e); }
+}
+function _toolB64(buf) {
+  let bin = ''; const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function _toolTeardown() {
+  const s = _toolSess; _toolSess = null;
+  if (!s) return;
+  window.removeEventListener('message', s.onMsg);
+  clearInterval(s.poll);
+}
+// The ⋯ menu's "Edit in <app>" for this file, one entry per app that opens it.
+function _toolsMenuSync(data) {
+  const menu = document.getElementById('file-actions');
+  if (!menu) return;
+  menu.querySelectorAll('.file-tab-tool').forEach(b => b.remove());
+  if (!data || !data.path) return;
+  const { own, other } = _toolsFor(data.path);
+  const anchor = document.getElementById('file-tab-worker');
+  [...own, ...other].forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'file-view-tab file-tab-tool';
+    b.type = 'button';
+    b.textContent = 'Edit in ' + (t.label || t.id);
+    b.title = 'Open this file in ' + (t.label || t.id) + ' here; saves go back to this file';
+    b.onclick = () => _toolMount(_fileData, document.getElementById('file-body'), t);
+    if (anchor && anchor.parentNode === menu) menu.insertBefore(b, anchor.nextSibling); else menu.appendChild(b);
+  });
+}
+async function _toolMount(data, body, tool) {
+  _toolTeardown();
+  if (!data || !body || !tool) return;
+  const app = tool.id, path = data.path, name = path.split('/').pop();
+  const dir = path.slice(0, path.length - name.length);
+  body.className = 'file-overlay-body file-tool';
+  body.innerHTML = '';
+  const note = document.createElement('div');
+  note.className = 'file-tool-note';
+  note.hidden = true;
+  const frame = document.createElement('iframe');
+  frame.className = 'file-tool-frame';
+  frame.title = (tool.label || app) + ': ' + name;
+  const author = _localMemberEmail || _cloudEmail || 'Owner';
+  frame.src = tool.web_url + 'index.html?host=parent&save=managed&author=' + encodeURIComponent(author);
+  body.append(note, frame);
+  const s = { app, path, name, etag: '', dirty: false, frame, note, t0: performance.now() };
+  const say = (text, action) => {
+    note.hidden = !text; note.textContent = text || '';
+    if (action) { const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = action[0]; b.onclick = action[1]; note.append(' ', b); }
+  };
+  const post = (kind, fields, transfer) => frame.contentWindow && frame.contentWindow.postMessage(Object.assign({ type: app + ':' + kind }, fields), location.origin, transfer || []);
+  const send = async () => {
+    const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path), { headers: _authHeaders(), cache: 'no-store' });
+    if (!r.ok) throw new Error('could not read the file (HTTP ' + r.status + ')');
+    s.etag = r.headers.get('ETag') || '';
+    const buf = await r.arrayBuffer();
+    post('open', { name, bytes: buf }, [buf]);
+  };
+  const save = async (m) => {
+    const saveAs = !!m.saveAs, sameDoc = !saveAs && (m.name || name) === name;
+    const target = sameDoc ? path : dir + String(m.name || name).split('/').pop();
+    const r = await fetch(API + '/api/file', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: target, content_base64: _toolB64(m.bytes), expected_etag: sameDoc ? (s.etag || undefined) : undefined, create_only: saveAs || undefined }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409) {
+      _toolBeacon('tool_save_conflict', { app, code: d.code || '' });
+      say(sameDoc ? 'Someone saved this file after you opened it, so your save was not written. Reload to see theirs (your edits here are lost on reload; export a copy first if you need them).'
+                  : 'A file named ' + target.split('/').pop() + ' already exists there; save under another name.',
+          sameDoc ? ['Reload', () => { s.dirty = false; say(''); send().catch(e => say(String(e.message || e))); }] : null);
+      return;
+    }
+    if (!r.ok || !d.ok) { _toolBeacon('tool_save_failed', { app, error: d.error || ('HTTP ' + r.status) }); say('Save failed: ' + (d.error || ('HTTP ' + r.status))); return; }
+    if (sameDoc) s.etag = d.etag || s.etag;
+    if (m.id) post('saved', { id: m.id });
+    _toolBeacon('tool_saved', { app, kind: sameDoc ? 'save' : saveAs ? 'save_as' : 'export' });
+    showToast(sameDoc ? 'Saved' : 'Saved ' + target.split('/').pop() + ' beside it');
+  };
+  s.onMsg = (ev) => {
+    if (ev.origin !== location.origin || ev.source !== frame.contentWindow) return;
+    const m = ev.data || {}, kind = String(m.type || '');
+    if (!kind.startsWith(app + ':')) return;
+    switch (kind.slice(app.length + 1)) {
+      case 'ready':
+        _toolBeacon('tool_ready', { app, ms: Math.round(performance.now() - s.t0) });
+        send().catch(e => { _toolBeacon('tool_open_failed', { app, error: String(e.message || e) }); say(String(e.message || e)); });
+        break;
+      case 'save': save(m).catch(e => say('Save failed: ' + (e.message || e))); break;
+      case 'dirty': s.dirty = !!m.dirty; break;
+      case 'failed': _toolBeacon('tool_reported_failure', { app, error: String(m.error || '') }); say((tool.label || app) + ': ' + (m.error || 'something failed')); break;
+      case 'handoff': say(String(m.name || 'This file') + ' belongs to another app; save it and open it from Files.'); break;
+    }
+  };
+  window.addEventListener('message', s.onMsg);
+  // A worker's save: reopen when nothing here is unsaved, else say so.
+  s.poll = setInterval(async () => {
+    if (!frame.isConnected) { if (_toolSess === s) _toolTeardown(); return; }
+    if (document.hidden || !s.etag) return;
+    let r; try { r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path), { headers: _authHeaders({ 'If-None-Match': s.etag }), cache: 'no-store' }); } catch (e) { return; }
+    const now = r.headers.get('ETag') || '';
+    if (r.status === 304 || !now || now === s.etag) return;
+    if (s.dirty) { say('This file changed on disk (a worker or another window saved it). Save under another name to keep both, or reload.', ['Reload', () => { s.dirty = false; say(''); send(); }]); return; }
+    _toolBeacon('tool_reopened_after_disk_change', { app });
+    send().catch(() => {});
+  }, 4000);
+  _toolSess = s;
+}
+
 function _renderFileBody(data, mode) {
   // A markdown file with its text is the editor (_mdxShow); anything else
   // puts the viewer's own panes back first.
@@ -37032,6 +37169,20 @@ function _renderFileBody(data, mode) {
   // Tear down any active markdown-search highlights before re-rendering
   if (_mdSearchHits && _mdSearchHits.length) { _mdSearchHits = []; _mdSearchIdx = -1; }
   const body = document.getElementById('file-body');
+  _toolTeardown();
+  // An installed app's own format opens in that app (outside apps, above). The
+  // first file opened waits for the list once (one small read per page load), so
+  // an app's file never flashes up as text or a download card first.
+  if (data && data.path) {
+    if (_toolsCache === null) {
+      body.className = 'file-overlay-body file-image';
+      body.textContent = 'Loading…';
+      _toolsList().then(() => { if (_fileData === data) _renderFileBody(data, mode); });
+      return;
+    }
+    const own = _toolsFor(data.path).own;
+    if (own.length) { _toolMount(data, body, own[0]); return; }
+  }
   // Binary — no tabs, just render
   if (data.is_image) {
     body.className = 'file-overlay-body file-image';
@@ -40274,6 +40425,12 @@ function closeFilePreview() {
       .then(ok => { if (ok && _xlsxEd) { _xlsxEd.dirty = false; closeFilePreview(); } else _fileDismissPath = null; });
     return;
   }
+  if (_toolSess && _toolSess.dirty) {
+    showConfirm('This file has unsaved changes in ' + _toolSess.app + '. Close without saving?', 'Discard changes', true)
+      .then(ok => { if (ok && _toolSess) { _toolSess.dirty = false; closeFilePreview(); } else _fileDismissPath = null; });
+    return;
+  }
+  if (_toolSess) { const f = _toolSess.frame; _toolTeardown(); f.remove(); }
   _xlsxEditorTeardown();
   _mdxHide();
   _readPosDetach();   // flush the reading position before tearing down

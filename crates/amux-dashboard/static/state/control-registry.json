@@ -6912,8 +6912,26 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_toggleFileMenu": {
+      "kind": "command._toggleFileMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_togglePin": {
       "kind": "command._togglePin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_toolMount": {
+      "kind": "command._toolMount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_toolsMenuSync": {
+      "kind": "command._toolsMenuSync",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

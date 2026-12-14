@@ -1439,6 +1439,10 @@
   .file-video-player { max-width:100%;max-height:calc(100% - 36px);outline:none;display:block; }
   .file-video-meta { width:100%;box-sizing:border-box;padding:var(--space-1-5) var(--space-3-5);display:flex;align-items:center;gap:var(--space-3);font-family:var(--font-ui);font-size:var(--fs-xs);color:var(--dim);flex-shrink:0;background:color-mix(in srgb, var(--shade) 70%, transparent); }
   .file-overlay-body.file-pdf { padding:0;background:var(--bg);white-space:normal;overflow:auto;-webkit-overflow-scrolling:touch; }
+  /* An outside app editing the file (app.js _toolMount): the app fills the body. */
+  .file-overlay-body.file-tool { padding:0;display:flex;flex-direction:column;overflow:hidden;white-space:normal;background:var(--bg); }
+  .file-tool-frame { flex:1;min-height:0;width:100%;border:0;display:block; }
+  .file-tool-note { padding:var(--space-2) var(--space-3);font-size:var(--fs-base);color:var(--text);background:var(--surface-2,var(--bg));border-bottom:1px solid var(--border); }
   /* AMUX-3068: pdf.js renders each page to a canvas, stacked and centered, so
      PDFs preview on iOS where the native <embed> is blank. Pages fit the
      viewport width, so nothing overflows a 375px phone. */

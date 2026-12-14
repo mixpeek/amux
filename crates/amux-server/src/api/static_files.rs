@@ -84,6 +84,14 @@ pub fn routes() -> Router<AppState> {
         // route or it falls through to the dashboard shell.
         .route("/pub/{id}/", axum::routing::any(public_links::serve))
         .route("/pub/{id}/{*rest}", axum::routing::any(public_links::serve))
+        // An outside app's browser build (api/tools.rs), on this origin so the
+        // Files view can frame it and pass it files. `/tools/{id}` alone would
+        // resolve the build's relative URLs against `/tools/`, so it redirects.
+        .route("/tools/{id}", axum::routing::get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+            Redirect::permanent(&format!("/tools/{id}/"))
+        }))
+        .route("/tools/{id}/", axum::routing::get(super::tools::serve_root))
+        .route("/tools/{id}/{*rest}", axum::routing::get(super::tools::serve))
         .route("/{*path}", axum::routing::any(serve_path))
 }
 
