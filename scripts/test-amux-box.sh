@@ -59,6 +59,8 @@ if rp == 443:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(os.environ["FAKE_CERT"], os.environ["FAKE_KEY"])
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
 srv.serve_forever()' "$lp" "$rp" ;;
+  *"storage cp - gs://"*) cat > "$(dirname "$FAKE_LOG")/bucket.tgz" ;;
+  *"compute ssh"*"tar -czf - --"*) tar -czf - -C "$(dirname "$FAKE_LOG")/boxhome" out ;;
   *"compute ssh"*)
     # Every remote call carries its input on stdin; keep it, so a case can prove where values went.
     raw=$(mktemp); cat > "$raw"; { echo "=== $*"; cat "$raw"; echo; } >> "$FAKE_STDIN"
@@ -445,6 +447,30 @@ ID=$(box_id)
 ok "the tailscale key is in no gcloud argv and no metadata file" '! grep -q "tskey-fake-SECRET-777" "$T/log" && ! grep -rq "tskey-fake-SECRET-777" "$T/boxes" && ! grep -q "amux-box-ts-key" "$T/log"'
 ok "the tailscale key goes to the box on the IAP session's stdin and the box joins" 'grep -aq "tskey-fake-SECRET-777" "$FAKE_STDIN" && grep -q "verdict=box_tailscale_joined id=$ID" "$T/out" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"transport\"] == \"tailscale\"" "$T/boxes/$ID.json"'
 ok "the startup script reads no tailscale key" '! grep -q "ts-key\|TS_KEY" "$T/boxes/$ID.startup.sh"'
+
+# 15. Local folders, repos and pull (owner, 2026-12-14: "I have tons of files locally").
+SRC="$T/src"; mkdir -p "$SRC/data"; git -C "$SRC" init -q
+printf 'hello\n' > "$SRC/data/a.txt"; printf 'API_TOKEN=abcdefghijklmnopqrstuv\n' > "$SRC/notes.txt"
+printf 'x\n' > "$SRC/.env"; printf 'ignored\n' > "$SRC/skip.log"; printf '*.log\n' > "$SRC/.gitignore"
+rm -f "$FAKE_STDIN.tgz"
+up_host --no-accounts --dir "$SRC:work/src" --check "exit 1"; ID=$(box_id)
+LIST=$(tar -tzf "$FAKE_STDIN.tgz" 2>/dev/null | sort | tr '\n' ' ')
+ok "a small folder goes over the tunnel into ~/work/src" 'grep -q "method=tunnel" "$T/out" && grep -q "work/src" "$T/log" && [[ "$LIST" == *data/a.txt* ]]'
+ok "git-ignored and credential-shaped files stay here" '[[ "$LIST" != *skip.log* && "$LIST" != *.env* && "$LIST" != *notes.txt* ]] && grep -qE "skipped_secret=[1-9]" "$T/out"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
+AMUX_BOX_TUNNEL_MAX_MB=0 up_host --no-accounts --dir "$SRC" --check "exit 1"; ID=$(box_id)
+ok "a folder over the tunnel limit goes through a bucket only this box reads, deleted after" 'grep -q "method=bucket" "$T/out" && grep -q "storage buckets create gs://amux-box-xfer-$ID" "$T/log" && grep -q "add-iam-policy-binding gs://amux-box-xfer-$ID .*objectViewer" "$T/log" && grep -q "storage rm -r gs://amux-box-xfer-$ID" "$T/log" && tar -tzf "$T/bucket.tgz" | grep -q data/a.txt'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
+printf '#!/bin/sh\necho fake-repo-token-value\n' > "$T/bin/fake-mint"; chmod +x "$T/bin/fake-mint"
+AMUX_BOX_GITHUB_TOKEN_CMD="$T/bin/fake-mint" up_host --no-accounts --repo mixpeek/amux:code/amux --check "exit 1"; ID=$(box_id)
+ok "a repo token travels on stdin only, never argv" '! grep -q "fake-repo-token-value" "$T/log" "$T/out" && grep -q "AMUX_BOX_CLONE\|python3 -" "$T/log"'
+ok "a bad --repo or --dir destination is refused" '! python3 "$BOX" provision "$ID" --only files --repo "not a repo" >/dev/null 2>&1 && ! python3 "$BOX" provision "$ID" --only files --dir "$SRC:../escape" >/dev/null 2>&1'
+mkdir -p "$T/boxhome/out"; printf 'result\n' > "$T/boxhome/out/r.txt"
+python3 "$BOX" pull "$ID" out --dest "$T/pulled" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "pull brings a box path back" '[[ $rc == 0 ]] && [[ -f "$T/pulled/out/r.txt" ]] && grep -q verdict=box_pulled "$T/out"'
+python3 "$BOX" pull "$ID" out --dest "$T/pulled" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "pull never writes over an existing folder without --force" '[[ $rc != 0 ]] && grep -q "exists" "$T/out"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

@@ -688,6 +688,9 @@ def teardown(st, why, inst=None) -> bool:
             g.run(["compute", "instances", "delete", st["id"], f"--zone={st['zone']}"])
         except RuntimeError as e:
             errors.append(f"instance: {e}")
+    left = drop_xfer_bucket(g, st)
+    if left:
+        errors.append(f"transfer bucket {st.get('xfer_bucket')}: {left}")
     member = f"serviceAccount:{st['service_account']}"
     for gr in st.get("grants", []):
         try:
@@ -1389,12 +1392,20 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             say(f"verdict=box_provisioned id={st['id']} steps={','.join(steps)}")
         return not failed
 
+    req = st.setdefault("files_req", {"dirs": [], "repos": []})
+    for k, attr in (("dirs", "dir"), ("repos", "repo")):
+        for v in getattr(a, attr, None) or []:
+            if v not in req[k]:
+                req[k].append(v)
+    for d in req["dirs"]:
+        dir_spec(d)   # refuse a bad --dir before anything runs on the box
+    save(st)
     if only == "bootstrap":
         wanted = ["reach", "bootstrap", "ready"]
     elif only:
         wanted = ["reach", only]
     else:
-        wanted = ["reach", "ready", "import", "config", "accounts"]
+        wanted = ["reach", "ready", "import", "config", "files", "accounts"]
     deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
     while True:
         rc, _, err = on_box(g, st, "true", timeout=90)
@@ -1457,6 +1468,9 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
     if "config" in wanted:
         if not record("config", *apply_config(g, st, include)):
             return finish()
+    if "files" in wanted and (req["dirs"] or req["repos"]):
+        if not record("files", *send_files(g, st)):
+            return finish()
     if "accounts" in wanted:
         if getattr(a, "no_accounts", False) or env("AMUX_BOX_CLAUDE_ACCOUNTS") == "0":
             record("accounts", True, f"skipped (--no-accounts); sign in later: amux box provision {st['id']} --only accounts")
@@ -1467,6 +1481,282 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             else:
                 record("accounts", *run_claude_accounts(g, st, pairs))
     return finish()
+
+
+# ── Your files and repos on a box (owner, 2026-12-14: "How does it work with a local disk? I have
+# tons of files locally", then "Ok do that"). A box started with settings only, so local folders and
+# repos reached it only by hand over `amux box ssh`. `--dir` sends folders, `--repo` clones repos with
+# a token limited to those repos, and `amux box pull` brings results back. ──
+DEST_OK = re.compile(r"^[A-Za-z0-9._-][A-Za-z0-9._/-]{0,200}$")
+REPO_OK = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def box_rel(path: str, what: str) -> str:
+    """A path under the box's amux home: relative, no '..', plain characters only."""
+    p = path.strip().strip("/")
+    if not DEST_OK.match(p) or ".." in p.split("/"):
+        raise SystemExit(f"amux box: {what} {path!r} must be a plain path under the box's home (letters, digits, . _ - /)")
+    return p
+
+
+def dir_spec(spec: str):
+    src, _, dest = spec.partition(":")
+    root = Path(src).expanduser().resolve()
+    if not root.is_dir():
+        raise SystemExit(f"amux box: --dir {src}: not a folder here")
+    return root, box_rel(dest or root.name, "--dir destination")
+
+
+def dir_files(root: Path):
+    """The files a folder sends: git's view (tracked plus untracked, minus ignored) in a repo, every
+    file elsewhere minus .git. Anything credential-shaped stays here, by name or by content."""
+    rels = None
+    if subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0:
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-co", "--exclude-standard", "-z", "--", "."],
+                           capture_output=True)
+        if r.returncode == 0:
+            rels = [x.decode() for x in r.stdout.split(b"\0") if x]
+    if rels is None:
+        rels = []
+        for d, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x != ".git"]
+            rels += [os.path.relpath(os.path.join(d, f), root) for f in files]
+    keep, skipped, size = [], {}, 0
+    for rel in sorted(rels):
+        fp = root / rel
+        try:
+            st_ = fp.lstat()
+        except OSError:
+            continue
+        if not os.path.islink(fp) and fp.is_file():
+            head = b""
+            if st_.st_size <= 1_000_000:
+                try:
+                    head = fp.read_bytes()
+                except OSError:
+                    pass
+            why = file_secret_reason(rel, head)
+            if why:
+                skipped[rel] = why
+                continue
+        keep.append(rel)
+        size += st_.st_size
+    return keep, skipped, size
+
+
+def _tar_proc(root: Path, rels: list, tmp: str):
+    lst = Path(tmp) / "files.lst"
+    lst.write_bytes(b"\0".join(r.encode() for r in rels) + (b"\0" if rels else b""))
+    return subprocess.Popen(["tar", "-C", str(root), "-czf", "-", "--null", "-T", str(lst)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def _pipe(src, argv, timeout):
+    dst = subprocess.Popen(argv, stdin=src.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    src.stdout.close()
+    try:
+        out, err = dst.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        dst.kill()
+        src.kill()
+        return 124, "", f"timed out after {timeout} s"
+    src.wait()
+    if src.returncode:
+        return src.returncode, "", "here: " + src.stderr.read().decode(errors="replace")[-300:]
+    return dst.returncode, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+def unpack_on_box(dest: str, source: str = "-") -> str:
+    """The box-side command that unpacks a tar stream into ~/<dest> as the amux user. `dest` passed
+    box_rel, so it holds plain characters only."""
+    fetch = "" if source == "-" else f"gcloud storage cp {shlex.quote(source)} - | "
+    return "sudo -u amux -H sh -c " + shlex.quote(
+        f'mkdir -p "$HOME/{dest}" && {fetch}tar -xzf - --no-same-owner -C "$HOME/{dest}"')
+
+
+def send_dir(g, st, root: Path, dest: str, n: int):
+    rels, skipped, size = dir_files(root)
+    mb = size / 1e6
+    limit = float(env("AMUX_BOX_TUNNEL_MAX_MB", "1024"))
+    method = "tunnel" if mb <= limit else "bucket"
+    say(f"verdict=box_files_planned id={st['id']} dir={root} to=~/{dest} files={len(rels)} mb={mb:.1f} "
+        f"skipped_secret={len(skipped)} method={method}")
+    timeout = int(env("AMUX_BOX_FILES_TIMEOUT_S", "21600"))
+    t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix="amux-box-files-") as tmp:
+        if method == "tunnel":
+            rc, out, err = _pipe(_tar_proc(root, rels, tmp), remote_argv(g, st, unpack_on_box(dest)), timeout)
+        else:
+            # Bigger than the tunnel limit: through a bucket in the box's own project, readable only by
+            # this box's service account, deleted when the transfer ends (and by teardown if it was not).
+            bucket = st.setdefault("xfer_bucket", f"amux-box-xfer-{st['id']}"[:63].rstrip("-"))
+            if not st.get("xfer_bucket_made"):
+                g.run(["storage", "buckets", "create", f"gs://{bucket}", f"--location={st['zone'].rsplit('-', 1)[0]}",
+                       "--uniform-bucket-level-access", "--public-access-prevention"])
+                st["xfer_bucket_made"] = True
+                save(st)
+                g.run(["storage", "buckets", "add-iam-policy-binding", f"gs://{bucket}",
+                       f"--member=serviceAccount:{st['service_account']}", "--role=roles/storage.objectViewer"])
+            obj = f"gs://{bucket}/dir-{n}.tgz"
+            rc, out, err = _pipe(_tar_proc(root, rels, tmp), g.base() + ["storage", "cp", "-", obj], timeout)
+            if rc == 0:
+                rc, out, err = on_box(g, st, unpack_on_box(dest, obj), timeout=timeout)
+    secs = max(time.time() - t0, 0.001)
+    res = {"dir": str(root), "dest": dest, "files": len(rels), "mb": round(mb, 1), "method": method,
+           "skipped": skipped, "ok": rc == 0, "secs": round(secs), "mb_per_s": round(mb / secs, 2)}
+    if rc != 0:
+        res["error"] = (out + err).strip()[-300:]
+    return res
+
+
+def github_app():
+    """The GitHub App this machine already mints tokens with (~/.amux/github-app/get-token.sh), or
+    AMUX_BOX_GITHUB_APP_ID / _INSTALLATION_ID / _PEM."""
+    conf = {"id": env("AMUX_BOX_GITHUB_APP_ID"), "inst": env("AMUX_BOX_GITHUB_INSTALLATION_ID"),
+            "pem": env("AMUX_BOX_GITHUB_APP_PEM")}
+    gt = Path.home() / ".amux" / "github-app" / "get-token.sh"
+    if not all(conf.values()) and gt.exists():
+        txt = gt.read_text()
+        for k, var in (("id", "APP_ID"), ("inst", "INSTALLATION_ID"), ("pem", "PEM")):
+            m = re.search(rf'^{var}="([^"]+)"', txt, re.M)
+            if m and not conf[k]:
+                conf[k] = m[1].replace("$HOME", str(Path.home()))
+    return conf
+
+
+def mint_repo_token(repos: list):
+    """An installation token limited to `repos` with contents:read, about an hour long, so a box
+    never holds a credential that reaches other repositories or can write."""
+    cmd = env("AMUX_BOX_GITHUB_TOKEN_CMD")   # another minting setup (and the tests): prints a token for the repos on argv
+    if cmd:
+        r = subprocess.run(shlex.split(cmd) + repos, capture_output=True, text=True, timeout=60)
+        return (r.stdout.strip(), None) if r.returncode == 0 and r.stdout.strip() else (None, r.stderr.strip()[-200:] or "no token")
+    conf = github_app()
+    if not all(conf.values()):
+        return None, "no GitHub App here (set AMUX_BOX_GITHUB_APP_ID, _INSTALLATION_ID and _PEM)"
+    owners = {r.split("/", 1)[0].lower() for r in repos}
+    if len(owners) != 1:
+        return None, f"one installation token covers one owner; these repos span {', '.join(sorted(owners))}"
+
+    def b64(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=")
+    now_ = int(time.time())
+    signing = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()) + b"." + \
+        b64(json.dumps({"iat": now_ - 60, "exp": now_ + 540, "iss": conf["id"]}).encode())
+    sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", conf["pem"]], input=signing, capture_output=True)
+    if sig.returncode != 0:
+        return None, "could not sign the app's JWT: " + sig.stderr.decode(errors="replace")[-200:]
+    jwt_ = (signing + b"." + b64(sig.stdout)).decode()
+    body = json.dumps({"repositories": [r.split("/", 1)[1] for r in repos],
+                       "permissions": {"contents": "read", "metadata": "read"}}).encode()
+    req = urllib.request.Request(f"https://api.github.com/app/installations/{conf['inst']}/access_tokens", data=body,
+                                 method="POST", headers={"Authorization": f"Bearer {jwt_}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)["token"], None
+    except Exception as e:  # noqa: BLE001 - the reason goes to the caller's step line
+        return None, f"GitHub refused a token for {', '.join(repos)}: {str(e)[:200]}"
+
+
+CLONE_ON_BOX = r"""
+import base64, json, os, subprocess
+P = json.loads(base64.b64decode(PAYLOAD))
+auth = base64.b64encode(("x-access-token:" + P["token"]).encode()).decode()
+# The token rides in this process's environment as a git config header, never on a command line,
+# and no clone keeps it: origin stays the plain https URL.
+env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+           GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + auth, GIT_TERMINAL_PROMPT="0")
+out = []
+for x in P["repos"]:
+    dest = os.path.join(os.path.expanduser("~"), x["dest"])
+    if os.path.isdir(os.path.join(dest, ".git")):
+        r = subprocess.run(["git", "-C", dest, "fetch", "--quiet", "origin"], env=env, capture_output=True, text=True)
+        out.append({"repo": x["repo"], "dest": x["dest"], "ok": r.returncode == 0, "did": "fetched", "err": r.stderr[-200:]})
+        continue
+    os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+    r = subprocess.run(["git", "clone", "--quiet", "https://github.com/" + x["repo"] + ".git", dest], env=env,
+                       capture_output=True, text=True)
+    out.append({"repo": x["repo"], "dest": x["dest"], "ok": r.returncode == 0, "did": "cloned", "err": r.stderr[-200:]})
+print("AMUX_BOX_CLONE " + json.dumps(out))
+"""
+
+
+def clone_repos(g, st, specs: list):
+    repos = []
+    for spec in specs:
+        repo, _, dest = spec.partition(":")
+        if not REPO_OK.match(repo):
+            return False, f"--repo {spec!r} is not owner/name"
+        repos.append({"repo": repo, "dest": box_rel(dest or repo.split("/")[1], "--repo destination")})
+    token, why = mint_repo_token([r["repo"] for r in repos])
+    if not token:
+        return False, why
+    payload = base64.b64encode(json.dumps({"token": token, "repos": repos}).encode()).decode()
+    rc, out, err = on_box(g, st, "sudo -u amux -H python3 -", stdin=f"PAYLOAD = {payload!r}\n{CLONE_ON_BOX}", timeout=3600)
+    res = next((json.loads(line[len("AMUX_BOX_CLONE "):]) for line in out.splitlines() if line.startswith("AMUX_BOX_CLONE ")), None)
+    if res is None:
+        return False, f"clone exit {rc}: {(out + err).strip()[-300:]}"
+    st.setdefault("files", {})["repos"] = res
+    bad = [r for r in res if not r["ok"]]
+    return not bad, "; ".join(f"{r['repo']} {r['did'] if r['ok'] else 'FAILED: ' + r['err'].strip()[-120:]} to ~/{r['dest']}" for r in res)
+
+
+def drop_xfer_bucket(g, st) -> str:
+    if not st.get("xfer_bucket_made"):
+        return ""
+    try:
+        g.run(["storage", "rm", "-r", f"gs://{st['xfer_bucket']}"])
+    except RuntimeError as e:
+        return str(e)
+    st["xfer_bucket_made"] = False
+    save(st)
+    return ""
+
+
+def send_files(g, st) -> tuple:
+    req = st.get("files_req") or {}
+    results, lines = [], []
+    for n, spec in enumerate(req.get("dirs", [])):
+        root, dest = dir_spec(spec)
+        r = send_dir(g, st, root, dest, n)
+        results.append(r)
+        lines.append(f"{root.name} -> ~/{dest}: {r['files']} files, {r['mb']} MB by {r['method']}, {r['mb_per_s']} MB/s"
+                     + (f", {len(r['skipped'])} credential-shaped left here" if r["skipped"] else "")
+                     + ("" if r["ok"] else f", FAILED: {r.get('error', '')}"))
+    left = drop_xfer_bucket(g, st)
+    if left:
+        lines.append(f"transfer bucket not deleted ({left[:160]}); teardown retries")
+    st.setdefault("files", {})["dirs"] = results
+    ok = all(r["ok"] for r in results) and not left
+    if req.get("repos"):
+        rok, rline = clone_repos(g, st, req["repos"])
+        ok, lines = ok and rok, lines + [rline]
+    save(st)
+    return ok, " | ".join(lines) or "nothing asked for"
+
+
+def cmd_pull(a):
+    """Bring a path from the box's amux home back here, never over an existing folder unless --force."""
+    st = load(a.id)
+    rel = box_rel(a.path, "path")
+    dest = Path(a.dest or Path.cwd() / st["id"]).expanduser().resolve()
+    target = dest / Path(rel).name
+    if target.exists() and (not target.is_dir() or any(target.iterdir())) and not a.force:
+        raise SystemExit(f"amux box: {target} exists; pass --force to write into it, or pick another --dest")
+    dest.mkdir(parents=True, exist_ok=True)
+    g = Gcloud()
+    g.project, g.zone, g.account = st["project"], st["zone"], st.get("account", "")
+    t0 = time.time()
+    src = subprocess.Popen(remote_argv(g, st, "sudo -u amux -H sh -c " + shlex.quote(f'cd "$HOME" && tar -czf - -- {rel}')),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    rc, out, err = _pipe(src, ["tar", "-xzf", "-", "-C", str(dest)], int(env("AMUX_BOX_FILES_TIMEOUT_S", "21600")))
+    if rc != 0:
+        say(f"WARN verdict=box_pull_failed id={st['id']} path={rel}: {(out + err).strip()[-300:]}")
+        return 1
+    files = [target] if target.is_file() else [f for f in target.rglob("*") if f.is_file()]
+    size = sum(f.stat().st_size for f in files)
+    say(f"verdict=box_pulled id={st['id']} path={rel} to={target} files={len(files)} mb={size / 1e6:.1f} secs={time.time() - t0:.0f}")
+    return 0
 
 
 def move_import(g, st, with_data=False):
@@ -1760,9 +2050,13 @@ def main(argv=None):
     up.add_argument("--no-accounts", action="store_true", help="skip the Claude account sign-ins")
     up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
     up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
+    up.add_argument("--dir", action="append", default=[], help="send a local folder: PATH[:DEST under the box's home]")
+    up.add_argument("--repo", action="append", default=[], help="clone owner/name[:DEST] with a read-only token for it")
     pv = sub.add_parser("provision")
     pv.add_argument("id")
-    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "accounts"])
+    pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "files", "accounts"])
+    pv.add_argument("--dir", action="append", default=[])
+    pv.add_argument("--repo", action="append", default=[])
     pv.add_argument("--no-accounts", action="store_true")
     pv.add_argument("--include-key", action="append", default=[])
     pv.add_argument("--with-data", action="store_true")
@@ -1780,6 +2074,11 @@ def main(argv=None):
     ssh = sub.add_parser("ssh")
     ssh.add_argument("id")
     ssh.add_argument("rest", nargs=argparse.REMAINDER)
+    pl = sub.add_parser("pull")
+    pl.add_argument("id")
+    pl.add_argument("path", help="a path under the box's amux home")
+    pl.add_argument("--dest", default="", help="local folder (default ./<box id>)")
+    pl.add_argument("--force", action="store_true")
     sub.add_parser("receipts")
     vp = sub.add_parser("verify")
     vp.add_argument("id")
@@ -1789,7 +2088,7 @@ def main(argv=None):
     if getattr(a, "rest", None) and a.rest[:1] == ["--"]:
         a.rest = a.rest[1:]
     return {"up": cmd_up, "quote": cmd_quote, "reap": cmd_reap, "down": cmd_down, "ls": cmd_ls,
-            "ssh": cmd_ssh, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
+            "ssh": cmd_ssh, "pull": cmd_pull, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
