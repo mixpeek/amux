@@ -196,6 +196,32 @@ case "$_throttle_max" in
   ''|*[!0-9]*|0) echo 'cargo_budget_refused: AMUX_CARGO_MAX_CONCURRENT must be positive' >&2; exit 75 ;;
 esac
 [ "$_throttle_max" -gt 0 ] || { echo 'cargo_budget_refused: concurrency must be positive' >&2; exit 75; }
+
+# A CRITICAL HOST RUNS ONE BUILD WITH ONE JOB (mixpeek-meta-worker, 12-14
+# 17:1xZ). Two slots of two jobs each held 13.7 GB of clippy-drivers while
+# the Mac sat at load 3.3 per core, memory 98% and swap 5.6 of 7 GB, and
+# every lane's land precheck queued behind them: push to production's p90
+# went from 34.7 to 46.2 min. Critical is the resources boundary's test
+# (5-min load per core at or above 2.5), read here without a server call.
+# AMUX_CARGO_LOAD_PER_CORE stands in for the measured load (tests).
+_load_pc="${AMUX_CARGO_LOAD_PER_CORE:-}"
+if [ -z "$_load_pc" ]; then
+  if [ -r /proc/loadavg ]; then
+    _load_pc=$(awk -v n="$(nproc 2>/dev/null || echo 1)" '{printf "%.2f", $2 / (n > 0 ? n : 1)}' /proc/loadavg 2>/dev/null || true)
+  else
+    _ncpu=$({ /usr/sbin/sysctl -n hw.ncpu || sysctl -n hw.ncpu; } 2>/dev/null || echo 0)
+    _load_pc=$({ /usr/sbin/sysctl -n vm.loadavg || sysctl -n vm.loadavg; } 2>/dev/null \
+      | awk -v n="$_ncpu" '{ if (n > 0) printf "%.2f", $3 / n }' || true)
+  fi
+fi
+_crit_pc="${AMUX_CARGO_CRITICAL_LOAD_PER_CORE:-2.5}"
+if [ -n "$_load_pc" ] && awk -v l="$_load_pc" -v c="$_crit_pc" 'BEGIN { exit !(l + 0 >= c + 0) }'; then
+  _throttle_max=1
+  _crit_single=1
+  [ "${CARGO_BUILD_JOBS:-2}" -gt 1 ] 2>/dev/null && export CARGO_BUILD_JOBS=1
+  [ "${RUST_TEST_THREADS:-2}" -gt 1 ] 2>/dev/null && export RUST_TEST_THREADS=1
+  echo "safe-cargo.sh: the host is critical (load ${_load_pc} per core, limit ${_crit_pc}); one build at a time with ${CARGO_BUILD_JOBS} job (verdict=cargo_host_critical_single_slot)" >&2
+fi
 _throttle_dir="$HOME/.amux/cargo-throttle"
 mkdir -p "$_throttle_dir" 2>/dev/null || true
 _throttle_slot=""
@@ -221,6 +247,19 @@ while [ -z "$_throttle_slot" ]; do
     fi
     _n=$((_n + 1))
   done
+  # On a critical host one build means one: slot 1 alone does not wait for a
+  # build still running in a higher slot, so give it back and wait for that.
+  if [ -n "$_throttle_slot" ] && [ "${_crit_single:-0}" = 1 ]; then
+    for _o in "$_throttle_dir"/slot-*; do
+      [ -d "$_o" ] && [ "$_o" != "$_throttle_slot" ] || continue
+      _oh="$(cat "$_o.pid" 2>/dev/null || echo)"
+      if [ -n "$_oh" ] && kill -0 "$_oh" 2>/dev/null; then
+        rmdir "$_throttle_slot" 2>/dev/null || true
+        _throttle_slot=""
+        break
+      fi
+    done
+  fi
   if [ -z "$_throttle_slot" ]; then
     if [ "$_throttle_announced" -eq 0 ]; then
       echo "safe-cargo.sh: $_throttle_max concurrent local cargo build(s) already running" \
