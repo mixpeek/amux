@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-src = open(sys.argv[1]).read()
+# The amux CLI to read: the path test-amux-box.sh passes, else this checkout's own (checks.yml).
+src = open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "amux")).read()
 body = re.search(r'python3 - "\$tmp" "\$no_workers" "\$settings_only" <<\'PY\'.*?\n(.*?)\nPY\n', src, re.S)[1]
 
 
