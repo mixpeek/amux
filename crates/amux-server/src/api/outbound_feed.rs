@@ -151,7 +151,7 @@ fn browser_state(st: &str) -> &'static str {
         "scheduled" => "scheduled",
         "approved" | "sending" => "approved",
         "sent" | "posted" | "done" => "sent",
-        "rejected" | "cancelled" => "declined",
+        "rejected" | "cancelled" | "withdrawn" => "declined",
         _ => "failed",
     }
 }
@@ -344,6 +344,12 @@ fn browser_items(conn: &Connection, w: &str, links: &HashMap<String, Value>, out
         let label = crate::api::outbound::id_label(id);
         let state = browser_state(&st_);
         let mut m = item("outbound", &label, &channel, state, &worker, created as f64, &body, links);
+        // Taken back by the worker that filed it, shown like a withdrawn email.
+        if st_ == "withdrawn" {
+            m.insert("withdrawn".into(), json!(true));
+            m.insert("withdrawn_by".into(), json!(worker));
+            m.insert("outcome".into(), json!("withdrawn"));
+        }
         m.insert("action".into(), json!(action));
         m.insert("account".into(), json!(account));
         m.insert("to".into(), json!(to));

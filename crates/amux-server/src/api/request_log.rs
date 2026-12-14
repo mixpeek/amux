@@ -5054,6 +5054,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/outbound/{id}/withdraw",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/outbound/{id}/cancel",
         methods: &["POST"],
     },

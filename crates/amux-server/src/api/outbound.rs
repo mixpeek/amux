@@ -563,6 +563,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, Js
             "wait: you are told when the owner approves or rejects it. Do not post it before then."
         },
         "edit": format!("to change it before the owner decides, POST /api/outbound/{id}/edit {{\"text\": \"<the whole new message>\"}} with your X-Amux-Session; do not file it again"),
+        "withdraw": format!("to take it back before the owner decides, POST /api/outbound/{id}/withdraw {{\"reason\": \"...\"}} with your X-Amux-Session; only the owner approves"),
     }))).into_response()
 }
 
@@ -854,6 +855,65 @@ async fn cancel_route(State(state): State<AppState>, headers: HeaderMap, AxPath(
     }
 }
 
+/// POST /api/outbound/<id>/withdraw {reason?}: the worker that filed a held
+/// message takes it back before the owner decides (owner, 2026-12-14: "Make
+/// sure workers can edit/delete their own outbound stuff just never approve").
+/// A worker could edit a held message and never drop one: mxp-tubescience
+/// tried to withdraw OUT-24 and found no route, so it sat in the owner's queue.
+/// Only the filing worker, only while held. The record is kept as `withdrawn`,
+/// its approval card is resolved, and approving it afterwards is refused (the
+/// approve write requires `held`). The owner still rejects with /reject.
+async fn withdraw_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, b: Option<Json<Value>>) -> Response {
+    let Some(worker) = caller(&headers) else {
+        return bad(StatusCode::BAD_REQUEST, "worker_required",
+            "send X-Amux-Session: the worker that filed the message withdraws it; the owner rejects it in Outbound".into());
+    };
+    let Some(n) = parse_id(&id) else { return bad(StatusCode::BAD_REQUEST, "bad_id", format!("{id} is not OUT-<n>")) };
+    let note = b.map(|Json(v)| v).as_ref().and_then(reason_of).unwrap_or_default();
+    let Some(row) = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten()) else {
+        return bad(StatusCode::NOT_FOUND, "not_found", format!("no {id}"));
+    };
+    let owner_of = row["worker"].as_str().unwrap_or("").to_string();
+    let refuse = |code: StatusCode, why: &'static str, msg: String| {
+        tracing::info!(worker = %worker, id = %id, why, measured = true, n_considered = 1, verdict = "outbound_withdraw_refused",
+            "outbound: a worker's withdraw of a held message was refused");
+        bad(code, why, msg)
+    };
+    if !owner_of.eq_ignore_ascii_case(&worker) {
+        return refuse(StatusCode::FORBIDDEN, "not_the_filing_worker", format!("only {owner_of}, the worker that filed {id}, can withdraw it"));
+    }
+    let (at, w, nt) = (now(), worker.clone(), note.clone());
+    let res = state
+        .store
+        .write_async(move |conn| {
+            let k = conn.execute(
+                "UPDATE outbound_requests SET state='withdrawn', done_at=?2,
+                        result_note='withdrawn by ' || ?3 || ' before the owner decided; nothing was sent',
+                        decision_note=CASE WHEN ?4='' THEN decision_note ELSE ?4 END
+                 WHERE id=?1 AND worker=?3 COLLATE NOCASE AND state='held'",
+                rusqlite::params![n, at, w, nt],
+            )?;
+            Ok(crate::db::WriteOutcome { applied: k > 0, events: vec![] })
+        })
+        .await;
+    match res {
+        Ok(r) if r.applied => {
+            crate::api::approval_cards::resolved("outbound", &id, "rejected", &worker,
+                Some(format!("withdrawn by {worker}, the worker that filed it{}", if note.is_empty() { String::new() } else { format!(": {note}") }))).await;
+            tracing::info!(id = %id, worker = %worker, measured = true, n_considered = 1, verdict = "outbound_withdrawn",
+                "outbound: the filing worker withdrew a held message before the owner decided");
+            Json(json!({"ok": true, "id": id, "state": "withdrawn", "sent": false,
+                "note": "withdrawn before the owner decided; nothing was sent and the record is kept"})).into_response()
+        }
+        Ok(_) => {
+            let st_now = state.store.read().ok().and_then(|c| get_in(&c, n).ok().flatten())
+                .and_then(|r| r["state"].as_str().map(str::to_string)).unwrap_or_else(|| "?".into());
+            refuse(StatusCode::CONFLICT, "not_held", format!("{id} is {st_now}: only a message still waiting for the owner can be withdrawn"))
+        }
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, "write_failed", e.to_string()),
+    }
+}
+
 /// POST /api/outbound/<id>/edit {text, send_at?, reason?}: the worker that
 /// filed a held message rewrites it before the owner decides (owner,
 /// 2026-12-07: "Workers responsible for an outbound should be able to edit
@@ -875,7 +935,7 @@ async fn edit_route(State(state): State<AppState>, headers: HeaderMap, AxPath(id
     let reason = s("reason");
     if text.is_empty() && send_at.is_none() && reason.is_empty() {
         return bad(StatusCode::BAD_REQUEST, "nothing_to_change",
-            format!("send {{\"text\": \"<the whole new message>\"}} (and/or send_at, reason). To drop it, ask the owner to reject {id}."));
+            format!("send {{\"text\": \"<the whole new message>\"}} (and/or send_at, reason). To drop it, POST /api/outbound/{id}/withdraw."));
     }
     if text.chars().count() > MAX_TEXT {
         return bad(StatusCode::BAD_REQUEST, "text_too_long", format!("text is over {MAX_TEXT} characters"));
@@ -1089,6 +1149,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/outbound/{id}/cancel", post(cancel_route))
         .route("/api/outbound/{id}/done", post(done))
         .route("/api/outbound/{id}/edit", post(edit_route))
+        .route("/api/outbound/{id}/withdraw", post(withdraw_route))
 }
 
 #[cfg(test)]
@@ -1445,6 +1506,46 @@ mod tests {
         let (code, v) = json_of(edit("gtm", json!({"text": "too late"})).await).await;
         assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("not_held")), "a decided message's words are fixed: {v}");
         assert_eq!(get_in(&st.store.read().unwrap(), n).unwrap().unwrap()["text"].as_str(), Some("intro v2: verifiable architecture in production"));
+    }
+
+    /// Owner, 2026-12-14: a worker edits and withdraws its own held message and
+    /// never approves. Another worker cannot withdraw it, the owner rejects
+    /// instead, a withdrawn message cannot then be approved, and a decided one
+    /// cannot be withdrawn.
+    #[tokio::test]
+    async fn the_filing_worker_withdraws_its_held_message_and_it_can_never_be_approved() {
+        let (home, st) = state();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        let mk = |t: &'static str| json!({"channel": "linkedin", "action": "dm", "to": "doug", "target_url": "https://www.linkedin.com/in/doug", "text": t, "reason": "r"});
+        let (code, v) = json_of(create(State(st.clone()), worker("gtm"), Json(mk("first"))).await).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{v}");
+        assert!(v["withdraw"].as_str().unwrap_or("").contains("/withdraw"), "the worker is told how to withdraw: {v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let n = parse_id(&id).unwrap();
+        let wd = |h: HeaderMap, id: String| withdraw_route(State(st.clone()), h, AxPath(id), Some(Json(json!({"reason": "copy changed"}))));
+
+        let (code, v) = json_of(wd(worker("other"), id.clone()).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("not_the_filing_worker")), "{v}");
+        let (code, _) = json_of(wd(HeaderMap::new(), id.clone()).await).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "no session: the owner rejects instead");
+        assert_eq!(get_in(&st.store.read().unwrap(), n).unwrap().unwrap()["state"].as_str(), Some("held"));
+
+        let (code, v) = json_of(wd(worker("gtm"), id.clone()).await).await;
+        assert_eq!((code, v["state"].as_str(), v["sent"].as_bool()), (StatusCode::OK, Some("withdrawn"), Some(false)), "{v}");
+        let row = get_in(&st.store.read().unwrap(), n).unwrap().unwrap();
+        assert_eq!((row["state"].as_str(), row["text"].as_str()), (Some("withdrawn"), Some("first")), "the record is kept");
+        let (code, v) = json_of(decide(&st, &HeaderMap::new(), &id, true, None).await).await;
+        assert_ne!(code, StatusCode::OK, "a withdrawn message is never approved: {v}");
+        assert_eq!(get_in(&st.store.read().unwrap(), n).unwrap().unwrap()["state"].as_str(), Some("withdrawn"));
+        let (code, v) = json_of(wd(worker("gtm"), id.clone()).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("not_held")), "{v}");
+
+        let (_, v) = json_of(create(State(st.clone()), worker("gtm"), Json(mk("second"))).await).await;
+        let id2 = v["id"].as_str().unwrap().to_string();
+        let (code, _) = json_of(decide(&st, &HeaderMap::new(), &id2, true, None).await).await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, v) = json_of(wd(worker("gtm"), id2.clone()).await).await;
+        assert_eq!((code, v["code"].as_str()), (StatusCode::CONFLICT, Some("not_held")), "the owner's decision stands: {v}");
     }
 
     /// Owner, 12-04 via gtm-campaigns: an iMessage or WhatsApp a worker sends
