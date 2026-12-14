@@ -746,17 +746,28 @@ final class DictationBar {
     }
 }
 
+// The amux brand on the floating bar (docs/design/brand-rollout.md): a graphite
+// pill, teal for what is live, the brand's error red for recording. The bar
+// sits over any app, so it carries amux's own colors, not the system accent.
+private enum DictBarColor {
+    static let graphite = NSColor(srgbRed: 33/255, green: 33/255, blue: 33/255, alpha: 1)   // #212121
+    static let line = NSColor(srgbRed: 63/255, green: 63/255, blue: 63/255, alpha: 1)       // #3F3F3F
+    static let accent = NSColor(srgbRed: 20/255, green: 1, blue: 236/255, alpha: 1)         // #14FFEC
+    static let text = NSColor(srgbRed: 238/255, green: 238/255, blue: 238/255, alpha: 1)    // #EEEEEE
+    static let recording = NSColor(srgbRed: 1, green: 138/255, blue: 138/255, alpha: 1)     // #FF8A8A
+}
+
 private final class ZonesView: NSView {
     var zones: [(DictBarPlace, NSRect)] = []
     var hot: DictBarPlace?
     override func draw(_ dirty: NSRect) {
         for (pl, r) in zones {
             let p = NSBezierPath(roundedRect: r, xRadius: min(r.width, r.height) / 2, yRadius: min(r.width, r.height) / 2)
-            (pl == hot ? NSColor.controlAccentColor.withAlphaComponent(0.35) : NSColor.black.withAlphaComponent(0.18)).setFill()
+            (pl == hot ? DictBarColor.accent.withAlphaComponent(0.3) : DictBarColor.graphite.withAlphaComponent(0.25)).setFill()
             p.fill()
             p.lineWidth = 1.5
             p.setLineDash([6, 4], count: 2, phase: 0)
-            (pl == hot ? NSColor.controlAccentColor : NSColor.white.withAlphaComponent(0.7)).setStroke()
+            (pl == hot ? DictBarColor.accent : DictBarColor.text.withAlphaComponent(0.7)).setStroke()
             p.stroke()
         }
     }
@@ -823,9 +834,9 @@ final class BarView: NSView {
         let r = pillRect.insetBy(dx: 0.5, dy: 0.5)
         let rad = min(r.width, r.height) / 2
         let pill = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
-        NSColor(white: 0.08, alpha: b.shows == .idle ? 0.55 : 0.88).setFill()
+        DictBarColor.graphite.withAlphaComponent(b.shows == .idle ? 0.6 : 0.92).setFill()
         pill.fill()
-        NSColor(white: 1, alpha: b.shows == .idle ? 0.35 : 0.18).setStroke()
+        (b.shows == .recording ? DictBarColor.accent.withAlphaComponent(0.55) : DictBarColor.line).setStroke()
         pill.lineWidth = 1
         pill.stroke()
         switch b.shows {
@@ -838,9 +849,9 @@ final class BarView: NSView {
     private func drawLabel(_ t: String) {
         let r = labelRect.insetBy(dx: 0.5, dy: 0.5)
         let p = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
-        NSColor(white: 0.08, alpha: 0.9).setFill()
+        DictBarColor.graphite.withAlphaComponent(0.92).setFill()
         p.fill()
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: DictBarColor.text]
         let s = (t as NSString).size(withAttributes: attrs)
         (t as NSString).draw(at: NSPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: attrs)
     }
@@ -849,7 +860,7 @@ final class BarView: NSView {
         let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         guard let img = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Dictate")?.withSymbolConfiguration(cfg) else { return }
         let tinted = NSImage(size: img.size, flipped: false) { rect in
-            img.draw(in: rect); NSColor.white.set(); rect.fill(using: .sourceAtop); return true
+            img.draw(in: rect); DictBarColor.accent.set(); rect.fill(using: .sourceAtop); return true
         }
         tinted.draw(in: NSRect(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2, width: img.size.width, height: img.size.height))
     }
@@ -868,12 +879,12 @@ final class BarView: NSView {
             let t = NSAffineTransform(); t.translateX(by: r.minX, yBy: r.minY); t.concat()
         }
         // Red dot.
-        NSColor.systemRed.setFill()
+        DictBarColor.recording.setFill()
         NSBezierPath(ovalIn: NSRect(x: 12, y: h / 2 - 4, width: 8, height: 8)).fill()
         // Level bars.
         let n = levels.count, bw: CGFloat = 3, gapW: CGFloat = 2.5
         let x0: CGFloat = 28
-        NSColor.white.setFill()
+        DictBarColor.accent.setFill()
         for i in 0..<n {
             let v = max(0.12, min(1, levels[i]))
             let bh = max(3, (h - 14) * v)
@@ -882,12 +893,12 @@ final class BarView: NSView {
         // Elapsed, across only.
         if !vertical {
             let t = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.85)]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: DictBarColor.text.withAlphaComponent(0.85)]
             let s = (t as NSString).size(withAttributes: attrs)
             (t as NSString).draw(at: NSPoint(x: w - 34 - s.width, y: h / 2 - s.height / 2), withAttributes: attrs)
         }
         // Stop.
-        NSColor(white: 1, alpha: 0.9).setFill()
+        DictBarColor.text.withAlphaComponent(0.9).setFill()
         NSBezierPath(roundedRect: NSRect(x: w - 22, y: h / 2 - 5, width: 10, height: 10), xRadius: 2, yRadius: 2).fill()
         NSGraphicsContext.restoreGraphicsState()
     }

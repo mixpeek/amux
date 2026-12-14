@@ -106,3 +106,27 @@ jobs:
             git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA:refs/tags/desktop-latest"
           fi
           gh release upload desktop-latest Amux-macOS.zip Amux-macOS.dmg --clobber
+          # The release page shows when a release was PUBLISHED, and an edit keeps
+          # that date, so every build since 2026-10-19 read as "Oct 19" while its
+          # files were current (owner, 2026-12-14: "The last Mac desktop app is
+          # Oct 19"). Name the build in the title, and publish again (draft, then
+          # published) so the date is this build's. The assets are already
+          # uploaded, so the download link is gone only for the moment between.
+          built="$(date -u +%Y-%m-%d)"
+          # If publishing again fails (a transient API error), the release must not
+          # stay a draft, which would take the download link down: retry, and on
+          # the way out of this step put it back however it ends.
+          undraft() {
+            for i in 1 2 3 4 5; do
+              gh release edit desktop-latest --draft=false --latest=false && return 0
+              sleep $((i * 5))
+            done
+            echo "::error::desktop-latest could not be published again after 5 tries"; return 1
+          }
+          trap 'undraft || true' EXIT
+          gh release edit desktop-latest --title "amux for Mac (${built}, ${GITHUB_SHA::9})" --draft=true
+          undraft
+          trap - EXIT
+          published=$(gh release view desktop-latest --json publishedAt --jq .publishedAt)
+          echo "desktop-latest published_at=${published} built=${built} sha=${GITHUB_SHA::9}"
+          case "$published" in "$built"*) ;; *) echo "::error::desktop-latest still shows ${published}, not ${built}"; exit 1 ;; esac
