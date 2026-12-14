@@ -2580,6 +2580,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_fileMakePublic": {
+      "kind": "command._fileMakePublic",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_fileMoveOpen": {
       "kind": "command._fileMoveOpen",
       "feedback_required": true,
@@ -2594,6 +2600,12 @@
     },
     "_filePinOverlay": {
       "kind": "command._filePinOverlay",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_filePublicLink": {
+      "kind": "command._filePublicLink",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

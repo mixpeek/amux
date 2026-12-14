@@ -23849,6 +23849,7 @@ function _fileCtxMenu(e, link) {
   if (_fileCtxCanSplit() && !link.dataset.dir) h += item('split', '&#x25EB;', 'Open in split pane');
   h += item('window', '&#x29C9;', 'Open in new window');
   h += '<div class="card-menu-sep"></div>' + item('copy', '&#x2398;', 'Copy path');
+  h += item('public', '&#x1F310;', 'Make public');
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'file-ctx-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = h;
@@ -23876,6 +23877,7 @@ async function _fileCtxRun(act) {
   if (c.ready) await c.ready;
   if (act === 'open') return c.output ? _openPathFromOutput(c.raw) : openFilePreview(c.full);
   if (act === 'copy') return _copyFilePath(c.full);
+  if (act === 'public') return _fileMakePublic(c.full);
 }
 // SPLIT OPENS AT ONCE, AND ONCE (owner, 2026-12-10: "Split isnt even
 // working"). The menu awaited the server's resolve of the path before asking
@@ -35523,22 +35525,59 @@ function _fileShowInFolder() {
   loadFiles(dir);
   _fvBeacon('reveal', 'shown');
 }
-async function _fileShare() {
-  const path = _fvNeedPath(); if (!path) return;
+// MAKE PUBLIC (owner, 2026-12-01): a file's menus offer "Make public" where
+// they offered Share. It makes (or reuses) the file's public link, the same
+// link the Apps tab's "Public files" list holds and can turn off, copies it,
+// and shows it. A file already public gets its existing link, not a second.
+// The clipboard write starts before the first await, with the link as a
+// promise, so Safari still counts it as the click's own gesture.
+async function _filePublicLink(path) {
+  // The server keeps the resolved path: on a Mac /var and /tmp are /private/...
+  const norm = p => String(p || '').replace(/^\/private(?=\/(?:var|tmp|etc)\/)/, '');
+  const d = await _pubFetch('');
+  const same = (d.links || []).filter(l => l && l.kind === 'file' && norm(l.file) === norm(path));
+  const have = same.find(l => !l.pending) || same[0];
+  let l = have || await _pubFetch('', { method: 'POST', body: JSON.stringify({ kind: 'file', path, title: path.split('/').pop() }) });
+  // A page holding only the bearer is not a signed-in person, so its link
+  // waits for approval. This click is the owner's own ask: approve it the
+  // way Apps' Approve button does, signing in with the page's token once.
+  if (l.pending) l = await _pubAsPerson('approve', () => _pubFetch('/' + encodeURIComponent(l.id) + '/approve', { method: 'POST' }));
+  return { url: new URL(l.url || l.path, location.origin).href, reused: !!(have && !have.pending) };
+}
+async function _fileMakePublic(path) {
+  if (!path) return;
   const name = path.split('/').pop();
+  const linkP = _filePublicLink(path);
+  let copied = false, clipErr = '';
   try {
-    const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path), { headers: _authHeaders() });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const blob = await r.blob();
-    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); _fvBeacon('share', 'shared'); return; }
-    _copyFileDeeplink(path);
-    _fvBeacon('share', 'link_copied');
-  } catch (e) {
-    if (e && e.name === 'AbortError') return;
-    showToast('Could not share ' + name);
-    _fvBeacon('share', 'failed', { error: String(e.message || e) });
+    if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === 'function') {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': linkP.then(r => new Blob([r.url], { type: 'text/plain' })) })]);
+      copied = true;
+    }
+  } catch (e) { clipErr = String((e && e.name) || e); }  // the link's own failure is reported below
+  let r;
+  try { r = await linkP; } catch (e) {
+    showToast('Not made public: ' + ((e && e.message) || 'failed'));
+    _fvBeacon('make_public', 'failed', { error: String((e && e.message) || e) });
+    return;
   }
+  if (!copied) {
+    try { await navigator.clipboard.writeText(r.url); copied = true; } catch (e) {
+      clipErr += ' / ' + String((e && e.name) || e);
+      const ta = document.createElement('textarea');
+      ta.value = r.url; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      try { copied = document.execCommand('copy'); } catch (e2) { clipErr += ' / execCommand ' + String((e2 && e2.name) || e2); }
+      ta.remove();
+    }
+  }
+  _fvBeacon('make_public', r.reused ? 'reused' : 'created', { copied, clipboard_error: copied ? '' : clipErr });
+  _filesSharedAt = 0;
+  if (activeView === 'pages') _pubList();
+  const msg = name + (r.reused ? ' was already public' : ' is now public') + '. Anyone with the link can open it.\n\n'
+    + r.url + '\n\n' + (copied ? 'The link is on your clipboard.' : 'Copy the link above: the clipboard was not available.')
+    + ' Turn it off in Apps \u2192 Public files.';
+  if (await showConfirm(msg, 'Show in Apps')) { closeFilePreview(); switchView('pages'); }
 }
 // Download is offered for every saved file. A file the viewer already set a
 // download for (a binary, a capped PDF or large text) keeps its own URL.
@@ -35549,8 +35588,6 @@ function _fileMenuSync() {
     dl.dataset.filename = path.split('/').pop();
     dl.style.display = '';
   }
-  const share = document.getElementById('file-tab-share');
-  if (share) share.style.display = navigator.share ? '' : 'none';
   const ask = document.getElementById('file-tab-askall'), mb = _mdAskBody();
   if (ask) ask.hidden = !(mb && mb.querySelector('.md-worker-link'));
 }

@@ -46,7 +46,7 @@ test('right-click a file link: open it or open it in a new window', async ({ pag
   await openPeek(page);
   await rightClickPath(page, FILE);
   const labels = (await items(page)).map(s => s.trim().replace(/^\S+\s+/, ''));
-  expect(labels).toEqual(['Open', 'Open in new window', 'Copy path']);
+  expect(labels).toEqual(['Open', 'Open in new window', 'Copy path', 'Make public']);
   await page.screenshot({ path: info.outputPath('file-link-menu.png') });
 
   // Escape closes it without acting.
