@@ -13,6 +13,7 @@ test('a path typed into the breadcrumb opens that folder or file', async ({ page
   const dir = await mkdtemp(join(tmpdir(), 'amux-files-path-'));
   await mkdir(join(dir, 'deep', 'inner'), { recursive: true });
   await writeFile(join(dir, 'deep', 'inner', 'leaf.txt'), 'typed path works\n');
+  await writeFile(join(dir, 'LICENSE'), 'no extension, still a file\n');
   await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
   try {
     await page.goto('/');
@@ -47,6 +48,14 @@ test('a path typed into the breadcrumb opens that folder or file', async ({ page
     await expect(page.locator('#file-overlay')).toHaveClass(/active/);
     await expect(page.locator('#file-title')).toContainText('leaf.txt');
     await expect(page.locator('#file-body')).toContainText('typed path works');
+
+    // A file with no extension is a file: the server says so, not the name.
+    await page.evaluate(() => (window as any).closeFilePreview());
+    await bar.locator('.fe-crumb-edit').click();
+    await bar.locator('.fe-path-input').fill(join(dir, 'LICENSE'));
+    await bar.locator('.fe-path-input').press('Enter');
+    await expect(page.locator('#file-overlay')).toHaveClass(/active/);
+    await expect(page.locator('#file-body')).toContainText('no extension, still a file');
   } finally {
     await cleanup('remove temp folder', () => rm(dir, { recursive: true, force: true }), info);
   }

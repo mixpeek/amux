@@ -42545,17 +42545,33 @@ function _feEditPath(btn) {
   bar.appendChild(input);
   let done = false;
   const restore = () => { if (done) return; done = true; bar.innerHTML = saved; };
-  input.addEventListener('keydown', ev => {
+  input.addEventListener('keydown', async ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); restore(); return; }
     if (ev.key !== 'Enter') return;
     ev.preventDefault();
     let p = input.value.trim();
     if (!p) { restore(); return; }
     if (!p.startsWith('/') && !p.startsWith('~')) p = here.replace(/\/$/, '') + '/' + p;
-    const dir = p.endsWith('/') || !/\.[A-Za-z0-9]{1,8}$/.test(p.slice(p.lastIndexOf('/') + 1));
+    const slash = p.endsWith('/');
     if (p.length > 1) p = p.replace(/\/+$/, '');
     restore();
-    if (typeof amuxTrack === 'function') amuxTrack('file_path_typed', {kind: dir ? 'dir' : 'file', measured: true, n_considered: 1});
+    // Ask the server, through the listing the Files view itself uses: a
+    // folder lists (200) and a file answers 400 "not a directory". A name
+    // alone cannot tell Makefile or LICENSE from a folder. With no answer
+    // (offline, or any other refusal), guess from the name.
+    let dir = slash, how = 'slash';
+    if (!slash) {
+      try {
+        const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(p), { headers: _authHeaders() });
+        const notDir = r.status === 400 && /not a directory/.test(await r.text());
+        if (!r.ok && !notDir) throw new Error('HTTP ' + r.status);
+        dir = r.ok; how = 'server';
+      } catch (e) {
+        dir = !/\.[A-Za-z0-9]{1,8}$/.test(p.slice(p.lastIndexOf('/') + 1)); how = 'name';
+        console.warn('typed path: the server could not say whether this is a folder, guessing from the name', p, e);
+      }
+    }
+    if (typeof amuxTrack === 'function') amuxTrack('file_path_typed', {kind: dir ? 'dir' : 'file', how, measured: true, n_considered: 1});
     if (dir && typeof go === 'function') go(p); else openFilePreview(p);
   });
   input.addEventListener('blur', () => setTimeout(restore, 150));

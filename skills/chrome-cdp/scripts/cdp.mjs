@@ -609,7 +609,7 @@ const FOCUS_PROBE = `(() => {
   if (a.tagName === 'IFRAME') return { frame: true, tag: 'IFRAME' };
   const field = /^(INPUT|TEXTAREA)$/.test(a.tagName);
   const v = field ? a.value : a.innerText;
-  return { editable: field || a.isContentEditable, tag: a.tagName, len: (v || '').length };
+  return { editable: field || a.isContentEditable, tag: a.tagName, len: (v || '').length, text: (v || '').slice(-4000) };
 })()`;
 
 // Type text using Input.insertText (works in cross-origin iframes, unlike eval).
@@ -629,7 +629,8 @@ export async function typeStr(cdp, sid, text) {
   await cdp.send('Input.insertText', { text }, sid);
   if (before.frame) return `Typed ${text.length} characters into a frame (not verified: focus is inside an iframe)`;
   const after = JSON.parse(await evalStr(cdp, sid, FOCUS_PROBE));
-  if (!after.editable || !(after.len > before.len)) {
+  // Changed, not grown: typing over a selection can leave the length equal or shorter.
+  if (!after.editable || (after.len === before.len && after.text === before.text)) {
     throw new Error(`typed ${text.length} characters but the focused <${before.tag}> did not take them `
       + `(length ${before.len} -> ${after.editable ? after.len : 'focus lost'}) (verdict=cdp_type_not_landed)`);
   }

@@ -9,8 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { typeStr } from './cdp.mjs';
 
-function page({ tag = 'DIV', editable = true, len = 0, frame = false, takes = true }) {
-  const focus = { tag, editable, len, frame };
+function page({ tag = 'DIV', editable = true, len = 0, frame = false, takes = true, selected = 0 }) {
+  const focus = { tag, editable, len, frame, text: 'x'.repeat(len) };
   const sent = [];
   return {
     sent,
@@ -19,11 +19,15 @@ function page({ tag = 'DIV', editable = true, len = 0, frame = false, takes = tr
       if (method === 'Runtime.enable') return {};
       if (method === 'Runtime.evaluate') {
         const v = focus.frame ? { frame: true, tag: 'IFRAME' }
-          : focus.editable ? { editable: true, tag: focus.tag, len: focus.len } : { editable: false, tag: focus.tag };
+          : focus.editable ? { editable: true, tag: focus.tag, len: focus.len, text: focus.text } : { editable: false, tag: focus.tag };
         return { result: { value: v } };
       }
       if (method === 'Input.insertText') {
-        if (focus.editable && takes) focus.len += params.text.length;
+        if (focus.editable && takes) {
+          // A selection of `selected` characters is replaced by the typed text.
+          focus.text = focus.text.slice(0, focus.text.length - selected) + params.text;
+          focus.len = focus.text.length;
+        }
         return {};
       }
       throw new Error('unexpected ' + method);
@@ -52,4 +56,10 @@ test('focus inside an iframe types and says it could not verify', async () => {
   const p = page({ frame: true });
   const out = await typeStr(p, 's', 'hi');
   assert.match(out, /into a frame \(not verified/);
+});
+
+test('typing over a selection that leaves the length equal still counts as landed', async () => {
+  const p = page({ tag: 'DIV', len: 10, selected: 5 });
+  const out = await typeStr(p, 's', 'hello');
+  assert.match(out, /Typed 5 characters into <DIV> \(length 10 -> 10\)/);
 });
