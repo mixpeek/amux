@@ -289,8 +289,9 @@ if [[ -f $CF && -f "$APPS" ]]; then
       systemctl reload caddy; say "WARN verdict=caddy_apps_origin_rejected previous Caddyfile kept"
     fi
   fi
-  # Behind Cloudflare, edge-harden.sh owns the web ports (Cloudflare's ranges only).
-  [[ "$(cat /etc/amux/edge 2>/dev/null)" == cloudflare ]] || { command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^8443/tcp' || ufw allow 8443/tcp >/dev/null 2>&1 || true; }
+  # Behind Cloudflare, edge-harden.sh owns the web ports (Cloudflare's ranges only); a private
+  # server (bootstrap.sh AMUX_PRIVATE=1) opens none.
+  [[ "$(cat /etc/amux/edge 2>/dev/null)" =~ ^(cloudflare|private)$ ]] || { command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^8443/tcp' || ufw allow 8443/tcp >/dev/null 2>&1 || true; }
   ENVA="$HOME_DIR/.amux/server.env"
   if [[ -n "$site" && -f "$ENVA" ]] && ! grep -q '^AMUX_APPS_URL=' "$ENVA"; then
     printf 'AMUX_APPS_URL=https://%s:8443\n' "$site" >> "$ENVA" && say "verdict=apps_url_set url=https://$site:8443"

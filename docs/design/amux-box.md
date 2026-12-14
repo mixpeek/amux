@@ -56,59 +56,80 @@ Each box runs as its own service account, `amux-<id>`. That account holds only t
 
 The account is deleted with the box.
 
-## A box is this amux, without the workers
+## A box is an amux.io/start server in your own cloud, without the workers
 
-Owner decision, 2026-12-14: "Make sure amux box stuff uses the same Claude Code (with
-account rotations), gemini, codex, grok etc. stuff as the local one", "i want it to just be
-amux there should be no difference", and "it should be a copy of the amux server without
-all the workers. Same configurations however. Make sure its the most secure connection
-possible too." This replaces the earlier rule that no secret reaches a box unless the goal
-brings it: a box now carries this server's provider keys and settings.
+Owner decisions, 2026-12-14: "Make sure amux box stuff uses the same Claude Code (with
+account rotations), gemini, codex, grok etc. stuff as the local one"; "it should be a copy
+of the amux server without all the workers. Same configurations however. Make sure its the
+most secure connection possible too"; and "it should do the same thing as when creating an
+amux account via http://amux.io/start I dont want to maintain different cloud deployment
+workflows. Except amux box is BYO cloud (in this case my GCP)." This replaces the earlier
+rule that no secret reaches a box unless the goal brings it: a box now carries this
+server's provider keys and settings.
 
-After the instance is up, `amux box up` provisions it over the box's SSH session (IAP, or
-Tailscale when configured). Each step prints `verdict=box_step_ok` or
-`WARN verdict=box_step_failed` and is kept on the box record:
+### The same path as amux.io/start
 
-1. **reach**: wait up to `AMUX_BOX_SSH_WAIT_S` (300) for SSH.
-2. **bootstrap**: `cloud/desktop/bootstrap.sh` with `AMUX_BOX_MODE=1`, read from
-   origin/main. It installs the amux server (CI image binary, systemd user unit), Node, the
-   `claude`, `codex` and `gemini` CLIs (npm) and `grok` (xAI's installer, linked into
-   `/usr/local/bin`), installs Claude account rotation (`AMUX_CLAUDE_ROTATE=1`), sets
-   `AMUX_RS_BIND=127.0.0.1` and lets ufw admit port 22 only. Box mode skips the desktop,
-   RDP, Caddy, the door, edge hardening and self-updates.
-3. **config**: this server's configuration (below), then a server restart and a health
-   check. When `OPENAI_API_KEY` is set here, `codex login --with-api-key` reads it from stdin.
-4. **accounts**: `cloud/desktop/claude-accounts.sh` signs the box into every account the
-   local rotation knows (`~/.amux/claude-usage/accounts.json` and
-   `~/.amux/claude-accounts/*`), reaching the box through `SSH_CMD` (the same
-   `gcloud compute ssh --tunnel-through-iap` command `amux box ssh` uses). Each account gets
-   the box's own token. This Mac's Claude, Codex and Grok OAuth files are never copied:
-   their refresh tokens rotate on use, so a copy can sign this Mac out.
+| amux.io/start (`cloud/start/worker.mjs`) | amux box |
+|---|---|
+| Hetzner server from the `amux-golden` snapshot | GCP instance in your project, Ubuntu 24.04 (no golden image on GCP yet, so bootstrap installs the packages on first boot, about 10 to 15 minutes) |
+| cloud-init user-data: `/etc/amux/standalone.env` (0600) with `AMUX_DOMAIN` and `AMUX_WEB_USERS='<email>:<scrypt hash>:<email>:owner'` | the same file from GCP `user-data`, plus `AMUX_PRIVATE=1`, `AMUX_DOMAIN=localhost` |
+| runcmd: `BOOT` (checkout's `bootstrap.sh`, else `/opt/amux/bootstrap.sh`) | the same `BOOT`, byte for byte (the test compares it with worker.mjs); `/opt/amux/bootstrap.sh` arrives as the `amux-bootstrap` metadata value because there is no image to carry it |
+| password hashed in the browser | password made here, hashed here; the plaintext stays in `~/.amux/boxes/<id>.login.json` (0600) |
+| ready: `/_door/status` has a commit, a dashboard that loads and an update verdict | the same check, read through an IAP SSH forward to the box's 127.0.0.1:443 |
+| `amux import --to https://<you>.amux.io --user <email>` | `amux export --no-workers`, then `amux import --to https://localhost:<forward> --user <email>` |
 
-A failed step stops the steps after it, `up` exits 5 with
-`WARN verdict=box_provision_failed`, the receipt carries `host.failed_steps`, and
-`amux box provision <id>` (or `--only bootstrap|config|accounts`) resumes it. A folder
-already signed in is skipped, so the accounts step is safe to re-run.
+`AMUX_PRIVATE=1` is the one bootstrap option a box adds, because it has no public address:
+Caddy signs with its internal CA (`tls internal`, no Let's Encrypt), binds 127.0.0.1 and
+opens no HTTP redirect listener; amux (`AMUX_RS_BIND`) and xrdp listen on loopback; ufw
+opens no web port; `/etc/amux/edge` reads `private`, so `update.sh` never opens 8443; and
+`AMUX_PUBLIC_URL`, `AMUX_OAUTH_ORIGIN` and `AMUX_APPS_URL` stay unset (no public name to
+build links on). The door, the owner sign-in, self-updates with rollback and the desktop are
+the start server's.
 
-### What is copied
+### Provisioning steps
 
-Values go on the SSH session's stdin and land in files of mode 600 owned by the box's
-`amux` user. None is ever in a command line, instance metadata or a log line.
+After the instance is created, `amux box up` runs these and prints `verdict=box_step_ok` or
+`WARN verdict=box_step_failed` for each, kept on the box record:
+
+1. **reach**: SSH answers (up to `AMUX_BOX_SSH_WAIT_S`, 300 s).
+2. **ready**: `/_door/status` over the tunnel, up to `AMUX_BOX_READY_WAIT_S` (2700 s). A
+   `BOOTSTRAP_FAILED` line in `/var/log/amux-standalone.log` ends the wait at once with the
+   log's tail.
+3. **import**: the move bundle without workers, through the door as the owner.
+4. **config**: what the bundle does not carry (below), over the SSH session's stdin, then a
+   server restart and a health check. When `OPENAI_API_KEY` is set here,
+   `codex login --with-api-key` reads it from stdin.
+5. **accounts**: every Claude account the local rotation knows, signed in with the box's
+   own token (below).
+
+A failed step stops the ones after it, `up` exits 5 with `WARN verdict=box_provision_failed`,
+the receipt carries `host.failed_steps`, and `amux box provision <id>` resumes. `--only
+bootstrap` re-runs `BOOT` with this checkout's `bootstrap.sh`; `--only import|config|accounts`
+runs one step.
+
+### What moves, and what the bundle lacks
+
+`amux export --no-workers` is the move bundle without the worker declarations and without
+their work: cards (`issues`, `issue_tags`, `issue_files`), `schedules`, `_amux_memories` and
+Messages posts. Skins, board columns, skills, CRM, calendar and journal go. The filter runs in
+the CLI, so it trims any server's export whatever version it runs.
+
+The bundle carries no env and no credential, by design. The config step carries the rest:
 
 | Copied | Why |
 |---|---|
 | `~/.amux/server.env`, merged into the box's own | provider keys and server settings |
 | `~/.amux/amux.env`, `~/.amux/env/*.env` | global and group scope layers |
-| prefs in `PREFS_ALLOW` (helper model, compaction, rate-limit and resume policy, theme, ...) | settings; the other prefs are state |
-| `~/.amux/skills` | skills the server seeds into workers |
+| prefs in `PREFS_ALLOW` (helper model, compaction, rate-limit and resume policy, theme, ...) | settings; the bundle carries only the skin prefs |
+| `~/.amux/skills` | skill files the server seeds into workers |
 | `~/.claude/CLAUDE.md`, `commands`, `skills`, `agents` | Claude Code configuration |
 | `~/.gemini/settings.json`, `GEMINI.md` | Gemini CLI settings |
 | top-level `model`, `model_reasoning_effort`, `model_provider`, `personality`, `service_tier` from `~/.codex/config.toml` | Codex settings; its tables name paths on this Mac |
 
-Not copied: worker env files (`~/.amux/sessions`), the database (board, messages,
-history, schedules: a copied schedule would fire twice), per-worker rules and memories,
-logs, uploads, browser profiles, mail and calendar tokens, `~/.claude/settings.json` (its
-hooks name scripts on this Mac) and every OAuth login file.
+Values go on the SSH session's stdin into files of mode 600 owned by the box's `amux` user,
+never on a command line, in instance metadata or in a log line. Not copied: worker env files,
+per-worker rules and memories, logs, uploads, browser profiles, mail and calendar tokens,
+`~/.claude/settings.json` (its hooks name scripts on this Mac) and every OAuth login file.
 
 `CONFIG_DENY` and `CONFIG_DENY_PATTERNS` in `scripts/amux-box.py` keep these keys here,
 each with its reason in the code: this Mac's address (`AMUX_PUBLIC_URL`,
@@ -117,23 +138,37 @@ channels and web push identity, the calendar feed, rotating OAuth tokens (`*REFR
 social access tokens), production money keys (`*LIVE_SECRET*`), store keys, email
 sending, another host's passwords, `CLAUDE_CODE_OAUTH_TOKEN` (rotation owns the login) and
 any value that is a path on this Mac. `--include-key KEY` or `AMUX_BOX_CONFIG_INCLUDE`
-copies a denied key on purpose. The box record lists what was copied and what was kept
-(`config.server_env_keys`, `config.denied`).
+copies a denied key on purpose. The box record lists what was copied and what was kept.
+
+### Claude accounts: a box add-on
+
+A start customer brings their own key; a box signs into every account this Mac's rotation
+knows (`~/.amux/claude-usage/accounts.json`, `~/.amux/claude-accounts/*`), each with the
+box's own token. claude.ai turns headless Chrome away and this server refuses a visible
+window on the owner's screen, so the browser runs on the box: Chrome under Xvfb with its
+DevTools port on the box's 127.0.0.1, forwarded over IAP to the same port here.
+`cloud/desktop/claude-accounts.sh` drives it with `CDP_PORT` set and reaches the box's shell
+through `SSH_CMD`; the emailed sign-in links are read through this Mac's amux email. The
+browser and the forward are stopped afterwards. A folder already signed in is skipped.
+This Mac's Claude, Codex and Grok OAuth files are never copied: their refresh tokens rotate
+on use, so a copy can sign this Mac out.
 
 ### The connection
 
-- No public IP, OS Login, `block-project-ssh-keys`, IAP to tcp:22 (unchanged).
-- amux on the box binds 127.0.0.1:8824 only; reach the dashboard through the SSH session.
-- ufw on the box admits 22 only. No Caddy, no door, no RDP. Tailscale only when configured.
+- No public IP, OS Login, `block-project-ssh-keys`, IAP to tcp:22.
+- On the box, everything except sshd listens on loopback: Caddy and the door, amux, RDP.
+- The dashboard is `https://localhost:<port>` through `gcloud compute ssh <id>
+  --tunnel-through-iap -- -N -L <port>:127.0.0.1:443`, behind the door's sign-in. Caddy's
+  certificate comes from its internal CA, so a browser warns once.
 
-`amux box verify` checks each of these as its own line: the instance's network tags are
-only `AMUX_BOX_TAG`, every enabled ingress firewall rule that reaches the box admits only
+`amux box verify` checks each of these as its own line: the network tags are only
+`AMUX_BOX_TAG`, every enabled ingress firewall rule that reaches the box admits only
 35.235.240.0/20 to tcp:22 (a broader rule, such as the default network's
-`default-allow-internal`, fails by name), amux answers on the box, port 8824 listens on
-loopback only, and nothing but sshd listens off loopback. On a host box it also reports,
-per provider, whether the CLI is installed and signed in, compared with how it is signed in
+`default-allow-internal`, fails by name), amux answers and listens on loopback only, nothing
+but sshd listens off loopback, and `/_door/status` reads ready over the tunnel. It also
+reports per provider whether the CLI is installed and signed in, against how it is signed in
 here, and how many Claude accounts are signed in against the local count. `--json` carries
-these under `providers` with `measured`.
+`providers` and `door_status`, each with `measured`.
 
 ### What differs from this Mac, and why
 
@@ -144,11 +179,19 @@ these under `providers` with `measured`.
 - Gemini uses the key in server.env (`GEMINI_API_KEY` or `GOOGLE_API_KEY`) and the copied
   settings; an OAuth login here is not copied.
 
+### Not reused from amux.io/start
+
+- The golden image: none exists on GCP, so restic, litestream, the fleet agent and baked
+  packages are absent; bootstrap installs packages on first boot. Backups that a start
+  server gets from its image do not run on a box.
+- Billing, the account page, the app entry key (`AMUX_ENTRY_SECRET`) and the address
+  allowlist: amux Cloud's, not needed for a private box.
+- DNS and Let's Encrypt: a box has no public name.
+
 ### Opting out
 
-`--bare` makes the old empty machine (startup script only). `--no-accounts` (or
-`AMUX_BOX_CLAUDE_ACCOUNTS=0`) skips the Claude sign-ins, which need a headed browser on
-this machine.
+`--bare` makes the old empty machine (Debian, startup script only). `--no-accounts` (or
+`AMUX_BOX_CLAUDE_ACCOUNTS=0`) skips the Claude sign-ins.
 
 ## Spend
 
@@ -184,6 +227,8 @@ this machine.
 | `AMUX_BOX_SSH_WAIT_S` | 300 | how long provisioning waits for SSH |
 | `AMUX_BOX_CONFIG_INCLUDE` | | denied keys to copy anyway, comma-separated |
 | `AMUX_BOX_CLAUDE_ACCOUNTS` | 1 | 0 skips the Claude sign-ins |
+| `AMUX_BOX_READY_WAIT_S` | 2700 | how long `up` waits for /_door/status to read ready |
+| `AMUX_BOX_OWNER_EMAIL` | this server's `AMUX_OWNER_EMAIL` | the box's owner login |
 | `AMUX_BOX_REPO` | this checkout | where `cloud/desktop` is read from (origin/main's bytes when present) |
 
 Sizes: `xs` e2-standard-2, `s` e2-standard-4, `m` n2-standard-8, `hm` n2-highmem-8,
