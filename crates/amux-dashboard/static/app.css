@@ -1746,6 +1746,18 @@
   .fe-crumb { color: var(--accent); cursor: pointer; }
   .fe-crumb:hover { text-decoration: underline; }
   .fe-crumb-sep { color: var(--dim); margin: 0 var(--space-0-5); }
+  /* Type a path: pinned to the breadcrumb's right end so a long path never
+     scrolls it away; the field takes the breadcrumb's place while editing. */
+  .fe-crumb-edit {
+    position: sticky; right: 0; margin-left: var(--space-1); padding: 0 var(--space-0-5);
+    background: var(--bg); border: 0; color: var(--dim); cursor: pointer; vertical-align: middle;
+  }
+  .fe-crumb-edit:hover, .fe-crumb-edit:focus-visible { color: var(--accent); }
+  .fe-path-input {
+    width: 100%; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-md);
+    padding: 0; border: 0; background: transparent; color: var(--text); outline: none;
+  }
+  @media (max-width: 600px) { .fe-crumb-edit { min-width: 44px; min-height: 44px; } }
   /* ONE scroll container for header + rows (both axes) with a STICKY header —
      header and rows share the exact same horizontal scroll, so columns can
      never desync (the two-container version misaligned on iOS). */

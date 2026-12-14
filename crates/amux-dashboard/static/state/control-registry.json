@@ -2640,6 +2640,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_feEditPath": {
+      "kind": "command._feEditPath",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_feRecordOpen": {
       "kind": "command._feRecordOpen",
       "feedback_required": true,

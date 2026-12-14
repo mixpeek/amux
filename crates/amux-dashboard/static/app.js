@@ -42514,7 +42514,53 @@ function _feCrumbsHtml(path, fnName) {
     cum += '/' + part;
     html += '<span class="fe-crumb-sep">›</span><span class="fe-crumb" onclick="' + go(cum) + '">' + esc(part) + '</span>';
   }
+  // Type a path instead of clicking down to it (Ethan, 2026-12-14: "Add a way
+  // to enter a file path in file viewer like type one"). In the breadcrumb, so
+  // every file view gets it and a phone keeps its one row of controls.
+  html += '<button type="button" class="fe-crumb-edit" title="Type a path" aria-label="Type a path"'
+    + ' data-path="' + esc(String(path || '/')) + '" data-go="' + esc(fnName) + '"'
+    + ' onclick="_feEditPath(this)">'
+    + '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M9.5 2.5l2 2L5 11H3V9z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>';
   return html;
+}
+// Turn the breadcrumb into a path field. Enter opens a folder in the hosting
+// view (the breadcrumb's own callback) and a file in the file viewer; a
+// relative path is read from the folder on screen and ~/ is the server's home.
+// Escape or leaving the field puts the breadcrumb back.
+function _feEditPath(btn) {
+  const bar = btn && btn.parentElement;
+  if (!bar || bar.querySelector('.fe-path-input')) return;
+  const here = btn.dataset.path || '/';
+  const go = window[btn.dataset.go];
+  const saved = bar.innerHTML;
+  const input = document.createElement('input');
+  input.className = 'input fe-path-input';
+  input.type = 'text';
+  input.spellcheck = false;
+  input.autocapitalize = 'off';
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('aria-label', 'Path to open');
+  input.value = here === '/' ? '/' : here.replace(/\/?$/, '/');
+  bar.innerHTML = '';
+  bar.appendChild(input);
+  let done = false;
+  const restore = () => { if (done) return; done = true; bar.innerHTML = saved; };
+  input.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') { ev.preventDefault(); restore(); return; }
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    let p = input.value.trim();
+    if (!p) { restore(); return; }
+    if (!p.startsWith('/') && !p.startsWith('~')) p = here.replace(/\/$/, '') + '/' + p;
+    const dir = p.endsWith('/') || !/\.[A-Za-z0-9]{1,8}$/.test(p.slice(p.lastIndexOf('/') + 1));
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    restore();
+    if (typeof amuxTrack === 'function') amuxTrack('file_path_typed', {kind: dir ? 'dir' : 'file', measured: true, n_considered: 1});
+    if (dir && typeof go === 'function') go(p); else openFilePreview(p);
+  });
+  input.addEventListener('blur', () => setTimeout(restore, 150));
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 }
 // The ".. (parent)" row.
 function _feParentRow(onOpen) {
