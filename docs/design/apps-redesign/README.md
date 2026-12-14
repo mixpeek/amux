@@ -11,7 +11,11 @@ Mockups first, for the owner's review. Nothing here is built yet.
 |---|---|
 | `1-apps-list.png` | The list on a desktop: one main action, approvals at the top, cards with preview, status, building worker, audience and address; everything else in the ⋯ menu |
 | `2-annotate.png` | An app open in annotate mode: pin or mark an area, notes carry the element, a screenshot, the address and the version, one send to the worker that built it, then delivered, worked on and fixed in a version |
+| `4-live-together.png` | Real-time collaboration: who is here (people and workers), live labelled cursors, one shared set of notes with replies, the worker marking the note it is on, and the preview updating when it saves |
 | `3-phone.png` | The same on a phone (one row of controls, notes in a sheet) and the Name and address sheet with the slug and the `/i/` `/a/` `/f/` prefixes |
+
+How the live layer works, and why it extends amux's realtime rooms rather than adding a Yjs
+server: `realtime.md`.
 
 Each image is rendered from the HTML file beside it (brand tokens from
 `docs/design/brand-proposal/`, IBM Plex from `crates/amux-dashboard/static/vendor/fonts/`, Lucide
