@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Install and update the outside apps on this machine (docs/design/external-tools.md).
+
+    sync.py [--only id,id] [--dry-run]
+
+For each tool in tools/registry.json: find the commit its newest upstream release
+names, fetch that commit's builds from the amux repo's tools-build artifacts (the
+CLI for this Mac, the browser build), check them, and switch to them. The CLI and
+the browser build are installed and switched separately, so one that is built
+still arrives while the other is pending.
+
+Layout, under $AMUX_HOME/tools (default ~/.amux/tools):
+    <id>/cli/<sha12>/<bin>     <id>/cli/current -> <sha12>
+    <id>/web/<sha12>/...       <id>/web/current -> <sha12>
+    lib/                       this module, the MCP proxy and the registry, as last synced
+    state.json                 what is installed, read by the server (/api/tools) and the proxy
+
+A switch is a symlink replaced by rename, after the new build passed its check,
+and the previous build is kept, so a bad build never replaces a working one and
+one can be put back by hand. Every outcome is a line in logs/tools-sync.log with
+a verdict; the exit status is 1 when a tool that had a build to install failed.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import amux_tools as at  # noqa: E402
+
+AMUX_HOME = os.environ.get("AMUX_HOME") or os.path.expanduser("~/.amux")
+ROOT = os.path.join(AMUX_HOME, "tools")
+LOG = os.path.join(AMUX_HOME, "logs", "tools-sync.log")
+OWN_REPO = os.environ.get("AMUX_TOOLS_REPO", "mixpeek/amux")
+RATE = os.environ.get("AMUX_TOOLS_RATE", "4m")  # curl --limit-rate: the Mac shares one uplink
+KEEP = 2  # current and the one before it
+
+
+def log(verdict, **kw):
+    line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "verdict": verdict, **kw}
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a") as f:
+        f.write(json.dumps(line) + "\n")
+    print(json.dumps(line), file=sys.stderr)
+
+
+def token():
+    tok = os.environ.get("GH_TOKEN")
+    if tok:
+        return tok
+    helper = os.path.join(AMUX_HOME, "github-app", "get-token.sh")
+    if os.path.exists(helper):
+        r = subprocess.run([helper, "--raw"], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    return None
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def download_artifact(art, dest, tok):
+    """An artifact's zip into `dest`. GitHub answers with a redirect to signed
+    storage; the token goes to GitHub only, never to the storage host."""
+    req = urllib.request.Request(art["archive_download_url"], headers={
+        "Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json", "User-Agent": "amux-tools"})
+    try:
+        urllib.request.build_opener(NoRedirect).open(req, timeout=60)
+        raise RuntimeError("expected a redirect to the artifact's storage")
+    except urllib.error.HTTPError as e:
+        if e.code not in (301, 302, 303, 307, 308):
+            raise
+        where = e.headers["Location"]
+    subprocess.run(["curl", "-fsSL", "--retry", "2", "--limit-rate", RATE, "-o", dest, where],
+                   check=True, timeout=1800)
+    want = (art.get("digest") or "").removeprefix("sha256:")
+    if want:
+        import hashlib
+        h = hashlib.sha256()
+        with open(dest, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != want:
+            raise RuntimeError(f"digest mismatch: {h.hexdigest()} != {want}")
+
+
+def find_artifact(name, get):
+    found = get(f"/repos/{OWN_REPO}/actions/artifacts?name={name}&per_page=5").get("artifacts", [])
+    live = [a for a in found if not a.get("expired")]
+    return max(live, key=lambda a: a.get("created_at") or "") if live else None
+
+
+def mcp_probe(binary, args, timeout=30):
+    """Start the CLI's headless MCP server in a scratch folder and ask for its
+    tools. Returns the tool count; raises when it does not answer."""
+    with tempfile.TemporaryDirectory() as d:
+        argv = [binary] + [a.replace("{read}", d).replace("{write}", d) for a in args]
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "amux-tools-sync", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ]
+        r = subprocess.run(argv, input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True,
+                           text=True, timeout=timeout, cwd=d)
+        for line in r.stdout.splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("id") == 2 and "result" in m:
+                return len(m["result"].get("tools", []))
+        raise RuntimeError(f"no tools/list answer (exit {r.returncode}): {r.stderr.strip()[-300:]}")
+
+
+def switch(kind_dir, sha12):
+    """Point <kind_dir>/current at <sha12> by rename, then keep only KEEP builds."""
+    link = os.path.join(kind_dir, "current")
+    tmp = os.path.join(kind_dir, f".current.{os.getpid()}")
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    os.symlink(sha12, tmp)
+    os.replace(tmp, link)
+    builds = sorted((d for d in os.listdir(kind_dir) if not d.startswith(".") and d != "current"),
+                    key=lambda d: os.path.getmtime(os.path.join(kind_dir, d)), reverse=True)
+    keep = {sha12} | set(builds[:KEEP])
+    for d in builds:
+        if d not in keep:
+            shutil.rmtree(os.path.join(kind_dir, d), ignore_errors=True)
+
+
+def installed_sha(kind_dir):
+    link = os.path.join(kind_dir, "current")
+    return os.readlink(link) if os.path.islink(link) else None
+
+
+def install_kind(tool, kind, up, art, tok):
+    """Fetch, unpack, check and switch one kind. Returns its state entry."""
+    sha12 = up["sha"][:12]
+    kind_dir = os.path.join(ROOT, tool["id"], kind)
+    os.makedirs(kind_dir, exist_ok=True)
+    final = os.path.join(kind_dir, sha12)
+    stage = tempfile.mkdtemp(prefix=f".{sha12}.", dir=kind_dir)
+    try:
+        z = os.path.join(stage, "a.zip")
+        download_artifact(art, z, tok)
+        with zipfile.ZipFile(z) as zf:
+            for n in zf.namelist():
+                if n.startswith("/") or ".." in n.split("/"):
+                    raise RuntimeError(f"unsafe path in artifact: {n}")
+            zf.extractall(os.path.join(stage, "x"))
+        os.unlink(z)
+        root = os.path.join(stage, "x")
+        with open(os.path.join(root, "tool.json")) as f:
+            meta = json.load(f)
+        if meta.get("sha") != up["sha"] or meta.get("id") != tool["id"]:
+            raise RuntimeError(f"artifact describes {meta.get('id')}@{meta.get('sha')}, wanted {tool['id']}@{up['sha']}")
+        entry = {"sha": up["sha"], "tag": up["tag"], "installed_at": int(time.time())}
+        if kind == "cli":
+            binary = os.path.join(root, "bin", tool["cli_bin"])
+            os.chmod(binary, 0o755)
+            if sys.platform == "darwin":  # a downloaded binary carries quarantine, which blocks a launch
+                subprocess.run(["xattr", "-d", "com.apple.quarantine", binary], capture_output=True)
+            v = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
+            entry["version"] = (v.stdout or v.stderr).strip().splitlines()[0] if (v.stdout or v.stderr).strip() else ""
+            entry["mcp_tools"] = mcp_probe(binary, tool["mcp"])
+            if entry["mcp_tools"] < 1:
+                raise RuntimeError("its MCP server lists no tools")
+        else:
+            web = os.path.join(root, "web")
+            if not os.path.isfile(os.path.join(web, "index.html")) or not any(f.endswith(".wasm") for f in os.listdir(web)):
+                raise RuntimeError("the browser build has no index.html or .wasm")
+        if os.path.exists(final):
+            shutil.rmtree(final)
+        os.replace(os.path.join(root, "bin") if kind == "cli" else os.path.join(root, "web"), final)
+        switch(kind_dir, sha12)
+        entry["path"] = os.path.join(kind_dir, "current") + (os.sep + tool["cli_bin"] if kind == "cli" else "")
+        return entry
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def install_lib():
+    """This module, the proxy and the registry, as the copy that ran this sync,
+    so the proxy every worker starts matches the state it reads."""
+    lib = os.path.join(ROOT, "lib")
+    stage = tempfile.mkdtemp(prefix=".lib.", dir=ROOT)
+    for f in ("amux_tools.py", "mcp_proxy.py", "sync.py"):
+        if os.path.exists(os.path.join(HERE, f)):
+            shutil.copy2(os.path.join(HERE, f), os.path.join(stage, f))
+    shutil.copy2(at.REGISTRY if os.path.exists(at.REGISTRY) else os.environ["AMUX_TOOLS_REGISTRY"],
+                 os.path.join(stage, "registry.json"))
+    old = lib + ".old"
+    if os.path.exists(lib):
+        shutil.rmtree(old, ignore_errors=True)
+        os.replace(lib, old)
+    os.replace(stage, lib)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def register_mcp(state):
+    """Give every worker the proxy once (~/.amux/mcp.json, through the server so
+    the dashboard's MCP tab and this agree). If the owner removes it there, it
+    stays removed: AMUX_TOOLS_MCP=1 puts it back, =0 never adds it."""
+    want = os.environ.get("AMUX_TOOLS_MCP", "")
+    if want == "0":
+        return "tools_mcp_off"
+    reg_file = os.path.join(AMUX_HOME, "mcp.json")
+    try:
+        servers = json.load(open(reg_file)).get("mcpServers", {})
+    except (OSError, ValueError):
+        servers = {}
+    if "craft" in servers:
+        state["mcp_registered"] = True
+        return "tools_mcp_present"
+    if state.get("mcp_registered") and want != "1":
+        return "tools_mcp_removed_by_owner"
+    cfg = {"command": "python3", "args": [os.path.join(ROOT, "lib", "mcp_proxy.py")]}
+    url = subprocess.run(["amux", "url"], capture_output=True, text=True).stdout.strip() or "https://localhost:8824"
+    body = json.dumps({"bulk": {"craft": cfg}}).encode()
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    req = urllib.request.Request(url + "/api/mcp", data=body, method="POST", headers={
+        "Content-Type": "application/json", "X-Amux-Session": os.environ.get("AMUX_SESSION", "tools-sync")})
+    urllib.request.urlopen(req, timeout=20, context=ctx).read()
+    state["mcp_registered"] = True
+    return "tools_mcp_registered"
+
+
+def write_state(state):
+    p = os.path.join(ROOT, "state.json")
+    tmp = p + f".{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1, sort_keys=True)
+    os.replace(tmp, p)
+
+
+def main(argv):
+    os.makedirs(ROOT, exist_ok=True)
+    only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
+    dry = "--dry-run" in argv
+    tools = at.load_registry()
+    try:
+        state = json.load(open(os.path.join(ROOT, "state.json")))
+    except (OSError, ValueError):
+        state = {}
+    state.setdefault("tools", {})
+    tok = token()
+    if not tok:
+        log("tools_sync_unmeasured", why="no GitHub token (GH_TOKEN or ~/.amux/github-app/get-token.sh)")
+        state.update({"measured": False, "why_unmeasured": "no GitHub token", "checked_at": int(time.time())})
+        write_state(state)
+        return 1
+    get = lambda path: at.gh_get(path, tok)  # noqa: E731
+    failed = 0
+    for tid, tool in sorted(tools.items()):
+        if only and tid not in only:
+            continue
+        st = state["tools"].setdefault(tid, {})
+        st.update({"label": tool["label"], "group": tool["group"], "repo": tool["repo"],
+                   "native": tool["native"], "also": tool["also"], "bridge": tool["bridge"]})
+        try:
+            up = at.resolve(tool, get)
+        except Exception as e:
+            st.update({"verdict": "tool_resolve_failed", "error": str(e)})
+            log("tool_resolve_failed", tool=tid, error=str(e))
+            continue
+        st["upstream"] = up
+        names = at.artifact_names(tid, up["sha"])
+        for kind in ("cli", "web"):
+            kind_dir = os.path.join(ROOT, tid, kind)
+            if installed_sha(kind_dir) == up["sha"][:12] and st.get(kind):
+                continue
+            art = find_artifact(names[kind], get)
+            if not art:
+                st[kind + "_pending"] = names[kind]
+                log("tool_build_pending", tool=tid, kind=kind, artifact=names[kind], tag=up["tag"])
+                continue
+            if dry:
+                log("tool_update_available", tool=tid, kind=kind, tag=up["tag"])
+                continue
+            try:
+                st[kind] = install_kind(tool, kind, up, art, tok)
+                st.pop(kind + "_pending", None)
+                st.pop(kind + "_error", None)
+                log("tool_installed", tool=tid, kind=kind, tag=up["tag"], sha=up["sha"][:12],
+                    **({"mcp_tools": st[kind]["mcp_tools"]} if kind == "cli" else {}))
+            except Exception as e:
+                failed += 1
+                st[kind + "_error"] = str(e)[:500]
+                log("tool_install_failed", tool=tid, kind=kind, tag=up["tag"], error=str(e)[:500])
+        st["verdict"] = "tool_current" if all(st.get(k) and st[k]["sha"] == up["sha"] for k in ("cli", "web")) else \
+            "tool_partial" if st.get("cli") or st.get("web") else "tool_not_installed"
+    if not dry:
+        install_lib()
+        try:
+            v = register_mcp(state)
+            log(v)
+        except Exception as e:
+            log("tools_mcp_register_failed", error=str(e)[:300])
+    n = len([t for t in state["tools"] if not only or t in only])
+    state.update({"schema": 1, "measured": True, "n_considered": n, "checked_at": int(time.time()), "root": ROOT})
+    state.pop("why_unmeasured", None)
+    write_state(state)
+    cur = sum(1 for t in state["tools"].values() if t.get("verdict") == "tool_current")
+    log("tools_sync_done", n_considered=n, current=cur, failed=failed, measured=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

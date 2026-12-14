@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "about": "Outside apps amux builds, installs, keeps current and hands to workers and the Files view. docs/design/external-tools.md. Each entry: repo (GitHub owner/name), track (latest-release: the newest release, nightly or stable, at the commit its tag names), cli (cargo package and binary), web (the script that writes the browser build's zip), mcp (the CLI's arguments for a headless MCP session; {read} and {write} are the worker's folders), native (the app's own file extensions: opened in it straight from Files), also (other extensions Files offers to open in it).",
+  "defaults": {
+    "track": "latest-release",
+    "mcp": ["mcp", "--headless", "--automation-read-root", "{read}", "--automation-write-root", "{write}"],
+    "web": "packaging/web/package.sh",
+    "bridge": "craft-web-host"
+  },
+  "tools": {
+    "figcraft":      {"repo": "storytold/figcraft",      "label": "FigCraft",      "group": "design",   "native": [".figcraft"],      "also": [".fig", ".sketch", ".xd"]},
+    "vectorcraft":   {"repo": "storytold/vectorcraft",   "label": "VectorCraft",   "group": "design",   "native": [".vectorcraft"],   "also": [".svg"]},
+    "designcraft":   {"repo": "storytold/designcraft",   "label": "DesignCraft",   "group": "design",   "native": [".designcraft"],   "also": [".idml"]},
+    "effectcraft":   {"repo": "storytold/effectcraft",   "label": "EffectCraft",   "group": "video",    "native": [".effectcraft"],   "also": [".lottie"]},
+    "filmcraft":     {"repo": "storytold/filmcraft",     "label": "FilmCraft",     "group": "video",    "native": [".filmcraft"],     "also": []},
+    "deckcraft":     {"repo": "storytold/deckcraft",     "label": "DeckCraft",     "group": "docs",     "native": [".deckcraft"],     "also": [".pptx", ".ppt"]},
+    "wordcraft":     {"repo": "storytold/wordcraft",     "label": "WordCraft",     "group": "docs",     "native": [".wordcraft"],     "also": [".docx", ".odt", ".rtf"]},
+    "gridcraft":     {"repo": "storytold/gridcraft",     "label": "GridCraft",     "group": "docs",     "native": [".gridcraft"],     "also": [".xlsx", ".xls", ".csv"]},
+    "pdfcraft":      {"repo": "storytold/pdfcraft",      "label": "PdfCraft",      "group": "docs",     "native": [".pdfcraft"],      "also": [".pdf"]},
+    "photocraft":    {"repo": "storytold/photocraft",    "label": "PhotoCraft",    "group": "image",    "native": [".photocraft"],    "also": [".psd", ".jpg", ".jpeg", ".png", ".webp"]},
+    "lightcraft":    {"repo": "storytold/lightcraft",    "label": "LightCraft",    "group": "image",    "native": [".lightcraft"],    "also": [".dng"]},
+    "cadcraft":      {"repo": "storytold/cadcraft",      "label": "CADCraft",      "group": "other",    "native": [".cadcraft"],      "also": [".dxf"]},
+    "soundcraft":    {"repo": "storytold/soundcraft",    "label": "SoundCraft",    "group": "audio",    "native": [".soundcraft"],    "also": [".wav"]},
+    "loopcraft":     {"repo": "storytold/loopcraft",     "label": "LoopCraft",     "group": "audio",    "native": [".loopcraft"],     "also": []},
+    "materialcraft": {"repo": "storytold/materialcraft", "label": "MaterialCraft", "group": "other",    "native": [".materialcraft", ".mcmat"], "also": []},
+    "texturecraft":  {"repo": "storytold/texturecraft",  "label": "TextureCraft",  "group": "other",    "native": [".texturecraft", ".tcraft"], "also": []}
+  }
+}

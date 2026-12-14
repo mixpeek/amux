@@ -975,7 +975,9 @@ jobs:
           python3 ./scripts/git-hooks/test_token_print.py || exit $?
           python3 ./scripts/git-hooks/test_post_push_verify.py || exit $?
           python3 ./scripts/git-hooks/test_land_push_guard.py || exit $?
-          python3 ./scripts/git-hooks/test_full_worktree_guard.py
+          python3 ./scripts/git-hooks/test_full_worktree_guard.py || exit $?
+          # Outside apps: build plan, installer check-then-switch, worker MCP proxy.
+          python3 ./scripts/tools/test_tools.py
       # CLI dispatch tests (AEAB-17). Language-agnostic like the two steps above,
       # and they belong HERE rather than in rust.yml because rust.yml is
       # path-filtered to `crates/**`, `Cargo.*` and `e2e/**` — so a change to

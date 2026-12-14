@@ -1,0 +1,171 @@
+# Builds the outside apps in tools/registry.json (docs/design/external-tools.md):
+# each app's headless CLI for this Mac (macos aarch64) and its browser build, at
+# the commit its newest upstream release names. A build is named by that commit
+# (tool-<id>-<sha12>-cli-macos-aarch64, tool-<id>-<sha12>-web), so a commit that
+# is already built is skipped, and the Mac's installer (scripts/tools/sync.py)
+# fetches by the same names. The builds run here rather than on the Mac because
+# the Mac runs the fleet; a public repo's runners cost nothing.
+#
+# Upstream code runs in these jobs (build scripts), so the token is read-only and
+# no secret is in scope.
+name: tools-build
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Comma-separated tool ids (empty: every tool)"
+        required: false
+        default: ""
+      force:
+        description: "Rebuild even when the commit is already built"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tools-build
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tools
+            scripts/tools
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AMUX_TOOLS_ONLY: ${{ inputs.only }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/tools/amux_tools.py plan --own-repo "$GITHUB_REPOSITORY" $FORCE > "$RUNNER_TEMP/matrix.json" 2> "$RUNNER_TEMP/report.jsonl"
+          cat "$RUNNER_TEMP/report.jsonl"
+          count=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["include"]))' "$RUNNER_TEMP/matrix.json")
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(cat "$RUNNER_TEMP/matrix.json")" >> "$GITHUB_OUTPUT"
+          echo "### tools-build plan: $count build(s)" >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$RUNNER_TEMP/report.jsonl" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.id }} ${{ matrix.kind }}
+    runs-on: ${{ matrix.kind == 'cli' && 'macos-15' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
+          path: src
+          persist-credentials: false
+      # Some apps build their translations from storytold/craft-i18n at the
+      # commit their craft-i18n.rev pins (the same step their own CI runs).
+      - name: craft-i18n
+        working-directory: src
+        run: |
+          set -euo pipefail
+          [ -f craft-i18n.rev ] || exit 0
+          rev=$(tr -d '[:space:]' < craft-i18n.rev)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::craft-i18n.rev is not a commit: $rev"; exit 1; }
+          git init -q "$GITHUB_WORKSPACE/craft-i18n"
+          git -C "$GITHUB_WORKSPACE/craft-i18n" fetch -q --depth 1 https://github.com/storytold/craft-i18n "$rev"
+          git -C "$GITHUB_WORKSPACE/craft-i18n" checkout -q FETCH_HEAD
+          echo "CRAFT_I18N_DIR=$GITHUB_WORKSPACE/craft-i18n" >> "$GITHUB_ENV"
+          echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        working-directory: src
+        run: |
+          set -euo pipefail
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])' 2>/dev/null || echo stable)
+          extra=""
+          [ "${{ matrix.kind }}" = web ] && extra="--target wasm32-unknown-unknown"
+          rustup toolchain install "$channel" --profile minimal $extra
+          [ -f rust-toolchain.toml ] || rustup default "$channel"
+          cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-${{ hashFiles('src/Cargo.lock') }}
+          restore-keys: tools-${{ matrix.id }}-${{ matrix.kind }}-${{ runner.os }}-
+      - name: Build the CLI
+        if: matrix.kind == 'cli'
+        working-directory: src
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p "${{ matrix.cli_package }}"
+          mkdir -p "$RUNNER_TEMP/out/bin"
+          cp "$CARGO_TARGET_DIR/release/${{ matrix.cli_bin }}" "$RUNNER_TEMP/out/bin/"
+          "$RUNNER_TEMP/out/bin/${{ matrix.cli_bin }}" --version || true
+      - name: Install trunk
+        if: matrix.kind == 'web'
+        run: |
+          set -euo pipefail
+          url=https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          curl --proto '=https' -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" "$url"
+          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xz -C "$HOME/.cargo/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
+          trunk --version
+      - name: Build the browser version
+        if: matrix.kind == 'web'
+        working-directory: src
+        env:
+          DIST: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          bash "${{ matrix.web }}"
+          mkdir -p "$RUNNER_TEMP/out"
+          zip=$(ls "$DIST"/*-web-*.zip | head -1)
+          (cd "$RUNNER_TEMP/out" && unzip -q "$zip" && mv "$(ls -d *-web-*/ | head -1)" web)
+          test -f "$RUNNER_TEMP/out/web/index.html"
+      - name: Describe the build
+        env:
+          ID: ${{ matrix.id }}
+          KIND: ${{ matrix.kind }}
+          TAG: ${{ matrix.tag }}
+          SHA: ${{ matrix.sha }}
+          REPO: ${{ matrix.repo }}
+          BIN: ${{ matrix.cli_bin }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, time
+          json.dump({"id": os.environ["ID"], "kind": os.environ["KIND"], "repo": os.environ["REPO"],
+                     "tag": os.environ["TAG"], "sha": os.environ["SHA"],
+                     "bin": os.environ["BIN"] if os.environ["KIND"] == "cli" else None,
+                     "built_at": int(time.time()), "run_id": os.environ["GITHUB_RUN_ID"]},
+                    open(os.path.join(os.environ["RUNNER_TEMP"], "out", "tool.json"), "w"), indent=1)
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 90

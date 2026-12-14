@@ -1,0 +1,71 @@
+# Outside apps in amux (external tools)
+
+Owner, 2026-12-14 (MSG 08:16): "pull and integrate them all. I want them integrated into our file
+system, worker integration / collaboration, and I want them staying up to date as the repos change
+so a way to pull/update automatically (this could be amux wide reusable composable too)."
+
+The first set is storytold's Craft apps: 16 open-source (Apache-2.0) Rust apps for design, documents,
+images, audio and video (FigCraft, VectorCraft, DesignCraft, DeckCraft, WordCraft, GridCraft,
+PdfCraft, PhotoCraft, LightCraft, FilmCraft, EffectCraft, CADCraft, SoundCraft, LoopCraft,
+MaterialCraft, TextureCraft). Each has the same three faces, which is what makes them fit:
+
+- a headless CLI with an MCP server (`<app>-cli mcp --headless`), confined to folders it is given;
+- a browser build that a page hosts in an iframe and passes files to (`craft-web-host`: `<app>:open`,
+  `<app>:save`, `<app>:saved`, `<app>:dirty`, `<app>:handoff`), the same contract for every app;
+- release builds named by tag, at a commit.
+
+Nothing here is a new primitive. The apps' files are files, the update loop is a schedule, the
+workers reach them through the MCP registry they already get, and the registry is one file.
+
+## The pieces
+
+| Piece | Where | What it does |
+|---|---|---|
+| Registry | `tools/registry.json` | Every outside app: repo, what to track, its CLI, its web build, its MCP arguments, the extensions it owns. Add an app = add an entry. |
+| Builder | `.github/workflows/tools-build.yml` | Every 6 h (and on dispatch): for each app, the commit its newest release names; builds what is not built yet: the CLI for macOS aarch64, the browser build. Artifacts are named `tool-<id>-<sha12>-{cli-macos-aarch64,web}`. Runs on GitHub's runners, not the Mac, which runs the fleet. Read-only token, no secrets, since upstream build scripts run there. |
+| Installer | `scripts/tools/sync.py` (schedule, every 6 h) | For each app: the same upstream commit; fetch that commit's artifacts by name (download capped at 4 MB/s); check them (the CLI answers an MCP `tools/list`, the web build has `index.html` and its wasm); switch `current` by rename; keep the previous build. Writes `~/.amux/tools/state.json`. |
+| Worker access | `scripts/tools/mcp_proxy.py`, registered once in `~/.amux/mcp.json` as `craft` | One small process per worker with three tools (`craft_apps`, `craft_tools`, `craft_call`). It starts an app's headless MCP server on first call, confined to the worker's folder and its scratch folder, and stops it after 30 idle minutes. |
+| Files view | server `/tools/<id>/` + dashboard | A file with an app's extension opens in that app's browser build inside amux, fed through `craft-web-host`; a save goes back through `PUT /api/file` with the ETag it opened, so a worker's newer save is never overwritten. |
+
+Shared code: `scripts/tools/amux_tools.py` (registry, upstream resolution, artifact names) is
+imported by both the builder's plan and the installer, so they cannot disagree about a name.
+
+## Staying current
+
+An app's release is the unit: when upstream publishes a release (a nightly counts), its commit is
+built within 6 h and installed within the next sync. A release that fails its check is logged
+(`tool_install_failed`) and the working build stays. A commit that is already built is skipped, and
+an artifact that expired (90 days) is rebuilt by the next plan, so a quiet app is still installable.
+
+Verdicts: `tools-sync.log` (`tool_installed`, `tool_build_pending`, `tool_install_failed`,
+`tool_resolve_failed`, `tools_sync_done` with counts), `tools-mcp.jsonl` (`tools_app_started`,
+`tools_call`, `tools_call_failed`, `tools_app_stopped`), and the builder's run summary.
+
+## Collaboration
+
+The file is the shared object. A worker edits it headless through `craft_call` (`open_file`, edits,
+`save_file`); the owner opens the same file from Files and edits it in the browser build. Each save is
+checked against the version it started from (ETag on `PUT /api/file`; `save_file`'s own on-disk
+check on the worker side), so neither silently replaces the other: the loser is told and reloads.
+FigCraft also has a live co-editing server (`figcraft-server`, preview, link-is-access); wiring it in
+is a later step, after the file loop is proven.
+
+## Switches
+
+- `AMUX_TOOLS_MCP=0` (scope): never register the proxy. Removing `craft` in the MCP tab is respected;
+  `AMUX_TOOLS_MCP=1` puts it back.
+- `AMUX_TOOLS_IDLE_S`, `AMUX_TOOLS_CALL_TIMEOUT_S`: the proxy's idle stop and per-call limit.
+- `AMUX_TOOLS_RATE`: the installer's download cap.
+- An entry's `"enabled": false` in the registry drops it from builds and installs.
+
+## Reuse for other apps
+
+Any outside app with a CLI or a browser build fits the same registry: give it an entry, and if its
+build differs, a `cli_package`/`web` override. The builder, installer and proxy read only the
+registry, so a second family of apps needs no new code unless its packaging is new.
+
+## Not done yet
+
+- Live co-editing through `figcraft-server`.
+- An app's `handoff` (a file that belongs to another app) is shown, not yet routed.
+- AniCraft has a different layout and is not in the registry.
