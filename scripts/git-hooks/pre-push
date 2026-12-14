@@ -1478,4 +1478,8 @@ def main():
     return 1
 
 
-sys.exit(main())
+
+# Imported, not run, by scripts/land_gate.py's push_hooks leg, so the gate runs
+# these same pushed-commit checks and a gate pass means the push goes through.
+if __name__ == "__main__":
+    sys.exit(main())

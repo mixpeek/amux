@@ -23,6 +23,9 @@ Legs, in order, each with a computed verdict:
            module plus every integration test of a changed crate.
   e2e      the Playwright specs scripts/ci-affected.mjs selects, desktop and
            mobile, built from the composed tree.
+  push_hooks  the pushed-commit checks scripts/git-hooks/pre-push runs
+           (spa-gates suites, harness guard, checks.yml script tests), from
+           the composed tree's hook, so a gate pass is not refused at the push.
   review   scripts/land_review.py, at the change's tier.
 
 A test that fails, passes on one rerun, is flaky and does not block. A test
@@ -1036,6 +1039,66 @@ def checks_leg(tree, files, added, base_tree_fn):
             "failing": failing, "inherited": inherited, "details": details, "secs": round(time.time() - t0)}
 
 
+# The pushed-commit checks scripts/git-hooks/pre-push runs: rust.yml's
+# spa-gates suites, AF-561's harness guard and the checks.yml script tests a
+# changed script selects. The gate did not run them, so a gate pass could still
+# be refused at the push (owner, 2026-12-14, after a dashboard land passed the
+# gate and the push failed 14 outage-recovery tests). They run from the
+# composed tree's own hook, so the gate and the push read one definition, and
+# a failure the remote's tip shares stays inherited there as it does at push.
+PUSH_HOOK_GATES = ("_spa_gates", "_harness_guard_gate", "_script_tests_gate")
+PUSH_HOOKS_TIMEOUT_S = 900
+_PUSH_HOOKS_RUNNER = r"""
+import importlib.machinery, importlib.util, json, sys
+hook, composed, main, files, names = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5:]
+loader = importlib.machinery.SourceFileLoader("amux_pre_push", hook)
+spec = importlib.util.spec_from_loader("amux_pre_push", loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+refs = [(composed, main, files)]
+out = {}
+for n in names:
+    f = getattr(m, n, None)
+    out[n] = "missing" if f is None else ("fail" if f(refs) else "pass")
+print("PUSH_HOOKS " + json.dumps(out))
+"""
+
+
+def push_hooks_leg(repo, tree, composed, main, files):
+    hook = os.path.join(tree, "scripts", "git-hooks", "pre-push")
+    if not os.path.exists(hook):
+        return {"verdict": "push_hooks_unmeasured", "measured": False, "why_unmeasured": "no scripts/git-hooks/pre-push in the composed tree"}
+    env = dict(os.environ)
+    nm = os.path.join(repo, "node_modules")
+    if not env.get("AMUX_SPA_GATE_NODE_MODULES") and os.path.isdir(nm):
+        env["AMUX_SPA_GATE_NODE_MODULES"] = nm
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, "-c", _PUSH_HOOKS_RUNNER, hook, composed, main, json.dumps(files)]
+                           + list(PUSH_HOOK_GATES), cwd=tree, env=env, capture_output=True, text=True,
+                           timeout=PUSH_HOOKS_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return {"verdict": "push_hooks_unmeasured", "measured": False,
+                "why_unmeasured": "timed out after %ds" % PUSH_HOOKS_TIMEOUT_S}
+    line = next((l for l in r.stdout.splitlines() if l.startswith("PUSH_HOOKS ")), None)
+    if line is None:
+        return {"verdict": "push_hooks_unmeasured", "measured": False,
+                "why_unmeasured": "the hook's checks printed no result (exit %d): %s"
+                % (r.returncode, ((r.stderr or "") + (r.stdout or "")).strip()[-600:])}
+    ran = json.loads(line[len("PUSH_HOOKS "):])
+    failing = [n for n, v in ran.items() if v == "fail"]
+    missing = [n for n, v in ran.items() if v == "missing"]
+    verdict = "push_hooks_fail" if failing else "push_hooks_pass"
+    log("verdict=%s ran=%s secs=%d" % (verdict, ",".join("%s=%s" % kv for kv in ran.items()), time.time() - t0))
+    out = {"verdict": verdict, "measured": True, "n_considered": len(ran), "ran": ran,
+           "failing": failing, "secs": round(time.time() - t0),
+           # The hook's own lines: what failed, what was inherited, how to reproduce.
+           "detail": "\n".join(l for l in (r.stderr or "").splitlines() if l.strip())[-3000:]}
+    if missing:
+        out["missing"] = missing
+    return out
+
+
 def wait_for_load():
     """The same pressure the resources boundary refuses heavy commands on:
     wait (bounded, said out loud) while load per core is over the limit, then
@@ -1193,9 +1256,12 @@ def gate(a):
             side["e2e"] = {"verdict": "e2e_skipped", "why": a.no_e2e} if a.no_e2e else e2e_leg(repo, tree, main, base_tree)
             added = {f for f in git(repo, "diff", "--name-only", "--diff-filter=AR", base, head).splitlines() if f}
             side["checks"] = {"verdict": "checks_skipped", "why": skip} if skip else checks_leg(tree, files, added, base_tree)
+            side["push_hooks"] = ({"verdict": "push_hooks_skipped", "why": skip} if skip
+                                  else push_hooks_leg(repo, tree, composed, main, files))
         except Exception as e:  # a leg is never the gate's crash
             side.setdefault("e2e", {"verdict": "e2e_unmeasured", "detail": str(e)})
             side.setdefault("checks", {"verdict": "checks_unmeasured", "detail": str(e)})
+            side.setdefault("push_hooks", {"verdict": "push_hooks_unmeasured", "detail": str(e)})
     t_legs = time.time()
     ts = threading.Thread(target=do_side)
     ts.start()
@@ -1203,13 +1269,14 @@ def gate(a):
     ts.join()
     legs["e2e"] = side.get("e2e") or {"verdict": "e2e_unmeasured"}
     legs["checks"] = side.get("checks") or {"verdict": "checks_unmeasured"}
+    legs["push_hooks"] = side.get("push_hooks") or {"verdict": "push_hooks_unmeasured"}
     th.join()
     log("verdict=land_gate_legs_wall legs_wall_s=%d rust_s=%s e2e_s=%s review_s=%s" % (
         time.time() - t_legs, legs["rust"].get("secs", "-"), legs["e2e"].get("secs", "-"),
         (review_out.get("r") or {}).get("secs", "-")))
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
     blocking = {"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
-                "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured",
+                "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
                 "review_blocking", "review_unmeasured"}
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
@@ -1276,6 +1343,13 @@ def render(legs):
             out.append("  inherited %s (also fails on origin/main, does not block)" % n)
         if ck.get("why_unmeasured"):
             out.append("  unmeasured: " + ck["why_unmeasured"])
+    ph = legs.get("push_hooks") or {}
+    if ph:
+        out.append("push hooks: %s %s" % (ph["verdict"], " ".join("%s=%s" % kv for kv in (ph.get("ran") or {}).items())))
+        if ph.get("failing") and ph.get("detail"):
+            out.append("\n".join("  " + l for l in ph["detail"].splitlines()[-25:]))
+        if ph.get("why_unmeasured"):
+            out.append("  unmeasured (the push hook still runs these): " + ph["why_unmeasured"])
     rv = legs["review"]
     if "round" in rv:
         out.append(land_review.render(rv))

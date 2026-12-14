@@ -111,6 +111,8 @@ jobs:
         run: python3 scripts/test_land_review_outside_diff.py
       - name: the land gate runs the repo-wide checks a change touches (AF-1821)
         run: python3 scripts/test-land-gate-checks-leg.py
+      - name: the land gate runs the push hook's own pushed-commit checks
+        run: python3 scripts/test-land-gate-push-hooks-leg.py
       # A public repo: no job a pull request can trigger may run on a self-hosted
       # runner (docs/design/cicd-two-minutes.md, Z9).
       - name: no self-hosted job is reachable from a pull request
