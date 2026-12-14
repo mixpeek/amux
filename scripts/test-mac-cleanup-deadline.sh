@@ -103,7 +103,11 @@ got=$(TICK_PATH="$TICK" bash -c '
   printf "%s|%s|%s" "$TICK_ARM_SHARE" "$WORKTREE_SCAN_S" "$WORKTREE_BUDGET_S"')
 IFS='|' read -r share scan wtb <<<"$got"
 check "the worktree scan and budget together fit its share" yes "$([ $(( scan + wtb )) -le $(( share + 2 )) ] && echo yes || echo no)"
-check "the tick gives the scan to tick_arm"           yes "$(grep -qE '^tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S' "$TICK" && echo yes || echo no)"
+# Every call of the worktree arm, wherever the tick puts it: bb97508c2 moved it
+# into a disk-floor block (indented) and after `[ ... ] ||`, and a check anchored
+# at the line start found neither while both still passed the scan.
+wt_calls=$(grep -oE 'tick_arm "worktrees"[^&;|}]*' "$TICK" | sed 's/[[:space:]]*$//' | sort -u)
+check "the tick gives the scan to tick_arm"           yes "$([ -n "$wt_calls" ] && ! grep -qv '^tick_arm "worktrees" WORKTREE_SCAN_S WORKTREE_BUDGET_S$' <<<"$wt_calls" && echo yes || echo no)"
 roots=$(TICK_PATH="$TICK" bash -c 'AMUX_CLEANUP_LIB_ONLY=1 . "$TICK_PATH" >/dev/null; echo "$WORKTREE_ROOTS"')
 check "the user temp dir is scanned after the real worktree roots" yes "$(has "$roots" 'worktrees@1:[^:]*/\.amux/tmp@3:[^:]*@2$')"
 out=$(TICK_PATH="$TICK" bash -c '
