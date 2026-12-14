@@ -89,8 +89,55 @@ echo '* * * * * root /usr/local/sbin/amux-box-idle' > /etc/cron.d/amux-box-idle
 """
 
 
+def _env_file(path: Path) -> dict:
+    out = {}
+    try:
+        for line in path.read_text().splitlines():
+            m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", line)
+            if m:
+                out[m[1]] = m[2].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+_SCOPE: dict = {}
+
+
+def scope_env() -> dict:
+    """The worker, group and global layers of amux's Scope tab, read from their files, in the
+    server's order for AMUX_BOX_* (process first, then worker, group, global). A worker's process
+    env is fixed when it starts, so a setting made in the Scope tab later reached `amux box` only
+    after a restart: on 2026-12-14 mxp-presales could not start a box after AMUX_BOX_PROJECT was
+    set for everyone. AMUX_BOX_SCOPE=0 reads the process env only."""
+    if "v" in _SCOPE:
+        return _SCOPE["v"]
+    merged: dict = {}
+    home = Path(os.environ.get("AMUX_HOME") or Path.home() / ".amux")
+    me = os.environ.get("AMUX_SESSION", "").strip()
+    if os.environ.get("AMUX_BOX_SCOPE", "1").strip() != "0" and me and "/" not in me:
+        worker = _env_file(home / "sessions" / f"{me}.env")
+        groups = [g.strip().lower() for g in worker.get("CC_TAGS", "").split(",") if g.strip()]
+        merged.update(_env_file(home / "amux.env"))
+        for g in reversed(groups):
+            if "/" not in g and ".." not in g:
+                merged.update(_env_file(home / "env" / f"{g}.env"))
+        merged.update(worker)
+    elif os.environ.get("AMUX_BOX_SCOPE", "1").strip() != "0":
+        merged.update(_env_file(home / "amux.env"))
+    _SCOPE["v"] = {k: v for k, v in merged.items() if k.startswith("AMUX_BOX_")}
+    return _SCOPE["v"]
+
+
 def env(name, default=""):
-    return os.environ.get(name, default).strip()
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    if name.startswith("AMUX_BOX_"):
+        v = scope_env().get(name, "").strip()
+        if v:
+            return v
+    return default.strip() if isinstance(default, str) else default
 
 
 def box_dir() -> Path:
@@ -305,7 +352,7 @@ def cmd_up(a):
     cap = env("AMUX_BOX_CAP_CHECK")
     if cap:
         r = subprocess.run(["bash", "-c", cap], capture_output=True, text=True, timeout=120,
-                           env={**os.environ, "AMUX_BOX_OWNER": owner, "AMUX_BOX_USD_DAY": str(usd_day or "")})
+                           env={**scope_env(), **os.environ, "AMUX_BOX_OWNER": owner, "AMUX_BOX_USD_DAY": str(usd_day or "")})
         if r.returncode != 0:
             say(f"verdict=box_refused_over_cap owner={owner} exit={r.returncode}")
             say((r.stdout + r.stderr).strip()[-800:])

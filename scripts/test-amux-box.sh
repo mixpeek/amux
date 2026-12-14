@@ -43,6 +43,8 @@ EOF
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_STATE="$T/state" AMUX_BOX_DIR="$T/boxes"
 export AMUX_BOX_PROJECT=p1 AMUX_BOX_ZONE=us-east1-b AMUX_BOX_LABELS="cost-center=ci" AMUX_SESSION=box-tester
+# The scope layers (amux.env, group and worker env files) come from here, never this machine's ~/.amux.
+export AMUX_HOME="$T/home"; mkdir -p "$T/home/env" "$T/home/sessions"
 unset AMUX_GOAL_CHECK AMUX_BOX_CAP_CHECK AMUX_BOX_TAILSCALE_CLIENT_ID AMUX_BOX_TAILSCALE_CLIENT_SECRET
 # A price table fresh enough that no catalog call is made.
 python3 - "$T/boxes/prices-us-east1.json" <<'EOF'
@@ -147,6 +149,24 @@ ok "the resource-manager tag is set at create" 'grep "instances create" "$T/log"
 unset AMUX_BOX_RM_TAGS
 up --check "exit 1"
 ok "no tag flag when none is configured" '! grep "instances create" "$T/log" | grep -q -- "--resource-manager-tags"'
+
+# A setting made in the Scope tab after a worker started reaches `amux box` without a restart:
+# process env first, then the worker's file, its groups, then global (2026-12-14, mxp-presales).
+printf 'AMUX_BOX_PROJECT=from-global\n' > "$T/home/amux.env"
+printf 'CC_TAGS="grp"\n' > "$T/home/sessions/box-tester.env"
+env -u AMUX_BOX_PROJECT python3 "$BOX" up --goal g --check "exit 1" --dry-run > "$T/out" 2>&1 || true
+ok "a global Scope setting reaches a running worker" 'grep -q "from-global" "$T/out" || grep -q "from-global" "$T/log"'
+printf 'AMUX_BOX_PROJECT=from-group\n' > "$T/home/env/grp.env"
+env -u AMUX_BOX_PROJECT python3 "$BOX" up --goal g --check "exit 1" --dry-run > "$T/out" 2>&1 || true
+ok "a group setting wins over global" '(grep -q "from-group" "$T/out" || grep -q "from-group" "$T/log") && ! grep -q "from-global" "$T/out"'
+printf 'CC_TAGS="grp"\nAMUX_BOX_PROJECT=from-worker\n' > "$T/home/sessions/box-tester.env"
+env -u AMUX_BOX_PROJECT python3 "$BOX" up --goal g --check "exit 1" --dry-run > "$T/out" 2>&1 || true
+ok "the worker's own setting wins over its group" 'grep -q "from-worker" "$T/out" || grep -q "from-worker" "$T/log"'
+AMUX_BOX_PROJECT=from-process python3 "$BOX" up --goal g --check "exit 1" --dry-run > "$T/out" 2>&1 || true
+ok "the process env wins over every scope layer" '(grep -q "from-process" "$T/out" || grep -q "from-process" "$T/log") && ! grep -q "from-worker" "$T/out"'
+env -u AMUX_BOX_PROJECT AMUX_BOX_SCOPE=0 python3 "$BOX" up --goal g --check "exit 1" --dry-run > "$T/out" 2>&1 || true
+ok "AMUX_BOX_SCOPE=0 reads the process env only" 'grep -q "set AMUX_BOX_PROJECT" "$T/out"'
+rm -f "$T/home/amux.env" "$T/home/env/grp.env" "$T/home/sessions/box-tester.env"
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts)"
 exit $fail
