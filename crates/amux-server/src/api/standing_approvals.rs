@@ -69,6 +69,11 @@ pub const CATEGORIES: [&str; 6] = [
 /// would ride an approval it has nothing to do with.
 pub const MIN_OVERLAP: usize = 2;
 
+/// The `limits` text of an approval learned from the owner approving a card.
+/// The context section keys on it: a learned approval is matched by the
+/// server when a lane escalates, so it is counted there, not listed.
+pub const LEARNED_LIMITS: &str = "learned from the owner approving the card; narrower than a written rule";
+
 /// The line every worker reads, verbatim (the card's wording).
 pub const COVERED_LINE: &str =
     "An ask covered here is already approved: act, then report on your card. Do not escalate it.";
@@ -1243,7 +1248,7 @@ pub async fn learn_after_owner_approval(state: &AppState, card: &str, note: &str
                     l.title,
                     l.allowed,
                     l.category,
-                    "learned from the owner approving the card; narrower than a written rule",
+                    LEARNED_LIMITS,
                     l.max_per_day,
                     l.max_amount_usd,
                     l.require_terms.join(","),
@@ -1834,10 +1839,36 @@ pub fn memory_section_from(
             "{HEAD}Switched off for this lane ({KILL_SWITCH_KEY}=0). Escalations go to the owner as before.\n"
         );
     }
-    let rows: Vec<&StandingApproval> = all
+    let applies: Vec<&StandingApproval> = all
         .iter()
         .filter(|a| a.is_active(now) && scope_applies(&a.scope, session, groups))
         .collect();
+    // LEARNED APPROVALS ARE COUNTED, NOT LISTED (owner, 2026-12-14: "make
+    // those fixes", after the section was measured at 36 KB of mxp-tubescience's
+    // 78 KB context, every row a one-off card decision such as SA-41's
+    // Microsoft Partner Center enrolment). The server matches an escalation
+    // against each of them (`match_ask`, run by `amux alert` and `needsyou`), so
+    // the model never needs to read them to be covered: listing them spent
+    // every lane's context on judgments the server already computes. Written
+    // rules stay listed, because those are the owner's standing policy.
+    let (learned, rows): (Vec<&StandingApproval>, Vec<&StandingApproval>) =
+        applies.into_iter().partition(|a| a.limits.trim() == LEARNED_LIMITS);
+    let learned_line = if learned.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} more cover this lane, each learned from a card the owner approved. They are not \
+             listed here: when you escalate, `amux alert` and `needsyou` match your ask against them \
+             and answer for the owner. `amux approvals ls` lists them.\n",
+            learned.len()
+        )
+    };
+    tracing::debug!(session, listed = rows.len(), learned = learned.len(), measured = true,
+        n_considered = all.len(), verdict = "standing_approvals_section_composed",
+        "standing approvals rendered for a lane's context: written rules listed, learned ones counted");
+    if rows.is_empty() && !learned.is_empty() {
+        return format!("{HEAD}{learned_line}");
+    }
     if rows.is_empty() {
         return format!(
             "{HEAD}None recorded for this lane. Stated rather than left silent: an empty section \
@@ -1861,6 +1892,10 @@ pub fn memory_section_from(
             a.limits_line().replace('|', "/"),
             if a.source.is_empty() { "-".to_string() } else { a.source.replace('|', "/") },
         ));
+    }
+    if !learned_line.is_empty() {
+        out.push('\n');
+        out.push_str(&learned_line);
     }
     out
 }
@@ -2212,6 +2247,25 @@ pub(crate) mod tests {
         assert!(memory_section_from(None, "x", &[], true, 0).contains("UNMEASURED"));
         assert!(memory_section_from(Some(&a), "x", &[], false, 0).contains("Switched off"));
         assert!(memory_section_from(Some(&[]), "x", &[], true, 0).contains("None recorded"));
+    }
+
+    /// A learned approval is counted with a pointer, never listed: the server
+    /// matches escalations against it, so its words only cost context.
+    #[test]
+    fn learned_approvals_are_counted_not_listed() {
+        let mut seed = seeded();
+        let written = seed.remove(0);
+        let mut learned = seed.remove(0);
+        learned.allowed = "Should amux get a public ChatGPT directory listing?".into();
+        learned.limits = LEARNED_LIMITS.into();
+        learned.scope = "global".into();
+        let both = [written.clone(), learned.clone()];
+        let s = memory_section_from(Some(&both), "mixpeek-cicd", &[], true, 1000);
+        assert!(s.contains(&format!("| {} |", written.label())), "a written rule stays listed: {s}");
+        assert!(!s.contains("ChatGPT directory"), "a learned approval's text is not listed: {s}");
+        assert!(s.contains("1 more cover this lane") && s.contains("amux approvals ls"), "{s}");
+        let only = memory_section_from(Some(&[learned]), "mixpeek-cicd", &[], true, 1000);
+        assert!(only.contains("1 more cover this lane") && !only.contains("| id |") && !only.contains("None recorded"), "{only}");
     }
 
     /// amux-security, red-team run 7: with an owner credential, no worker
