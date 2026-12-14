@@ -1,0 +1,89 @@
+// A login proxy (Cloudflare Access, oauth2-proxy) sits in front of amux and its
+// session expires. It answers every request with a redirect to a sign-in page on
+// another origin. A fetch cannot follow that (no CORS there), and the service
+// worker serves '/' from its cache, so a reload never shows the sign-in page
+// either: the dashboard said "Network error" on a healthy server, for good
+// (2026-12-14). Real proxy, real server, real service worker: page.route cannot
+// answer a fetch with a cross-origin redirect on WebKit.
+import { test, expect } from './fixtures';
+import * as http from 'http';
+import * as https from 'https';
+import type { AddressInfo } from 'net';
+
+test.use({ serviceWorkers: 'allow' });
+
+const listen = (s: http.Server) => new Promise<number>(r =>
+  s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
+
+test('an expired proxy login says so, and Sign in reaches the login page past the cached shell', async ({ page, baseURL }, info) => {
+  const upstream = new URL(baseURL!);
+  let signedIn = true, origin = '';
+  const login = http.createServer((req, res) => {
+    const to = new URL(req.url!, 'http://login').searchParams.get('to') || '/';
+    if (req.url!.startsWith('/done')) { signedIn = true; res.writeHead(302, { Location: origin + to }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<h1>Proxy login</h1><a href="/done?to=${encodeURIComponent(to)}">Continue</a>`);
+  });
+  const loginPort = await listen(login);
+  const proxy = http.createServer((req, res) => {
+    if (!signedIn) {
+      res.writeHead(302, { Location: `http://127.0.0.1:${loginPort}/login?to=${encodeURIComponent(req.url!)}` });
+      return res.end();
+    }
+    const out = https.request({ host: upstream.hostname, port: upstream.port, path: req.url, method: req.method,
+      headers: { ...req.headers, host: upstream.host }, rejectUnauthorized: false }, r => {
+      res.writeHead(r.statusCode!, r.headers); r.pipe(res);
+    });
+    out.on('error', () => res.destroy());
+    res.on('close', () => out.destroy());
+    req.pipe(out);
+  });
+  origin = `http://localhost:${await listen(proxy)}`;
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('amux_walkthrough_done', '1');
+      localStorage.setItem('amux_cloud_offer', '{"dismissed":1}');
+    });
+    await page.goto(origin + '/#view=workers');
+    const pill = page.locator('#conn-status').first();
+    await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+    // The precondition that hid the login page: '/' is in the worker's cache.
+    await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker?.controller
+      && !!(await caches.match('/'))), { timeout: 15000 }).toBe(true);
+
+    signedIn = false;
+    proxy.closeAllConnections();
+    await page.reload();
+    await expect(pill).toHaveText('Sign in again', { timeout: 15000 });
+    // Still the cached shell: the reload did not reach the login page.
+    expect(new URL(page.url()).origin).toBe(origin);
+    await pill.click();
+    const notice = page.locator('#conn-modal-read-notice');
+    await expect(notice).toContainText('Your sign-in has expired');
+    await expect(notice).not.toContainText('Network error');
+    await expect(notice).not.toContainText('Open your owner access link');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('sign-in-again.png') });
+
+    // The notice re-renders on each automatic retry, so hold the button.
+    const button = await notice.getByRole('button', { name: 'Sign in', exact: true }).elementHandle();
+    await button!.evaluate((b: HTMLElement) => b.click());
+    await expect(page.getByRole('heading', { name: 'Proxy login' })).toBeVisible({ timeout: 15000 });
+    await page.getByRole('link', { name: 'Continue' }).click();
+    await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+  } finally {
+    await page.goto('about:blank').catch(() => {});
+    for (const s of [proxy, login]) { s.closeAllConnections(); s.close(); }
+  }
+});
+
+test('signing in from another tab recovers without a click', async ({ page }) => {
+  // The state is set directly: the test above covers detection, this one only
+  // that it keeps the automatic retry a 401 does not have.
+  await page.goto('/#view=workers');
+  const pill = page.locator('#conn-status').first();
+  await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+  await page.evaluate(() => (window as any)._sessionReadFailed(0, 'proxy_login'));
+  await expect(pill).toHaveText('Sign in again');
+  await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+});

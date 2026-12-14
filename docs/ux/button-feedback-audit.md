@@ -1718,6 +1718,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Try again | `_photosEnter` | onclick |
 | app.js | ov.querySelector('.present-close') | `_presentClose` | addEventListener |
 | app.js | ov | `_presentGo` | addEventListener |
+| app.js | Sign in | `_proxySignIn` | onclick |
 | index.html | pub-waiting | `_pubJumpWaiting` | onclick |
 | app.js | … | `_raDelete` | onclick |
 | app.js | Replay | `_raReplay` | onclick |

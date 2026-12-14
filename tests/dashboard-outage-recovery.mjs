@@ -181,7 +181,7 @@ test('editor keeps its draft on failed save and reports Saved only after acknowl
 });
 
 test('connection status follows reads while pending write errors remain visible on their operations', () => {
-  const {ctx, element} = fixture(['updateConnectionStatus']);
+  const {ctx, element} = fixture(['updateConnectionStatus', '_proxyLoginExpired']);
   const connection = element('connection');
   ctx.document.querySelectorAll = () => [connection];
   Object.assign(ctx, {_sessionLoadError:null, _boardReadError:'', _syncReadError:'',
@@ -203,6 +203,10 @@ test('connection status follows reads while pending write errors remain visible 
   ctx.updateConnectionStatus(); assert.equal(connection.textContent, 'Sync error');
   ctx._sessionLoadError = {status:401};
   ctx.updateConnectionStatus(); assert.equal(connection.textContent, 'Access required');
+  ctx._sessionLoadError = {status:0, reason:'network_error'};
+  ctx.updateConnectionStatus(); assert.equal(connection.textContent, 'Sync error');
+  ctx._sessionLoadError = {status:0, reason:'proxy_login'};
+  ctx.updateConnectionStatus(); assert.equal(connection.textContent, 'Sign in again');
 });
 
 function sharedStorage() {

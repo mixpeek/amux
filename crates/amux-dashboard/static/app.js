@@ -4977,7 +4977,7 @@ function updateConnectionStatus() {
   // overloaded server, which must stay a visible read failure
   // (session-load-failure.spec.ts). "Access required" always shows.
   const noNetwork = navigator.onLine === false;
-  const readState = _sessionLoadError ? (_sessionLoadError.status === 401 ? 'auth' : (noNetwork ? null : 'error'))
+  const readState = _sessionLoadError ? (_sessionLoadError.status === 401 || _proxyLoginExpired() ? 'auth' : (noNetwork ? null : 'error'))
     : (!noNetwork && (_boardReadError || _syncReadError) ? 'error' : null);
   const sseLive = _liveSSE || (online && _sseGraceUntil > Date.now());
   _recordConnState(readState || (!online ? 'offline' : (sseLive ? 'live' : 'polling')));
@@ -4987,7 +4987,7 @@ function updateConnectionStatus() {
     const blockedCount = offlineQueue.filter(q => q.state === 'blocked' && !_outboxUncertainMessage(q)).length;
     if (readState || _localWriteError) {
       el.className = 'conn-status offline';
-      el.textContent = readState === 'auth' ? 'Access required' : 'Sync error';
+      el.textContent = readState !== 'auth' ? 'Sync error' : _proxyLoginExpired() ? 'Sign in again' : 'Access required';
     } else if (blockedCount) {
       el.className = 'conn-status offline';
       el.textContent = blockedCount + ' failed';
@@ -7843,7 +7843,7 @@ async function _staleShellRecover() {
 function _sessionReadFailed(status, reason) {
   const allowed = ['missing_credential', 'invalid_bearer', 'unverified_member_cookie',
     'invalid_owner_session', 'owner_session_requires_bootstrap', 'unauthorized',
-    'http_error', 'invalid_json', 'invalid_payload', 'network_error'];
+    'http_error', 'invalid_json', 'invalid_payload', 'network_error', 'proxy_login'];
   reason = allowed.includes(reason) ? reason : (status === 401 ? 'unauthorized' : 'http_error');
   const changed = !_sessionLoadError || _sessionLoadError.status !== status || _sessionLoadError.reason !== reason;
   _sessionLoadError = { status, reason };
@@ -7901,9 +7901,17 @@ function _retrySessionRead() {
   fetchSessions();
 }
 
+// A login proxy in front of amux (Cloudflare Access, oauth2-proxy) answers an
+// expired login with a redirect to its own sign-in page. Only a navigation can
+// follow it, and the service worker answers '/' from its cache, so a reload
+// never gets there. `_fresh` bypasses that cache and lets the proxy ask.
+function _proxyLoginExpired() { return _sessionLoadError?.reason === 'proxy_login'; }
+function _proxySignIn() { location.assign('/?_fresh=proxy' + location.hash); }
+
 function _sessionReadNotice() {
   if (!_sessionLoadError) return '';
-  const auth = _sessionLoadError.status === 401;
+  const proxy = _proxyLoginExpired();
+  const auth = _sessionLoadError.status === 401 || proxy;
   const pending = offlineQueue.length + drafts.length;
   const offlineCaps = sessions.length
     ? ' The worker list is the last saved copy on this device.'
@@ -7911,7 +7919,8 @@ function _sessionReadNotice() {
         ? ' ' + pending + ' queued operation' + (pending === 1 ? '' : 's') + ' will sync automatically when the server returns.'
         : ' Commands you send will be queued and delivered when the server returns.')
     : '';
-  const errDetail = _sessionLoadError.status ? 'HTTP ' + _sessionLoadError.status : 'Network error';
+  const errDetail = proxy ? 'Redirected to a sign-in page'
+    : _sessionLoadError.status ? 'HTTP ' + _sessionLoadError.status : 'Network error';
   const troubleshoot = auth ? '' : '<div style="margin-top:var(--space-2);font-size:var(--fs-base);color:var(--dim);">'
     + '<b>Troubleshooting:</b> '
     + (_sessionLoadError.status >= 500
@@ -7921,12 +7930,15 @@ function _sessionReadNotice() {
         : 'Cannot reach the server. Check that amux is running and this device can reach its address or VPN.')
     + '</div>';
   return '<div class="session-read-notice" role="alert"><strong>'
-    + (auth ? 'Access to this workspace needs to be renewed' : 'Worker updates are unavailable')
-    + '</strong><p>' + (auth
+    + (proxy ? 'Your sign-in has expired' : auth ? 'Access to this workspace needs to be renewed' : 'Worker updates are unavailable')
+    + '</strong><p>' + (proxy
+      ? 'The login page in front of this server needs you to sign in again.'
+      : auth
       ? 'Open your owner access link, or ask the workspace owner for a new invite.'
       : errDetail + ' on GET /api/sessions. Retrying automatically.')
     + offlineCaps
     + '</p>' + troubleshoot
+    + (proxy ? '<button type="button" class="btn primary" onclick="_proxySignIn()">Sign in</button> ' : '')
     + '<button type="button" class="btn" onclick="_retrySessionRead()">Retry connection</button>'
     + '<details><summary>Connection details</summary><code>GET /api/sessions · '
     + errDetail + ' · ' + esc(_sessionLoadError.reason) + '</code></details></div>';
@@ -8044,7 +8056,15 @@ async function _fetchSessionsOnce() {
     // AMUX-3504: conditional fetch — the server hashes the (now byte-stable)
     // payload, so an unchanged fleet answers 304 with no body. That is the
     // whole cost of the reconnect/resume refetches intermittent mobile fires.
-    const r = await _stateQuery.response(['sessions', 'response'], () => fetch(API + '/api/sessions', { headers: _sessEtag ? { 'If-None-Match': _sessEtag, 'X-Amux-View': 'dashboard' } : { 'X-Amux-View': 'dashboard' } }));
+    const r = await _stateQuery.response(['sessions', 'response'], () => fetch(API + '/api/sessions', { headers: _sessEtag ? { 'If-None-Match': _sessEtag, 'X-Amux-View': 'dashboard' } : { 'X-Amux-View': 'dashboard' }, redirect: 'manual' }));
+    // amux never redirects this path, so a redirect is a login proxy's. Followed,
+    // it dies on CORS and reads as "Network error" on a healthy server.
+    if (r.type === 'opaqueredirect') {
+      _sessionReadFailed(0, 'proxy_login');
+      consecutiveFailures++;
+      if (consecutiveFailures >= 2) setOnline(false);
+      return;
+    }
     if (r.status === 304) {
       if (consecutiveFailures > 0) setTimeout(() => _outboxServerBack('poll_recovered'), 0);
       consecutiveFailures = 0;
