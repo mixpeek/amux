@@ -232,6 +232,11 @@ class Gcloud:
         out = ["gcloud", "--quiet", f"--project={self.project}"]
         if self.account:
             out.append(f"--account={self.account}")
+        # Boxes are made by a dedicated provisioner account that a credential which never expires
+        # acts as (owner, 2026-12-14): a person's gcloud login expires daily, which made every box
+        # wait on a sign-in. AMUX_BOX_IMPERSONATE names the account gcloud acts as.
+        if env("AMUX_BOX_IMPERSONATE"):
+            out.append(f"--impersonate-service-account={env('AMUX_BOX_IMPERSONATE')}")
         return out
 
     def run(self, args, check=True, mutate=True):
@@ -976,7 +981,9 @@ PREFS_ALLOW = ("helper_model", "auto_compact_enabled", "auto_compact_threshold",
                "resume_mode_action", "yolo_default", "outcome_defaults", "ui_theme", "hotkeys",
                "tabs_display", "tabs_icons_only", "dictation_settings", "board_autotask",
                "auto_resume_summary", "peek_tab_layout", "ui_chips", "offline_cache_cap")
-PROVIDERS = ("claude", "codex", "gemini", "grok")
+# Grok is left off boxes (owner, 2026-12-14: "Forget grok in box"): its CLI signs in by browser
+# OAuth and there is no key to copy, so a box would carry it installed and signed out.
+PROVIDERS = ("claude", "codex", "gemini")
 # gcloud's own chatter on stderr, which must never stand in for the box's error.
 GCLOUD_NOISE = re.compile(r"NumPy|performance of the tunnel|using-tcp-forwarding|^WARNING:\s*$|^\s*$")
 
@@ -1329,7 +1336,8 @@ def user_data(login_hash: str, email: str) -> str:
     """worker.mjs userData() for a BYO-cloud private server: the same standalone.env (the domain and
     the one owner login, hashed), minus what only amux Cloud has (billing link, app entry key,
     golden-image package skip), plus AMUX_PRIVATE=1 (no public address)."""
-    env_file = ["AMUX_DOMAIN='localhost'", f"AMUX_WEB_USERS='{email}:{login_hash}:{email}:owner'", "AMUX_PRIVATE=1"]
+    env_file = ["AMUX_DOMAIN='localhost'", f"AMUX_WEB_USERS='{email}:{login_hash}:{email}:owner'", "AMUX_PRIVATE=1",
+                "AMUX_SKIP_GROK=1"]
     return ("#cloud-config\nwrite_files:\n  - path: /etc/amux/standalone.env\n    permissions: '0600'\n"
             "    content: |\n" + "\n".join("      " + l for l in env_file) + "\n"
             f"runcmd:\n  - [bash, -c, \"{FETCH_BOOTSTRAP}; {BOOT}\"]\n")
@@ -2009,7 +2017,7 @@ echo "listen_8824=$(ss -Htln | awk '$4 ~ /:8824$/ {print $4}' | paste -sd, -)"
 echo "listen_public=$(ss -Htln | awk '{print $4}' | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' | grep -vE ':22$' | paste -sd, -)"
 sudo -u amux -i bash -s <<'AMUXEOF'
 env_has() { grep -qE "^$1=." ~/.amux/server.env 2>/dev/null; }
-for p in claude codex gemini grok; do command -v "$p" >/dev/null && echo "cli_$p=installed" || echo "cli_$p=missing"; done
+for p in claude codex gemini; do command -v "$p" >/dev/null && echo "cli_$p=installed" || echo "cli_$p=missing"; done
 n=0; for d in ~/.amux/claude-accounts/*/; do [ -d "$d" ] || continue
   CLAUDE_CONFIG_DIR="$d" timeout 20 claude auth status 2>/dev/null | grep -q '"loggedIn": true' && n=$((n+1)); done
 echo "claude_accounts_signed=$n"
@@ -2020,8 +2028,7 @@ elif env_has OPENAI_API_KEY; then echo login_codex=yes:api_key_env; else echo lo
 if [ -s ~/.gemini/oauth_creds.json ]; then echo login_gemini=yes:oauth
 elif env_has GEMINI_API_KEY || env_has GOOGLE_API_KEY; then echo login_gemini=yes:api_key_env
 elif env_has GOOGLE_GENAI_USE_VERTEXAI; then echo login_gemini=yes:vertex; else echo login_gemini=no; fi
-if [ -s ~/.grok/auth.json ]; then echo login_grok=yes:grok_login
-elif env_has XAI_API_KEY; then echo login_grok=yes:api_key_env; else echo login_grok=no; fi
+
 AMUXEOF
 """
 

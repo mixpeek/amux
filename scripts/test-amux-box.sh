@@ -79,7 +79,7 @@ srv.serve_forever()' "$lp" "$rp" ;;
         else echo listen_8824=127.0.0.1:8824; echo listen_public=; fi
         for p in claude codex gemini grok; do echo "cli_$p=installed"; done
         echo "claude_accounts_signed=${FAKE_ACCOUNTS_SIGNED:-2}"
-        echo login_claude=yes:oauth; echo login_codex=yes:codex_login; echo login_gemini=yes:api_key_env; echo "login_grok=${FAKE_GROK_LOGIN:-yes:api_key_env}" ;;
+        echo login_claude=yes:oauth; echo login_codex=yes:codex_login; echo "login_gemini=${FAKE_GEMINI_LOGIN:-yes:api_key_env}" ;;
       *) echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none ;;
     esac ;;
   *"instances create"*) [[ -n "${FAKE_CREATE_FAIL:-}" ]] && { echo "quota exceeded" >&2; exit 1; } ;;
@@ -358,12 +358,12 @@ ok "the box record keeps what was copied, what was kept here, and the door statu
 
 # 12. Verify on a host box: door status over the tunnel, per-provider status, loopback-only, firewall.
 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
-ok "verify passes a correct host box with every host check" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=29" "$T/out" && ! grep -q "^FAIL" "$T/out"'
+ok "verify passes a correct host box with every host check" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=27" "$T/out" && ! grep -q "^FAIL" "$T/out"'
 ok "verify reads /_door/status over the tunnel" 'grep -q "^PASS  door ready over the tunnel (/_door/status, the amux.io/start check)  (commit abc1234, dashboard True, update verdict updated)" "$T/out"'
-ok "verify names each provider" 'for p in claude codex gemini grok; do grep -q "^PASS  $p CLI installed" "$T/out" && grep -q "^PASS  $p signed in as it is here" "$T/out" || exit 1; done'
-ok "verify --json reports providers, Claude accounts and the door, measured" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); p=d[\"providers\"]; assert p[\"measured\"] and p[\"codex\"][\"how\"] == \"codex_login\" and p[\"grok\"][\"how\"] == \"api_key_env\" and p[\"claude_accounts\"] == {\"signed_on_box\": 2, \"local\": 2, \"measured\": True} and d[\"door_status\"][\"verdict\"] == \"updated\""'
-FAKE_GROK_LOGIN=no python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
-ok "a provider signed in here but not on the box fails verify by name" '[[ $rc == 1 ]] && grep -q "^FAIL  grok signed in as it is here  (box: no; here: signed in)" "$T/out"'
+ok "verify names each provider, and grok is not one on a box" '! grep -q "grok" "$T/out" && for p in claude codex gemini; do grep -q "^PASS  $p CLI installed" "$T/out" && grep -q "^PASS  $p signed in as it is here" "$T/out" || exit 1; done'
+ok "verify --json reports providers, Claude accounts and the door, measured" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); p=d[\"providers\"]; assert p[\"measured\"] and p[\"codex\"][\"how\"] == \"codex_login\" and \"grok\" not in p and p[\"claude_accounts\"] == {\"signed_on_box\": 2, \"local\": 2, \"measured\": True} and d[\"door_status\"][\"verdict\"] == \"updated\""'
+FAKE_GEMINI_LOGIN=no python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a provider signed in here but not on the box fails verify by name" '[[ $rc == 1 ]] && grep -q "^FAIL  gemini signed in as it is here  (box: no; here: signed in)" "$T/out"'
 FAKE_DOOR_NOT_READY=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "a door that is not ready fails verify" '[[ $rc == 1 ]] && grep -q "^FAIL  door ready over the tunnel" "$T/out"'
 FAKE_HOST_PUBLIC=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
@@ -488,6 +488,14 @@ ok "a github grant is not a cloud IAM binding" '! grep -q "iam-policy-binding.*g
 ok "every ending removes the secret bindings" 'grep -q "secrets remove-iam-policy-binding projects/p1/secrets/s1" "$T/log" && grep -q "secrets remove-iam-policy-binding projects/other-proj/secrets/s2" "$T/log"'
 ok "the receipt lists the grants and no token" 'tail -1 "$T/boxes/receipts.jsonl" | grep -q "secret:s1" && tail -1 "$T/boxes/receipts.jsonl" | grep -q "github:mixpeek/mixpeek:push" && ! grep -q fake-repo-token-value "$T/boxes/receipts.jsonl"'
 ok "a malformed secret or github grant is refused" '! python3 "$BOX" up --goal g --grant "secret:bad name" --dry-run >/dev/null 2>&1 && ! python3 "$BOX" up --goal g --grant github:nope:admin --dry-run >/dev/null 2>&1'
+
+# 17. A dedicated provisioner account, acted as (owner, 2026-12-14); grok stays off boxes.
+AMUX_BOX_IMPERSONATE=prov@p1.iam.gserviceaccount.com up --check "exit 1"; ID=$(box_id)
+ok "every gcloud call acts as the provisioner when AMUX_BOX_IMPERSONATE is set" 'grep "instances create" "$T/log" | grep -q -- "--impersonate-service-account=prov@p1.iam.gserviceaccount.com"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
+up_host --no-accounts --check "exit 1"; ID=$(box_id)
+ok "a host box is told to skip grok" 'grep -rq "AMUX_SKIP_GROK=1" "$T/boxes/$ID.user-data" 2>/dev/null || grep -aq "AMUX_SKIP_GROK=1" "$T/log" "$FAKE_STDIN"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail
