@@ -1,5 +1,80 @@
 [
   {
+    "hash": "be4cc6a480edc99dc6a2a61387be011dc38f6906",
+    "short": "be4cc6a4",
+    "title": "Your theme follows you to every device",
+    "date": "2026-12-14",
+    "type": "fix",
+    "tags": [
+      "themes",
+      "ux"
+    ],
+    "description": "The theme saved on your account now wins on every device and window, so a browser that picked a theme earlier switches when you choose a new one elsewhere and every terminal matches. A device with no account theme set keeps its own."
+  },
+  {
+    "hash": "f218c5836dbeb946f5c265bd085a6c829c71ebe9",
+    "short": "f218c583",
+    "title": "Share to amux works with servers that need a sign-in",
+    "date": "2026-12-14",
+    "type": "fix",
+    "tags": [
+      "ios",
+      "share",
+      "cloud"
+    ],
+    "description": "Sharing a photo, link or file from another iPhone app to an amux server that sits behind a sign-in page failed on the first screen. The share sheet now uses the sign-in from the amux app, so it works with amux Cloud and team servers too."
+  },
+  {
+    "hash": "741c47f8f7d3456aea5862ed8b9853e53b97cbcb",
+    "short": "741c47f8",
+    "title": "The board shows what is active and what needs you",
+    "date": "2026-12-13",
+    "type": "feat",
+    "tags": [
+      "board",
+      "ux"
+    ],
+    "description": "In-progress cards now have an accent edge, cards that need you are amber and blocked cards are red, and the card a worker is on right now glows. Needs you and Blocked are named columns right after In Progress instead of raw status ids at the end, and a card id links to its card everywhere it appears."
+  },
+  {
+    "hash": "8822e883afe841e6db2be38fe7271b9f6f4653f1",
+    "short": "8822e883",
+    "title": "Go through what needs you one card at a time on your phone",
+    "date": "2026-12-13",
+    "type": "fix",
+    "tags": [
+      "board",
+      "mobile",
+      "approvals"
+    ],
+    "description": "After you approve, decline, answer or dismiss a card that was waiting on you, the board opens the next one, so you can clear the queue in a row from your phone. Scrolling the board on a phone is steady now: live updates wait until you stop scrolling, and a column no longer gets dragged when a scroll starts on its header."
+  },
+  {
+    "hash": "c97422e240b78e7a98cc0b882c671ebd1d019575",
+    "short": "c97422e2",
+    "title": "Converse gets its own lane, per-worker settings and a searchable log",
+    "date": "2026-12-13",
+    "type": "feat",
+    "tags": [
+      "converse",
+      "voice",
+      "mobile"
+    ],
+    "description": "Talking to a worker by voice now runs on its own companion lane, so it can answer questions without interrupting the worker's terminal or chat. Each worker has its own voice, personality and idle timeout (a call ends by itself after 5 quiet minutes by default), calls keep going with the iPhone app minimized, you can type to the voice, and the conversation log is saved and searchable."
+  },
+  {
+    "hash": "ed022a34ec03f4088deb947a91ce6924b0fb9a72",
+    "short": "ed022a34",
+    "title": "Post an Instagram Reel as a trial reel",
+    "date": "2026-12-13",
+    "type": "feat",
+    "tags": [
+      "social",
+      "instagram"
+    ],
+    "description": "Social scheduling can now publish an Instagram Reel as a trial reel, shown first to people who do not follow you. Choose manual graduation or let Instagram graduate it on performance."
+  },
+  {
     "hash": "461c6993fb4a361403c1d64f5a4a9c00a0eea518",
     "short": "461c6993",
     "title": "The dashboard, Mac app and iPhone app in the new amux brand",

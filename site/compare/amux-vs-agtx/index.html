@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e2330">
+  <title>amux vs agtx (2026): Two Kanban Boards for Coding Agents Compared | amux</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.">
+  <meta name="keywords" content="agtx alternative, amux vs agtx, agtx coding agents, kanban board for coding agents, terminal kanban claude code codex, multi agent kanban tui, run claude code from phone">
+  <link rel="canonical" href="https://amux.io/compare/amux-vs-agtx/">
+  <meta property="og:title" content="amux vs agtx (2026): Two Kanban Boards for Coding Agents Compared">
+  <meta property="og:description" content="amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.">
+  <meta property="og:url" content="https://amux.io/compare/amux-vs-agtx/">
+  <meta property="og:type" content="article">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="amux vs agtx (2026): Two Kanban Boards for Coding Agents Compared">
+  <meta name="twitter:description" content="amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.">
+  <link rel="alternate" type="application/rss+xml" title="amux Blog" href="https://amux.io/blog/rss.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css?v=20261212">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "amux", "item": "https://amux.io/"}, {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://amux.io/compare/"}, {"@type": "ListItem", "position": 3, "name": "amux vs agtx", "item": "https://amux.io/compare/amux-vs-agtx/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "amux vs agtx: Which Board Should Run Your Coding Agents?", "description": "amux vs agtx compared: the board, agents per phase, phone access, overnight runs, business tools, hosting and price. agtx is a free Apache-2.0 terminal kanban that runs Claude Code, Codex, Gemini CLI and six more in tmux worktrees, with a different agent per phase; amux runs Claude Code, Codex and Gemini CLI as a team on a shared board from an always-on server with an iPhone app, self-hosted free or on amux Cloud.", "url": "https://amux.io/compare/amux-vs-agtx/", "datePublished": "2026-12-14", "dateModified": "2026-12-14", "author": {"@type": "Organization", "name": "amux", "url": "https://amux.io/"}, "publisher": {"@type": "Organization", "name": "amux", "url": "https://amux.io/", "logo": {"@type": "ImageObject", "url": "https://amux.io/icon.png"}}, "image": "https://amux.io/og/compare-amux-vs-agtx.jpg", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://amux.io/compare/amux-vs-agtx/"}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is agtx?", "acceptedAnswer": {"@type": "Answer", "text": "agtx (fynnfluegge/agtx) is a free, open-source terminal app under Apache-2.0, written in Rust, with about 1,770 GitHub stars in December 2026. It shows a kanban board in your terminal, runs each task in its own git worktree and tmux window, and can hand a task to a different coding agent per phase, for example Codex to plan, Claude Code to implement and Grok to review. It supports Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Copilot, Grok, Antigravity and pi, and can serve the board to your phone as a web app while it runs."}}, {"@type": "Question", "name": "Is agtx free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. agtx is Apache-2.0 licensed and installs with one command on macOS or Linux. It needs tmux, and optionally the GitHub CLI for pull requests. You pay only for the agent subscriptions or API keys you already use."}}, {"@type": "Question", "name": "Is amux an agtx alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Both put coding agents on a kanban board and run each one in tmux. agtx is a terminal app built around one developer's task lifecycle, with spec-driven plugins, a dependency graph and a different agent per phase. amux is a server that runs your agents as a team: they claim cards from a shared board, message each other, run on a schedule and handle work beyond code, and you reach them from any browser, the iPhone app or the Mac app."}}, {"@type": "Question", "name": "Can I use agtx or amux from my phone?", "acceptedAnswer": {"@type": "Answer", "text": "Both. agtx serves its board, diffs and live terminal to a paired phone as an installable web app, on your wifi or your tailnet, for as long as agtx is running on your computer. amux has a native iPhone and iPad app plus a web app, and because amux is a server, the phone keeps working when your laptop is closed if amux runs on another machine or on amux Cloud."}}, {"@type": "Question", "name": "Which is better for freelancers and agencies?", "acceptedAnswer": {"@type": "Answer", "text": "agtx is a strong free choice for one developer in a terminal. For several clients, amux gives each client a group of workers with its own board, rules and schedules, adds a CRM and outbound with your approval, and amux Cloud Team ($69/month) is one always-on server for every client repo, shared by your whole team at a flat price."}}]}</script>
+  <link rel="stylesheet" href="/nav.css?v=20261212">
+  <script src="/site.js?v=20261212"></script>
+  <meta property="og:image" content="https://amux.io/og/compare-amux-vs-agtx.jpg">
+  <meta property="og:image:alt" content="amux vs agtx: Which Board Should Run Your Coding Agents?">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:site_name" content="amux">
+  <meta name="twitter:image" content="https://amux.io/og/compare-amux-vs-agtx.jpg">
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">amux</a>
+    <nav aria-label="Main">
+      <details class="nav-drop" data-cta-loc="nav-solutions">
+        <summary><span class="nd-label">solutions</span><span class="nd-sr">Menu</span><svg class="nd-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="nd-burger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+        <div class="nav-drop-menu">
+          <div class="nd-head">Solutions by industry</div>
+          <a href="/solutions/accounting-firms/" data-cta-loc="nav-solutions-accounting-firms">Accounting firms</a>
+          <a href="/solutions/skilled-nursing-facilities/" data-cta-loc="nav-solutions-skilled-nursing-facilities">Skilled nursing facilities</a>
+          <a href="/solutions/healthcare-recruiting/" data-cta-loc="nav-solutions-healthcare-recruiting">Healthcare recruiting</a>
+          <a href="/solutions/dental-practices/" data-cta-loc="nav-solutions-dental-practices">Dental practices</a>
+          <a href="/solutions/merchant-cash-advance/" data-cta-loc="nav-solutions-merchant-cash-advance">Merchant cash advance</a>
+          <a href="/solutions/property-management/" data-cta-loc="nav-solutions-property-management">Property management</a>
+          <a href="/solutions/home-services/" data-cta-loc="nav-solutions-home-services">HVAC and home services</a>
+          <a href="/solutions/" class="nd-all" data-cta-loc="nav-solutions-all">All solutions &rarr;</a>
+          <div class="nd-more" data-cta-loc="nav-menu"><a href="/features/">features</a><a href="/docs/">docs</a><a href="/pricing/">pricing</a></div>
+        </div>
+      </details>
+      <a href="/features/" class="hide-mobile">features</a>
+      <a href="/docs/" class="hide-mobile">docs</a>
+      <a href="/pricing/" class="hide-mobile">pricing</a>
+      <div class="theme-pick">
+        <button type="button" class="theme-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"><svg class="ti ti-system" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="ti ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ti ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <div class="theme-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-theme-set="dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark</button>
+        </div>
+      </div>
+      <a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener" class="nav-cta nav-gh" aria-label="Star amux on GitHub"><span class="gh-label">GitHub</span> <span class="gh-stars" id="gh-stars"></span></a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="breadcrumb"><a href="/">amux</a> <span class="sep">&rsaquo;</span> <a href="/compare/">Compare</a> <span class="sep">&rsaquo;</span> <span>amux vs agtx</span></div>
+
+    <h1>amux vs agtx: Which Board Should Run Your Coding Agents?</h1>
+    <p class="subtitle">agtx and amux both put your coding agents on a kanban board and run each one in tmux. agtx is a fast terminal app that moves each task through plan, build and review with a different agent per phase. amux is a server that runs your agents as a team you can steer from your phone, and runs the business around the code too. Updated December 2026.</p>
+
+    <div class="cta-box" data-cta-loc="cloud-inline-top">
+      <p style="margin:0;"><strong>amux Cloud:</strong> your agents keep running when your laptop sleeps, on your own server at <code>yourname.amux.io</code>, and you steer them from your phone. From $39/mo, or self-host free.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+        <a class="btn btn-primary" href="/start/?source=amux-vs-agtx">Start amux Cloud</a>
+        <a class="btn" href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">View on GitHub</a>
+      </div>
+      <p style="font-size:0.88rem;color:var(--fg-dim);margin:1rem 0 0;">Freelancer, agency or small team? <a href="/start/?plan=team&amp;source=amux-vs-agtx" style="color:var(--accent);">Cloud Team</a> is $69/mo with 8 vCPU and 16 GB RAM: one always-on server for every client repo, shared by the whole team at a flat price.</p>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1.2rem 1.4rem;margin:1.5rem 0;font-size:0.88rem;line-height:1.7;">
+      <strong>Short answer:</strong> choose <a href="#agtx-pick">agtx</a> if you live in the terminal, want vim keys, and want each task to go through research, planning, building and review with the best agent for each step, free on your own machine. Choose <a href="#amux">amux</a> if you want a team of agents on a server that stays on, working from a shared board, messaging each other, running on schedules and handling outbound, CRM and social posts with your approval, steered from any browser or the iPhone app.
+    </div>
+
+    <h2 id="what">What are amux and agtx?</h2>
+    <p><strong>amux</strong> is a self-hosted control plane for running an AI engineering team from a single dashboard or your phone. It launches, monitors and resumes dozens of parallel Claude Code, Codex or Gemini CLI sessions, with a built-in kanban board, messages, CRM, email, browser automation and a scheduler. It is one Rust binary plus SQLite, source-available under MIT + Commons Clause, with a web dashboard, an iPhone and iPad app and a Mac app.</p>
+    <p><strong><a href="https://github.com/fynnfluegge/agtx" target="_blank" rel="noopener">agtx</a></strong> calls itself a terminal-native agentic development environment. It is open source under Apache-2.0 and written in Rust, with about 1,770 GitHub stars. Its board runs in your terminal with vim keys, across all your projects. Each task gets its own git worktree and tmux window, and moves through phases (research, planning, running, review, done); you can set a different agent per phase and agtx hands the context over. Tasks can depend on each other, and agtx holds a task until the work it builds on is in review. It also has an experimental orchestrator agent, a <code>/agtx:oneshot</code> skill that runs the whole board unattended, an MCP server, plugins for spec-driven methods such as Spec-kit, OpenSpec and BMAD, and a phone web app.</p>
+
+    <h2 id="table">amux vs agtx comparison table</h2>
+    <div style="overflow-x:auto;margin:2rem 0;">
+      <table class="data-table" style="font-size:0.85rem;">
+        <thead><tr><th style="min-width:150px;"></th><th>amux</th><th>agtx</th></tr></thead>
+        <tbody>
+          <tr><td>Best for</td><td>A team of agents that runs the code and the business around it, on a server that stays on</td><td>One developer moving tasks through plan, build and review from the terminal</td></tr>
+          <tr><td>Interface</td><td>Web dashboard, iPhone and iPad app, Mac app, CLI, REST API</td><td>Terminal UI with vim keys; phone web app while it runs</td></tr>
+          <tr><td>Agents</td><td>Claude Code, Codex, Gemini CLI, plus OpenCode and Ollama</td><td>Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Copilot, Grok, Antigravity, pi</td></tr>
+          <tr><td>The board</td><td>Shared kanban; workers claim cards atomically and @mention each other</td><td>Kanban per project with phases, a dependency graph and a different agent per phase</td></tr>
+          <tr><td>Running unattended</td><td>Resumes at the usage-limit reset; scheduler; stall alerts to your phone</td><td>Oneshot skill and an experimental orchestrator agent run the board</td></tr>
+          <tr><td>Phone</td><td>Native iPhone and iPad app, plus the web app</td><td>Installable web app paired by QR, on your wifi or tailnet, while agtx runs</td></tr>
+          <tr><td>Business tools</td><td>CRM, outbound queue with approval, sequences, social scheduling, calls, published apps</td><td>None; focused on code</td></tr>
+          <tr><td>Hosting</td><td>Self-host free, or amux Cloud at <code>yourname.amux.io</code></td><td>Your own machine (macOS or Linux)</td></tr>
+          <tr><td>Source</td><td>MIT + Commons Clause</td><td>Apache-2.0</td></tr>
+          <tr><td>Price</td><td>Free to self-host; Cloud Solo $39, Team $69, Max $129 per month per server</td><td>Free</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="board">How do their boards differ?</h2>
+    <p>agtx&rsquo;s board is a task lifecycle. A card moves from research to planning to running to review, each phase can use a different agent (Codex plans, Claude Code builds, another model reviews), and the conversation follows the card. Cards can depend on other cards, and when a reviewed task has a merge conflict agtx sends the agent a fix-up command. amux&rsquo;s board is a shared queue for a team: you or any worker files a card, a free worker claims it atomically so two never take the same one, and workers @mention each other to hand off work or ask for a review. Workers sit in groups with their own rules, memory and schedules, so a product team and a growth team run side by side.</p>
+
+    <h2 id="always-on">Which keeps working when your laptop is closed?</h2>
+    <p>agtx runs where you start it, and its phone web app works only while that agtx keeps running on your computer. amux is a server from the first install: put it on any Mac or Linux box that stays on, free, or use <a href="/start/?source=amux-vs-agtx-always-on">amux Cloud</a>, your own always-on server at <code>yourname.amux.io</code>, ready in about three minutes. The board, schedules and files live there, and every screen, including your phone, opens to the same live sessions.</p>
+
+    <h2 id="business">Can they run more than code?</h2>
+    <p>agtx is a coding tool. amux also runs the business around the code: a CRM with people, companies and deals; an outbound queue where every email, LinkedIn, X or Slack message an agent wants to send waits for your yes; multichannel sequences; social posts scheduled into slots; phone calls toward a goal you approve; and pages or apps an agent built, published to a link. See <a href="/features/">every amux feature with a screenshot</a>.</p>
+
+    <h2 id="cost">How much do amux and agtx cost?</h2>
+    <p>agtx is free. Both use the agent subscriptions or API keys you already pay for.</p>
+    <p>amux is free to self-host with every feature. amux Cloud is $39/mo for Solo, $69/mo for Team and $129/mo for Max, and that price includes an always-on server at <code>yourname.amux.io</code>, so the agents keep running when your laptop sleeps.</p>
+    <p>For freelancers and agencies: <a href="/start/?plan=team&amp;source=amux-vs-agtx">Cloud Team</a> at $69/month runs every client&rsquo;s agents on one always-on server with a card per task, shared by the whole team.</p>
+
+    <h2 id="choose">When should you choose amux, or agtx?</h2>
+    <h3 id="amux">Choose amux if</h3>
+    <ul>
+      <li>You want one server that stays on, and every screen, including your phone, opens to the same live sessions.</li>
+      <li>You want agents to work as a team from one board and message each other.</li>
+      <li>You want the same agents to handle outbound, CRM, social posts and scheduled jobs with your approval.</li>
+      <li>You would rather not run the machine yourself: <a href="/start/?source=amux-vs-agtx">amux Cloud</a> from $39/mo, $69 for a team.</li>
+    </ul>
+    <h3 id="agtx-pick">Choose agtx if</h3>
+    <ul>
+      <li>You live in the terminal and want vim keys for the board and every agent session.</li>
+      <li>You want a different agent per phase, such as one model to plan and another to review.</li>
+      <li>You follow a spec-driven method like Spec-kit, OpenSpec or BMAD and want it built into the board.</li>
+      <li>You want a free tool on your own machine and do not need agents running while it is off.</li>
+    </ul>
+    <p>Related: <a href="/guides/best-ai-coding-agent-dashboards-2026/">best AI coding agent dashboards</a>, <a href="/guides/best-ai-agent-multiplexers-2026/">best AI agent multiplexers</a>, <a href="/compare/amux-vs-vibe-kanban/">amux vs Vibe Kanban</a>, <a href="/compare/amux-vs-agent-orchestrator/">amux vs Agent Orchestrator</a>, <a href="/compare/amux-vs-agent-of-empires/">amux vs Agent of Empires</a>.</p>
+
+    <p style="font-size:0.82rem;color:var(--fg-mute);">agtx details from its <a href="https://github.com/fynnfluegge/agtx" target="_blank" rel="noopener">GitHub README</a> (main branch, last pushed November 29, 2026; latest tagged release v1.0.6), read December 14, 2026. Check it for current features.</p>
+
+    <h2 id="faq">FAQ</h2>
+    <h3>What is agtx?</h3>
+    <p>agtx (fynnfluegge/agtx) is a free, open-source terminal app under Apache-2.0, written in Rust, with about 1,770 GitHub stars in December 2026. It shows a kanban board in your terminal, runs each task in its own git worktree and tmux window, and can hand a task to a different coding agent per phase, for example Codex to plan, Claude Code to implement and Grok to review. It supports Claude Code, Codex, Gemini CLI, Cursor, OpenCode, Copilot, Grok, Antigravity and pi, and can serve the board to your phone as a web app while it runs.</p>
+    <h3>Is agtx free?</h3>
+    <p>Yes. agtx is Apache-2.0 licensed and installs with one command on macOS or Linux. It needs tmux, and optionally the GitHub CLI for pull requests. You pay only for the agent subscriptions or API keys you already use.</p>
+    <h3>Is amux an agtx alternative?</h3>
+    <p>Yes. Both put coding agents on a kanban board and run each one in tmux. agtx is a terminal app built around one developer&#x27;s task lifecycle, with spec-driven plugins, a dependency graph and a different agent per phase. amux is a server that runs your agents as a team: they claim cards from a shared board, message each other, run on a schedule and handle work beyond code, and you reach them from any browser, the iPhone app or the Mac app.</p>
+    <h3>Can I use agtx or amux from my phone?</h3>
+    <p>Both. agtx serves its board, diffs and live terminal to a paired phone as an installable web app, on your wifi or your tailnet, for as long as agtx is running on your computer. amux has a native iPhone and iPad app plus a web app, and because amux is a server, the phone keeps working when your laptop is closed if amux runs on another machine or on amux Cloud.</p>
+    <h3>Which is better for freelancers and agencies?</h3>
+    <p>agtx is a strong free choice for one developer in a terminal. For several clients, amux gives each client a group of workers with its own board, rules and schedules, adds a CRM and outbound with your approval, and amux Cloud Team ($69/month) is one always-on server for every client repo, shared by your whole team at a flat price.</p>
+  </main>
+
+
+
+
+  <footer class="site-foot">
+  <div class="site-foot-inner">
+    <div class="site-foot-brand">
+      <a href="/" class="site-foot-logo">amux</a>
+      <p>The agent control plane. Run, watch and govern parallel coding agents from one place.</p>
+    </div>
+    <nav class="site-foot-cols" aria-label="Footer">
+      <div><b>Product</b><a href="/features/">Features</a><a href="/pricing/">Pricing</a><a href="/changelog/">Changelog</a><a href="/security/">Security</a><a href="/own-your-data/">Your data</a></div>
+      <div><b>Learn</b><a href="/docs/">Docs</a><a href="/guides/">Guides</a><a href="/walkthrough/">Walkthrough</a><a href="/demos/">Demos</a><a href="/blog/">Blog</a><a href="/faq/">FAQ</a></div>
+      <div><b>Compare</b><a href="/compare/amux-vs-cursor/">vs Cursor</a><a href="/compare/amux-vs-devin/">vs Devin</a><a href="/compare/amux-vs-cline/">vs Cline</a><a href="/compare/">All comparisons</a></div>
+      <div><b>More</b><a href="/use-cases/">Use cases</a><a href="/solutions/">Solutions</a><a href="/for/">For your stack</a><a href="/glossary/">Glossary</a></div>
+    </nav>
+  </div>
+  <div class="site-foot-bottom">
+    <span>&copy; 2026 <a href="https://mixpeek.com">Mixpeek</a> &middot; MIT + Commons Clause</span>
+    <span class="site-foot-links"><a href="https://github.com/mixpeek/amux" target="_blank" rel="noopener">GitHub</a><a href="https://apps.apple.com/us/app/amux-agent-multiplexer/id6760410435" target="_blank" rel="noopener">iOS app</a><a href="/privacy/">Privacy</a></span>
+  </div>
+</footer>
+
+  <script>
+    // GitHub stars
+    fetch('https://api.github.com/repos/mixpeek/amux')
+      .then(r => r.json())
+      .then(d => {
+        const el = document.getElementById('gh-stars');
+        if (el && d.stargazers_count) {
+          const n = d.stargazers_count;
+          el.textContent = n >= 1000 ? (n/1000).toFixed(1) + 'k' : n;
+        }
+      }).catch(() => {});
+  </script>
+</body>
+</html>
