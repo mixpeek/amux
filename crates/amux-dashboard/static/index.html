@@ -1660,13 +1660,22 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="craft-body" class="craft-body"></div>
 </div>
 <div id="boxes-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
-  <div class="pol-bar">
+  <div class="pol-bar" id="boxes-list-bar">
     <div class="pol-title">Boxes</div>
     <select class="input box-filter" id="box-group" aria-label="Group" onchange="_boxFilter()"></select>
     <select class="input box-filter" id="box-worker" aria-label="Worker" onchange="_boxFilter()"></select>
     <button class="btn primary" onclick="_boxNew()">+ Box</button>
   </div>
   <div id="boxes-body" class="pol-body"></div>
+  <div id="box-ui" class="box-ui" style="display:none;">
+    <div class="pol-bar box-ui-bar">
+      <button class="btn" id="box-ui-back" onclick="_boxUiBack()">Back</button>
+      <b class="box-id" id="box-ui-id"></b>
+      <span class="box-dim box-ui-status" id="box-ui-status"></span>
+      <button class="btn" id="box-ui-window" onclick="_boxUiWindow()">Open in new window</button>
+    </div>
+    <div class="box-ui-body" id="box-ui-body"></div>
+  </div>
 </div>
 <div id="connectors-view" style="display:none;flex-direction:column;flex:1;min-height:0;overflow-y:auto;">
   <div class="cx-page">

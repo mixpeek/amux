@@ -14,6 +14,8 @@
 //! - `POST /api/boxes/{id}/verify`: `amux box verify --json`, every promise checked live.
 //! - `POST /api/boxes/{id}/exec`: run one command on the box over its tunnel.
 //! - `POST /api/boxes/{id}/down`: end it now, with a receipt.
+//! - `POST /api/boxes/{id}/ui`: open the box's own amux inside the tab (box_ui.rs);
+//!   `POST /api/boxes/{id}/ui/release` when Back is pressed.
 //!
 //! Every write is the owner's (spend, and a shell on a cloud machine). Verdicts:
 //! `boxes_listed`, `box_action_ran`, `box_action_failed`, `box_action_refused`.
@@ -57,9 +59,11 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}/verify", axum::routing::post(verify))
         .route("/{id}/exec", axum::routing::post(exec))
         .route("/{id}/down", axum::routing::post(down))
+        .route("/{id}/ui", axum::routing::post(super::box_ui::open))
+        .route("/{id}/ui/release", axum::routing::post(super::box_ui::release))
 }
 
-fn box_dir(home: &Path) -> PathBuf {
+pub(crate) fn box_dir(home: &Path) -> PathBuf {
     crate::environment::process("AMUX_BOX_DIR")
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
@@ -210,11 +214,11 @@ async fn run_box(action: &str, id: &str, args: Vec<String>, envs: Vec<(String, S
     Json(json!({"ok": code == 0, "exit": code, "stdout": stdout, "stderr": stderr, "result": result})).into_response()
 }
 
-fn owner_gate(state: &AppState, headers: &HeaderMap, uri: &Uri, what: &str) -> Result<(), Box<Response>> {
+pub(crate) fn owner_gate(state: &AppState, headers: &HeaderMap, uri: &Uri, what: &str) -> Result<(), Box<Response>> {
     super::land_approvals::owner_only(state, headers, uri, "box_action_refused", what)
 }
 
-fn known_box(id: &str) -> Result<(), Box<Response>> {
+pub(crate) fn known_box(id: &str) -> Result<(), Box<Response>> {
     if !valid_id(id) {
         return Err(Box::new(refuse(StatusCode::BAD_REQUEST, "not a box id")));
     }

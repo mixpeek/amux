@@ -185,6 +185,65 @@ fn spawn(id: String, l: std::net::TcpListener, tls: axum_server::tls_rustls::Rus
     });
 }
 
+/// Boxes whose own amux this process serves on a port of its own (box_ui.rs):
+/// box id -> (port, the listener's handle). In memory only: the SSH tunnel
+/// behind it does not survive a restart either.
+static BOX_LISTENING: Mutex<Option<HashMap<String, (u16, axum_server::Handle)>>> = Mutex::new(None);
+
+/// The port box `id`'s own amux is served on at `/`, from the same range and
+/// certificate as the apps. Err says why there is none.
+pub(crate) fn port_for_box(id: &str) -> Result<u16, String> {
+    let Some((lo, hi)) = range() else {
+        return Err("this server gives nothing a port of its own (AMUX_APPS_URL is set, or AMUX_APP_PORTS=0)".into());
+    };
+    let Some((ip, tls)) = TLS.get().cloned() else {
+        return Err("the apps origin is not listening on this server".into());
+    };
+    let mut g = BOX_LISTENING.lock().unwrap_or_else(|e| e.into_inner());
+    let boxes = g.get_or_insert_with(HashMap::new);
+    if let Some((p, _)) = boxes.get(id) {
+        return Ok(*p);
+    }
+    // An app's saved port is its own even while it is not listening.
+    let mut taken: Vec<u16> = load(&crate::config::amux_home()).into_values().collect();
+    taken.extend(boxes.values().map(|(p, _)| *p));
+    let mut tried = 0usize;
+    for p in (lo..=hi).filter(|p| !taken.contains(p)) {
+        tried += 1;
+        let Ok(l) = bind(ip, p) else { continue };
+        let handle = axum_server::Handle::new();
+        let box_id = id.to_string();
+        let app = Router::new().fallback(move |req: Request| {
+            let id = box_id.clone();
+            async move { crate::api::box_ui::serve(&id, req).await }
+        });
+        let h = handle.clone();
+        tokio::spawn(async move {
+            if let Err(error) = axum_server::from_tcp_rustls(l, tls).handle(h).serve(app.into_make_service()).await {
+                tracing::warn!(port = p, %error, measured = true, n_considered = 1, verdict = "box_ui_port_stopped",
+                    "a box's own port stopped listening");
+            }
+        });
+        boxes.insert(id.to_string(), (p, handle));
+        tracing::info!(id, port = p, measured = true, n_considered = 1, verdict = "box_ui_port_listening",
+            "a box's own amux is served at / on a port of its own");
+        return Ok(p);
+    }
+    tracing::warn!(id, range = %format!("{lo}-{hi}"), measured = true, n_considered = tried, verdict = "box_ui_port_bind_failed",
+        "no free port of its own for a box's amux");
+    Err(format!("no free port in {lo}-{hi} (AMUX_APP_PORTS)"))
+}
+
+/// Stop serving box `id` on its own port (its tunnel closed).
+pub(crate) fn close_box_port(id: &str) {
+    let gone = BOX_LISTENING.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).remove(id);
+    if let Some((port, h)) = gone {
+        h.graceful_shutdown(Some(std::time::Duration::from_secs(2)));
+        tracing::info!(id, port, measured = true, n_considered = 1, verdict = "box_ui_port_closed",
+            "a box's own port was closed with its tunnel");
+    }
+}
+
 /// Whether a request asks to become a WebSocket.
 pub(crate) fn is_upgrade(headers: &HeaderMap) -> bool {
     headers.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
@@ -226,7 +285,10 @@ pub(crate) async fn relay_ws(local: &str, port: u16, tail: &str, req: Request) -
     ws.max_message_size(64 << 20).on_upgrade(move |client| pump(client, upstream))
 }
 
-async fn pump(client: WebSocket, upstream: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>) {
+pub(crate) async fn pump<S>(client: WebSocket, upstream: tokio_tungstenite::WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let (mut up_tx, mut up_rx) = upstream.split();
     let (mut cl_tx, mut cl_rx) = client.split();
     let to_app = async {

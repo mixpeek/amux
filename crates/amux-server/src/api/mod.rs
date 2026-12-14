@@ -186,6 +186,7 @@ pub mod pinned;
 pub mod planning;
 pub mod policy;
 pub mod boxes;
+pub mod box_ui;
 pub mod prefs;
 pub mod py_proxy;
 pub mod recipient_history;

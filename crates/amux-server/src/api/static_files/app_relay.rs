@@ -96,13 +96,22 @@ pub(crate) async fn relay(local: &str, port: u16, prefix: &str, tail: &str, meth
 /// (public_origin.rs) checks `Origin` against them and builds its URLs from them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn relay_as(local: &str, port: u16, prefix: &str, tail: &str, method: Method, headers: &HeaderMap, body: Body, public_host: Option<&str>) -> Response {
+    relay_via(client(), "http", local, port, prefix, tail, method, headers, body, public_host, None).await
+}
+
+/// [`relay_as`] with the HTTP client and scheme chosen by the caller: a box's
+/// own amux (box_ui.rs) answers HTTPS on the far end of an SSH tunnel. `server_cookie` is
+/// sent upstream beside the browser's non-amux cookies: a box's door session, held by this
+/// server and never given to the browser.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn relay_via(client: &reqwest::Client, scheme: &str, local: &str, port: u16, prefix: &str, tail: &str, method: Method, headers: &HeaderMap, body: Body, public_host: Option<&str>, server_cookie: Option<&str>) -> Response {
     let body = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
         Ok(b) => b,
         Err(_) => return page(StatusCode::PAYLOAD_TOO_LARGE, "Request too large", "<p>The request body is over 64 MB.</p>"),
     };
     let method = reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
-    let mut req = client()
-        .request(method, format!("http://{local}:{port}{tail}"))
+    let mut req = client
+        .request(method, format!("{scheme}://{local}:{port}{tail}"))
         .header("Host", format!("localhost:{port}"));
     for (k, v) in headers {
         let forwarded = matches!(k.as_str(), "x-forwarded-host" | "x-forwarded-proto" | "forwarded");
@@ -113,8 +122,9 @@ pub(crate) async fn relay_as(local: &str, port: u16, prefix: &str, tail: &str, m
     if let Some(h) = public_host {
         req = req.header("X-Forwarded-Host", h).header("X-Forwarded-Proto", "https");
     }
-    if let Some(c) = strip_amux_cookies(headers) {
-        req = req.header("Cookie", c);
+    let cookie = [strip_amux_cookies(headers), server_cookie.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join("; ");
+    if !cookie.is_empty() {
+        req = req.header("Cookie", cookie);
     }
     if !body.is_empty() {
         req = req.body(body);

@@ -105,7 +105,7 @@ pub(crate) fn take_token(token: &str, id: &str) -> bool {
     with(&TOKENS, |m| m.remove(token)).is_some_and(|(for_id, _)| for_id == id)
 }
 
-fn new_session(id: &str) -> Option<String> {
+pub(crate) fn new_session(id: &str) -> Option<String> {
     let s = public_links::new_id()?;
     with(&SESSIONS, |m| m.insert(s.clone(), (id.to_string(), Instant::now() + SESSION_TTL)));
     Some(s)
@@ -193,7 +193,7 @@ pub(crate) fn parse_app(uri: &Uri) -> Option<(String, String, Option<String>)> {
 }
 
 /// The page and its query with the handoff token taken out, and the token.
-fn split_token(path: &str, query: Option<&str>) -> (String, Option<String>) {
+pub(crate) fn split_token(path: &str, query: Option<&str>) -> (String, Option<String>) {
     let mut token = None;
     let kept: Vec<&str> = query
         .unwrap_or("")
@@ -377,7 +377,7 @@ pub(crate) async fn serve_at_root(id: &str, req: axum::extract::Request) -> Resp
     frameable_by_dashboard(r, &headers, &uri, id)
 }
 
-fn fetch_dest(headers: &HeaderMap) -> &str {
+pub(crate) fn fetch_dest(headers: &HeaderMap) -> &str {
     headers.get("sec-fetch-dest").and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
@@ -633,7 +633,7 @@ fn dashboard_origins(headers: &HeaderMap, uri: &Uri) -> Vec<String> {
 /// or a CSP `frame-ancestors`) rendered as a blank box in the Apps tab (sandbox,
 /// 2026-10-26: mtp-demo's sign-in page). The owner chose to open it inside
 /// amux, so the dashboard may frame it, and nothing else may.
-fn frameable_by_dashboard(mut r: Response, headers: &HeaderMap, uri: &Uri, id: &str) -> Response {
+pub(crate) fn frameable_by_dashboard(mut r: Response, headers: &HeaderMap, uri: &Uri, id: &str) -> Response {
     let h = r.headers_mut();
     let had_xfo = h.remove(header::X_FRAME_OPTIONS).is_some();
     let csp: Vec<HeaderValue> = h.get_all(header::CONTENT_SECURITY_POLICY).iter().cloned().collect();

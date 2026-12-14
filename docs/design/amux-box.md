@@ -47,6 +47,37 @@ USD in that case.
   metadata (which the whole project and every process on the box can read); the box then
   joins with Tailscale SSH and the record switches to it.
 
+## The box's own amux, inside the Boxes tab
+
+A box is provisioned like an amux Cloud standalone server, privately: Caddy with
+`tls internal` and the door (`cloud/desktop/door.py`) in front of amux, no public IP.
+**Open** on a live box's card shows that whole UI inside the Boxes tab, with Back and Open in
+new window above it (`crates/amux-server/src/api/box_ui.rs`).
+
+- `POST /api/boxes/{id}/ui` (the owner only, like every box action; a worker or member gets
+  403) starts an SSH local forward from `127.0.0.1:<ephemeral>` on this machine to the box's
+  `127.0.0.1:<remote port>`: `gcloud compute ssh --tunnel-through-iap -- -N -L ...` with the
+  record's project, zone and account, or `ssh -L` for a Tailscale box. Host key checking is
+  gcloud's (or ssh's) and stays on. The remote port is the record's `ui_remote_port`, else
+  `AMUX_BOX_UI_REMOTE_PORT`, else **443** (Caddy). Caddy must answer for the host `localhost`
+  there, since that is the Host the requests carry.
+- This server signs in at the door as the box's owner with the password provisioning leaves
+  in `<AMUX_BOX_DIR>/<id>.owner.json` (`{"user": "...", "password": "..."}`, mode 0600; a looser
+  mode is refused). The door's session cookies stay in the server's memory and go upstream
+  with each request. The browser never holds them or the password.
+- The box's UI is served at `/` on a port of its own from `AMUX_APP_PORTS`, through this
+  server's TLS, so its SSE and terminal WebSockets work from the Mac and a phone. That origin
+  opens only with the one-time token, traded for an HttpOnly cookie for that box alone.
+- The tunnel is supervised: a dropped tunnel restarts (3 times), and it closes when the box
+  ends, 2 minutes after Back with no use, or after `AMUX_BOX_UI_IDLE_MIN` (15) minutes unused.
+- A failure is shown in the tab: the tunnel's own error, the door's refusal, a missing
+  password file, or "nothing answers on the box's 127.0.0.1:443" for a box that is not an
+  amux host.
+- Verdicts: `box_ui_opened`, `box_ui_reused`, `box_ui_failed`, `box_ui_tunnel_exited`,
+  `box_ui_released`, `box_ui_closed` (with `why`: `box_ended`, `released`, `idle`),
+  `box_ui_door_signed_in`, `box_ui_door_failed`, `box_ui_door_session_lost`,
+  `box_ui_secret_too_open`, `box_ui_refused`.
+
 ## Scope
 
 Each box runs as its own service account, `amux-<id>`. That account holds only the

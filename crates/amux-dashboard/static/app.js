@@ -90749,6 +90749,7 @@ async function _polTry() {
 const _box = { data: null, error: '', group: '', worker: '', out: {}, busy: {}, timer: null };
 
 function _boxEnter() {
+  if (_boxUi.id) return; // a box's own amux is open in the tab; Back returns to the list
   _boxFillFilters();
   _boxLoad();
   clearInterval(_box.timer);
@@ -90811,6 +90812,7 @@ function _boxCard(b) {
     + (live ? '<div class="box-connect"><code>' + esc(connect) + '</code>'
       + '<button class="btn pol-mini" onclick="_boxCopy(' + esc(JSON.stringify(connect)) + ')">Copy</button></div>'
       + '<div class="box-btns">'
+      + '<button class="btn pol-mini primary" onclick="_boxUiOpen(' + esc(JSON.stringify(id)) + ')" title="This box\'s own amux, here in the tab">Open</button>'
       + '<button class="btn pol-mini" ' + (busy ? 'disabled' : '') + ' onclick="_boxVerify(' + esc(JSON.stringify(id)) + ')">' + (busy === 'verify' ? 'Verifying…' : 'Verify') + '</button>'
       + '<button class="btn pol-mini" ' + (busy ? 'disabled' : '') + ' onclick="_boxExec(' + esc(JSON.stringify(id)) + ')">' + (busy === 'exec' ? 'Running…' : 'Run command') + '</button>'
       + '<button class="btn pol-mini danger" ' + (busy ? 'disabled' : '') + ' onclick="_boxDown(' + esc(JSON.stringify(id)) + ')">' + (busy === 'down' ? 'Stopping…' : 'Stop') + '</button></div>' : '')
@@ -90895,6 +90897,81 @@ async function _boxDown(id) {
   _box.out[id] = esc(line || ('exit ' + r.exit));
   showToast(r.ok ? 'Box stopped' : 'Stop did not finish cleanly');
   _boxLoad();
+}
+
+// A box's own amux inside this tab (owner, 2026-12-14: "open it as an amux ui like I can
+// swap here with these, but it should be in the amux box tab contents"). The server opens
+// an SSH forward to the box's 127.0.0.1:8824 and serves it on an origin of its own
+// (api/box_ui.rs); a one-time URL signs this frame in. Back hands the tunnel back.
+const _boxUi = { id: '', seq: 0 };
+
+function _boxUiShow(on) {
+  const bar = document.getElementById('boxes-list-bar'), list = document.getElementById('boxes-body'), ui = document.getElementById('box-ui');
+  if (bar) bar.style.display = on ? 'none' : '';
+  if (list) list.style.display = on ? 'none' : '';
+  if (ui) ui.style.display = on ? 'flex' : 'none';
+}
+
+function _boxUiMsg(html) {
+  const body = document.getElementById('box-ui-body');
+  if (body) body.innerHTML = '<div class="box-ui-msg">' + html + '</div>';
+}
+
+async function _boxUiHandoff(id) {
+  const r = await fetch(API + '/api/boxes/' + encodeURIComponent(id) + '/ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  let d = {};
+  try { d = await r.json(); } catch (_) {}
+  if (!r.ok || !d.url) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+async function _boxUiOpen(id) {
+  const seq = ++_boxUi.seq;
+  _boxUi.id = id;
+  _boxLeave();
+  _boxUiShow(true);
+  document.getElementById('box-ui-id').textContent = id;
+  const status = document.getElementById('box-ui-status');
+  status.textContent = 'Connecting…';
+  document.getElementById('box-ui-window').disabled = true;
+  _boxUiMsg('<div class="box-dim">Opening a tunnel to ' + esc(id) + ' and waiting for its amux to answer. This can take up to 40 s.</div>');
+  let d;
+  try { d = await _boxUiHandoff(id); }
+  catch (e) {
+    if (seq !== _boxUi.seq) return;
+    status.textContent = 'Not connected';
+    _boxUiMsg('<b>Could not open ' + esc(id) + '</b><div class="pol-why box-ui-err">' + esc(e.message) + '</div>'
+      + '<button class="btn primary" onclick="_boxUiOpen(' + esc(JSON.stringify(id)) + ')">Try again</button>');
+    return;
+  }
+  if (seq !== _boxUi.seq) return;
+  status.textContent = d.verdict === 'box_ui_reused' ? 'Connected (tunnel reused)' : 'Connected';
+  document.getElementById('box-ui-window').disabled = false;
+  const f = document.createElement('iframe');
+  f.className = 'box-ui-frame';
+  f.title = id + ' amux';
+  f.src = d.url;
+  document.getElementById('box-ui-body').replaceChildren(f);
+}
+
+function _boxUiBack() {
+  const id = _boxUi.id;
+  _boxUi.seq++;
+  _boxUi.id = '';
+  const body = document.getElementById('box-ui-body');
+  if (body) body.replaceChildren();
+  _boxUiShow(false);
+  if (id) fetch(API + '/api/boxes/' + encodeURIComponent(id) + '/ui/release', { method: 'POST' }).catch(() => {});
+  _boxEnter();
+}
+
+async function _boxUiWindow() {
+  const id = _boxUi.id;
+  if (!id) return;
+  // Each handoff opens once, so the new window asks for its own.
+  const w = window.open('', '_blank');
+  try { const d = await _boxUiHandoff(id); if (w) { w.opener = null; w.location = d.url; } }
+  catch (e) { if (w) w.close(); showToast('Could not open: ' + e.message); }
 }
 
 async function _boxNew() {
