@@ -302,6 +302,31 @@ test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, a
     // That origin is the owner's alone: without the handoff's cookie it refuses.
     expect(await getNoCookie(src.origin + '/'), 'the box origin without a session').toBe(403);
     expect(await getNoCookie(src.toString()), 'the spent one-time link').toBe(403);
+    // The header: Files opens the box's own file view in the frame; the menu holds the rest.
+    await page.locator('#box-ui-files').click();
+    await expect.poll(async () => (await page.locator('.box-ui-frame').getAttribute('src')) || '').toMatch(/\/#view=files$/);
+    await page.locator('#box-ui-more').click();
+    for (const item of ['Extend (not built yet)', 'Verify', 'Run command', 'Copy ssh', 'Stop box']) {
+      await expect(page.locator('.mdx-menu').getByRole('menuitem', { name: item, exact: true })).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.mdx-menu')).toHaveCount(0);
+    if (info.project.name === 'desktop') {
+      await expect(page.locator('#box-ui-meta')).toContainText('$');
+      // Open in window: a browser opens the box in a new tab of its own.
+      const [popup] = await Promise.all([page.context().waitForEvent('page'), page.locator('#box-ui-window').click()]);
+      await expect(popup.locator('h1')).toHaveText('box amux', { timeout: 30000 });
+      await popup.close();
+    } else {
+      // On a phone, Open in window fills the screen with the box, header kept.
+      await page.locator('#box-ui-window').click();
+      await expect(page.locator('#box-ui')).toHaveClass(/box-ui-full/);
+      const full = await page.locator('#box-ui').boundingBox();
+      expect(full!.height, 'full screen').toBeGreaterThanOrEqual(page.viewportSize()!.height - 2);
+      await page.screenshot({ path: info.outputPath('box-ui-full.png') });
+      await page.locator('#box-ui-window').click();
+      await expect(page.locator('#box-ui')).not.toHaveClass(/box-ui-full/);
+    }
     if (info.project.name !== 'desktop') {
       const bar = await page.locator('.box-ui-bar').boundingBox();
       expect(bar!.height, 'one row of controls on a phone').toBeLessThanOrEqual(64);

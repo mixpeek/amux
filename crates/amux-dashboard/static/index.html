@@ -1671,10 +1671,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="boxes-body" class="pol-body"></div>
   <div id="box-ui" class="box-ui" style="display:none;">
     <div class="pol-bar box-ui-bar">
-      <button class="btn" id="box-ui-back" onclick="_boxUiBack()">Back</button>
-      <b class="box-id" id="box-ui-id"></b>
-      <span class="box-dim box-ui-status" id="box-ui-status"></span>
-      <button class="btn" id="box-ui-window" onclick="_boxUiWindow()">Open in new window</button>
+      <button class="btn" id="box-ui-back" onclick="_boxUiBack()" aria-label="Back to boxes">Boxes</button>
+      <span id="box-ui-dot"></span><b class="box-id" id="box-ui-id"></b>
+      <span class="box-dim box-ui-meta" id="box-ui-meta"></span>
+      <span class="box-dim box-ui-status" id="box-ui-status" role="status"></span>
+      <button class="btn" id="box-ui-files" onclick="_boxUiFiles()" aria-label="Files">Files</button>
+      <button class="btn" id="box-ui-window" onclick="_boxUiWindow()" aria-label="Open in window" title="Open in window">Window</button>
+      <button class="btn" id="box-ui-more" onclick="_boxUiMore(this)" aria-label="More box actions" aria-haspopup="menu" title="Extend, Verify, Run command, Copy ssh, Stop">More</button>
     </div>
     <div class="box-ui-body" id="box-ui-body"></div>
   </div>

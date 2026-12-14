@@ -498,14 +498,32 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boxUiFiles": {
+      "kind": "command._boxUiFiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boxUiHandoff": {
       "kind": "command._boxUiHandoff",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boxUiMore": {
+      "kind": "command._boxUiMore",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boxUiOpen": {
       "kind": "command._boxUiOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_boxUiPick": {
+      "kind": "command._boxUiPick",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

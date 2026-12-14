@@ -12623,6 +12623,12 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-ui { display:flex; flex-direction:column; flex:1; min-height:0; }
 .box-ui-bar .box-id { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .box-ui-status { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-sm); }
+.box-ui-meta { white-space:nowrap; font-size:var(--fs-sm); font-variant-numeric:tabular-nums; flex-shrink:0; }
+.box-ui-bar .btn { display:inline-flex; align-items:center; gap:var(--space-1); }
+.box-ui-bar .btn .ic { width:16px; height:16px; }
+#box-ui-dot { display:inline-flex; }
+/* A phone's "Open in window": the box fills the screen, its header kept. */
+.box-ui.box-ui-full { position:fixed; inset:0; z-index:9000; background:var(--bg); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .box-ui-body { flex:1; min-height:0; display:flex; }
 .box-ui-body > .box-ui-frame { flex:1; width:100%; height:100%; border:0; background:var(--bg); }
 .box-ui-msg { margin:auto; max-width:36rem; padding:var(--space-4); display:flex; flex-direction:column; gap:var(--space-2); align-items:flex-start; overflow-wrap:anywhere; }
@@ -12633,7 +12639,9 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .box-new-word { display:none; }
   .box-chip { min-height:28px; }
   button.box-chip, .box-spend { min-height:44px; }
-  .box-ui-bar .box-id { display:none; }
+  .box-ui-bar .box-ui-lbl, .box-ui-meta, .box-ui-status[data-ok] { display:none; }
+  .box-ui-bar .box-id { flex:1; font-size:var(--fs-sm); }
+  .box-ui-bar .btn { min-width:44px; justify-content:center; }
   .box-filter { max-width:5.5rem; padding-left:var(--space-1); padding-right:var(--space-1); }
   .box-btns .btn, .box-connect .btn, .box-owner { min-height:44px; min-width:44px; }
   .box-owner { display:inline-flex; align-items:center; }
