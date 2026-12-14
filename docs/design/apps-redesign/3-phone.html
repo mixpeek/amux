@@ -1,0 +1,109 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.frame { width:1440px; height:910px; background:#E9E9E9; display:flex; gap:44px; justify-content:center; padding-top:26px; }
+.ph { width:390px; height:820px; background:var(--bg); border-radius:44px; border:10px solid #212121; overflow:hidden; position:relative; display:flex; flex-direction:column; }
+.cap { position:absolute; bottom:-34px; left:0; right:0; text-align:center; font:500 13px var(--sans); color:#5A5A5A; }
+.wrap { position:relative; align-self:flex-start; }
+.sb { height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 26px; font:600 13px var(--sans); }
+.top { height:50px; display:flex; align-items:center; gap:8px; padding:0 12px; border-bottom:1px solid var(--line); background:var(--surface); }
+.h1 { font:600 22px var(--sans); padding:14px 16px 2px; }
+.row { display:flex; gap:8px; padding:10px 16px; overflow:hidden; }
+.ask { margin:6px 16px 0; border:1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background:color-mix(in srgb, var(--warn) 7%, var(--surface)); border-radius:12px; padding:10px 12px; font-size:13px; }
+.ask .acts { display:flex; gap:8px; margin-top:10px; }
+.ask .acts .btn { flex:1; justify-content:center; height:40px; }
+.li { margin:8px 16px 0; background:var(--surface); border:1px solid var(--line); border-radius:12px; display:flex; gap:12px; padding:10px; align-items:center; }
+.th { width:64px; height:64px; border-radius:8px; background:var(--raised); border:1px solid var(--line); flex:none; position:relative; overflow:hidden; }
+.th i.l { position:absolute; left:8px; right:8px; height:5px; border-radius:2px; background:#CFCFCF; }
+.nm { font:600 14.5px var(--sans); }
+.sm { font-size:12px; color:var(--fg-dim); margin-top:3px; display:flex; align-items:center; gap:6px; }
+.ad { font:500 12px var(--mono); color:var(--accent); margin-top:3px; }
+.bottom { margin-top:auto; height:64px; border-top:1px solid var(--line); background:var(--surface); display:flex; align-items:center; justify-content:space-around; padding-bottom:8px; }
+.bottom .btn { height:44px; }
+.site { flex:1; background:#fff; position:relative; overflow:hidden; }
+.site .hd { height:44px; border-bottom:1px solid #EEE; display:flex; align-items:center; padding:0 14px; font:600 13px var(--sans); }
+.site h2 { font:600 24px var(--sans); text-align:center; margin:22px 18px 6px; letter-spacing:-.02em; }
+.site p { text-align:center; color:#5A5A5A; font-size:13px; margin:0 20px; }
+.tier { margin:12px 16px 0; border:1px solid #DCDCDC; border-radius:12px; padding:12px; }
+.tier b { font-size:14px; } .tier .pr { font:600 22px var(--sans); }
+.pinm { position:absolute; width:24px; height:24px; border-radius:50% 50% 50% 4px; background:var(--accent); color:#fff; font:600 11px var(--mono); display:flex; align-items:center; justify-content:center; transform:rotate(-45deg); box-shadow:0 2px 8px rgba(0,0,0,.25); }
+.pinm span { transform:rotate(45deg); }
+.sheet { position:absolute; left:0; right:0; bottom:0; background:var(--surface); border-radius:18px 18px 0 0; box-shadow:0 -10px 30px rgba(0,0,0,.18); padding:8px 16px 18px; z-index:3; }
+.grab { width:40px; height:5px; border-radius:3px; background:var(--line); margin:4px auto 10px; }
+.ta { border:1px solid var(--accent); border-radius:10px; padding:10px; font-size:14px; min-height:70px; line-height:1.4; }
+.mini { display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--fg-dim); margin:8px 0; }
+.full { width:100%; justify-content:center; height:46px; font-size:15px; }
+.fld { margin-top:14px; }
+.fld label { font:600 13px var(--sans); display:block; margin-bottom:6px; }
+.inp { height:46px; border:1px solid var(--line); border-radius:10px; display:flex; align-items:center; padding:0 12px; font-size:15px; background:var(--surface); }
+.inp.on { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.inp .pre { font-family:var(--mono); color:var(--fg-dim); }
+.inp .slug { font-family:var(--mono); color:var(--fg); }
+.ok { color:var(--ok); font-size:12.5px; margin-top:6px; display:flex; gap:6px; align-items:center; }
+.radio { display:flex; flex-direction:column; gap:8px; }
+.ro { border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; gap:10px; align-items:flex-start; font-size:13.5px; }
+.ro.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.ro .dt { width:18px; height:18px; border-radius:50%; border:2px solid var(--line-strong); flex:none; margin-top:1px; }
+.ro.on .dt { border:5px solid var(--accent); }
+.ro .p { font-family:var(--mono); font-size:12.5px; color:var(--accent); }
+.dimbg { position:absolute; inset:0; background:rgba(0,0,0,.35); z-index:2; }
+</style></head><body>
+<div class="frame">
+  <div class="wrap"><div class="ph">
+    <div class="sb"><span>1:16</span><span>●●● ▮</span></div>
+    <div class="top"><span class="wordmark" style="font-size:17px">amux<span class="dot"></span></span><span style="flex:1"></span><button class="btn icon"><i data-i="search"></i></button><button class="btn icon primary"><i data-i="plus"></i></button></div>
+    <div class="h1">Apps</div>
+    <div class="row"><span class="chip on">All <span class="n">6</span></span><span class="chip"><span class="dotst" style="background:var(--warn)"></span>Waiting <span class="n">1</span></span><span class="chip"><span class="dotst" style="background:var(--ok)"></span>Running <span class="n">3</span></span><span class="chip">Notes <span class="n">4</span></span></div>
+    <div class="ask"><b>Catalog redesign preview</b> wants to open<div class="dim" style="margin-top:3px">built by mixpeek-homepage-claude</div>
+      <div class="acts"><button class="btn">Look first</button><button class="btn">Decline</button><button class="btn primary"><i data-i="check"></i>Approve</button></div></div>
+    <div class="li"><div class="th"><i class="l" style="top:10px;background:#212121;right:24px"></i><i class="l" style="top:22px"></i><i class="l" style="top:32px;right:20px"></i></div>
+      <div style="min-width:0"><div class="nm">MTP · Prospecting Engine</div><div class="sm"><span class="dotst" style="background:var(--ok)"></span>Running · page-mtp</div><div class="ad">/i/prospecting</div></div><span style="flex:1"></span><i data-i="more"></i></div>
+    <div class="li"><div class="th"><i class="l" style="top:10px;background:#212121"></i><i class="l" style="top:24px;background:#0D7377;right:30px;height:9px"></i></div>
+      <div><div class="nm">Pricing page redesign</div><div class="sm"><span class="dotst" style="background:var(--ok)"></span>Running · 3 notes fixed</div><div class="ad">/i/pricing-redesign</div></div><span style="flex:1"></span><i data-i="more"></i></div>
+    <div class="li"><div class="th" style="filter:grayscale(1);opacity:.6"><i class="l" style="top:12px"></i><i class="l" style="top:24px"></i></div>
+      <div><div class="nm">Mixpeek homepage (local)</div><div class="sm"><span class="dotst" style="background:var(--line-strong)"></span>Stopped · tap to start</div><div class="ad">/i/mixpeek-home</div></div><span style="flex:1"></span><i data-i="more"></i></div>
+    <div class="li"><div class="th"><i class="l" style="top:12px;background:#212121;right:30px"></i><i class="l" style="top:26px"></i></div>
+      <div><div class="nm">Untitled app on port 8740</div><div class="sm"><i data-i="globe"></i>Anyone with the link</div><div class="ad">/a/port-8740 <span style="color:var(--warn);font-family:var(--sans)">· name it</span></div></div><span style="flex:1"></span><i data-i="more"></i></div>
+  </div><div class="cap">The list: one row of filters, approvals first, one line per fact</div></div>
+
+  <div class="wrap"><div class="ph">
+    <div class="sb"><span>1:16</span><span>●●● ▮</span></div>
+    <div class="top"><button class="btn icon ghost"><i data-i="back"></i></button><div style="min-width:0;flex:1"><div style="font:600 14px var(--sans)">Pricing page redesign</div><div style="font:500 11px var(--mono);color:var(--accent)">/i/pricing-redesign · v4</div></div><button class="btn sm" style="border-color:var(--accent);color:var(--accent)"><i data-i="pin"></i>Annotate</button></div>
+    <div class="site">
+      <div class="hd">mixpeek</div>
+      <h2>Pricing that grows with you</h2><p>Start free. Pay for what you index and search.</p>
+      <div class="tier"><b>Free</b><div class="pr">$0</div></div>
+      <div class="tier" style="border:2px dashed var(--accent);background:color-mix(in srgb, var(--accent) 7%, #fff)"><b>Pro</b><div class="pr">$49</div></div>
+      <div class="pinm" style="left:186px;top:58px"><span>1</span></div>
+      <div class="pinm" style="left:330px;top:228px"><span>2</span></div>
+    </div>
+    <div class="sheet">
+      <div class="grab"></div>
+      <div style="display:flex;align-items:center;gap:8px"><b style="font-size:15px">Note 2</b><span class="dim" style="font:500 11.5px var(--mono)">area · div.tier.pro</span><span style="flex:1"></span><i data-i="x"></i></div>
+      <div class="ta" style="margin-top:8px">Make Pro the obvious pick, with a "Most popular" tag.</div>
+      <div class="mini"><i data-i="msg"></i>2 notes ready for mixpeek-homepage-claude</div>
+      <div style="display:flex;gap:8px"><button class="btn" style="height:46px;flex:1;justify-content:center">Add another</button><button class="btn primary" style="height:46px;flex:1.4;justify-content:center"><i data-i="send"></i>Send 2 notes</button></div>
+    </div>
+  </div><div class="cap">Annotate: tap to pin, drag to mark an area, notes go in a sheet</div></div>
+
+  <div class="wrap"><div class="ph">
+    <div class="sb"><span>1:17</span><span>●●● ▮</span></div>
+    <div class="top"><button class="btn icon ghost"><i data-i="back"></i></button><span style="font:600 15px var(--sans)">Apps</span></div>
+    <div class="li" style="opacity:.5"><div class="th"></div><div><div class="nm">Untitled app on port 8740</div><div class="ad">/a/port-8740</div></div></div>
+    <div class="dimbg"></div>
+    <div class="sheet" style="padding-bottom:22px">
+      <div class="grab"></div>
+      <b style="font-size:17px">Name and address</b>
+      <div class="fld"><label>Name</label><div class="inp">Prospect lookup</div></div>
+      <div class="fld"><label>Address</label><div class="inp on"><span class="pre">amux…/a/</span><span class="slug">prospect-lookup</span><span style="border-left:2px solid var(--accent);height:18px;margin-left:1px"></span></div>
+        <div class="ok"><i data-i="check"></i>Free. Lowercase letters, numbers and dashes.</div></div>
+      <div class="fld"><label>Who can open it</label>
+        <div class="radio">
+          <div class="ro"><span class="dt"></span><div><b>Only me, signed in</b><div class="p">/i/prospect-lookup</div></div></div>
+          <div class="ro on"><span class="dt"></span><div><b>Anyone with the link</b><div class="p">/a/prospect-lookup</div><div class="dim" style="font-size:12px;margin-top:2px">Files you share use /f/, the same way.</div></div></div>
+        </div></div>
+      <div class="dim" style="font-size:12px;margin:10px 0">The old address keeps working and forwards here.</div>
+      <button class="btn primary full">Save</button>
+    </div>
+  </div><div class="cap">A name you choose: /i/ inside amux, /a/ public, /f/ files</div></div>
+</div>
+<script src="icons.js"></script></body></html>

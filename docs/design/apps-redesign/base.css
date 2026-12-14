@@ -1,0 +1,30 @@
+@font-face { font-family: "IBM Plex Sans"; src: url("../../../crates/amux-dashboard/static/vendor/fonts/ibm-plex-sans.woff2") format("woff2"); font-weight: 100 700; }
+@font-face { font-family: "IBM Plex Mono"; src: url("../../../crates/amux-dashboard/static/vendor/fonts/ibm-plex-mono-400.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "IBM Plex Mono"; src: url("../../../crates/amux-dashboard/static/vendor/fonts/ibm-plex-mono-500.woff2") format("woff2"); font-weight: 500; }
+:root { --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F1F1F1; --fg:#212121; --fg-dim:#5A5A5A; --line:#DCDCDC; --line-strong:#8A8A8A;
+  --accent:#0D7377; --on-accent:#FFFFFF; --ok:#15803D; --warn:#B45309; --err:#B91C1C; --info:#1D4ED8;
+  --sans:"IBM Plex Sans", system-ui, sans-serif; --mono:"IBM Plex Mono", ui-monospace, monospace; }
+.dark { --bg:#212121; --surface:#323232; --raised:#3A3A3A; --fg:#EEEEEE; --fg-dim:#B0B0B0; --line:#3F3F3F; --line-strong:#707070;
+  --accent:#14FFEC; --on-accent:#212121; --ok:#4ADE80; --warn:#FBBF24; --err:#FF8A8A; --info:#93C5FD; }
+* { box-sizing:border-box; }
+body { margin:0; background:#C9C9C9; font-family:var(--sans); color:var(--fg); -webkit-font-smoothing:antialiased; }
+.frame { background:var(--bg); color:var(--fg); overflow:hidden; position:relative; }
+svg.i { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.wordmark { font:600 19px/1 var(--sans); letter-spacing:-.02em; display:inline-flex; align-items:baseline; gap:2px; }
+.wordmark .dot { width:.34em; height:.34em; border-radius:50%; background:var(--accent); display:inline-block; margin-left:2px; }
+.btn { display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--fg); font:500 14px var(--sans); white-space:nowrap; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.btn.ghost { border-color:transparent; background:transparent; }
+.btn.sm { height:30px; padding:0 10px; font-size:13px; border-radius:8px; }
+.btn.icon { width:36px; padding:0; justify-content:center; }
+.chip { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; border-radius:999px; border:1px solid var(--line); background:var(--surface); font:500 13px var(--sans); color:var(--fg-dim); white-space:nowrap; }
+.chip.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+.chip .n { font:500 12px var(--mono); opacity:.8; }
+.dotst { width:8px; height:8px; border-radius:50%; display:inline-block; }
+.mono { font-family:var(--mono); }
+.dim { color:var(--fg-dim); }
+.badge { display:inline-flex; align-items:center; gap:4px; font:500 12px var(--sans); color:var(--fg-dim); }
+.worker { display:inline-flex; align-items:center; gap:6px; font:500 12.5px var(--mono); color:var(--fg); background:var(--raised); border-radius:6px; padding:2px 7px; }
+.worker .av { width:16px; height:16px; border-radius:4px; background:color-mix(in srgb, var(--accent) 22%, var(--surface)); color:var(--accent); font:600 9px var(--mono); display:inline-flex; align-items:center; justify-content:center; }
+.input { height:36px; border:1px solid var(--line); border-radius:10px; background:var(--surface); display:flex; align-items:center; gap:8px; padding:0 12px; color:var(--fg-dim); font-size:14px; }
+.note { position:absolute; font:500 11px var(--sans); color:var(--fg-dim); background:#FFF8D6; border:1px solid #E5D48A; color:#5A4A00; padding:4px 8px; border-radius:6px; }

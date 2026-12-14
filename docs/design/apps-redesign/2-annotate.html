@@ -1,0 +1,136 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.frame { width:1440px; height:1010px; }
+.top { height:56px; display:flex; align-items:center; gap:10px; padding:0 16px; border-bottom:1px solid var(--line); background:var(--surface); }
+.top .nm { font:600 16px var(--sans); }
+.addrpill { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:8px; background:var(--raised); font:500 12.5px var(--mono); color:var(--accent); }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.seg span { height:34px; width:38px; display:flex; align-items:center; justify-content:center; color:var(--fg-dim); }
+.seg span.on { background:var(--raised); color:var(--fg); }
+.btn.on { background:color-mix(in srgb, var(--accent) 12%, var(--surface)); border-color:var(--accent); color:var(--accent); }
+.body { display:flex; height:calc(1010px - 56px - 120px); }
+.canvas { flex:1; background:var(--raised); padding:22px; position:relative; }
+.site { background:#fff; border:1px solid var(--line); border-radius:10px; height:100%; overflow:hidden; position:relative; cursor:crosshair; }
+.site .nav { height:52px; border-bottom:1px solid #EEE; display:flex; align-items:center; padding:0 24px; gap:22px; font:500 13px var(--sans); color:#5A5A5A; }
+.site .nav b { color:#212121; font-weight:600; margin-right:auto; }
+.site .hero { text-align:center; padding:40px 0 26px; }
+.site .hero h2 { font:600 34px var(--sans); margin:0; letter-spacing:-.02em; color:#212121; }
+.site .hero p { color:#5A5A5A; margin:10px 0 0; font-size:15px; }
+.tiers { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; padding:10px 46px; }
+.tier { border:1px solid #DCDCDC; border-radius:12px; padding:18px; color:#212121; }
+.tier h3 { margin:0; font:600 16px var(--sans); }
+.tier .pr { font:600 30px var(--sans); margin:10px 0 2px; }
+.tier .ln { height:6px; background:#EEE; border-radius:3px; margin-top:10px; }
+.tier .cta { margin-top:16px; height:34px; border-radius:8px; border:1px solid #DCDCDC; display:flex; align-items:center; justify-content:center; font:500 13px var(--sans); }
+.tier.pro .cta { background:#0D7377; color:#fff; border-color:#0D7377; }
+.pinm { position:absolute; width:26px; height:26px; border-radius:50% 50% 50% 4px; background:var(--accent); color:#fff; font:600 12px var(--mono); display:flex; align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,.25); transform:rotate(-45deg); }
+.pinm span { transform:rotate(45deg); }
+.area { position:absolute; border:2px dashed var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); border-radius:8px; }
+.pop { position:absolute; width:300px; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,.18); padding:12px; z-index:4; }
+.pop .ta { border:1px solid var(--accent); border-radius:8px; min-height:64px; padding:8px 10px; font-size:13.5px; line-height:1.4; color:var(--fg); }
+.pop .el { font:500 11.5px var(--mono); color:var(--fg-dim); margin-bottom:8px; display:flex; align-items:center; gap:6px; }
+.tools { position:absolute; left:50%; transform:translateX(-50%); bottom:34px; background:#212121; color:#EEE; border-radius:12px; padding:6px; display:flex; align-items:center; gap:4px; box-shadow:0 10px 28px rgba(0,0,0,.3); z-index:4; }
+.tools .t { white-space:nowrap; height:34px; padding:0 12px; border-radius:8px; display:flex; align-items:center; gap:6px; font:500 13px var(--sans); color:#CFCFCF; }
+.tools .t.on { background:#3A3A3A; color:#14FFEC; }
+.tools .sep { width:1px; height:22px; background:#4A4A4A; margin:0 4px; }
+.tools .hint { white-space:nowrap; font-size:12px; color:#9A9A9A; padding:0 8px; }
+.side { width:400px; background:var(--surface); border-left:1px solid var(--line); display:flex; flex-direction:column; }
+.stabs { display:flex; gap:2px; padding:0 14px; border-bottom:1px solid var(--line); height:44px; align-items:end; }
+.stab { padding:0 10px 11px; font:500 14px var(--sans); color:var(--fg-dim); border-bottom:2px solid transparent; display:flex; gap:6px; }
+.stab.on { color:var(--fg); border-color:var(--accent); }
+.stab .n { font:500 12px var(--mono); }
+.sbody { padding:14px; flex:1; overflow:hidden; display:flex; flex-direction:column; gap:10px; }
+.to { font-size:13px; color:var(--fg-dim); display:flex; align-items:center; gap:6px; }
+.nt { border:1px solid var(--line); border-radius:10px; padding:10px; display:flex; gap:10px; }
+.nt .crop { width:74px; height:52px; border-radius:6px; background:#F6F6F6; border:1px solid var(--line); flex:none; position:relative; overflow:hidden; }
+.nt .num { width:20px; height:20px; border-radius:50%; background:var(--accent); color:#fff; font:600 11px var(--mono); display:flex; align-items:center; justify-content:center; flex:none; }
+.nt .tx { font-size:13.5px; line-height:1.4; }
+.nt .el { font:500 11px var(--mono); color:var(--fg-dim); margin-top:4px; }
+.comp { border:1px solid var(--line); border-radius:10px; padding:10px; font-size:13.5px; color:var(--fg-dim); min-height:54px; }
+.opt { font-size:12.5px; color:var(--fg-dim); display:flex; align-items:center; gap:8px; }
+.box { width:16px; height:16px; border-radius:4px; background:var(--accent); color:#fff; display:inline-flex; align-items:center; justify-content:center; }
+.box svg { width:12px; height:12px; }
+.send { height:42px; justify-content:center; font-size:14.5px; }
+.earlier { border-top:1px solid var(--line); padding-top:10px; }
+.earlier .row { display:flex; align-items:center; gap:8px; font-size:13px; }
+.steps { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; font:500 12px var(--sans); }
+.steps span { white-space:nowrap; display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:var(--raised); color:var(--fg-dim); }
+.steps span.ok { background:color-mix(in srgb, var(--ok) 12%, var(--surface)); color:var(--ok); }
+.mk { position:absolute; width:22px; height:22px; border-radius:50%; background:#212121; color:#14FFEC; font:600 12px var(--mono); display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 3px var(--bg); z-index:6; }
+.legend { position:absolute; left:28px; right:28px; bottom:18px; display:grid; grid-template-columns:repeat(5,1fr); gap:14px; font-size:12.5px; color:var(--fg-dim); line-height:1.4; border-top:1px solid var(--line); padding-top:14px; }
+.legend b { color:var(--fg); font-weight:600; }
+.legend .n { display:inline-flex; width:18px; height:18px; border-radius:50%; background:#212121; color:#14FFEC; font:600 11px var(--mono); align-items:center; justify-content:center; margin-right:6px; }
+</style></head><body>
+<div class="frame">
+  <div class="top">
+    <button class="btn ghost sm"><i data-i="back"></i>Apps</button>
+    <span class="nm">Pricing page redesign</span>
+    <span class="st" style="font:500 12px var(--sans);display:inline-flex;align-items:center;gap:5px"><span class="dotst" style="background:var(--ok)"></span>Running</span>
+    <span class="addrpill">/i/pricing-redesign <i data-i="link"></i></span>
+    <span class="worker"><span class="av">MH</span>mixpeek-homepage-claude</span>
+    <span style="flex:1"></span>
+    <span class="chip">v4 · 2h ago <i data-i="chevd"></i></span>
+    <span class="seg"><span class="on"><i data-i="monitor"></i></span><span><i data-i="phone"></i></span></span>
+    <button class="btn on"><i data-i="pin"></i>Annotate</button>
+    <button class="btn"><i data-i="ext"></i>Open in a tab</button>
+    <button class="btn icon"><i data-i="more"></i></button>
+  </div>
+  <div class="body">
+    <div class="canvas">
+      <div class="site">
+        <div class="nav"><b>mixpeek</b><span>Product</span><span>Docs</span><span>Pricing</span><span>Sign in</span></div>
+        <div class="hero"><h2>Pricing that grows with you</h2><p>Start free. Pay for what you index and search.</p></div>
+        <div class="tiers">
+          <div class="tier"><h3>Free</h3><div class="pr">$0</div><div class="dim" style="font-size:12px">per month</div><div class="ln"></div><div class="ln" style="width:70%"></div><div class="ln" style="width:80%"></div><div class="cta">Start free</div></div>
+          <div class="tier pro"><h3>Pro</h3><div class="pr">$49</div><div class="dim" style="font-size:12px">per month</div><div class="ln"></div><div class="ln" style="width:75%"></div><div class="ln" style="width:60%"></div><div class="cta">Start a trial</div></div>
+          <div class="tier"><h3>Enterprise</h3><div class="pr">Talk to us</div><div class="dim" style="font-size:12px">annual</div><div class="ln"></div><div class="ln" style="width:65%"></div><div class="ln" style="width:85%"></div><div class="cta">Book a demo</div></div>
+        </div>
+      </div>
+      <div class="pinm" style="left:520px;top:104px"><span>1</span></div>
+      <div class="pinm" style="left:888px;top:390px"><span>2</span></div>
+      <div class="area" style="left:362px;top:236px;width:292px;height:262px"></div>
+      <div class="pinm" style="left:640px;top:222px"><span>3</span></div>
+      <div class="pop" style="left:672px;top:206px">
+        <div class="el"><i data-i="box"></i>Area · div.tier.pro · 292×262</div>
+        <div class="ta">Make Pro the obvious pick: a "Most popular" tag, and lift it above the other two.<span style="border-left:2px solid var(--accent);margin-left:1px"></span></div>
+        <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end"><button class="btn sm ghost">Cancel</button><button class="btn sm primary">Add note</button></div>
+      </div>
+      <div class="tools">
+        <span class="t"><i data-i="pointer"></i>Use the app</span><span class="t on"><i data-i="pin"></i>Pin</span><span class="t"><i data-i="box"></i>Mark an area</span>
+        <span class="sep"></span><span class="hint">Click to pin a note, drag to mark an area · Esc to stop</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="stabs"><span class="stab on">Notes <span class="n">3</span></span><span class="stab">Versions <span class="n">4</span></span><span class="stab">Details</span></div>
+      <div class="sbody">
+        <div class="to">To <span class="worker"><span class="av">MH</span>mixpeek-homepage-claude</span>, who built this app</div>
+        <div class="nt"><span class="num">1</span><div class="crop"><div style="position:absolute;left:8px;top:18px;width:58px;height:7px;border-radius:2px;background:#212121"></div></div>
+          <div><div class="tx">Headline is too generic. Lead with "only pay for what you search".</div><div class="el">h2 · hero heading</div></div></div>
+        <div class="nt"><span class="num">2</span><div class="crop"><div style="position:absolute;left:14px;top:16px;width:46px;height:20px;border-radius:4px;border:1px solid #CFCFCF"></div></div>
+          <div><div class="tx">"Book a demo" should go to mixpeek.com/demo.</div><div class="el">a.cta · Enterprise</div></div></div>
+        <div class="nt" style="border-color:var(--accent)"><span class="num">3</span><div class="crop"><div style="position:absolute;inset:6px 14px;border:2px dashed var(--accent);border-radius:4px"></div></div>
+          <div><div class="tx">Make Pro the obvious pick: a "Most popular" tag, and lift it above the other two.</div><div class="el">area · div.tier.pro</div></div></div>
+        <div class="comp">Anything else for the whole page? (optional)</div>
+        <div class="opt"><span class="box"><i data-i="check"></i></span>Send a screenshot of each spot, and the page address and version (v4)</div>
+        <button class="btn primary send"><i data-i="send"></i>Send 3 notes to mixpeek-homepage-claude</button>
+        <div class="earlier">
+          <div class="row"><i data-i="history"></i><b style="font-weight:600">Sent today at 11:02</b><span class="dim">· 4 notes</span><span style="flex:1"></span><span class="dim">Show <i data-i="chevd"></i></span></div>
+          <div class="steps"><span class="ok"><i data-i="check"></i>Delivered</span><span class="ok"><i data-i="check"></i>Worked on</span><span class="ok"><i data-i="check"></i>Fixed in v4</span><span>Compare v3 and v4</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="mk" style="left:1222px;top:6px">1</div>
+  <div class="mk" style="left:560px;top:870px">2</div>
+  <div class="mk" style="left:1050px;top:196px">3</div>
+  <div class="mk" style="left:1414px;top:520px">4</div>
+  <div class="mk" style="left:1414px;top:594px">5</div>
+  <div class="legend">
+    <div><span class="n">1</span><b>One switch, Annotate.</b> The app keeps working; the switch turns clicks into notes. Desktop and phone sizes sit beside it.</div>
+    <div><span class="n">2</span><b>Pin a spot or mark an area.</b> "Use the app" goes back to clicking through it, without leaving the page.</div>
+    <div><span class="n">3</span><b>Each note knows where it is:</b> the element, a screenshot of the spot, the address and the version, so the worker never has to ask which button.</div>
+    <div><span class="n">4</span><b>One send, to the worker that built it.</b> Notes collect first, then go together as one message.</div>
+    <div><span class="n">5</span><b>Then you can follow it:</b> delivered, worked on, fixed in a version, with a compare. Versions and details stay folded until you need them.</div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>

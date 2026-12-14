@@ -1,0 +1,125 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.frame { width:1440px; height:1010px; }
+.mk { position:absolute; width:22px; height:22px; border-radius:50%; background:#212121; color:#14FFEC; font:600 12px var(--mono); display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 3px var(--bg); z-index:5; }
+.legend { position:absolute; left:28px; right:28px; bottom:18px; display:grid; grid-template-columns:repeat(5,1fr); gap:14px; font-size:12.5px; color:var(--fg-dim); line-height:1.4; border-top:1px solid var(--line); padding-top:14px; }
+.legend b { color:var(--fg); font-weight:600; }
+.legend .n { display:inline-flex; width:18px; height:18px; border-radius:50%; background:#212121; color:#14FFEC; font:600 11px var(--mono); align-items:center; justify-content:center; margin-right:6px; }
+.top { height:56px; display:flex; align-items:center; gap:14px; padding:0 20px; border-bottom:1px solid var(--line); background:var(--surface); }
+.tabs { display:flex; gap:2px; padding:0 12px; border-bottom:1px solid var(--line); background:var(--surface); height:42px; align-items:end; }
+.tab { padding:0 12px 11px; font:500 14px var(--sans); color:var(--fg-dim); border-bottom:2px solid transparent; }
+.tab.on { color:var(--fg); border-color:var(--accent); }
+.page { padding:22px 28px; }
+.head { display:flex; align-items:center; gap:12px; }
+.head h1 { font:600 24px var(--sans); margin:0; letter-spacing:-.01em; }
+.sub { margin:4px 0 0; font-size:14px; }
+.bar { display:flex; align-items:center; gap:8px; margin-top:18px; }
+.ask { margin-top:16px; border:1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background:color-mix(in srgb, var(--warn) 7%, var(--surface)); border-radius:12px; padding:12px 14px; display:flex; align-items:center; gap:14px; }
+.ask .thumb { position:relative; width:96px; height:60px; border-radius:6px; border:1px solid var(--line); overflow:hidden; flex:none; }
+.ask .what { flex:1; min-width:0; }
+.ask .what b { font-weight:600; }
+.grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; margin-top:18px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:12px; overflow:hidden; position:relative; }
+.card.hover { box-shadow:0 6px 20px rgba(0,0,0,.08); border-color:var(--line-strong); }
+.shot { height:150px; background:var(--raised); border-bottom:1px solid var(--line); position:relative; overflow:hidden; }
+.shot .ov { position:absolute; inset:0; background:rgba(33,33,33,.55); display:flex; align-items:center; justify-content:center; gap:8px; }
+.meta { padding:12px 14px 13px; }
+.name { display:flex; align-items:center; gap:8px; font:600 15px var(--sans); }
+.name span.t { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row2 { display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap; }
+.st { font:500 12px var(--sans); display:inline-flex; align-items:center; gap:5px; }
+/* faux app screens */
+.fx { position:absolute; inset:10px; border-radius:4px; background:#fff; padding:8px; }
+.fx .h { height:8px; border-radius:2px; background:#212121; width:40%; }
+.fx .l { height:5px; border-radius:2px; background:#DCDCDC; margin-top:6px; }
+.fx .b { height:16px; border-radius:3px; background:#0D7377; width:30%; margin-top:8px; }
+.fx .tb { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-top:8px; }
+.fx .tb i { display:block; height:26px; border-radius:3px; background:#F1F1F1; border:1px solid #E6E6E6; }
+.stopped .fx { filter:grayscale(1); opacity:.55; }
+.menu { position:absolute; left:117px; top:548px; width:224px; background:var(--surface); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,.14); padding:6px; z-index:3; }
+.menu .it { display:flex; align-items:center; gap:10px; height:34px; padding:0 10px; border-radius:6px; font-size:14px; }
+.menu .it.hl { background:var(--raised); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:6px 4px; }
+.menu .danger { color:var(--err); }
+.callout { position:absolute; font:600 12px var(--sans); color:#fff; background:#212121; border-radius:6px; padding:6px 9px; box-shadow:0 4px 12px rgba(0,0,0,.2); max-width:250px; line-height:1.35; }
+.callout b { color:#14FFEC; }
+.addr { margin-top:8px; font:500 12.5px var(--mono); color:var(--accent); }
+.addr.warnaddr span { color:var(--warn); font-family:var(--sans); }
+.files { margin-top:22px; }
+.files h2 { font:600 15px var(--sans); margin:0 0 8px; display:flex; align-items:center; gap:8px; }
+.frow { display:flex; align-items:center; gap:12px; height:44px; padding:0 14px; background:var(--surface); border:1px solid var(--line); border-radius:10px; font-size:14px; }
+</style></head><body>
+<div class="frame">
+  <div class="top"><span class="wordmark">amux<span class="dot"></span></span><span class="chip" style="height:26px"><span class="dotst" style="background:var(--ok)"></span>Live</span><span style="flex:1"></span>
+    <div class="input" style="width:280px"><i data-i="search"></i>Search amux</div><button class="btn icon"><i data-i="plus"></i></button></div>
+  <div class="tabs"><span class="tab">Intent</span><span class="tab">Workers</span><span class="tab">Board</span><span class="tab">Messages</span><span class="tab">Files</span><span class="tab on">Apps</span><span class="tab">Calendar</span><span class="tab">Scheduler</span></div>
+  <div class="page">
+    <div class="head"><div style="flex:1"><h1>Apps</h1><p class="sub dim">What your workers built for you. Open one, point at what to change, and its worker gets the note.</p></div>
+      <button class="btn"><i data-i="link"></i>Add a running app</button><button class="btn primary"><i data-i="sparkles"></i>Ask a worker for an app</button></div>
+
+    <div class="ask">
+      <div class="thumb"><div class="fx" style="inset:4px;padding:4px"><div class="h"></div><div class="l"></div><div class="tb"><i style="height:14px"></i><i style="height:14px"></i><i style="height:14px"></i></div></div></div>
+      <div class="what"><div><b>Catalog redesign preview</b> wants to open <span class="dim">· built by</span> <span class="worker"><span class="av">MH</span>mixpeek-homepage-claude</span></div>
+        <div class="dim" style="font-size:13px;margin-top:4px">It stays closed until you say yes. Look first: the preview opens in a sandbox with no access to amux.</div></div>
+      <button class="btn"><i data-i="monitor"></i>Look first</button><button class="btn">Decline</button><button class="btn primary"><i data-i="check"></i>Approve</button>
+    </div>
+
+    <div class="bar">
+      <span class="chip on">All <span class="n">6</span></span><span class="chip"><span class="dotst" style="background:var(--warn)"></span>Waiting on you <span class="n">1</span></span>
+      <span class="chip"><span class="dotst" style="background:var(--ok)"></span>Running <span class="n">3</span></span><span class="chip"><span class="dotst" style="background:var(--line-strong)"></span>Stopped <span class="n">1</span></span>
+      <span class="chip"><i data-i="msg"></i>Notes open <span class="n">4</span></span><span class="chip"><i data-i="globe"></i>Public <span class="n">1</span></span>
+      <span style="flex:1"></span><div class="input" style="width:260px"><i data-i="search"></i>Search apps</div>
+      <span class="chip">By worker <i data-i="chevd"></i></span><button class="btn icon sm on"><i data-i="grid"></i></button><button class="btn icon sm ghost"><i data-i="list"></i></button>
+    </div>
+
+    <div class="grid">
+      <div class="card hover">
+        <div class="shot"><div class="fx"><div class="h"></div><div class="l" style="width:70%"></div><div class="l" style="width:55%"></div><div class="tb"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <div class="ov"><button class="btn sm primary"><i data-i="ext"></i>Open</button><button class="btn sm"><i data-i="pin"></i>Annotate</button></div></div>
+        <div class="meta"><div class="name"><span class="t">MTP · Prospecting Engine</span><button class="btn icon sm ghost"><i data-i="more"></i></button></div>
+          <div class="row2"><span class="st"><span class="dotst" style="background:var(--ok)"></span>Running</span><span class="worker"><span class="av">PM</span>page-mtp</span></div><div class="addr">/i/prospecting</div>
+          <div class="row2 dim" style="font-size:12px"><span class="badge"><i data-i="lock"></i>Only you</span><span class="badge"><i data-i="db"></i>Data changed 46d ago</span><span class="badge"><i data-i="msg"></i>2 notes open</span></div></div>
+      </div>
+      <div class="card">
+        <div class="shot"><div class="fx"><div class="h" style="width:55%"></div><div class="l"></div><div class="l" style="width:80%"></div><div class="b"></div><div class="l" style="width:60%;margin-top:10px"></div></div></div>
+        <div class="meta"><div class="name"><span class="t">Pricing page redesign</span><button class="btn icon sm ghost"><i data-i="more"></i></button></div>
+          <div class="row2"><span class="st"><span class="dotst" style="background:var(--ok)"></span>Running</span><span class="worker"><span class="av">MH</span>mixpeek-homepage-claude</span></div><div class="addr">/i/pricing-redesign</div>
+          <div class="row2 dim" style="font-size:12px"><span class="badge"><i data-i="lock"></i>Only you</span><span class="badge"><i data-i="history"></i>v4 · 2h ago</span><span class="badge" style="color:var(--accent)"><i data-i="check"></i>3 notes fixed</span></div></div>
+      </div>
+      <div class="card stopped">
+        <div class="shot"><div class="fx"><div class="h"></div><div class="l"></div><div class="b" style="width:45%"></div></div>
+          <div style="position:absolute;left:0;right:0;bottom:10px;text-align:center"><span class="chip" style="height:28px"><i data-i="refresh"></i>Not running · Start it</span></div></div>
+        <div class="meta"><div class="name"><span class="t">Mixpeek homepage (local)</span><button class="btn icon sm ghost"><i data-i="more"></i></button></div>
+          <div class="row2"><span class="st dim"><span class="dotst" style="background:var(--line-strong)"></span>Stopped · port 3930</span><span class="worker"><span class="av">MH</span>mixpeek-homepage-claude</span></div><div class="addr">/i/mixpeek-home</div>
+          <div class="row2 dim" style="font-size:12px"><span class="badge"><i data-i="lock"></i>Only you</span><span class="badge"><i data-i="clock"></i>Last up 3d ago</span></div></div>
+      </div>
+      <div class="card">
+        <div class="shot"><div class="fx"><div class="h" style="width:30%"></div><div class="tb"><i></i><i></i><i></i></div><div class="l"></div><div class="l" style="width:40%"></div></div></div>
+        <div class="meta"><div class="name"><span class="t">Untitled app on port 8740</span><button class="btn icon sm ghost"><i data-i="more"></i></button></div>
+          <div class="row2"><span class="st"><span class="dotst" style="background:var(--ok)"></span>Running</span><span class="badge dim">No worker named it</span></div><div class="addr warnaddr">/a/port-8740 <span>· name it</span></div>
+          <div class="row2 dim" style="font-size:12px"><span class="badge"><i data-i="globe"></i>Anyone with the link</span><span class="badge"><i data-i="clock"></i>12d ago</span></div></div>
+      </div>
+    </div>
+
+    <div class="menu">
+      <div class="it hl"><i data-i="ext"></i>Open</div><div class="it"><i data-i="pin"></i>Annotate and send</div><div class="it"><i data-i="history"></i>Versions</div>
+      <div class="it"><i data-i="link"></i>Copy link</div><div class="it"><i data-i="globe"></i>Share with anyone…</div><div class="it"><i data-i="file"></i>Name and address…</div>
+      <hr><div class="it danger"><i data-i="x"></i>Remove…</div>
+    </div>
+
+    <div class="files"><h2><i data-i="file"></i>Files shared outside amux <span class="dim" style="font:500 13px var(--sans)">2</span><span style="flex:1"></span><span class="dim" style="font:500 13px var(--sans)">Show <i data-i="chevd"></i></span></h2></div>
+  </div>
+
+
+
+
+  <div class="mk" style="left:1404px;top:120px">1</div><div class="mk" style="left:1404px;top:195px">2</div><div class="mk" style="left:16px;top:516px">3</div><div class="mk" style="left:1060px;top:570px">4</div><div class="mk" style="left:326px;top:779px">5</div>
+  <div class="legend">
+    <div><span class="n">1</span><b>One main action.</b> Ask a worker for an app; adding an app that is already running is the second button.</div>
+    <div><span class="n">2</span><b>Approvals come first,</b> with Look first, instead of an Approve button lost inside a card.</div>
+    <div><span class="n">3</span><b>Every card says the same four things:</b> a live preview, running or stopped, the worker that built it, and who can open it. Hover shows Open and Annotate.</div>
+    <div><span class="n">4</span><b>One address shape:</b> /i/ inside amux, /a/ for anyone with the link, /f/ for a shared file, then a short name you pick.</div>
+    <div><span class="n">5</span><b>The rest waits in ⋯</b>: versions, sharing, name and address. Remove is last and asks first; no red button on every card.</div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>
