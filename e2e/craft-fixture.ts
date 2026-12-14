@@ -1,0 +1,55 @@
+// One fixture for every spec about outside apps (tools-file-editor, craft-tab).
+// They share the project's AMUX_HOME and run in parallel, so each writing its
+// own tools/state.json raced: one spec's write removed the other's app. Every
+// spec now writes this same union, so the order does not matter.
+import fs from 'fs';
+import path from 'path';
+
+// A stand-in for a Craft app's browser build, speaking craft-web-host.
+export function fakeApp(app: string): string {
+  return `<!doctype html><meta charset="utf-8"><textarea id="doc"></textarea><button id="save">Save</button><div id="status">app home</div>
+<script>
+const app = '${app}'; let n = 0;
+const post = (k, f) => parent.postMessage(Object.assign({ type: app + ':' + k }, f || {}), location.origin);
+addEventListener('message', e => {
+  const m = e.data || {};
+  if (m.type === app + ':open') { doc.value = new TextDecoder().decode(m.bytes); status.textContent = 'opened ' + m.name; post('dirty', { dirty: false }); }
+  if (m.type === app + ':saved') { status.textContent = 'saved ' + m.id; post('dirty', { dirty: false }); }
+});
+doc.addEventListener('input', () => post('dirty', { dirty: true }));
+save.onclick = () => post('save', { name: document.title || 'doc.' + app, bytes: new TextEncoder().encode(doc.value).buffer, id: 'save-' + (++n) });
+if (new URLSearchParams(location.search).get('host') === 'parent') post('ready', { version: '1' });
+</script>`;
+}
+
+function build(home: string, app: string, sha: string) {
+  const dir = path.join(home, 'tools', app, 'web', sha);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), fakeApp(app));
+  const cur = path.join(home, 'tools', app, 'web', 'current');
+  if (!fs.existsSync(cur)) fs.symlinkSync(sha, cur);
+}
+
+// Writes the registry, the installer's state and the fake builds; returns the
+// Craft folder of each app (<AMUX_HOME>/craft/<id> on a test server).
+export function seedCraftFixture(home: string): { craft: (id: string) => string } {
+  const reg = { schema: 1, defaults: {}, tools: {
+    figcraft: { about: 'Interface design and prototyping.', repo: 'storytold/figcraft', label: 'FigCraft', group: 'design', native: ['.figcraft'], also: [] },
+    deckcraft: { about: 'Presentations.', repo: 'storytold/deckcraft', label: 'DeckCraft', group: 'docs', native: ['.deckcraft'], also: ['.pptx'] },
+    vectorcraft: { about: 'Vector art.', repo: 'storytold/vectorcraft', label: 'VectorCraft', group: 'design', native: ['.vectorcraft'], also: ['.svg'] },
+  } };
+  fs.mkdirSync(path.join(home, 'tools', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'tools', 'lib', 'registry.json'), JSON.stringify(reg));
+  build(home, 'figcraft', 'bbbbbbbbbbbb');
+  build(home, 'fakecraft', 'aaaaaaaaaaaa');
+  fs.writeFileSync(path.join(home, 'tools', 'state.json'), JSON.stringify({ measured: true, tools: {
+    figcraft: { label: 'FigCraft', group: 'design', repo: 'storytold/figcraft', native: ['.figcraft'], also: [],
+      web: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) }, cli: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40), mcp_tools: 31, path: '/nonexistent' },
+      upstream: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) } },
+    deckcraft: { label: 'DeckCraft', group: 'docs', repo: 'storytold/deckcraft', native: ['.deckcraft'], also: ['.pptx'],
+      cli: { tag: 'v0.20.0-nightly', sha: 'c'.repeat(40), mcp_tools: 26, path: '/nonexistent' }, web_pending: 'tool-deckcraft-ccc-web' },
+    // Not in the registry: it opens files in the viewer but has no Craft sub-tab.
+    fakecraft: { label: 'FakeCraft', native: ['.fakecraft'], also: [], web: { tag: 'v1', sha: 'a'.repeat(40) } },
+  } }));
+  return { craft: (id: string) => path.join(home, 'craft', id) };
+}

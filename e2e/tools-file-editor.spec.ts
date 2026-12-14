@@ -9,31 +9,12 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-
-const FAKE_APP = `<!doctype html><meta charset="utf-8"><textarea id="doc"></textarea><button id="save">Save</button><div id="status"></div>
-<script>
-const app = 'fakecraft'; let n = 0;
-const post = (k, f) => parent.postMessage(Object.assign({ type: app + ':' + k }, f || {}), location.origin);
-addEventListener('message', e => {
-  const m = e.data || {};
-  if (m.type === app + ':open') { doc.value = new TextDecoder().decode(m.bytes); status.textContent = 'opened ' + m.name; post('dirty', { dirty: false }); }
-  if (m.type === app + ':saved') { status.textContent = 'saved ' + m.id; post('dirty', { dirty: false }); }
-});
-doc.addEventListener('input', () => post('dirty', { dirty: true }));
-save.onclick = () => post('save', { name: 'doc.fakecraft', bytes: new TextEncoder().encode(doc.value).buffer, id: 'save-' + (++n) });
-post('ready', { version: '1' });
-</script>`;
+import { seedCraftFixture } from './craft-fixture';
 
 test('an app opens its own file, saves it, and sees a worker\'s edit', async ({ page }, info) => {
   const home = String(info.project.metadata?.home || '');
   expect(home, 'premise: the config names this project\'s AMUX_HOME').not.toBe('');
-  const build = path.join(home, 'tools', 'fakecraft', 'web', 'aaaaaaaaaaaa');
-  fs.mkdirSync(build, { recursive: true });
-  fs.writeFileSync(path.join(build, 'index.html'), FAKE_APP);
-  const cur = path.join(home, 'tools', 'fakecraft', 'web', 'current');
-  if (!fs.existsSync(cur)) fs.symlinkSync('aaaaaaaaaaaa', cur);
-  fs.writeFileSync(path.join(home, 'tools', 'state.json'), JSON.stringify({ measured: true, tools: {
-    fakecraft: { label: 'FakeCraft', native: ['.fakecraft'], also: [], web: { tag: 'v1', sha: 'a'.repeat(40) } } } }));
+  seedCraftFixture(home);
   const work = path.join(home, 'work-' + info.project.name);
   fs.mkdirSync(work, { recursive: true });
   const file = path.join(work, 'doc.fakecraft');

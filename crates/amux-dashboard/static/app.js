@@ -37262,18 +37262,17 @@ function _renderFileBody(data, mode) {
   if (_mdSearchHits && _mdSearchHits.length) { _mdSearchHits = []; _mdSearchIdx = -1; }
   const body = document.getElementById('file-body');
   _toolTeardown();
-  // An installed app's own format opens in that app (outside apps, above). The
-  // first file opened waits for the list once (one small read per page load), so
-  // an app's file never flashes up as text or a download card first.
+  // An installed app's own format opens in that app (outside apps, above).
+  // Before the app list has loaded once, the file renders as it always did and
+  // is re-rendered in its app if the list says it belongs to one: holding every
+  // file for the list delayed every first open (file-view-bottom.spec.ts).
   if (data && data.path) {
     if (_toolsCache === null) {
-      body.className = 'file-overlay-body file-image';
-      body.textContent = 'Loading…';
-      _toolsList().then(() => { if (_fileData === data) _renderFileBody(data, mode); });
-      return;
+      _toolsList().then(() => { if (_fileData === data && _toolsFor(data.path).own.length) _renderFileBody(data, mode); });
+    } else {
+      const own = _toolsFor(data.path).own;
+      if (own.length) { _toolMount(data, body, own[0]); return; }
     }
-    const own = _toolsFor(data.path).own;
-    if (own.length) { _toolMount(data, body, own[0]); return; }
   }
   // Binary — no tabs, just render
   if (data.is_image) {

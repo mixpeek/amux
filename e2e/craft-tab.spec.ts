@@ -6,38 +6,10 @@
 import { test, expect } from './fixtures';
 import fs from 'fs';
 import path from 'path';
-
-const FAKE_APP = `<!doctype html><meta charset="utf-8"><textarea id="doc"></textarea><div id="status">app home</div>
-<script>
-const app = 'figcraft';
-addEventListener('message', e => {
-  const m = e.data || {};
-  if (m.type === app + ':open') { doc.value = new TextDecoder().decode(m.bytes); status.textContent = 'opened ' + m.name; }
-});
-if (new URLSearchParams(location.search).get('host') === 'parent') parent.postMessage({ type: app + ':ready', version: '1' }, location.origin);
-</script>`;
+import { seedCraftFixture } from './craft-fixture';
 
 function seed(home: string) {
-  const reg = { schema: 1, defaults: {}, tools: {
-    figcraft: { about: 'Interface design and prototyping.', repo: 'storytold/figcraft', label: 'FigCraft', group: 'design', native: ['.figcraft'], also: [] },
-    deckcraft: { about: 'Presentations.', repo: 'storytold/deckcraft', label: 'DeckCraft', group: 'docs', native: ['.deckcraft'], also: ['.pptx'] },
-    vectorcraft: { about: 'Vector art.', repo: 'storytold/vectorcraft', label: 'VectorCraft', group: 'design', native: ['.vectorcraft'], also: ['.svg'] },
-  } };
-  fs.mkdirSync(path.join(home, 'tools', 'lib'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'tools', 'lib', 'registry.json'), JSON.stringify(reg));
-  const build = path.join(home, 'tools', 'figcraft', 'web', 'bbbbbbbbbbbb');
-  fs.mkdirSync(build, { recursive: true });
-  fs.writeFileSync(path.join(build, 'index.html'), FAKE_APP);
-  const cur = path.join(home, 'tools', 'figcraft', 'web', 'current');
-  if (!fs.existsSync(cur)) fs.symlinkSync('bbbbbbbbbbbb', cur);
-  fs.writeFileSync(path.join(home, 'tools', 'state.json'), JSON.stringify({ measured: true, tools: {
-    figcraft: { label: 'FigCraft', group: 'design', repo: 'storytold/figcraft', native: ['.figcraft'], also: [],
-      web: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) }, cli: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40), mcp_tools: 31, path: '/nonexistent' },
-      upstream: { tag: 'v0.20.0-nightly', sha: 'b'.repeat(40) } },
-    deckcraft: { label: 'DeckCraft', group: 'docs', repo: 'storytold/deckcraft', native: ['.deckcraft'], also: ['.pptx'],
-      cli: { tag: 'v0.20.0-nightly', sha: 'c'.repeat(40), mcp_tools: 26, path: '/nonexistent' }, web_pending: 'tool-deckcraft-ccc-web' },
-  } }));
-  const folder = path.join(home, 'craft', 'figcraft');
+  const folder = seedCraftFixture(home).craft('figcraft');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'landing.figcraft'), 'a worker made this');
   return folder;
