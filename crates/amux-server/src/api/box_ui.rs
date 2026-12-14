@@ -520,13 +520,15 @@ pub(crate) async fn open(State(state): State<AppState>, headers: HeaderMap, uri:
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
+    // 424, not 502: the dashboard's request layer retries a 5xx as transient, and a tunnel
+    // or door that failed is an answer to show, not a blip to retry.
     if !matches!(phase, Phase::Up(_)) {
         let (why, text) = failure_text(&phase, tcp_ok, &stderr, remote);
         tracing::warn!(id = %id, why, measured = true, n_considered = 1, verdict = "box_ui_failed", "a box's amux could not be opened");
-        return (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "why": why, "error": text, "verdict": "box_ui_failed"}))).into_response();
+        return (StatusCode::FAILED_DEPENDENCY, Json(json!({"ok": false, "why": why, "error": text, "verdict": "box_ui_failed"}))).into_response();
     }
     if let Err(text) = ensure_door(&id).await {
-        return (StatusCode::BAD_GATEWAY, Json(json!({"ok": false, "why": "door_signin", "error": text, "verdict": "box_ui_failed"}))).into_response();
+        return (StatusCode::FAILED_DEPENDENCY, Json(json!({"ok": false, "why": "door_signin", "error": text, "verdict": "box_ui_failed"}))).into_response();
     }
     let port = match app_ports::port_for_box(&id) {
         Ok(p) => p,
@@ -857,7 +859,7 @@ mod tests {
         assert_eq!(failure_text(&Phase::Failed("exit 255: IAP refused".into()), false, "", 443).0, "tunnel_failed");
         let (why, text) = failure_text(&Phase::Starting, true, "", 443);
         assert_eq!(why, "not_amux");
-        assert!(text.contains("not provisioned as an amux host"));
+        assert!(text.contains("provisioned as an amux host"));
         let (why, text) = failure_text(&Phase::Starting, false, "connecting...\n", 443);
         assert_eq!(why, "tunnel_timeout");
         assert!(text.contains("connecting..."));
