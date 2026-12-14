@@ -1434,6 +1434,11 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Add a filter | `_bfOpenMenu` | onclick |
 | app.js | div | `_boardCtxCopy` | onclick |
 | app.js | ? | `_boardQueryHelp` | onclick |
+| app.js | + Folder | `_boxBringAdd` | onclick |
+| app.js | + GitHub access | `_boxBringAdd` | onclick |
+| app.js | + Repo | `_boxBringAdd` | onclick |
+| app.js | + Secret | `_boxBringAdd` | onclick |
+| app.js | Remove | `_boxBringDel` | onclick |
 | app.js | + mark + esc(c.label) + | `_boxChipWhy` | onclick |
 | app.js | grants: … | `_boxGrants` | onclick |
 | app.js | Receipts | `_boxReceipts` | onclick |

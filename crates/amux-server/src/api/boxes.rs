@@ -10,7 +10,8 @@
 //! - `GET /api/boxes[?worker=W][&group=G]`: boxes, receipts and totals, with `measured` and
 //!   `n_considered`.
 //! - `POST /api/boxes`: start one for a worker, with that worker's scoped `AMUX_BOX_*`
-//!   settings, in its directory.
+//!   settings, in its directory; `grants`, `dirs` and `repos` become `--grant`, `--dir`, `--repo`.
+//! - `POST /api/boxes/quote`: `amux box quote` for the New box form's price.
 //! - `POST /api/boxes/{id}/verify`: `amux box verify --json`, every promise checked live.
 //! - `POST /api/boxes/{id}/exec`: run one command on the box over its tunnel.
 //! - `POST /api/boxes/{id}/down`: end it now, with a receipt.
@@ -49,6 +50,7 @@ pub(crate) const BOX_KEYS: &[&str] = &[
     "AMUX_BOX_TAG",
     "AMUX_BOX_TAILSCALE_TAG",
     "AMUX_GOAL_CHECK",
+    "AMUX_BOX_FLEET_USD_DAY_MAX",
 ];
 const RECEIPTS_SHOWN: usize = 200;
 const OUTPUT_CAP: usize = 64 * 1024;
@@ -56,6 +58,7 @@ const OUTPUT_CAP: usize = 64 * 1024;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", axum::routing::get(list).post(start))
+        .route("/quote", axum::routing::post(quote))
         .route("/{id}/verify", axum::routing::post(verify))
         .route("/{id}/exec", axum::routing::post(exec))
         .route("/{id}/down", axum::routing::post(down))
@@ -338,6 +341,34 @@ pub(crate) fn box_env(home: &Path, worker: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `POST /api/boxes/quote {owner, size, ttl, standard}`: `amux box quote` with that worker's
+/// settings, for the New box form's live price. Reads the price catalog; makes nothing.
+async fn quote(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json(body): Json<Value>) -> Response {
+    if let Err(r) = owner_gate(&state, &headers, &uri, "price a box") {
+        return *r;
+    }
+    let home = crate::config::amux_home();
+    let owner = body["owner"].as_str().unwrap_or("").trim().to_string();
+    let mut args: Vec<String> = vec!["quote".into()];
+    for (field, flag) in [("size", "--size"), ("ttl", "--ttl")] {
+        if let Some(v) = body[field].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+            if v.starts_with('-') || v.len() > 64 {
+                return refuse(StatusCode::BAD_REQUEST, &format!("{field} is not a size or a duration"));
+            }
+            args.push(flag.into());
+            args.push(v.to_string());
+        }
+    }
+    if body["standard"] == json!(true) {
+        args.push("--standard".into());
+    }
+    let envs = box_env(&home, &owner);
+    if !envs.iter().any(|(k, _)| k == "AMUX_BOX_PROJECT") {
+        return refuse(StatusCode::CONFLICT, "AMUX_BOX_PROJECT is not set for this worker, its groups or globally (Scope tab)");
+    }
+    run_box("quote", &owner, args, envs, None, 60).await
+}
+
 async fn start(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json(body): Json<Value>) -> Response {
     if let Err(r) = owner_gate(&state, &headers, &uri, "start a box") {
         return *r;
@@ -359,10 +390,15 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json
             args.push(v.to_string());
         }
     }
-    for g in body["grants"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        if !g.trim().is_empty() {
-            args.push("--grant".into());
-            args.push(g.trim().to_string());
+    // What the box brings: grants (secret:, github:, bucket:, ...), folders from this
+    // machine's disk (--dir PATH[:DEST]) and repos (--repo owner/name[:DEST]).
+    for (field, flag) in [("grants", "--grant"), ("dirs", "--dir"), ("repos", "--repo")] {
+        for v in body[field].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+            if v.starts_with('-') {
+                return refuse(StatusCode::BAD_REQUEST, &format!("{field} entries cannot start with '-'"));
+            }
+            args.push(flag.into());
+            args.push(v.to_string());
         }
     }
     if body["standard"] == json!(true) {

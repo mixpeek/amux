@@ -91114,26 +91114,110 @@ async function _boxUiPick(id, k) {
   if (k === 'stop') { await _boxDown(id); if (!_boxUiRecord(id) || !_boxUiRecord(id).live) _boxUiBack(); }
 }
 
+// New box (docs/design/amux-box-screen.md, section 3): one form on the shared modal, the price
+// updating as you choose, and Start runs `amux box up` through api/boxes.rs. Capacity is what
+// exists today: spot or on-demand. GPU sizes are not built and say so.
+const _BOX_SIZES = [['s', 'S', '4 vCPU, 16 GB'], ['m', 'M', '8 vCPU, 32 GB'], ['l', 'L', '16 vCPU, 64 GB'], ['gpu', 'GPU', 'not built yet'], ['custom', 'Custom', 'any GCP machine type']];
+const _boxForm = { bring: [], quoteSeq: 0, quoteTimer: 0 };
+
+function _boxLocalServer() {
+  // Folders are read from the disk of the machine that runs this amux server.
+  return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname)
+    || !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.amuxWindowLabel);
+}
+function _boxOpt(name, value, label, hint, checked, disabled) {
+  return '<label class="box-opt' + (disabled ? ' off' : '') + '" title="' + esc(hint || '') + '"><input type="radio" name="' + name + '" value="' + esc(value) + '"'
+    + (checked ? ' checked' : '') + (disabled ? ' disabled' : '') + ' onchange="_boxFormChanged()"><span>' + esc(label) + '</span></label>';
+}
+const _BOX_BRING = {
+  folder: { label: 'Folder', hint: '~/Dev/project/data:data (PATH[:where under the box home])' },
+  repo: { label: 'Repo', hint: 'owner/name[:where under the box home]' },
+  secret: { label: 'Secret', hint: 'Secret Manager name[@project]' },
+  github: { label: 'GitHub access', hint: 'owner/repo:read or owner/repo:push' },
+};
+function _boxBringHtml() {
+  return _boxForm.bring.map((r, i) => '<div class="box-bring-row"><span class="box-dim">' + esc(_BOX_BRING[r.kind].label) + '</span>'
+    + '<input class="input" data-bring="' + i + '" value="' + esc(r.value) + '" placeholder="' + esc(_BOX_BRING[r.kind].hint) + '" aria-label="' + esc(_BOX_BRING[r.kind].label) + '" oninput="_boxForm.bring[' + i + '].value=this.value">'
+    + '<button type="button" class="btn pol-mini" aria-label="Remove" onclick="_boxBringDel(' + i + ')">' + _icon('x') + '</button></div>').join('');
+}
+function _boxBringAdd(kind) { _boxForm.bring.push({ kind, value: '' }); const el = document.getElementById('box-f-bring'); if (el) el.innerHTML = _boxBringHtml(); el?.querySelector('input:last-of-type')?.focus(); }
+function _boxBringDel(i) { _boxForm.bring.splice(i, 1); const el = document.getElementById('box-f-bring'); if (el) el.innerHTML = _boxBringHtml(); }
+
+function _boxFormVals() {
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const pick = n => (document.querySelector('input[name="' + n + '"]:checked') || {}).value || '';
+  let size = pick('box-f-size');
+  if (size === 'custom') size = val('box-f-custom');
+  return { owner: val('box-f-owner'), goal: val('box-f-goal'), check: val('box-f-check'), ttl: val('box-f-ttl'), size,
+    standard: pick('box-f-cap') === 'standard' };
+}
+function _boxFormChanged() {
+  const custom = document.getElementById('box-f-custom');
+  if (custom) custom.style.display = (document.querySelector('input[name="box-f-size"]:checked') || {}).value === 'custom' ? '' : 'none';
+  clearTimeout(_boxForm.quoteTimer);
+  _boxForm.quoteTimer = setTimeout(_boxQuote, 350);
+}
+async function _boxQuote() {
+  const el = document.getElementById('box-f-price');
+  if (!el) return;
+  const v = _boxFormVals();
+  if (!v.size) { el.textContent = 'Choose a size for a price.'; return; }
+  const seq = ++_boxForm.quoteSeq;
+  el.textContent = 'Pricing…';
+  let text;
+  try {
+    const r = await fetch(API + '/api/boxes/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ owner: v.owner, size: v.size, ttl: v.ttl, standard: v.standard }) });
+    const d = await r.json();
+    const q = d.result;
+    if (!r.ok || !q) throw new Error(d.error || (d.stderr || '').trim().split('\n').pop() || ('HTTP ' + r.status));
+    const t = (_box.data && _box.data.totals) || {};
+    const fleet = Number(t.usd_day || 0) + (q.measured ? q.usd_hour * 24 : 0);
+    text = q.measured
+      ? '$' + Number(q.usd_hour).toFixed(2) + '/h ' + (v.standard ? 'on-demand' : 'spot') + ' · at most $' + Number(q.usd_for_ttl).toFixed(2) + ' (' + q.machine + ')'
+        + ' · fleet $' + fleet.toFixed(2) + '/day' + (t.cap_usd_day != null ? ' of $' + Number(t.cap_usd_day).toFixed(0) : '')
+      : 'Price unmeasured: ' + (q.why || 'the price catalog could not be read') + ' (' + q.machine + ')';
+  } catch (e) { text = 'No price: ' + e.message; }
+  if (seq === _boxForm.quoteSeq && el.isConnected) el.textContent = text;
+}
+
 async function _boxNew() {
   const workers = (sessions || []).map(s => s.name).sort();
-  const html = '<div class="pol-form">'
-    + '<label class="pol-field"><span>Worker it belongs to</span><select class="input" id="box-f-owner">'
+  _boxForm.bring = [];
+  const local = _boxLocalServer();
+  const html = '<div class="pol-form box-new">'
+    + _polField('box-f-goal', 'Goal', '', 'e.g. Label 20k articles with Qwen3-8B')
+    + _polField('box-f-check', 'Done when (exits 0; optional)', '', 'e.g. test -f ~/out/labels.parquet')
+    + '<div class="pol-field"><span>Size</span><div class="box-opts" role="radiogroup" aria-label="Size">'
+    + _BOX_SIZES.map(([v, l, h]) => _boxOpt('box-f-size', v, l, h, v === 'm', v === 'gpu')).join('') + '</div>'
+    + '<input class="input" id="box-f-custom" placeholder="GCP machine type, e.g. n2-highmem-16" style="display:none" oninput="_boxFormChanged()"></div>'
+    + '<div class="pol-field"><span>Capacity</span><div class="box-opts" role="radiogroup" aria-label="Capacity">'
+    + _boxOpt('box-f-cap', 'spot', 'Spot', 'Cheapest; the cloud may reclaim it', true) + _boxOpt('box-f-cap', 'standard', 'On-demand', 'Not reclaimed', false) + '</div></div>'
+    + '<label class="pol-field"><span>Ends after (and when "done when" passes)</span><input class="input" id="box-f-ttl" value="4h" oninput="_boxFormChanged()"></label>'
+    + '<div class="pol-field"><span>Bring</span><div class="box-opts">'
+    + (local ? '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'folder\')">+ Folder</button>' : '')
+    + '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'repo\')">+ Repo</button>'
+    + '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'secret\')">+ Secret</button>'
+    + '<button type="button" class="btn pol-mini" onclick="_boxBringAdd(\'github\')">+ GitHub access</button></div>'
+    + (local ? '' : '<div class="pol-why" id="box-f-nofolder">Folders come from the disk of the machine running amux, so + Folder is offered only when you use amux on that machine.</div>')
+    + '<div id="box-f-bring"></div></div>'
+    + '<label class="pol-field"><span>Owner</span><select class="input" id="box-f-owner" onchange="_boxFormChanged()">'
     + workers.map(w => '<option' + (w === _box.worker ? ' selected' : '') + '>' + esc(w) + '</option>').join('') + '</select></label>'
-    + _polField('box-f-goal', 'Goal (one)', '', 'e.g. run the I20 mongo bench')
-    + _polField('box-f-check', 'Done when this exits 0 (optional)', '', 'e.g. test -f results/i20.json')
-    + '<div class="pol-row"><label class="pol-field"><span>Ends after</span><input class="input" id="box-f-ttl" value="4h"></label>'
-    + '<label class="pol-field"><span>Size</span><select class="input" id="box-f-size">'
-    + [['xs', 'xs: 2 vCPU, 8 GB'], ['s', 's: 4 vCPU, 16 GB'], ['m', 'm: 8 vCPU, 32 GB'], ['hm', 'hm: 8 vCPU, 64 GB'], ['l', 'l: 16 vCPU, 64 GB']]
-      .map(x => '<option value="' + x[0] + '"' + (x[0] === 'm' ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label></div>'
-    + _polField('box-f-grants', 'Grants, comma separated (optional)', '', 'bucket:<name>:read, registry:<loc>/<repo>:push')
-    + '<label class="pol-field pol-inline"><input type="checkbox" id="box-f-standard"> On-demand instead of spot</label>'
+    + '<div class="box-price" id="box-f-price" role="status">Pricing…</div>'
     + '<div class="pol-why">Private (no public IP), its own service account with only these grants, and it ends at the time above even if amux is down.</div>'
     + '</div>';
-  if (!(await showFormModal('New box', html, 'Start box'))) return;
-  const val = id => (document.getElementById(id)?.value || '').trim();
-  const body = { owner: val('box-f-owner'), goal: val('box-f-goal'), check: val('box-f-check'), ttl: val('box-f-ttl'), size: val('box-f-size'),
-    grants: val('box-f-grants').split(',').map(x => x.trim()).filter(Boolean), standard: !!document.getElementById('box-f-standard')?.checked };
+  const shown = showFormModal('New box', html, 'Start box');
+  _boxFormChanged();
+  if (!(await shown)) return;
+  const v = _boxFormVals();
+  const bring = _boxForm.bring.map(r => ({ kind: r.kind, value: r.value.trim() })).filter(r => r.value);
+  const body = { owner: v.owner, goal: v.goal, check: v.check, ttl: v.ttl, size: v.size, standard: v.standard,
+    dirs: bring.filter(r => r.kind === 'folder').map(r => r.value),
+    repos: bring.filter(r => r.kind === 'repo').map(r => r.value),
+    grants: bring.filter(r => r.kind === 'secret').map(r => 'secret:' + r.value)
+      .concat(bring.filter(r => r.kind === 'github').map(r => 'github:' + r.value)) };
   if (!body.goal) { showToast('A box needs a goal'); return; }
+  if (!body.size) { showToast('Choose a size'); return; }
   showToast('Starting a box for ' + body.owner + '…');
   let r;
   try {

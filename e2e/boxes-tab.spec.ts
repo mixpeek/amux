@@ -361,3 +361,67 @@ test('Open shows the box\'s own amux inside the Boxes tab, only for the owner, a
   }
 });
 
+// New box (docs/design/amux-box-screen.md, section 3): the shared modal with goal, done-when,
+// size, capacity, ends after, Bring and owner; a live price; Start sends `amux box up`'s flags.
+test('New box prices as you choose and Start sends the box\'s goal, size, capacity and what it brings', async ({ page }, info) => {
+  test.setTimeout(90_000); // one long form, priced after each change
+  const home = String(info.project.metadata?.home || '');
+  const lane = `pw-boxnew-${info.project.name}-${Math.random().toString(36).slice(2, 7)}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+  const s = seed(home, lane);
+  try {
+    await boot(page);
+    // The real quote route: the owner's only, and it says what is missing on a fresh home.
+    expect((await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: 'm' }, lane)).status).toBe(403);
+    const real = await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: 'm', ttl: '4h' });
+    expect(real.status).toBe(409);
+    expect(real.body.error).toContain('AMUX_BOX_PROJECT');
+    expect((await call(page, 'POST', '/api/boxes/quote', { owner: lane, size: '--evil' })).status).toBe(400);
+    const quotes: any[] = [];
+    await page.route('**/api/boxes/quote', async (route) => {
+      const b = JSON.parse(route.request().postData() || '{}');
+      quotes.push(b);
+      const usd = b.standard ? 2.5 : 0.85;
+      await route.fulfill({ json: { ok: true, exit: 0, stdout: '', stderr: '',
+        result: { machine: b.size === 'l' ? 'n2-standard-16' : 'n2-standard-8', measured: true, usd_hour: usd, usd_for_ttl: usd * 4 } } });
+    });
+    let started: any = null;
+    await page.route('**/api/boxes', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      started = JSON.parse(route.request().postData() || '{}');
+      await route.fulfill({ json: { ok: true, exit: 0, stdout: 'verdict=box_up id=box-x\n', stderr: '' } });
+    });
+    await openTab(page);
+    await page.locator('#boxes-list-bar').getByRole('button', { name: '+ New box' }).click();
+    const modal = page.locator('#modal-backdrop.open');
+    await expect(modal).toContainText('New box');
+    await expect(modal.locator('#box-f-price')).toHaveText(/\$0\.85\/h spot · at most \$3\.40/);
+    // GPU is not built: shown, and cannot be chosen.
+    await expect(modal.locator('input[name="box-f-size"][value="gpu"]')).toBeDisabled();
+    // Capacity is what exists today.
+    await expect(modal.locator('input[name="box-f-cap"]')).toHaveCount(2);
+    await modal.locator('label.box-opt', { hasText: 'On-demand' }).click();
+    await expect(modal.locator('#box-f-price')).toHaveText(/\$2\.50\/h on-demand/);
+    await modal.locator('label.box-opt', { hasText: /^L$/ }).click();
+    await expect.poll(() => quotes.length ? quotes[quotes.length - 1].size : '').toBe('l');
+    await modal.locator('#box-f-goal').fill('label 20k articles');
+    await modal.locator('#box-f-check').fill('test -f ~/out/labels.parquet');
+    // Bring: a folder (this server is local to the browser here), a repo, a secret, GitHub access.
+    for (const [btn, value] of [['+ Folder', '/tmp/data:data'], ['+ Repo', 'mixpeek/amux'], ['+ Secret', 'hf-token'], ['+ GitHub access', 'mixpeek/mixpeek:push']]) {
+      await modal.getByRole('button', { name: btn, exact: true }).click();
+      await modal.locator('#box-f-bring input').last().fill(value);
+    }
+    await page.screenshot({ path: info.outputPath('box-new.png') });
+    if (info.project.name !== 'desktop') {
+      const opt = await modal.locator('label.box-opt').first().boundingBox();
+      expect(opt!.height, '44 px touch target').toBeGreaterThanOrEqual(44);
+      const ov = await page.evaluate(() => { const m = document.querySelector('#modal-backdrop .modal-box') as HTMLElement; return m.scrollWidth - m.clientWidth; });
+      expect(ov, 'no sideways scroll in the form').toBeLessThanOrEqual(1);
+    }
+    await modal.getByRole('button', { name: 'Start box' }).click();
+    await expect.poll(() => started).not.toBeNull();
+    expect(started).toMatchObject({ goal: 'label 20k articles', check: 'test -f ~/out/labels.parquet', ttl: '4h', size: 'l', standard: true,
+      dirs: ['/tmp/data:data'], repos: ['mixpeek/amux'], grants: ['secret:hf-token', 'github:mixpeek/mixpeek:push'] });
+  } finally {
+    for (const f of s.files) fs.rmSync(f, { force: true });
+  }
+});

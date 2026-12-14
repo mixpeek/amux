@@ -492,6 +492,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_boxQuote": {
+      "kind": "command._boxQuote",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_boxUiBack": {
       "kind": "command._boxUiBack",
       "feedback_required": true,
