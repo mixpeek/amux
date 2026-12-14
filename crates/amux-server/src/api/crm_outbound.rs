@@ -908,19 +908,30 @@ fn enrolled(conn: &rusqlite::Connection, seq: &str, contact: &str) -> bool {
 /// on that channel). A refused step stops the sequence for them; no step left
 /// finishes the enrollment.
 fn plan_next(conn: &rusqlite::Connection, seq: &str, contact: &str, n: usize, assignee: &str) -> rusqlite::Result<Option<String>> {
-    if let Some(open) = earlier_open(conn, seq, contact, n)? {
-        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, waits_for = %open, measured = true, n_considered = 1,
-            verdict = "crm_sequence_step_waits_for_previous", "the next step is not planned: an earlier outward touch of this sequence is not done yet");
-        return Ok(None);
-    }
-    if let Some(next) = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()) {
-        let (ch, ac) = (next["channel"].as_str().unwrap_or(""), next["action"].as_str().unwrap_or(""));
-        if let Some((verdict, why, existing)) = step_guard(conn, contact, ch, ac, seq) {
-            conn.execute("UPDATE crm_enrollments SET status='stopped', updated=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, now_secs()])?;
-            tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, refused_by = verdict, existing = %existing, measured = true, n_considered = 1,
-                verdict = "crm_sequence_stopped_by_guard", "the next step was not planned and the sequence stopped for this person: {why}");
+    let mut n = n;
+    loop {
+        if let Some(open) = earlier_open(conn, seq, contact, n)? {
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, waits_for = %open, measured = true, n_considered = 1,
+                verdict = "crm_sequence_step_waits_for_previous", "the next step is not planned: an earlier outward touch of this sequence is not done yet");
             return Ok(None);
         }
+        let Some(next) = steps_of(conn, seq).and_then(|(s, _)| s.get(n - 1).cloned()) else { break };
+        let (ch, ac) = (next["channel"].as_str().unwrap_or(""), next["action"].as_str().unwrap_or(""));
+        let Some((verdict, why, existing)) = step_guard(conn, contact, ch, ac, seq) else { break };
+        // A comment with no post to comment on is that step's problem, not the
+        // person's: pass it over and go on. Stopping here stopped every SEQ-33
+        // and SEQ-34 enrollment waiting on a connect (12-13: 8 at 06:16, 15 at
+        // 11:06), and a stopped enrollment never gets the DM its accept plans.
+        if verdict == "crm_touch_no_comment_target" {
+            tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, measured = true, n_considered = 1,
+                verdict = "crm_sequence_step_no_target_passed", "step {n} is a comment with no post to comment on; it is passed over");
+            n += 1;
+            continue;
+        }
+        conn.execute("UPDATE crm_enrollments SET status='stopped', updated=?3 WHERE sequence_id=?1 AND contact_id=?2", rusqlite::params![seq, contact, now_secs()])?;
+        tracing::info!(target: "amux::crm", sequence = %seq, contact = %contact, step = n, refused_by = verdict, existing = %existing, measured = true, n_considered = 1,
+            verdict = "crm_sequence_stopped_by_guard", "the next step was not planned and the sequence stopped for this person: {why}");
+        return Ok(None);
     }
     let next = plan_step(conn, seq, contact, n, assignee, &format!("sequence:{seq}"))?;
     if next.is_none() {
@@ -2299,6 +2310,33 @@ mod tests {
         assert_eq!(planned, vec![dm2["id"].as_str().unwrap().to_string()]);
     }
 
+    /// 12-13: a comment step with no post to comment on stopped the whole
+    /// enrollment after the connect, so the accept planned no DM (SEQ-33's
+    /// Katie Rowley). The comment is passed over; the person stays enrolled and
+    /// the accept plans the DM.
+    #[tokio::test]
+    async fn a_comment_with_no_post_is_passed_over_and_the_accept_still_plans_the_dm() {
+        let (app, _state, _) = app_with_people().await;
+        let owner = [("authorization", "Bearer owner-secret")];
+        let w = [("x-amux-session", "ops")];
+        let (_, p) = call(&app, "POST", "/contacts", &owner, Some(json!({"name": "Kay Rowe", "linkedin": "linkedin.com/in/kay-rowe"}))).await;
+        let kay = p["id"].as_str().unwrap().to_string();
+        let (st, s) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "connect then dm", "steps": [
+            {"day": 0, "channel": "linkedin", "action": "connect", "template": "Hi {first_name}."},
+            {"day": 1, "channel": "linkedin", "action": "dm", "after": "accepted", "template": "Thanks for connecting, {first_name}."},
+            {"day": 2, "channel": "linkedin", "action": "comment", "template": "Nice post."}]}))).await;
+        assert_eq!(st, StatusCode::CREATED, "{s}");
+        let seq = s["id"].as_str().unwrap().to_string();
+        let (_, e) = call(&app, "POST", &format!("/sequences/{seq}/enroll"), &w, Some(json!({"contact_ids": [kay]}))).await;
+        let connect = e["enrolled"][0]["touch_id"].as_str().unwrap().to_string();
+        call(&app, "POST", &format!("/touches/{connect}/approve"), &owner, None).await;
+        call(&app, "POST", &format!("/touches/{connect}/done"), &w, Some(json!({"result": "sent"}))).await;
+        let (_, sq) = call(&app, "GET", &format!("/sequences/{seq}"), &w, None).await;
+        assert_ne!(sq["enrollments"][0]["status"], "stopped", "a comment with no post must not stop the person: {sq}");
+        let (_, a) = call(&app, "POST", &format!("/touches/{connect}/accepted"), &w, None).await;
+        assert!(a["planned"].as_str().is_some(), "the accept plans the DM: {a}");
+    }
+
     #[tokio::test]
     async fn a_sequence_plans_each_step_when_the_last_is_done_and_stops_on_a_reply() {
         let (app, state, ids) = app_with_people().await;
@@ -2622,7 +2660,10 @@ mod tests {
         let (st, _) = call(&app, "POST", "/touches", &w, Some(json!({"contact_id": ids[1], "channel": "linkedin", "action": "comment", "target_url": "https://x.io/p/1"}))).await;
         assert_eq!(st, StatusCode::CREATED);
 
-        // A comment as a later step: refused at its turn, and the sequence stops for them, saying why.
+        // A comment as a later step with no post to comment on: passed over at
+        // its turn (no touch is made), and with no step left the enrollment
+        // finishes rather than stopping (12-14: stopping killed the DMs that
+        // wait for an accept; mxp-brand-a-day asked for the pass-over).
         let (_, sq) = call(&app, "POST", "/sequences", &w, Some(json!({"name": "dm then comment", "steps": [
             {"day": 0, "channel": "linkedin", "action": "dm", "template": "Hi {first_name}"}, {"day": 1, "channel": "linkedin", "action": "comment"}]}))).await;
         let seq2 = sq["id"].as_str().unwrap().to_string();
@@ -2636,7 +2677,7 @@ mod tests {
         let (status, n): (String, i64) = state.store.read().unwrap().query_row(
             "SELECT e.status, (SELECT COUNT(*) FROM crm_touches t WHERE t.sequence=e.sequence_id AND t.contact_id=e.contact_id AND t.step=2) \
              FROM crm_enrollments e WHERE e.sequence_id=?1 AND e.contact_id=?2", [&s2, &cy], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        assert_eq!((status.as_str(), n), ("stopped", 0));
+        assert_eq!((status.as_str(), n), ("finished", 0));
     }
 
     // Owner, 2026-12-08: per person and step, what happened in a sequence, and
