@@ -6683,12 +6683,13 @@ USAGE
 # allowlist. Import only ADDS rows (existing ones are left as they are) and
 # always shows a dry run first.
 cmd_export() {
-  local out="" from="${AMUX_API:-https://localhost:8824}" worker="" no_workers=0
+  local out="" from="${AMUX_API:-https://localhost:8824}" worker="" no_workers=0 settings_only=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --from) from="${2:?--from needs a URL}"; shift 2 ;;
       --worker) worker="${2:?--worker needs a worker name}"; shift 2 ;;
       --no-workers) no_workers=1; shift ;;
+      --settings-only) settings_only=1; shift ;;
       -h|--help)
         echo "usage: amux export [file] [--from <url>] [--worker <name> | --no-workers]"
         echo "  writes the move bundle (default amux-<host>-<YYYYMMDD>.amuxmove.json)"
@@ -6696,14 +6697,17 @@ cmd_export() {
         echo "            (credential-shaped keys stay behind, listed by name) and /goal"
         echo "  --no-workers  the server without its workers: no worker declarations and none of"
         echo "            their work (cards, schedules, memories, messages). Skins, columns, skills,"
-        echo "            CRM, calendar and journal stay in. amux box uses it for a new box."
+        echo "            CRM, calendar and journal stay in."
+        echo "  --settings-only  only settings-type rows: skins, board columns and skills. No cards,"
+        echo "            schedules, memories, messages, CRM, calendar or journal. amux box uses"
+        echo "            --no-workers --settings-only for a new box."
         echo "  then: amux import <file> --to https://<you>.amux.io"
         return 0 ;;
       -*) die "amux export: unknown option '$1'" ;;
       *) out="$1"; shift ;;
     esac
   done
-  [[ -n "$worker" && "$no_workers" == 1 ]] && die "amux export: --worker and --no-workers do not combine"
+  [[ -n "$worker" && "$no_workers$settings_only" != 00 ]] && die "amux export: --worker does not combine with --no-workers or --settings-only"
   [[ -n "$out" ]] || out="amux-$(hostname -s 2>/dev/null || hostname)${worker:+-$worker}-$(date +%Y%m%d).amuxmove.json"
   local q=""
   [[ -n "$worker" ]] && q="?worker=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$worker")"
@@ -6721,15 +6725,18 @@ cmd_export() {
     rm -f "$tmp"
     die "amux export: ${from%/}/api/move/export answered HTTP $code${why:+: $why}"
   fi
-  python3 - "$tmp" "$no_workers" <<'PY' || { rm -f "$tmp"; die "amux export: the server did not return a move bundle"; }
+  python3 - "$tmp" "$no_workers" "$settings_only" <<'PY' || { rm -f "$tmp"; die "amux export: the server did not return a move bundle"; }
 import json, os, sys
 d = json.load(open(sys.argv[1]))
 if d.get("format") != "amuxmove":
     sys.exit(1)
-if sys.argv[2] == "1":
-    # The server without its workers: declarations, and the tables that are their work.
-    # Done here so any server's export can be trimmed, whatever version it runs.
+if sys.argv[2] == "1" or sys.argv[3] == "1":
+    # The server without its workers: declarations, and the tables that are their work. With
+    # --settings-only every data table goes too, leaving settings-type rows (skills). Done here so
+    # any server's export can be trimmed, whatever version it runs.
     WORK = ("issues", "issue_tags", "issue_files", "schedules", "_amux_memories", "conversation_posts")
+    if sys.argv[3] == "1":
+        WORK += tuple(t for t in d.get("tables", {}) if t != "skills" and t not in WORK)
     left = {t: len(d.get("tables", {}).get(t) or []) for t in WORK}
     left["workers"] = len((d.get("config") or {}).get("workers") or [])
     for t in WORK:
@@ -6739,12 +6746,13 @@ if sys.argv[2] == "1":
             d["counts"][t] = 0
     if isinstance(d.get("config"), dict):
         d["config"]["workers"] = []
-    d["without"] = "workers"
+    d["without"] = "workers" if sys.argv[3] != "1" else "workers,data"
     tmp2 = sys.argv[1] + ".nw"
     with open(os.open(tmp2, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         json.dump(d, f)
     os.replace(tmp2, sys.argv[1])
-    print("left out (--no-workers): " + ", ".join("%s %d" % (k, v) for k, v in left.items()))
+    print("left out (%s): " % ("--settings-only" if sys.argv[3] == "1" else "--no-workers")
+          + ", ".join("%s %d" % (k, v) for k, v in left.items()))
 counts = d.get("counts") or {k: len(v) for k, v in (d.get("tables") or {}).items()}
 total = sum(counts.values())
 cfg = d.get("config") or {}

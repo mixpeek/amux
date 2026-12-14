@@ -76,7 +76,7 @@ srv.serve_forever()' "$lp" "$rp" ;;
         else echo listen_8824=127.0.0.1:8824; echo listen_public=; fi
         for p in claude codex gemini grok; do echo "cli_$p=installed"; done
         echo "claude_accounts_signed=${FAKE_ACCOUNTS_SIGNED:-2}"
-        echo login_claude=yes:oauth; echo login_codex=yes:codex_login; echo login_gemini=yes:api_key_env; echo login_grok=no ;;
+        echo login_claude=yes:oauth; echo login_codex=yes:codex_login; echo login_gemini=yes:api_key_env; echo "login_grok=${FAKE_GROK_LOGIN:-yes:api_key_env}" ;;
       *) echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none ;;
     esac ;;
   *"instances create"*) [[ -n "${FAKE_CREATE_FAIL:-}" ]] && { echo "quota exceeded" >&2; exit 1; } ;;
@@ -129,9 +129,22 @@ X_REFRESH_TOKEN_ETHAN=xr-DENIED-789
 GOOGLE_SA_KEY_FILE=/Users/someone/key.json
 AMUX_OWNER_PHONE=+15550000000
 AMUX_OWNER_EMAIL=owner@example.test
+XAI_API_KEY=xai-SECRET-xyz
+GOOGLE_CLOUD_PROJECT=vx-proj
+HCLOUD_TOKEN=hc-SECRET-1
+CLOUDFLARE_API_TOKEN=cf-SECRET-2
+NETSUITE_LOGIN_PASSWORD=ns-SECRET-3
+AMUX_GODMODE_PASSWORD=gm-SECRET-4
+AMUX_MIXPEEK_OPS_TOKEN=ops-SECRET-5
+AMUX_QA_EMAIL=qa@example.test
+AMUX_SOCIAL_GCLOUD_ACCOUNT=someone
+SOME_TOOL_SETTING=x
+AMUX_BOX_CAP_CHECK=exit 0
 EOF
-printf 'GLOBAL_SETTING=g1\nGDRIVE_REFRESH_TOKEN=gd-DENIED-000\n' > "$H/.amux/amux.env"
-printf 'AMUX_GROUP_SETTING=t1\n' > "$H/.amux/env/team.env"
+printf 'AMUX_GLOBAL_SETTING=g1\nGDRIVE_REFRESH_TOKEN=gd-DENIED-000\n' > "$H/.amux/amux.env"
+printf 'AMUX_GROUP_SETTING=t1\nGROUP_TOOL_TOKEN=gt-SECRET-6\n' > "$H/.amux/env/team.env"
+mkdir -p "$H/.claude/skills/s"; echo "a skill" > "$H/.claude/skills/s/SKILL.md"; echo "X=1" > "$H/.claude/skills/s/.env"
+echo "api_key = abcdefghijklmnopqrstuvwxyz" > "$H/.claude/skills/s/creds.md"; echo "pem" > "$H/.claude/skills/s/deploy.pem"
 printf 'WORKER_ONLY=sess-NOT-COPIED\n' > "$H/.amux/sessions/w1.env"
 echo '{"accounts": {"a@work.com": {}, "b@home.org": {}}}' > "$H/.amux/claude-usage/accounts.json"
 echo '{"oauthAccount": {"emailAddress": "a@work.com"}}' > "$H/.amux/claude-accounts/work/.claude.json"
@@ -236,9 +249,9 @@ ok "verify --json carries measured and the checks" 'python3 "$BOX" verify "$ID" 
 ok "reap records what it saw" 'python3 "$BOX" reap "$ID" >/dev/null; python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"last_seen\"][\"status\"] == \"RUNNING\"" "$T/boxes/$ID.json"'
 
 # 8. A project role is removed from the box's own project, whatever the reaper's environment says.
-echo RUNNING > "$T/state"; up --grant role:viewer --check "exit 0"; ID=$(box_id); : > "$T/log"
+echo RUNNING > "$T/state"; up --grant role:logging.logWriter --check "exit 0"; ID=$(box_id); : > "$T/log"
 env -u AMUX_BOX_PROJECT python3 "$BOX" reap "$ID" > "$T/out" 2>&1 || true
-ok "a role grant is removed from the saved project when the reaper has no AMUX_BOX_PROJECT" 'grep -q "projects remove-iam-policy-binding p1 .*roles/viewer" "$T/log" && grep -q verdict=box_deleted "$T/out"'
+ok "a role grant is removed from the saved project when the reaper has no AMUX_BOX_PROJECT" 'grep -q "projects remove-iam-policy-binding p1 .*roles/logging.logWriter" "$T/log" && grep -q verdict=box_deleted "$T/out"'
 
 # 9. A failed create removes what was already made.
 FAKE_CREATE_FAIL=1 up
@@ -315,7 +328,7 @@ assert m.scrypt_hash(pw, salt) == h
 PY'
 ok "the bootstrap.sh metadata is this checkout's, with AMUX_PRIVATE" 'grep -q "AMUX_PRIVATE" "$T/boxes/$ID.bootstrap.sh" && grep -q "x.ai/cli/install.sh" "$T/boxes/$ID.bootstrap.sh"'
 ok "ready is /_door/status over an IAP forward to the box's 443" 'grep -q "step=ready: /_door/status: commit abc1234, dashboard True, update verdict updated" "$T/out" && grep "compute ssh $ID" "$T/log" | grep -q -- "--tunnel-through-iap -- -N -o ExitOnForwardFailure=yes -L 127.0.0.1:[0-9]*:127.0.0.1:443"'
-ok "export leaves the workers out" 'grep -q "^export export .* --no-workers$" "$FAKE_MOVE" && grep -q "step=import: exported 12 rows .* left out (--no-workers): issues 9, schedules 3, workers 4" "$T/out"'
+ok "export leaves the workers out" 'grep -q "^export export .* --no-workers --settings-only$" "$FAKE_MOVE" && grep -q "step=import: exported 12 rows .* left out (--no-workers): issues 9, schedules 3, workers 4" "$T/out"'
 ok "import goes to the door over the tunnel as the owner, password by env" 'grep -q "^import import .* --to https://localhost:[0-9]* --user owner@example.test --yes$" "$FAKE_MOVE" && grep -q "^import_pw_set=1$" "$FAKE_MOVE" && grep -q "^import_door=.*\"verdict\": \"updated\"" "$FAKE_MOVE"'
 ok "no lane identity rides to the box" 'grep -q "^import_lane_token=none session=none$" "$FAKE_MOVE"'
 ok "no secret value is in any gcloud argv or the instance metadata" '! grep -qE "sk-SECRET-openai-123|gk-SECRET-google-456" "$T/log" "$UD" "$T/boxes/$ID.bootstrap.sh"'
@@ -328,7 +341,7 @@ TL=$(python3 -c 'import sys, tarfile; t = tarfile.open(sys.argv[1]); print("\n".
 TX() { python3 -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).extractfile(sys.argv[2]).read().decode())' "$FAKE_STDIN.tgz" "$1"; }
 ok "the files the bundle lacks go: scope env, skills, CLAUDE.md, commands, gemini and codex settings" 'for f in .amux/amux.env .amux/env/team.env .amux/skills/s1.md .claude/CLAUDE.md .claude/commands/c.md .gemini/settings.json .codex/config.toml; do grep -q "^$f 0o600$" <<< "$TL" || exit 1; done'
 ok "worker env files, Claude settings hooks, codex login and node_modules stay here" '! grep -qE "sessions/|\.claude/settings.json|auth.json|node_modules" <<< "$TL"'
-ok "a scope file is filtered by the same deny list" '[[ "$(TX .amux/amux.env)" == *GLOBAL_SETTING=g1* && "$(TX .amux/amux.env)" != *gd-DENIED* ]]'
+ok "a scope file is filtered by the same deny list" '[[ "$(TX .amux/amux.env)" == *AMUX_GLOBAL_SETTING=g1* && "$(TX .amux/amux.env)" != *gd-DENIED* ]]'
 ok "codex gets its model line only, none of this Mac's paths" '[[ "$(TX .codex/config.toml)" == "model = \"gpt-5.5\"" ]]'
 ok "every local Claude account is signed in over the box's IAP ssh" 'grep -q "^ARGS=$ID work=a@work.com home=b@home.org$" "$FAKE_ACCT" && grep -q "^SSH_CMD=gcloud --quiet --project=p1 compute ssh $ID --zone=us-east1-b --tunnel-through-iap --command$" "$FAKE_ACCT" && grep -q "^BOX_USER=amux$" "$FAKE_ACCT"'
 ok "the sign-in browser runs on the box: Xvfb Chrome, DevTools on the box's loopback" 'grep "^browser-start" "$FAKE_ACCT" | grep -q "xvfb-run" && grep "^browser-start" "$FAKE_ACCT" | grep -q -- "--remote-debugging-address=127.0.0.1"'
@@ -341,7 +354,9 @@ python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "verify passes a correct host box with every host check" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=29" "$T/out" && ! grep -q "^FAIL" "$T/out"'
 ok "verify reads /_door/status over the tunnel" 'grep -q "^PASS  door ready over the tunnel (/_door/status, the amux.io/start check)  (commit abc1234, dashboard True, update verdict updated)" "$T/out"'
 ok "verify names each provider" 'for p in claude codex gemini grok; do grep -q "^PASS  $p CLI installed" "$T/out" && grep -q "^PASS  $p signed in as it is here" "$T/out" || exit 1; done'
-ok "verify --json reports providers, Claude accounts and the door, measured" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); p=d[\"providers\"]; assert p[\"measured\"] and p[\"codex\"][\"how\"] == \"codex_login\" and p[\"grok\"][\"logged_in\"] is False and p[\"claude_accounts\"] == {\"signed_on_box\": 2, \"local\": 2, \"measured\": True} and d[\"door_status\"][\"verdict\"] == \"updated\""'
+ok "verify --json reports providers, Claude accounts and the door, measured" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); p=d[\"providers\"]; assert p[\"measured\"] and p[\"codex\"][\"how\"] == \"codex_login\" and p[\"grok\"][\"how\"] == \"api_key_env\" and p[\"claude_accounts\"] == {\"signed_on_box\": 2, \"local\": 2, \"measured\": True} and d[\"door_status\"][\"verdict\"] == \"updated\""'
+FAKE_GROK_LOGIN=no python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a provider signed in here but not on the box fails verify by name" '[[ $rc == 1 ]] && grep -q "^FAIL  grok signed in as it is here  (box: no; here: signed in)" "$T/out"'
 FAKE_DOOR_NOT_READY=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "a door that is not ready fails verify" '[[ $rc == 1 ]] && grep -q "^FAIL  door ready over the tunnel" "$T/out"'
 FAKE_HOST_PUBLIC=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
@@ -387,5 +402,49 @@ ok "bootstrap.sh, update.sh and claude-accounts.sh parse" 'bash -n "$HERE/../clo
 ok "bootstrap.sh has no separate box mode: a box is a standalone server with AMUX_PRIVATE" '! grep -q "AMUX_BOX_MODE" "$HERE/../cloud/desktop/bootstrap.sh" "$HERE/amux-box.py" && grep -q "tls internal" "$HERE/../cloud/desktop/bootstrap.sh"'
 ok "amux export --no-workers drops worker declarations and their work" 'python3 "$HERE/test-amux-export-no-workers.py" "$HERE/../amux"'
 
-[[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config copy, provider verify)"
+# 15. Security review, 2026-12-14. The config copy is an allowlist: model-provider keys and amux
+#     behaviour settings go; any other credential stays unless --include-key names it.
+echo RUNNING > "$T/state"; up_host --no-accounts --check "exit 1"; ID=$(box_id)
+PAY=$(grep -a "^PAYLOAD = " "$FAKE_STDIN" | head -1 | sed "s/^PAYLOAD = '\(.*\)'$/\1/")
+ok "allowlisted keys reach the box: provider keys, provider settings, amux settings" 'dec "s = d[\"server_env\"]; assert s[\"OPENAI_API_KEY\"] and s[\"GOOGLE_API_KEY\"] and s[\"XAI_API_KEY\"] and s[\"GOOGLE_CLOUD_PROJECT\"] == \"vx-proj\" and s[\"AMUX_MAX_CONCURRENT_ACTIVE\"] == \"6\""'
+ok "no secret-named or off-list key reaches the box payload" 'dec "s = d[\"server_env\"]; bad = {\"HCLOUD_TOKEN\", \"CLOUDFLARE_API_TOKEN\", \"NETSUITE_LOGIN_PASSWORD\", \"AMUX_GODMODE_PASSWORD\", \"AMUX_MIXPEEK_OPS_TOKEN\", \"AMUX_QA_EMAIL\", \"AMUX_SOCIAL_GCLOUD_ACCOUNT\", \"SOME_TOOL_SETTING\", \"AMUX_BOX_CAP_CHECK\"} & set(s); assert not bad, bad; assert \"hc-SECRET\" not in json.dumps(d)"'
+ok "the box record names every key kept here, with the reason" 'python3 -c "import json,sys; c=json.load(open(sys.argv[1]))[\"config\"][\"denied\"]; assert c[\"HCLOUD_TOKEN\"].startswith(\"credential-shaped name\") and c[\"SOME_TOOL_SETTING\"].startswith(\"not on the box allowlist\") and c[\"AMUX_QA_EMAIL\"].startswith(\"names a person\")" "$T/boxes/$ID.json"'
+TL=$(python3 -c 'import sys, tarfile; t = tarfile.open(sys.argv[1]); print("\n".join(m.name for m in t.getmembers()))' "$FAKE_STDIN.tgz")
+ok "a copied folder never carries a file whose name or content looks like a credential" '! grep -qE "skills/s/(\.env|creds\.md|deploy\.pem)$" <<< "$TL" && grep -q "skills/s/SKILL.md$" <<< "$TL"'
+ok "a scope file keeps only allowlisted keys" '[[ "$(TX .amux/env/team.env)" == *AMUX_GROUP_SETTING=t1* && "$(TX .amux/env/team.env)" != *GROUP_TOOL_TOKEN* ]]'
+up_host --no-accounts --include-key HCLOUD_TOKEN --check "exit 1"
+PAY=$(grep -a "^PAYLOAD = " "$FAKE_STDIN" | head -1 | sed "s/^PAYLOAD = '\(.*\)'$/\1/")
+ok "--include-key copies one named key and no other" 'dec "s = d[\"server_env\"]; assert s[\"HCLOUD_TOKEN\"] == \"hc-SECRET-1\" and \"CLOUDFLARE_API_TOKEN\" not in s"'
+
+# The move bundle: settings-type rows only by default; CRM, calendar and journal on --with-data.
+ok "a box gets the bundle with --settings-only: no CRM, calendar or journal" 'grep -q "^export export .* --no-workers --settings-only$" "$FAKE_MOVE"'
+up_host --no-accounts --with-data --check "exit 1"
+ok "--with-data moves the data rows too" 'grep -q "^export export .* --no-workers$" "$FAKE_MOVE"'
+
+# Project roles: an allowlist, and never a role that reaches the whole project or its identities.
+for role in owner editor viewer iam.serviceAccountTokenCreator iam.serviceAccountUser resourcemanager.projectIamAdmin storage.admin secretmanager.secretAccessor compute.instanceAdmin.v1 container.developer; do
+  up --grant "role:$role" --check "exit 1"
+  ok "--grant role:$role is refused before anything is made" '[[ $(cat "$T/rc") != 0 ]] && grep -q "grant role:roles/$role refused" "$T/out" && ! grep -qE "service-accounts create|instances create" "$T/log"'
+done
+up --grant role:logging.logWriter --check "exit 1"
+ok "an allowlisted role is granted" '[[ $(cat "$T/rc") == 0 ]] && grep -q "projects add-iam-policy-binding p1 .*--role=roles/logging.logWriter" "$T/log"'
+AMUX_BOX_ROLE_ALLOW=container.developer up --grant role:container.developer --check "exit 1"
+ok "AMUX_BOX_ROLE_ALLOW adds a role" '[[ $(cat "$T/rc") == 0 ]]'
+AMUX_BOX_ROLE_ALLOW=iam.serviceAccountTokenCreator up --grant role:iam.serviceAccountTokenCreator --check "exit 1"
+ok "AMUX_BOX_ROLE_ALLOW cannot add a role that reaches the project's identities" '[[ $(cat "$T/rc") != 0 ]]'
+
+# Tailscale: the one-time key goes over the IAP SSH session's stdin, never metadata or argv.
+: > "$T/log"; : > "$FAKE_STDIN"
+python3 - "$BOX" > "$T/out" 2>&1 <<'PY' && echo 0 > "$T/rc" || echo $? > "$T/rc"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("box", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.tailscale_key = lambda ttl, name: "tskey-fake-SECRET-777"
+sys.exit(m.main(["up", "--goal", "ts", "--check", "exit 1", "--bare", "--owner", "bench-lane"]))
+PY
+ID=$(box_id)
+ok "the tailscale key is in no gcloud argv and no metadata file" '! grep -q "tskey-fake-SECRET-777" "$T/log" && ! grep -rq "tskey-fake-SECRET-777" "$T/boxes" && ! grep -q "amux-box-ts-key" "$T/log"'
+ok "the tailscale key goes to the box on the IAP session's stdin and the box joins" 'grep -aq "tskey-fake-SECRET-777" "$FAKE_STDIN" && grep -q "verdict=box_tailscale_joined id=$ID" "$T/out" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"transport\"] == \"tailscale\"" "$T/boxes/$ID.json"'
+ok "the startup script reads no tailscale key" '! grep -q "ts-key\|TS_KEY" "$T/boxes/$ID.startup.sh"'
+
+[[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

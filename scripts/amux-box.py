@@ -4,7 +4,7 @@
     amux box up --goal "<one goal>" [--check "<cmd>"] [--ttl 4h] [--size m]
                 [--grant bucket:<name>:read] [--grant registry:<loc>/<repo>:push]
                 [--grant role:<role>] [--owner <worker>] [--standard] [--dry-run]
-                [--bare] [--no-accounts] [--include-key KEY]
+                [--bare] [--no-accounts] [--include-key KEY] [--with-data]
     amux box provision <id> [--only bootstrap|ready|import|config|accounts] [--no-accounts] [--include-key KEY]
     amux box verify <id> [--json] [--no-ssh]
     amux box ls
@@ -29,7 +29,7 @@ cloud/start/worker.mjs, with AMUX_PRIVATE=1 because a box has no public address.
 until /_door/status reads ready (the start cron's check) over an SSH forward, imports this
 server's move bundle without its workers (`amux export --no-workers`, `amux import --to`),
 applies what the bundle does not carry (server.env provider keys, scope env files, settings prefs,
-CLI settings, minus CONFIG_DENY), and signs the box into every Claude account the local rotation
+CLI settings, allowlisted keys only), and signs the box into every Claude account the local rotation
 has, through a headed Chrome on the box's virtual display. The owner password lives only in
 ~/.amux/boxes/secrets/<id>.login (0600). `--bare` gives the old empty machine. A failed step says so,
 stays on the box record and its receipt, and `amux box provision <id>` resumes it.
@@ -37,8 +37,9 @@ stays on the box record and its receipt, and `amux box provision <id>` resumes i
 It has no public IP. You reach it through an IAP TCP tunnel with OS Login (no SSH keys in
 instance metadata), or Tailscale when AMUX_BOX_TAILSCALE_CLIENT_ID/SECRET name an OAuth
 client: then the box joins with a one-time, ephemeral, pre-authorised key tagged
-AMUX_BOX_TAILSCALE_TAG that expires with the box. It runs as its own service account that
-holds only the --grant entries, and that account is deleted with the box.
+AMUX_BOX_TAILSCALE_TAG that expires with the box, sent over the IAP SSH session's stdin (never
+instance metadata). It runs as its own service account that holds only the --grant entries (a
+project role only from ROLE_ALLOW), and that account is deleted with the box.
 
 Spend: spot unless --standard; labels owner, end-date, cost-per-day-usd-cents and anything
 in AMUX_BOX_LABELS (e.g. cost-center=ci). AMUX_BOX_CAP_CHECK, when set, is a shell command
@@ -52,7 +53,7 @@ AMUX_BOX_ACCOUNT (gcloud --account), AMUX_BOX_NETWORK (default), AMUX_BOX_SUBNET
 AMUX_BOX_IMAGE (a host: Ubuntu 24.04, ubuntu-2404-lts-amd64; --bare: debian-12) or
 AMUX_BOX_SNAPSHOT, AMUX_BOX_DISK_GB (50), AMUX_BOX_LABELS, AMUX_BOX_CAP_CHECK,
 AMUX_BOX_IDLE_MIN, AMUX_BOX_REAP_EVERY (5m), AMUX_BOX_DIR (~/.amux/boxes), AMUX_BOX_SSH_WAIT_S
-(300), AMUX_BOX_CONFIG_INCLUDE (denied keys to copy anyway, comma-separated), AMUX_BOX_REPO (where
+(300), AMUX_BOX_CONFIG_INCLUDE (env keys off the allowlist to copy anyway, comma-separated), AMUX_BOX_REPO (where
 cloud/desktop is read from: this checkout, then AMUX_REPO_DIR, then ~/Dev/amux; origin/main's
 bytes when the checkout has them), AMUX_BOX_CLAUDE_ACCOUNTS=0 (skip the Claude sign-ins).
 """
@@ -129,11 +130,6 @@ if lspci 2>/dev/null | grep -qi nvidia; then
 fi
 # amux box: power off after IDLE_MIN minutes with no login session and a quiet CPU.
 IDLE_MIN=$(curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/amux-box-idle-min || echo 30)
-TS_KEY=$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/amux-box-ts-key || true)
-if [ -n "$TS_KEY" ]; then
-  command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
-  tailscale up --auth-key="$TS_KEY" --hostname="$(hostname)" --ssh && logger -t amux-box "verdict=box_tailscale_joined"
-fi
 cat > /usr/local/sbin/amux-box-idle <<'EOF'
 #!/bin/bash
 f=/run/amux-box-idle-since
@@ -355,10 +351,41 @@ def save(st):
     os.replace(tmp, p)
 
 
+# Project roles a box may hold. Every process on the box can use them (the instance has the
+# cloud-platform scope), so a project role is narrow by rule: these, plus AMUX_BOX_ROLE_ALLOW
+# (comma-separated), and never a role ROLE_NEVER matches, whatever the allowlist says.
+ROLE_ALLOW = (
+    "roles/logging.logWriter", "roles/monitoring.metricWriter", "roles/cloudtrace.agent",
+    "roles/storage.objectViewer", "roles/artifactregistry.reader", "roles/bigquery.jobUser",
+    "roles/bigquery.dataViewer", "roles/pubsub.publisher", "roles/pubsub.subscriber", "roles/run.invoker",
+    "roles/aiplatform.user", "roles/cloudsql.client",
+)
+ROLE_NEVER = re.compile(
+    r"^roles/(owner|editor|viewer|browser)$"          # basic roles: the whole project
+    r"|^roles/(iam|resourcemanager|orgpolicy|accesscontextmanager|securitycenter|cloudkms|secretmanager"
+    r"|serviceusage|billing|privateca|binaryauthorization|osconfig|compute\.osAdminLogin)\b"
+    r"|[Aa]dmin\b|[Aa]dmin$|Owner$|^roles/.*\.(setIamPolicy|impersonat)")
+
+
+def role_refusal(role: str):
+    if ROLE_NEVER.search(role):
+        return "it reaches the whole project, its identities, its keys or its secrets"
+    allowed = set(ROLE_ALLOW) | {r.strip() if r.strip().startswith("roles/") else "roles/" + r.strip()
+                                 for r in env("AMUX_BOX_ROLE_ALLOW").split(",") if r.strip()}
+    if role not in allowed:
+        return "it is not on the box role allowlist (ROLE_ALLOW, or AMUX_BOX_ROLE_ALLOW)"
+    return None
+
+
 def parse_grant(s: str):
     kind, _, rest = s.partition(":")
     if kind == "role" and rest:
-        return {"kind": "role", "role": rest if rest.startswith("roles/") else "roles/" + rest}
+        role = rest if rest.startswith("roles/") else "roles/" + rest
+        why = role_refusal(role)
+        if why:
+            raise SystemExit(f"amux box: --grant role:{role} refused: {why}. A bucket or registry grant is "
+                             "scoped to that resource; allowed project roles: " + ", ".join(ROLE_ALLOW))
+        return {"kind": "role", "role": role}
     target, _, mode = rest.rpartition(":")
     if kind == "bucket" and target and mode in ("read", "write"):
         return {"kind": "bucket", "bucket": target, "role": "roles/storage.objectViewer" if mode == "read" else "roles/storage.objectAdmin"}
@@ -472,7 +499,7 @@ def cmd_up(a):
           "project": g.project, "zone": g.zone, "account": g.account, "machine": machine, "spot": spot,
           "disk_gb": disk_gb, "ttl_s": ttl, "created": now, "expires": now + ttl, "service_account": sa,
           "grants": grants, "labels": labels, "quote": q, "state": "creating", "transport": "iap",
-          "fixed_account": bool(fixed), "bare": bool(a.bare)}
+          "fixed_account": bool(fixed), "bare": bool(a.bare), "with_data": bool(a.with_data)}
     if not a.dry_run:
         save(st)
     try:
@@ -481,16 +508,17 @@ def cmd_up(a):
                    f"--description=goal: {a.goal[:200]}"])
         for gr in grants:
             g.run(grant_args(gr, f"serviceAccount:{sa}", "add", g.project))
+        # The Tailscale key never rides in instance metadata (anyone who can read the project's
+        # metadata, and every process on the box, could read it there). It goes to the box over
+        # the IAP SSH session's stdin once the box answers (tailscale_join below).
         ts = None if a.dry_run else tailscale_key(ttl, box_id)
-        st["transport"] = "tailscale" if ts else "iap"
+        st["transport"] = "iap"
         script = box_dir() / f"{box_id}.startup.sh"
         script.write_text(STARTUP)
         meta = {"enable-oslogin": "TRUE", "block-project-ssh-keys": "TRUE",
                 "amux-box-idle-min": env("AMUX_BOX_IDLE_MIN", "30")}
         goal_file = box_dir() / f"{box_id}.goal.txt"
         goal_file.write_text(a.goal)
-        if ts:
-            meta["amux-box-ts-key"] = ts
         from_file = f"startup-script={script},amux-box-goal={goal_file}"
         if not a.bare:
             # The amux.io/start path: cloud-init writes /etc/amux/standalone.env (the owner login as
@@ -564,13 +592,44 @@ def cmd_up(a):
         else f"price unmeasured ({q.get('why_unmeasured')})"
     say(f"verdict=box_up id={box_id} owner={owner} machine={machine} {'spot' if spot else 'standard'} ttl={hours:g}h")
     say(f"cost: {cost}")
-    say(f"connect: amux box ssh {box_id}" + ("   (Tailscale)" if ts else "   (IAP tunnel, OS Login)"))
+    if ts:
+        tailscale_join(g, st, ts)
+        ts = None
+    say(f"connect: amux box ssh {box_id}" + ("   (Tailscale)" if st["transport"] == "tailscale" else "   (IAP tunnel, OS Login)"))
     say(f"ends: TTL at {dt.datetime.fromtimestamp(now + ttl, dt.timezone.utc):%Y-%m-%d %H:%MZ}"
         + (", or when its check passes" if check else "") + f", or after {env('AMUX_BOX_IDLE_MIN', '30')} min idle")
     if a.bare:
         say("host: bare (no amux, no CLIs, no configuration); `amux box provision` makes it a host later")
         return 0
     return 0 if provision(g, st, a) else 5
+
+
+TAILSCALE_JOIN = (
+    "sudo sh -c 'umask 077; k=$(mktemp); cat > $k; "
+    "command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh >/dev/null 2>&1; "
+    "tailscale up --auth-key=file:$k --hostname=$(hostname) --ssh; rc=$?; rm -f $k; "
+    "[ $rc = 0 ] && logger -t amux-box verdict=box_tailscale_joined; exit $rc'"
+)
+
+
+def tailscale_join(g, st, key) -> bool:
+    """Join the tailnet with a one-time key sent on the IAP SSH session's stdin, then switch the
+    box's transport to Tailscale. Until it joins, the box stays on IAP and says so."""
+    deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
+    while True:
+        rc, _, err = on_box(g, st, "true", timeout=90)
+        if rc == 0 or time.time() >= deadline:
+            break
+        time.sleep(10)
+    if rc == 0:
+        rc, out, err = on_box(g, st, TAILSCALE_JOIN, stdin=key + "\n", timeout=300)
+    if rc == 0:
+        st["transport"] = "tailscale"
+        say(f"verdict=box_tailscale_joined id={st['id']} (key sent over IAP SSH stdin, never metadata)")
+    else:
+        say(f"WARN verdict=box_tailscale_join_failed id={st['id']}: staying on IAP: {err.strip()[-200:]}")
+    save(st)
+    return rc == 0
 
 
 def instance(g, st):
@@ -788,8 +847,8 @@ def cmd_verify(a):
 # What is copied is an explicit list. Anything not named below stays on this Mac.
 #
 # Copied (CONFIG_FILES, paths under the user's home):
-#   .amux/amux.env           global scope layer (Scope tab, global), filtered by CONFIG_DENY
-#   .amux/env/*.env          group scope layers, filtered by CONFIG_DENY
+#   .amux/amux.env           global scope layer (Scope tab, global): allowlisted keys only
+#   .amux/env/*.env          group scope layers: allowlisted keys only
 #   .amux/skills/**          skills the server seeds into workers
 #   .claude/CLAUDE.md        Claude Code's global instructions
 #   .claude/commands/**      Claude Code slash commands
@@ -798,12 +857,15 @@ def cmd_verify(a):
 #   .gemini/settings.json    Gemini CLI settings (auth type, model); no credential in it
 #   .gemini/GEMINI.md        Gemini CLI's global instructions
 #   .codex/config.toml       only the CODEX_KEYS lines; the rest names paths and hooks on this Mac
-# Plus server.env (filtered by CONFIG_DENY, merged into the box's own) and PREFS_ALLOW.
+# Any of these files whose name or content looks like a credential stays here (file_secret_reason).
+# Plus server.env (allowlisted keys only, copy_verdict, merged into the box's own) and PREFS_ALLOW.
 #
 # Not copied, on purpose:
 #   .amux/sessions/*.env     worker env files: the box starts with no workers
-#   .amux/amux.db*, board.db the board, messages, history and schedules (a copied schedule
-#                            would fire on the box as well as here)
+#   .amux/amux.db*, board.db the database file itself. Rows move only through the move bundle,
+#                            and for a box only the settings-type ones (`amux export --no-workers
+#                            --settings-only`: skins, board columns, skills); CRM, calendar and
+#                            journal go only with `amux box up --with-data`
 #   .amux/rules, memory      per-worker rules and memories, written for workers that are not there
 #   .amux/logs, uploads, browser profiles, gmail-tokens, gcal-token.json: this host's records
 #                            and sessions
@@ -818,44 +880,47 @@ CONFIG_FILE_MAX = 2 * 1024 * 1024
 CONFIG_TOTAL_MAX = 64 * 1024 * 1024
 CODEX_KEYS = ("model", "model_reasoning_effort", "model_provider", "personality", "service_tier")
 
-# server.env and scope-file keys that stay here, each with the reason. A key is copied unless it
-# is named here, matches a pattern here, or its value is a path on this Mac. `--include-key` (or
-# AMUX_BOX_CONFIG_INCLUDE) copies a denied key anyway.
-CONFIG_DENY = {
-    "AMUX_PUBLIC_URL": "this Mac's address: links made on the box would point here",
-    "AMUX_OAUTH_ORIGIN": "this Mac's address for connector sign-in callbacks",
-    "AMUX_APPS_URL": "this Mac's apps origin",
+# server.env and scope-file keys reach a box only through this ALLOWLIST (security review
+# 2026-12-14: the earlier denylist let 64 of 96 real keys through, cloud and ops tokens among them).
+# A key not allowed here stays on this machine unless `--include-key KEY` (or
+# AMUX_BOX_CONFIG_INCLUDE) names it.
+#
+# 1. Model-provider credentials: the one kind of secret a box needs to be this amux.
+PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY")
+# 2. Their non-secret settings, as the server reads them (session_verbs.rs, worker launch).
+PROVIDER_SETTINGS = ("ANTHROPIC_API_BASE", "ANTHROPIC_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT",
+                     "GOOGLE_CLOUD_LOCATION")
+# 3. amux and agent behaviour settings by prefix, when the name is not secret-, identity- or
+#    host-shaped (the rules below) and the value is not a path on this machine.
+SETTING_PREFIXES = ("AMUX_", "CC_", "CLAUDE_CODE_")
+SETTING_KEYS = ("RUST_LOG",)
+# A setting-prefixed name that looks like a credential never qualifies by prefix.
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|PASS$|_PASS_|KEY|CREDENTIAL|AUTH|COOKIE|PRIVATE|SESSION_ID|BEARER", re.I)
+# Nor one naming a person or an account.
+IDENTITY_NAME = re.compile(r"EMAIL|PHONE|USER_ID|USERNAME|_LOGIN|ACCOUNT|HANDLE", re.I)
+# Settings that describe THIS machine, so they would be wrong or harmful on a box.
+HOST_ONLY = {
+    "AMUX_PUBLIC_URL": "this machine's address: links made on the box would point here",
+    "AMUX_OAUTH_ORIGIN": "this machine's address for connector sign-in callbacks",
+    "AMUX_APPS_URL": "this machine's apps origin",
     "AMUX_RS_BIND": "the box binds 127.0.0.1 itself",
     "AMUX_RS_PORT": "the box serves on 8824",
-    "AMUX_AUTH_TOKEN": "the box's server sets its own",
-    "AMUX_REPO_DIR": "a checkout on this Mac",
-    "DOCKER_CONTEXT": "a Docker context on this Mac",
-    "AMUX_IOS_WEBDRIVER_PORT": "a device attached to this Mac",
-    "AMUX_TUNNEL_TOKEN": "this Mac's tunnel: the box would take over its public name",
-    "AMUX_TUNNEL_MCP": "this Mac's tunnel",
-    "AMUX_OWNER_PHONE": "urgent owner alerts are sent from this Mac only",
-    "AMUX_URGENT_SMS": "urgent owner alerts are sent from this Mac only",
-    "AMUX_URGENT_PUSH": "urgent owner alerts are sent from this Mac only",
-    "AMUX_CLOUD_WORKER_TOKEN": "this Mac's identity to amux Cloud",
-    "AMUX_CLOUD_OBS_TOKEN": "this Mac's identity to amux Cloud",
-    "AMUX_CLOUD_CF_TOKEN": "this Mac's identity to amux Cloud",
-    "AMUX_S3_KEY": "the calendar feed has one writer (this Mac)",
-    "AMUX_S3_BUCKET": "the calendar feed has one writer (this Mac)",
-    "AMUX_S3_REGION": "the calendar feed has one writer (this Mac)",
-    "AMUX_GCAL_ID": "calendar sync runs on this Mac only",
-    "AMUX_TRUST_TAILNET_OWNER": "trusts this Mac's tailnet",
+    "AMUX_REPO_DIR": "a checkout on this machine",
+    "AMUX_IOS_WEBDRIVER_PORT": "a device attached to this machine",
+    "AMUX_TUNNEL_MCP": "this machine's tunnel",
+    "AMUX_URGENT_SMS": "urgent owner alerts are sent from this machine only",
+    "AMUX_URGENT_PUSH": "urgent owner alerts are sent from this machine only",
+    "AMUX_S3_BUCKET": "the calendar feed has one writer (this machine)",
+    "AMUX_S3_REGION": "the calendar feed has one writer (this machine)",
+    "AMUX_GCAL_ID": "calendar sync runs on this machine only",
+    "AMUX_TRUST_TAILNET_OWNER": "trusts this machine's tailnet",
     "CLAUDE_CODE_OAUTH_TOKEN": "a fixed token pins every worker to one account; rotation owns the box's login",
 }
-CONFIG_DENY_PATTERNS = [
-    (r"^AMUX_VAPID_", "web push identity of this Mac"),
-    (r"REFRESH_TOKEN", "an OAuth session whose refresh token can rotate on use; a second holder can sign this Mac out"),
-    (r"^(X|LINKEDIN)_ACCESS_TOKEN", "an OAuth session held by this Mac's social connectors"),
-    (r"TOKEN_EXPIRES_AT", "bookkeeping for an OAuth session that stays here"),
-    (r"(^|_)LIVE_SECRET", "a production money key stays on this Mac"),
-    (r"VAULT", "keys of the amux store stay with it"),
-    (r"GMAIL|^AMUX_EMAIL_", "email sending belongs to this Mac's connected inboxes"),
-    (r"^WEXUS_AMUX_.*_PASS$", "passwords for another amux host's users"),
-]
+HOST_ONLY_PREFIXES = (("AMUX_BOX_", "box settings make boxes; a box does not make boxes"),
+                      ("AMUX_VAPID_", "web push identity of this machine"),
+                      ("AMUX_CLOUD_", "this machine's identity to amux Cloud"))
+
+
 # Prefs are mostly state (nudge markers, dedupe fingerprints, window layouts). These are settings.
 PREFS_ALLOW = ("helper_model", "auto_compact_enabled", "auto_compact_threshold", "rate_limit_action",
                "resume_mode_action", "yolo_default", "outcome_defaults", "ui_theme", "hotkeys",
@@ -900,16 +965,49 @@ def parse_env_text(text: str):
     return out
 
 
-def deny_reason(key: str, value: str, include: set):
+def copy_verdict(key: str, value: str, include: set):
+    """(copied?, why) for one env key. Allowlist: anything not allowed here stays."""
     if key in include:
-        return None
-    if key in CONFIG_DENY:
-        return CONFIG_DENY[key]
-    for pat, why in CONFIG_DENY_PATTERNS:
-        if re.search(pat, key):
-            return why
-    if value.startswith(("/Users/", "~/", str(local_home()) + "/")):
-        return "a path on this Mac"
+        return True, "named by --include-key"
+    if key in PROVIDER_KEYS:
+        return True, "model-provider key"
+    if key in PROVIDER_SETTINGS:
+        return True, "model-provider setting"
+    if key in HOST_ONLY:
+        return False, HOST_ONLY[key]
+    for pre, why in HOST_ONLY_PREFIXES:
+        if key.startswith(pre):
+            return False, why
+    if SECRET_NAME.search(key):
+        return False, "credential-shaped name (not a model-provider key)"
+    if IDENTITY_NAME.search(key):
+        return False, "names a person or an account"
+    if value.startswith(("/Users/", "~/", "/home/", str(local_home()) + "/")):
+        return False, "a path on this machine"
+    if key.startswith(SETTING_PREFIXES) or key in SETTING_KEYS:
+        return True, "amux behaviour setting"
+    return False, "not on the box allowlist (an integration or tool setting)"
+
+
+def deny_reason(key: str, value: str, include: set):
+    ok, why = copy_verdict(key, value, include)
+    return None if ok else why
+
+
+# Files copied by CONFIG_FILES are instructions and settings, but a skill or command folder can
+# hold anything. A file is left here when its name or its content looks like a credential.
+SECRET_FILE_NAME = re.compile(r"(^|/)(\.env[^/]*|.*\.(pem|key|p12|pfx|keystore)|.*(credential|secret|token|passw|auth\.json|cookies?)[^/]*)$", re.I)
+SECRET_CONTENT = re.compile(
+    rb"sk-ant-[A-Za-z0-9_\-]{20,}|sk-(proj-)?[A-Za-z0-9_\-]{20,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35}"
+    rb"|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9\-]{10,}|xai-[A-Za-z0-9]{20,}"
+    rb"|-----BEGIN [A-Z ]*PRIVATE KEY-----|\"private_key\"\s*:|(?i:[A-Za-z_]*(token|secret|passw(or)?d|key)\s*[=:]\s*['\"]?[A-Za-z0-9_\-+/=]{16,})")
+
+
+def file_secret_reason(rel: str, data: bytes):
+    if SECRET_FILE_NAME.search(rel):
+        return "credential-shaped file name"
+    if SECRET_CONTENT.search(data):
+        return "content looks like a credential"
     return None
 
 
@@ -976,6 +1074,11 @@ def collect_config(include: set) -> dict:
                 data = path.read_bytes()
                 if r == ".amux/amux.env" or r.startswith(".amux/env/"):
                     data = filter_env_text(data.decode(errors="replace"), include, denied, r).encode()
+                else:
+                    why = file_secret_reason(r, data)
+                    if why:
+                        skipped.append(f"{r} ({why})")
+                        continue
                 add_bytes(r, data)
                 total += len(data)
                 nfiles += 1
@@ -1349,7 +1452,7 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
         if not record("ready", ok, detail):
             return finish()
     if "import" in wanted:
-        if not record("import", *move_import(g, st)):
+        if not record("import", *move_import(g, st, bool(getattr(a, "with_data", False) or st.get("with_data")))):
             return finish()
     if "config" in wanted:
         if not record("config", *apply_config(g, st, include)):
@@ -1366,7 +1469,7 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
     return finish()
 
 
-def move_import(g, st):
+def move_import(g, st, with_data=False):
     """This server's move bundle without its workers (`amux export --no-workers`), imported into the
     box through its door as the owner (`amux import --to <door over the tunnel> --user`), the path
     a local amux takes into amux Cloud."""
@@ -1377,9 +1480,12 @@ def move_import(g, st):
     cli = amux_cli()
     with tempfile.TemporaryDirectory(prefix="amux-box-move-") as tmp:
         bundle = str(Path(tmp) / "box.amuxmove.json")
-        r = subprocess.run([cli, "export", bundle, "--no-workers"], capture_output=True, text=True, timeout=900)
+        # Settings-type rows only, unless the owner asked for the data (--with-data): the CRM,
+        # calendar and journal are the owner's records, and a box is a work machine.
+        flags = ["--no-workers"] + ([] if with_data else ["--settings-only"])
+        r = subprocess.run([cli, "export", bundle, *flags], capture_output=True, text=True, timeout=900)
         if r.returncode != 0:
-            return False, f"amux export --no-workers failed: {(r.stdout + r.stderr).strip()[-300:]}"
+            return False, f"amux export {' '.join(flags)} failed: {(r.stdout + r.stderr).strip()[-300:]}"
         exported = " ".join(l.strip() for l in r.stdout.splitlines() if l.strip().startswith(("exported", "config", "left out")))
         # The box is not this lane's server: no lane identity rides to it, only the owner login.
         child = {k: v for k, v in os.environ.items() if k not in ("AMUX_WORKER_TOKEN", "AMUX_SESSION", "AMUX_WORKER",
@@ -1652,12 +1758,14 @@ def main(argv=None):
     up.add_argument("--dry-run", action="store_true")
     up.add_argument("--bare", action="store_true", help="an empty machine: no amux, CLIs or configuration")
     up.add_argument("--no-accounts", action="store_true", help="skip the Claude account sign-ins")
-    up.add_argument("--include-key", action="append", default=[], help="copy a key CONFIG_DENY keeps here")
+    up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
+    up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
     pv = sub.add_parser("provision")
     pv.add_argument("id")
     pv.add_argument("--only", choices=["bootstrap", "ready", "import", "config", "accounts"])
     pv.add_argument("--no-accounts", action="store_true")
     pv.add_argument("--include-key", action="append", default=[])
+    pv.add_argument("--with-data", action="store_true")
     qp = sub.add_parser("quote")
     qp.add_argument("--size", default="m")
     qp.add_argument("--ttl", default="4h")

@@ -42,8 +42,10 @@ USD in that case.
   (`amux-box`).
 - **Tailscale, when configured.** With `AMUX_BOX_TAILSCALE_CLIENT_ID` and
   `AMUX_BOX_TAILSCALE_CLIENT_SECRET` set, `up` mints a key that is one-time, ephemeral,
-  pre-authorised and tagged `AMUX_BOX_TAILSCALE_TAG`, and expires with the box. The box
-  joins with Tailscale SSH.
+  pre-authorised and tagged `AMUX_BOX_TAILSCALE_TAG`, and expires with the box. The key goes
+  to the box over the IAP SSH session's stdin once the box answers, never in instance
+  metadata (which the whole project and every process on the box can read); the box then
+  joins with Tailscale SSH and the record switches to it.
 
 ## Scope
 
@@ -52,7 +54,15 @@ Each box runs as its own service account, `amux-<id>`. That account holds only t
 
 - `bucket:<name>:read|write`: `storage.objectViewer` or `objectAdmin` on that bucket
 - `registry:<location>/<repo>:read|push`: `artifactregistry.reader` or `writer` on that repository
-- `role:<role>`: a project role. This is broad, so name it on purpose.
+- `role:<role>`: a project role, from an allowlist only. Every process on the box can use it
+  (the instance has the cloud-platform scope), so `ROLE_ALLOW` names narrow roles:
+  `logging.logWriter`, `monitoring.metricWriter`, `cloudtrace.agent`, `storage.objectViewer`,
+  `artifactregistry.reader`, `bigquery.jobUser`, `bigquery.dataViewer`, `pubsub.publisher`,
+  `pubsub.subscriber`, `run.invoker`, `aiplatform.user`, `cloudsql.client`.
+  `AMUX_BOX_ROLE_ALLOW` adds roles, but never one `ROLE_NEVER` matches: the basic roles
+  (owner, editor, viewer, browser), `iam.*`, `resourcemanager.*`, `orgpolicy.*`,
+  `securitycenter.*`, `cloudkms.*`, `secretmanager.*`, `serviceusage.*`, `billing.*`, and any
+  `*Admin` or `*Owner` role. A refused grant stops `up` before anything is made.
 
 The account is deleted with the box.
 
@@ -76,7 +86,7 @@ server's provider keys and settings.
 | runcmd: `BOOT` (checkout's `bootstrap.sh`, else `/opt/amux/bootstrap.sh`) | the same `BOOT`, byte for byte (the test compares it with worker.mjs); `/opt/amux/bootstrap.sh` arrives as the `amux-bootstrap` metadata value because there is no image to carry it |
 | password hashed in the browser | password made here, hashed here; the plaintext stays in `~/.amux/boxes/<id>.login.json` (0600) |
 | ready: `/_door/status` has a commit, a dashboard that loads and an update verdict | the same check, read through an IAP SSH forward to the box's 127.0.0.1:443 |
-| `amux import --to https://<you>.amux.io --user <email>` | `amux export --no-workers`, then `amux import --to https://localhost:<forward> --user <email>` |
+| `amux import --to https://<you>.amux.io --user <email>` | `amux export --no-workers --settings-only`, then `amux import --to https://localhost:<forward> --user <email>` |
 
 `AMUX_PRIVATE=1` is the one bootstrap option a box adds, because it has no public address:
 Caddy signs with its internal CA (`tls internal`, no Let's Encrypt), binds 127.0.0.1 and
@@ -95,7 +105,7 @@ After the instance is created, `amux box up` runs these and prints `verdict=box_
 2. **ready**: `/_door/status` over the tunnel, up to `AMUX_BOX_READY_WAIT_S` (2700 s). A
    `BOOTSTRAP_FAILED` line in `/var/log/amux-standalone.log` ends the wait at once with the
    log's tail.
-3. **import**: the move bundle without workers, through the door as the owner.
+3. **import**: the move bundle without workers and without the owner's records (settings rows only), through the door as the owner.
 4. **config**: what the bundle does not carry (below), over the SSH session's stdin, then a
    server restart and a health check. When `OPENAI_API_KEY` is set here,
    `codex login --with-api-key` reads it from stdin.
@@ -109,36 +119,32 @@ runs one step.
 
 ### What moves, and what the bundle lacks
 
-`amux export --no-workers` is the move bundle without the worker declarations and without
-their work: cards (`issues`, `issue_tags`, `issue_files`), `schedules`, `_amux_memories` and
-Messages posts. Skins, board columns, skills, CRM, calendar and journal go. The filter runs in
-the CLI, so it trims any server's export whatever version it runs.
+A box gets `amux export --no-workers --settings-only`: skins, board columns and skills. No
+worker declarations and none of their work (cards, schedules, memories, Messages posts), and
+none of the owner's records (CRM contacts and interactions, calendar, journal). `amux box up
+--with-data` moves the records too (`--no-workers` only). The filter runs in the CLI, so it
+trims any server's export whatever version it runs.
 
-The bundle carries no env and no credential, by design. The config step carries the rest:
+The bundle carries no env and no credential, by design. The config step carries the rest, and
+only what an ALLOWLIST names (security review, 2026-12-14: the earlier denylist let 64 of 96
+real keys through, cloud and ops tokens among them):
 
-| Copied | Why |
+| Copied | Rule |
 |---|---|
-| `~/.amux/server.env`, merged into the box's own | provider keys and server settings |
-| `~/.amux/amux.env`, `~/.amux/env/*.env` | global and group scope layers |
+| model-provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY` | the one kind of secret a box needs |
+| their settings: `ANTHROPIC_API_BASE`, `ANTHROPIC_BASE_URL`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` | not secret |
+| `AMUX_*`, `CC_*`, `CLAUDE_CODE_*` and `RUST_LOG` settings, from `server.env`, `~/.amux/amux.env` and `~/.amux/env/*.env` | only when the name is not credential-shaped (TOKEN, SECRET, PASSWORD, KEY, AUTH, COOKIE, PRIVATE...), does not name a person or account (EMAIL, PHONE, USER_ID, ACCOUNT, HANDLE...), is not host-specific (`HOST_ONLY`: this machine's URL, tunnel, alert channels, calendar feed, `AMUX_BOX_*`, `AMUX_CLOUD_*`, `AMUX_VAPID_*`) and the value is not a path here |
 | prefs in `PREFS_ALLOW` (helper model, compaction, rate-limit and resume policy, theme, ...) | settings; the bundle carries only the skin prefs |
-| `~/.amux/skills` | skill files the server seeds into workers |
-| `~/.claude/CLAUDE.md`, `commands`, `skills`, `agents` | Claude Code configuration |
-| `~/.gemini/settings.json`, `GEMINI.md` | Gemini CLI settings |
-| top-level `model`, `model_reasoning_effort`, `model_provider`, `personality`, `service_tier` from `~/.codex/config.toml` | Codex settings; its tables name paths on this Mac |
+| `~/.amux/skills`, `~/.claude/CLAUDE.md`, `commands`, `skills`, `agents`, `~/.gemini/settings.json`, `GEMINI.md` | instructions and settings, minus any file whose name (`.env*`, `*.pem`, `*.key`, `*credential*`, `*secret*`, `*token*`, `auth.json`...) or content (provider, cloud and GitHub key formats, private keys, `name = <long value>` for token, secret, password or key) looks like a credential |
+| top-level `model`, `model_reasoning_effort`, `model_provider`, `personality`, `service_tier` from `~/.codex/config.toml` | Codex settings; its tables name paths here |
 
-Values go on the SSH session's stdin into files of mode 600 owned by the box's `amux` user,
-never on a command line, in instance metadata or in a log line. Not copied: worker env files,
-per-worker rules and memories, logs, uploads, browser profiles, mail and calendar tokens,
-`~/.claude/settings.json` (its hooks name scripts on this Mac) and every OAuth login file.
-
-`CONFIG_DENY` and `CONFIG_DENY_PATTERNS` in `scripts/amux-box.py` keep these keys here,
-each with its reason in the code: this Mac's address (`AMUX_PUBLIC_URL`,
-`AMUX_OAUTH_ORIGIN`, `AMUX_APPS_URL`), its tunnel, amux Cloud identity, owner alert
-channels and web push identity, the calendar feed, rotating OAuth tokens (`*REFRESH_TOKEN*`,
-social access tokens), production money keys (`*LIVE_SECRET*`), store keys, email
-sending, another host's passwords, `CLAUDE_CODE_OAUTH_TOKEN` (rotation owns the login) and
-any value that is a path on this Mac. `--include-key KEY` or `AMUX_BOX_CONFIG_INCLUDE`
-copies a denied key on purpose. The box record lists what was copied and what was kept.
+Everything else stays here unless `--include-key KEY` (or `AMUX_BOX_CONFIG_INCLUDE`) names it,
+which copies that one key. The box record lists each key kept here with its reason
+(`config.denied`) and each file left out (`config.skipped`). Values go on the SSH session's
+stdin into files of mode 600 owned by the box's `amux` user, never on a command line, in
+instance metadata or in a log line. Never copied: worker env files, per-worker rules and
+memories, logs, uploads, browser profiles, mail and calendar tokens, `~/.claude/settings.json`
+(its hooks name scripts here) and every OAuth login file.
 
 ### Claude accounts: a box add-on
 
