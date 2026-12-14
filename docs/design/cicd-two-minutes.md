@@ -397,3 +397,34 @@ lib-harness prebuild stays. Dependency features are identical for these selectio
 The wall-clock gain is not measured yet. The 45 s link span is the visible part; compile time of the
 skipped test crates comes on top. The next audit's `legs_p50_s.rust` and the receipts give the after
 number; `verdict=rust_build_scoped` in the gate log shows the new path ran.
+
+### 2026-12-14, fifth audit: the gate waits on cargo's directory lock, behind every lane
+
+Audit: land gate p50 640 s, p90 2039 s over 40 lands; slowest leg `rust`, p50 741 s. Two Rust lands
+since the scoped build (4fe1e5990) ran it (`rust_build_scoped` in the log), so that change is live.
+The audit also shows the other cost, and it is not compile time:
+
+- 10:25 the gate logged `rust_prebuild_secs prebuild_s=3492`: 58 minutes for one
+  lib-harness prebuild of amux-server.
+- At 12:33 the gate's own prebuild of amux-dashboard (pid 21297) had run 20 minutes with no compile
+  child, beside four lane `safe-cargo.sh clippy --workspace` wrappers that had waited 4, 31, 32
+  and 46 minutes and one 128 minutes. All of them, and the gate, build in
+  `~/.amux/rust-build-target`, and cargo lets one build hold a target directory's lock at a time.
+  The gate queues behind whichever lane's clippy or test run holds it, and the lock is not FIFO.
+- The host is `critical` for most of the day (load 63 to 94 on 28 cores, memory 99 percent), so
+  the load wait (now 300 s) ends in `load_ran_anyway` on 14 of 15 gates since 03:00 and buys nothing
+  there either; only one gate cleared after waiting (214 s).
+
+Change: the gate builds in its own `~/.amux/land-gate-target` (`LAND_GATE_TARGET`;
+`AMUX_LAND_GATE_TARGET` still overrides). It is seeded with an APFS clone of the shared directory
+(`cp -c -R`, 37 s, about 3 GB of free space until the two diverge), so there is no cold build. The
+e2e leg's server build uses the same directory.
+
+| | before | after |
+|---|---|---|
+| lock waiters per gate build | every lane's clippy, test and check | other gates only (at most 2) |
+| prebuild observed | 195 to 436 s typical, 3492 s worst (10:25) | not measured yet |
+
+The after is not measured: no Rust land has run since this change. The next audit's `rust` p50 and
+the log's `rust_prebuild_secs` give it. Cost to watch: two target directories hold about 46 GB each
+once they diverge, against 147 GB free.

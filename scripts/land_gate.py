@@ -540,6 +540,14 @@ NEXTEST_FAIL = re.compile(r"^\s+(?:FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[[^\]]*\] (?:\
 
 SAFE_CARGO = os.path.join(HERE, "safe-cargo.sh")
 
+# The gate's own target directory. Cargo allows one build per target directory
+# at a time, and every lane's clippy and test run shared ~/.amux/rust-build-target:
+# on 2026-12-14 four lane clippy runs queued 30 to 120 minutes on its lock and
+# the gate's lib-harness prebuild waited 3492 s behind them with no compile
+# running (docs/design/cicd-two-minutes.md). Seed a new one with
+# `cp -c -R ~/.amux/rust-build-target ~/.amux/land-gate-target` (an APFS clone).
+LAND_GATE_TARGET = "~/.amux/land-gate-target"
+
 
 BINARY_ID = re.compile(r"\(binary_id\(=([^)]+)\) & test\(=[^)]*\)\)")
 
@@ -656,7 +664,7 @@ def prebuild_lib_harnesses(cargo, tree, env, expr, timeout):
 
 def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     env = dict(os.environ, CARGO_TARGET_DIR=os.path.expanduser(
-        os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target")))
+        os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET)))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     # t0 starts BEFORE the prebuild: the leg's secs used to start after it, so a
     # land whose lib-harness prebuild took 20 minutes reported a 5-minute rust leg
@@ -805,7 +813,7 @@ def e2e_server(tree, base):
                  "AMUX_DASHBOARD_DIR": os.path.join(tree, "crates", "amux-dashboard", "static")}, "prebuilt")
     # Built once, in the composed tree with the Rust leg's target dir, so the
     # library the Rust leg compiles is reused (same paths, same fingerprints).
-    target = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", "~/.amux/rust-build-target"))
+    target = os.path.expanduser(os.environ.get("AMUX_LAND_GATE_TARGET", LAND_GATE_TARGET))
     cargo = [SAFE_CARGO] if os.path.isfile(SAFE_CARGO) else ["cargo"]
     t0 = time.time()
     try:

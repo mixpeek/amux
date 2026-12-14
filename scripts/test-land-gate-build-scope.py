@@ -78,5 +78,8 @@ check(bs("(package(=amux-server) & binary(=gone))", tree) == ["--workspace"], "a
 check(bs("(package(=amux-cli) & kind(lib))", tree) == ["--workspace"], "kind(lib) without a library keeps the workspace")
 check(bs(srv + " | (package(=amux-server) & deps(x))", tree) == ["--workspace"], "an unknown clause keeps the workspace")
 
+check(g.LAND_GATE_TARGET != "~/.amux/rust-build-target" and "land-gate" in g.LAND_GATE_TARGET,
+      "the gate builds in its own target directory, not the one every lane's cargo shares")
+
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)
