@@ -134,6 +134,9 @@ final class ShareOutbox {
                 return false
             }
         }
+        // Not signed in for the share sheet yet: opening the app fixes it, and
+        // the app drains the outbox once it is open, so keep the share.
+        if case AmuxClient.ClientError.signIn = error { return true }
         if case let AmuxClient.ClientError.http(code, _) = error {
             return code >= 500 || code == 408 || code == 429
         }

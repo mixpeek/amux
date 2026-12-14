@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Security
 import os.log
 
 private let logger = Logger(subsystem: "io.amux.app", category: "WebView")
@@ -647,8 +648,21 @@ struct WebView: UIViewRepresentable {
                     parent.offline = nil
                 }
                 reportPendingTermination(webView)
+                shareDoorSession(webView)
             }
             lastFinishAt = Date()
+        }
+
+        /// Hand the door's sign-in to the share extension (DoorSession). The
+        /// dashboard just loaded from the server, so WebKit holds the current
+        /// cookies; on a server without a door this stores nothing.
+        private func shareDoorSession(_ webView: WKWebView) {
+            guard let host = webView.url?.host ?? parent.url.host else { return }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                let pairs = DoorSession.pairs(from: cookies, host: host)
+                let status = DoorSession.save(pairs, host: host)
+                logger.info("door_session verdict=\(pairs.isEmpty ? "none" : (status == errSecSuccess ? "shared" : "keychain_failed"), privacy: .public) host=\(host, privacy: .public) cookies=\(pairs.count) status=\(status)")
+            }
         }
 
         /// Send the killed page's beacon from the page that replaced it.

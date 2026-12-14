@@ -47,6 +47,7 @@ targets:
       # Location history uploads through the same owner-authenticated client
       # the share extension uses (AMUX-5458).
       - path: AmuxShare/Sources/AmuxClient.swift
+      - path: AmuxShare/Sources/DoorSession.swift
       # The app drains shares queued offline by the extension.
       - path: AmuxShare/Sources/ShareOutbox.swift
       # The native recorder's core, shared with the Mac app (RecorderBridge.swift).
@@ -153,6 +154,7 @@ targets:
     sources:
       - path: AmuxAppTests
       - path: AmuxShare/Sources/AmuxClient.swift
+      - path: AmuxShare/Sources/DoorSession.swift
       - path: AmuxShare/Sources/ShareOutbox.swift
       - path: AmuxApp/Sources/AmuxStore.swift
       - path: AmuxApp/Sources/LocationHistory.swift
@@ -286,6 +288,7 @@ targets:
       - path: AmuxBroadcast/Sources
       - path: AmuxApp/Sources/AmuxStore.swift
       - path: AmuxShare/Sources/AmuxClient.swift
+      - path: AmuxShare/Sources/DoorSession.swift
     dependencies:
       - sdk: ReplayKit.framework
     info:
