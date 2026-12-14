@@ -47,7 +47,7 @@ to receipts.jsonl and sends it to the owning worker.
 Settings come from the environment (server.env or the Scope tab; nothing here is specific
 to any one company): AMUX_BOX_PROJECT (required), AMUX_BOX_ZONE (us-east1-b),
 AMUX_BOX_ACCOUNT (gcloud --account), AMUX_BOX_NETWORK (default), AMUX_BOX_SUBNET,
-AMUX_BOX_IMAGE (projects/debian-cloud/global/images/family/debian-12) or
+AMUX_BOX_IMAGE (a host: Ubuntu 24.04, ubuntu-2404-lts-amd64; --bare: debian-12) or
 AMUX_BOX_SNAPSHOT, AMUX_BOX_DISK_GB (50), AMUX_BOX_LABELS, AMUX_BOX_CAP_CHECK,
 AMUX_BOX_IDLE_MIN, AMUX_BOX_REAP_EVERY (5m), AMUX_BOX_DIR (~/.amux/boxes), AMUX_BOX_SSH_WAIT_S
 (300), AMUX_BOX_CONFIG_INCLUDE (denied keys to copy anyway, comma-separated), AMUX_BOX_REPO (where
@@ -488,7 +488,12 @@ def cmd_up(a):
         if env("AMUX_BOX_SNAPSHOT"):
             create.append(f"--source-snapshot={env('AMUX_BOX_SNAPSHOT')}")
         else:
-            default_image = env("AMUX_BOX_GPU_IMAGE", GPU_IMAGE) if is_gpu(machine) else "projects/debian-cloud/global/images/family/debian-12"
+            # A GPU machine boots the GPU image; otherwise a host box runs cloud/desktop/bootstrap.sh,
+            # written and tested for Ubuntu 24.04 (its packages, nodesource and docker.io), and a
+            # bare box keeps the smaller Debian image.
+            default_image = (env("AMUX_BOX_GPU_IMAGE", GPU_IMAGE) if is_gpu(machine)
+                             else "projects/debian-cloud/global/images/family/debian-12" if a.bare
+                             else "projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64")
             create.append(f"--image={env('AMUX_BOX_IMAGE', default_image)}")
         g.run(create)
     except Exception as e:  # noqa: BLE001 - whatever failed, undo what was made and say what

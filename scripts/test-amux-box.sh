@@ -302,9 +302,11 @@ python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 up_host --bare --check "exit 1"; ID=$(box_id)
 export FAKE_SA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["service_account"])' "$T/boxes/$ID.json")
 ok "--bare makes no ssh call and provisions nothing" '[[ $(cat "$T/rc") == 0 ]] && ! grep -q "compute ssh" "$T/log" && grep -q "host: bare" "$T/out"'
+ok "a bare box boots Debian" 'grep -q "image=projects/debian-cloud/global/images/family/debian-12" "$T/log"'
 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "a bare box verifies without host checks" '[[ $rc == 0 ]] && grep -q "checks=15" "$T/out" && ! grep -q "CLI installed" "$T/out"'
-up_host --no-accounts --check "exit 1"
+: > "$T/log"; up_host --no-accounts --check "exit 1"
+ok "a host box boots Ubuntu 24.04, which bootstrap.sh is written for" 'grep -q "image=projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64" "$T/log" && ! grep -q "debian-12" "$T/log"'
 ok "--no-accounts provisions without sign-ins" '[[ $(cat "$T/rc") == 0 ]] && [[ ! -s "$FAKE_ACCT" ]] && grep -q "step=accounts: skipped (--no-accounts)" "$T/out"'
 ok "--include-key copies a denied key on purpose" 'up_host --include-key AMUX_OWNER_PHONE --no-accounts --check "exit 1"; PAY=$(grep -a "^PAYLOAD = " "$FAKE_STDIN" | head -1 | sed "s/^PAYLOAD = '"'"'\(.*\)'"'"'$/\1/"); dec "assert d[\"server_env\"][\"AMUX_OWNER_PHONE\"]"'
 ok "bootstrap.sh parses" 'bash -n "$HERE/../cloud/desktop/bootstrap.sh" && bash -n "$HERE/../cloud/desktop/claude-accounts.sh"'
