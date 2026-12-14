@@ -229,6 +229,7 @@ pub mod live;
 pub mod sse;
 pub mod typing;
 pub mod rt;
+pub mod rt_y;
 pub mod conversations;
 /// The one writer of `steering_queue` rows (primitive integrity audit 2026-11-26).
 pub(crate) mod steering_store;

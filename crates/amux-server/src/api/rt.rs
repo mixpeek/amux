@@ -20,10 +20,12 @@
 //!   wins) and, past a hard cap, dropping the oldest ops and telling the client
 //!   so it resyncs from a peer's snapshot.
 //!
-//! WHAT IT DOES NOT DO: own document content. Rooms live in process memory
-//! only, like typing presence (api/typing.rs, ethos rule 5): a deploy drops
-//! every room, clients reconnect and resync, and the durable truth stays the
-//! file on disk. This is not a CRDT and not a store.
+//! YJS (owner, 2026-12-14): a room can also carry a Yjs document, held and
+//! merged by the server with yrs (api/rt_y.rs). Clients send `y` updates; the
+//! server applies each to its copy, relays it in order, answers `y_sync` from
+//! its copy, and saves the merged doc (`doc:<name>` rooms to their own file,
+//! a `file:<path>.md` room to the markdown file itself). Rooms without a doc
+//! still relay opaque `op`s and own no content, as before.
 //!
 //! Fallback transport: `GET /api/rt/events` (SSE down) + `POST /api/rt/send`
 //! (batched up) carry the same messages for a network that blocks WebSocket
@@ -308,8 +310,11 @@ pub(crate) fn normalize_room(room: &str) -> Result<String, &'static str> {
     if room.len() > MAX_ROOM_KEY {
         return Err("room key too long");
     }
+    if let Some(name) = room.strip_prefix("doc:") {
+        return if super::rt_y::valid_doc_name(name) { Ok(room.to_string()) } else { Err("doc rooms are doc:<name>: letters, digits, . _ - and :") };
+    }
     let Some(path) = room.strip_prefix("file:") else {
-        return Err("unknown room kind (only file:<absolute path> is supported)");
+        return Err("unknown room kind (file:<absolute path> or doc:<name>)");
     };
     if !path.starts_with('/') {
         return Err("file rooms need an absolute path");
@@ -320,6 +325,14 @@ pub(crate) fn normalize_room(room: &str) -> Result<String, &'static str> {
 
 /// The file API's rules applied to a room: read to watch, write to change.
 pub(crate) fn room_access(ident: &Ident, room: &str) -> Result<Access, &'static str> {
+    if room.starts_with("doc:") {
+        // A doc with no file behind it: the owner and unscoped callers write;
+        // a scoped member watches.
+        return Ok(match &ident.scope {
+            Some(scope) if !scope.is_global() => Access::Read,
+            _ => Access::Write,
+        });
+    }
     let path = room.strip_prefix("file:").ok_or("unknown room kind")?;
     let p = Path::new(path);
     if !super::fs::is_path_allowed(p) {
@@ -378,6 +391,10 @@ struct Stats {
     coalesced: u64,
     dropped: u64,
     saver_handoffs: u64,
+    y_updates: u64,
+    y_saves: u64,
+    y_save_failures: u64,
+    y_disk_readbacks: u64,
     op_times: VecDeque<Instant>,
     latency_p50: VecDeque<f64>,
     latency_p95: VecDeque<f64>,
@@ -499,6 +516,7 @@ impl Inner {
         }
         if r.members.is_empty() {
             self.rooms.remove(room);
+            y_close(room);
         } else {
             self.broadcast_members(room);
         }
@@ -616,6 +634,9 @@ impl Hub {
                 g.send(cid, Item::state(Some(&room), None, json!({"type": "joined", "room": room, "asked": raw_room, "seq": seq,
                     "you": you, "can_write": access == Access::Write, "peers": peers})));
                 g.broadcast_members(&room);
+                if let Some(state) = y_state_on_join(&room) {
+                    g.send(cid, Item::state(Some(&room), Some("y_state".into()), state));
+                }
                 if peers > 0 {
                     g.request_snapshot(&room, cid, "join");
                 }
@@ -624,7 +645,7 @@ impl Hub {
                 g.leave(cid, &room, "leave");
                 g.send(cid, Item::state(Some(&room), None, json!({"type": "left", "room": room})));
             }
-            "presence" | "op" | "snapshot" | "snapshot_request" => {
+            "presence" | "op" | "snapshot" | "snapshot_request" | "y" | "y_sync" => {
                 let Some(access) = g.clients[&cid].rooms.get(&room).copied() else {
                     g.error(cid, Some(&room), "not_joined", "join the room first");
                     return;
@@ -643,8 +664,50 @@ impl Hub {
                     "snapshot_request" => {
                         g.request_snapshot(&room, cid, msg.get("why").and_then(Value::as_str).unwrap_or("gap"));
                     }
+                    "y_sync" => {
+                        // The server's copy, or what a client holding `sv` lacks.
+                        let sv = msg.get("sv").and_then(Value::as_str).and_then(|s| super::rt_y::unb64(s).ok());
+                        let docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+                        let body = match docs.get(&room) {
+                            Some(d) => json!({"type": "y_state", "room": room, "u": super::rt_y::b64(&d.state(sv.as_deref())), "sv": super::rt_y::b64(&d.state_vector())}),
+                            None => json!({"type": "y_state", "room": room, "u": null, "sv": null}),
+                        };
+                        drop(docs);
+                        g.send(cid, Item::state(Some(&room), Some("y_state".into()), body));
+                    }
                     _ if access != Access::Write => {
                         g.error(cid, Some(&room), "read_only", "you can watch this file but not change it");
+                    }
+                    "y" => {
+                        let Some(bytes) = msg.get("u").and_then(Value::as_str).and_then(|s| super::rt_y::unb64(s).ok()) else {
+                            g.error(cid, Some(&room), "bad_update", "y needs `u`, a base64 Yjs update");
+                            return;
+                        };
+                        let applied = {
+                            let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+                            let home = crate::config::amux_home();
+                            let d = docs.entry(room.clone()).or_insert_with(|| {
+                                super::rt_y::YRoom::open(super::rt_y::backing_for(&home, &room).unwrap_or(super::rt_y::Backing::Memory))
+                            });
+                            d.apply(&bytes)
+                        };
+                        ensure_y_saver();
+                        if let Err(e) = applied {
+                            g.error(cid, Some(&room), "bad_update", &e);
+                            return;
+                        }
+                        g.stats.y_updates += 1;
+                        let r = g.rooms.get_mut(&room).expect("joined room exists");
+                        r.seq += 1;
+                        r.ops += 1;
+                        let seq = r.seq;
+                        let peers: Vec<u64> = r.members.iter().copied().filter(|m| *m != cid).collect();
+                        let body = json!({"type": "y", "room": room, "from": from, "u": msg.get("u")});
+                        for p in peers {
+                            g.send(p, Item::new(Some(&room), None, Some(seq), body.clone()));
+                        }
+                        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                        g.send(cid, Item::state(Some(&room), Some("ack".into()), json!({"type": "ack", "room": room, "seq": seq, "id": id})));
                     }
                     "op" => {
                         let r = g.rooms.get_mut(&room).expect("joined room exists");
@@ -748,6 +811,11 @@ impl Hub {
                 "ops": g.stats.ops,
                 "ops_per_s_10s": (ops_10s as f64) / 10.0,
                 "presence": g.stats.presence,
+                "y_updates": g.stats.y_updates,
+                "y_saves": g.stats.y_saves,
+                "y_save_failures": g.stats.y_save_failures,
+                "y_disk_readbacks": g.stats.y_disk_readbacks,
+                "y_docs": super::rt_y::docs().rooms.lock().map(|d| d.len()).unwrap_or(0),
                 "snapshots_relayed": g.stats.snapshots,
                 "resyncs": g.stats.resyncs,
                 "refused": g.stats.refused,
@@ -896,6 +964,92 @@ async fn sse_send(uri: axum::http::Uri, headers: HeaderMap, Json(body): Json<Val
 
 async fn debug_rt() -> Json<Value> {
     Json(hub().debug(super::client_debug_of_kind("rt")))
+}
+
+// ───────────────────────────── yjs docs ─────────────────────────────
+
+/// A room with a durable doc (`doc:`, markdown files, or one that already has
+/// a doc) opens it on join and sends the joiner its state.
+fn y_state_on_join(room: &str) -> Option<Value> {
+    let home = crate::config::amux_home();
+    let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    if !docs.contains_key(room) {
+        let backing = super::rt_y::backing_for(&home, room)?;
+        docs.insert(room.to_string(), super::rt_y::YRoom::open(backing));
+        drop(docs);
+        ensure_y_saver();
+        docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    }
+    let d = docs.get(room)?;
+    Some(json!({"type": "y_state", "room": room, "u": super::rt_y::b64(&d.state(None)), "sv": super::rt_y::b64(&d.state_vector())}))
+}
+
+/// The last member left: save now and let the doc go (it reloads on the next join).
+fn y_close(room: &str) {
+    let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(mut d) = docs.remove(room) {
+        if let super::rt_y::Saved::Failed(e) = super::rt_y::save_room(&mut d, Instant::now(), true) {
+            tracing::warn!(room, error = %e, verdict = "rt_y_save_failed", "a Yjs doc could not be saved when its room emptied");
+        }
+    }
+}
+
+/// One background task saves dirty docs (debounced) and reads markdown files
+/// changed on disk back into their rooms, relaying that change to members.
+fn ensure_y_saver() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        STARTED.store(false, Ordering::SeqCst);
+        return;
+    };
+    rt.spawn(async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            y_save_pass();
+        }
+    });
+}
+
+pub(crate) fn y_save_pass() {
+    let now = Instant::now();
+    let mut relay: Vec<(String, Vec<u8>)> = Vec::new();
+    let (mut saves, mut failures) = (0u64, 0u64);
+    {
+        let mut docs = super::rt_y::docs().rooms.lock().unwrap_or_else(|p| p.into_inner());
+        for (room, d) in docs.iter_mut() {
+            match super::rt_y::save_room(d, now, false) {
+                super::rt_y::Saved::Wrote => saves += 1,
+                super::rt_y::Saved::ReadBack(u) => relay.push((room.clone(), u)),
+                super::rt_y::Saved::Failed(e) => {
+                    failures += 1;
+                    tracing::warn!(room = %room, error = %e, verdict = "rt_y_save_failed", "a Yjs doc could not be saved; it stays dirty and is retried");
+                }
+                super::rt_y::Saved::Nothing => {}
+            }
+        }
+    }
+    if saves == 0 && failures == 0 && relay.is_empty() {
+        return;
+    }
+    let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
+    g.stats.y_saves += saves;
+    g.stats.y_save_failures += failures;
+    for (room, u) in relay {
+        g.stats.y_disk_readbacks += 1;
+        tracing::info!(room = %room, verdict = "rt_y_disk_readback", "a shared file changed on disk; the change was merged into its room");
+        let Some(r) = g.rooms.get_mut(&room) else { continue };
+        r.seq += 1;
+        let seq = r.seq;
+        let members = r.members.clone();
+        let body = json!({"type": "y", "room": room, "from": {"cid": 0, "actor": "server", "label": "file on disk", "color": "#5A5A5A"},
+            "u": super::rt_y::b64(&u)});
+        for m in members {
+            g.send(m, Item::new(Some(&room), None, Some(seq), body.clone()));
+        }
+    }
 }
 
 pub fn routes() -> Router<AppState> {

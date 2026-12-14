@@ -6,7 +6,7 @@ const CACHE = 'amux-v__AMUX_ASSET_VER__';   // same derived hash as APP_VER, sta
 // not, and the page read "Failed to load", so the unsent messages in its
 // outbox could not be resent until a reload after the server was back (Ethan,
 // 2026-11-28: "anything that weren't sent ... automatically resent").
-const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-notification-192.png', '/icon-badge-96.png'];
+const SHELL_URLS = ['/', '/app.js?v=__AMUX_ASSET_VER__', '/app.css?v=__AMUX_ASSET_VER__', '/state/kernel.js', '/state/control-registry.json', '/vendor/md.js', '/vendor/yjs.js', '/state/feedback.css', '/manifest.json', '/icon.svg', '/icon.png', '/icon-192.png', '/icon-512.png', '/icon-notification-192.png', '/icon-badge-96.png'];
 
 // Every CDN library and stylesheet index.html loads. Pre-cached one by one at
 // install so the WHOLE app works offline, including features not opened yet

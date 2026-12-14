@@ -21,10 +21,13 @@ Server: `crates/amux-server/src/api/rt.rs`. Client: the "Realtime rooms" and
   `POST /api/rt/send` (`{cid, msgs: [...]}`, batched every ~30 ms). Same hub,
   same messages, same guarantees. Measured on this host the fallback held
   p95 under 30 ms; the cost is a POST per batch instead of a frame.
-- **Rooms** are keyed by resource. Today only `file:<absolute path>` exists;
-  the server resolves the path the way the file API does, so two spellings of
-  one file share a room. `worker:<name>` and `card:<id>` are the intended next
-  kinds: add a branch to `normalize_room` and `room_access`.
+- **Rooms** are keyed by resource:
+  - `file:<absolute path>`: the server resolves the path the way the file API
+    does, so two spellings of one file share a room.
+  - `doc:<name>`: a Yjs document with no file behind it, such as an app's
+    shared notes. Names are letters, digits, `.`, `_`, `-` and `:`.
+  - `worker:<name>` and `card:<id>` are the intended next kinds: add a branch
+    to `normalize_room` and `room_access`.
 
 ## Messages
 
@@ -38,6 +41,8 @@ Client to server (`t` is the type):
 | `presence` | `room`, `data` | Cursor, selection, anything ephemeral. |
 | `snapshot_request` | `room`, `why` | Sent on a detected gap. |
 | `snapshot` | `room`, `for`, `data` | A writer answering a request for client `for`. |
+| `y` | `room`, `u` (base64 Yjs update v1), optional `id` | Write permission required. The server applies it to its own copy of the room's doc, then relays it. |
+| `y_sync` | `room`, optional `sv` (base64 state vector) | Asks the server for its doc, or for only what a client holding `sv` lacks. |
 | `stats` | `lat_p50`, `lat_p95`, `fps` | Client-measured, every 10 s, feeds `/api/debug/rt`. |
 | `ping` | | |
 
@@ -49,7 +54,9 @@ Server to client (`type`):
 | `joined` | `room`, `asked`, `seq`, `you`, `can_write`, `peers` | `room` is the resolved key; `asked` is what the client sent. |
 | `members` | `room`, `members[]`, `saver`, `seq` | State message: the newest replaces any queued one. |
 | `op` | `room`, `seq`, `prev`, `from`, `data` | Never echoed to the sender. |
-| `ack` | `room`, `seq`, `id` | To the sender of an op. |
+| `ack` | `room`, `seq`, `id` | To the sender of an op or `y`. |
+| `y` | `room`, `seq`, `prev`, `from`, `u` | Another member's update, ordered like an op. `from.actor` is `server` for a change read from disk. |
+| `y_state` | `room`, `u`, `sv` | The server's doc (the whole doc, or a diff for `y_sync` with `sv`) and its state vector. Sent on every join. |
 | `presence` | `room`, `from`, `data` | |
 | `snapshot_request` | `room`, `for`, `why` | Sent to one writer peer, the saver first. |
 | `snapshot` | `room`, `source` (`peer` or `disk`), `base`, `from`, `data` | `disk` means nobody else holds it: the file is the truth. |
@@ -84,15 +91,57 @@ same verified headers as everything else (`typing::actor`).
 - **Late joiners** load the file from disk and get a snapshot from a writer
   peer; the joiner also re-offers what it holds, and the version rules decide.
 
+## Yjs: the merge layer (owner, 2026-12-14)
+
+The owner's direction: keep rooms as the transport (auth, ordering,
+attribution, the SSE fallback) and use Yjs as the merge layer for everything
+multiplayer, with the server holding the merged doc in yrs, the Rust Yjs port.
+No Node y-websocket service. Server: `crates/amux-server/src/api/rt_y.rs`.
+Client: `rtJoinY` in app.js, with Yjs from `vendor/yjs.js` (built by
+`scripts/build-yjs.mjs`, cached for offline use).
+
+- **The server's copy.** Every `y` update is applied to the room's yrs doc
+  before it is relayed, so the server always holds the merged state. A joiner
+  gets it in `y_state` immediately: it doesn't wait on a peer, and it works
+  when nobody else is in the room.
+- **Reconnect.** On every (re)join the client applies `y_state`, then sends
+  `Y.encodeStateAsUpdate(doc, sv)`, the part of its doc the server lacks. Edits
+  made offline merge on reconnect, and applying an update twice is a no-op, so
+  nothing is lost or doubled.
+- **Gaps.** A `y` whose `prev` doesn't match asks the server (`y_sync` with the
+  client's state vector), not a peer.
+- **Where docs live.**
+  - `doc:<name>` rooms are saved to `<AMUX_HOME>/rt/docs/<name>.yjs`.
+  - A `file:<path>.md` room's text `content` is the markdown file itself. The
+    server fills it from disk on first use and writes the merged text back.
+  - Any other room gets an in-memory doc the first time someone sends a `y` in
+    it.
+
+  Saves are debounced (700 ms) and forced when a room empties, so a deploy
+  loses nothing written.
+- **Disk changes.** When a markdown file changes on disk (a worker, another
+  editor), the server merges that edit into the doc, keeping live edits
+  elsewhere in it, and relays it as a `y` from `server`.
+- **Offsets** are UTF-16 on both sides.
+- **Observability.** `/api/debug/rt` adds `y_updates`, `y_saves`,
+  `y_save_failures`, `y_disk_readbacks` and `y_docs`. Logs:
+  `rt_y_save_failed`, `rt_y_load_failed` and `rt_y_disk_readback`.
+
+Adopters: shared markdown files (the file viewer's editor, live whenever a
+`.md` file is open for editing; its own autosave and follow-poll stand down
+while the room is live). Next: the Apps redesign's shared notes (`doc:` rooms;
+`docs/design/apps-redesign/realtime.md`), Draw, and the message box's
+"is typing".
+
 ## What it is not
 
-- **Not a store.** Rooms live in process memory, like typing presence. A
-  deploy drops every room; clients reconnect, rejoin and resync from a peer or
-  from disk. The durable truth is the file.
-- **Not a CRDT.** The server never merges anything. Convergence is the
-  adopter's job, which for Draw is Excalidraw's own rule (higher element
-  `version` wins, `versionNonce` breaks ties). An adopter whose data has no
-  such rule should send whole state with a `ck`, not deltas.
+- **Not a store, for rooms without a doc.** Rooms live in process memory, like
+  typing presence. A deploy drops every room; clients reconnect, rejoin and
+  resync from a peer or from disk. Docs are saved as above.
+- **Merging is Yjs's, where a room uses it.** For opaque `op`s the server
+  merges nothing, and convergence is the adopter's job: for Draw that's
+  Excalidraw's own rule (higher element `version` wins, `versionNonce` breaks
+  ties).
 - **Not the board.** The board's property is that every mutation is attributed
   and gated; rooms are for ephemeral, high-rate collaboration on a resource
   whose truth lives elsewhere.

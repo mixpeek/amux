@@ -37265,6 +37265,7 @@ function _mdxShow(data, mode) {
     delete data._mdxReload;
     _bindReadPosDiv(body, data.path);
   }
+  _mdxLiveStart(data);
   ta.readOnly = !editable;
   root.classList.toggle('mdx-readonly', !editable);
   const want = mode === 'raw' || mode === 'edit' ? (_mdxWide() && localStorage.getItem('amux_mdx_mode') === 'split' ? 'split' : 'edit')
@@ -37292,6 +37293,7 @@ function _mdxHide() {
   if (hl) hl.textContent = '';
   root.hidden = true;
   ov?.classList.remove('mdx-on', 'mdx-full');
+  _mdxLiveStop();
   _mdx.path = null;
   _mdx.loaded = false;
   _mdx.tab = 'preview';
@@ -37518,7 +37520,8 @@ function _mdxStatus() {
   const d = document.getElementById('mdx-dirty');
   const dirty = _fileEditDirty();
   if (!dirty) _mdx.base = ta.value;
-  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : 'Saved';
+  const live = _mdxLiveOn() ? _mdxLive.h.peers().length : -1;
+  d.textContent = ta.readOnly ? 'Read-only' : dirty ? 'Unsaved' : live > 0 ? 'Live · ' + (live + 1) + ' here' : live === 0 ? 'Live · saved' : 'Saved';
   d.classList.toggle('on', dirty);
   const save = document.getElementById('file-save-btn');
   // Edits save themselves (_mdxAutosave), so Save shows only while something is unsaved.
@@ -37539,6 +37542,7 @@ function _mdxChanged() {
 }
 function _mdxAutosave() {
   clearTimeout(_mdx.autosave);
+  if (_mdxLiveOn()) return;   // the room's server writes the file
   if (!_mdxActive() || !_fileData || _fileData._isNew || _fileData.conflict || !_fileEditable(_fileData) || !_fileEditDirty()) return;
   _fileSave();
 }
@@ -37548,6 +37552,7 @@ function _mdxAutosave() {
 // merges.
 const _MDX_FOLLOW_MS = 4000;
 async function _mdxFollow() {
+  if (_mdxLiveOn()) return;   // disk changes reach the room from the server
   if (!_mdxActive() || document.hidden || !_fileData || !_fileData.etag || _fileData._isNew || _fileData.conflict || _fileData.gone || _fileEditDirty()) return;
   const path = _fileData.path, had = _fileData.etag;
   let r;
@@ -38414,7 +38419,7 @@ function _mdxBind() {
   if (_mdxBound) return;
   _mdxBound = true;
   const ta = document.getElementById('file-edit-ta');
-  ta.addEventListener('input', e => { if (_mdxActive()) { if (e.isTrusted) _mdx.tickSaving = false; _mdxHistRecord(ta, e); _mdxChanged(); _mdxSlashInput(); _mdxScInput(); } });
+  ta.addEventListener('input', e => { if (_mdxActive()) { if (e.isTrusted) _mdx.tickSaving = false; _mdxHistRecord(ta, e); if (_mdxLiveOn()) _mdxLivePush(ta); _mdxChanged(); _mdxSlashInput(); _mdxScInput(); } });
   // The Mac app's Edit menu and a context menu's Undo reach the page as these.
   ta.addEventListener('beforeinput', e => {
     if (!_mdxActive() || (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo')) return;
@@ -86917,6 +86922,14 @@ function _rtDispatch(m) {
     case 'snapshot': h.last = m.base; if (h.onSnapshot) h.onSnapshot(m); break;
     case 'snapshot_request': if (h.onSnapshotRequest) h.onSnapshotRequest(m); break;
     case 'ack': if (h.onAck) h.onAck(m); break;
+    case 'y':
+      // A Yjs update, ordered like an op. A gap asks the SERVER for what this
+      // tab lacks (it holds the merged doc), not a peer.
+      if (h.last != null && m.prev != null && m.prev !== h.last && h.ySync) h.ySync('gap');
+      h.last = m.seq;
+      if (h.onY) h.onY(m);
+      break;
+    case 'y_state': if (h.onYState) h.onYState(m); break;
   }
 }
 function _rtGap(room, h, why) {
@@ -86964,6 +86977,147 @@ function rtJoin(room, handlers) {
   _rt.rooms.set(room, h);
   if (_rt.open) _rtSend({ t: 'join', room }); else _rtConnect();
   return h;
+}
+
+// ── Yjs over realtime rooms (docs/design/realtime-rooms.md, "Yjs") ──
+//
+// Owner, 2026-12-14: Yjs is the merge layer and the rooms are its transport.
+// rtJoinY joins a room and hands back a Y.Doc. Local changes go out as `y`
+// updates; the server applies each to its own copy (yrs), relays it in order,
+// and saves the merged doc. On join and on every reconnect the server sends
+// its state (`y_state`); this tab applies it and sends back whatever the
+// server lacks, so edits made offline merge instead of being lost.
+let _yLoad = null;
+function _yLib() {
+  if (window.Y) return Promise.resolve(window.Y);
+  if (!_yLoad) _yLoad = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = '/vendor/yjs.js';   // in the service worker's shell list, so it works offline
+    sc.onload = () => window.Y ? res(window.Y) : rej(new Error('yjs did not load'));
+    sc.onerror = () => { _yLoad = null; rej(new Error('yjs did not load')); };
+    document.head.appendChild(sc);
+  });
+  return _yLoad;
+}
+function _yB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function _yUnB64(b) { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+// handlers: onReady(doc) after the first server state, onRemote(doc, from)
+// after another member's (or the file's) change, plus rtJoin's own handlers.
+async function rtJoinY(room, handlers) {
+  handlers = handlers || {};
+  const Y = await _yLib();
+  const doc = new Y.Doc();
+  let h = null, ready = false;
+  const send = u => { if (h && _rt.open && h.joined) _rtSend({ t: 'y', room, u: _yB64(u) }); };
+  doc.on('update', (u, origin) => { if (origin !== 'remote') send(u); });
+  h = rtJoin(room, Object.assign({}, handlers, {
+    onYState: m => {
+      if (ready && handlers.beforeRemote) handlers.beforeRemote(doc);
+      if (m.u) Y.applyUpdate(doc, _yUnB64(m.u), 'remote');
+      // What this tab has and the server does not (typed offline, or before the join).
+      if (m.sv) {
+        const mine = Y.encodeStateAsUpdate(doc, _yUnB64(m.sv));
+        if (mine.length > 2) _rtSend({ t: 'y', room, u: _yB64(mine) });
+      }
+      if (!ready) { ready = true; if (handlers.onReady) handlers.onReady(doc, h); }
+      else if (handlers.onRemote) handlers.onRemote(doc, { actor: 'server', label: 'sync' });
+    },
+    onY: m => {
+      if (handlers.beforeRemote) handlers.beforeRemote(doc);
+      Y.applyUpdate(doc, _yUnB64(m.u), 'remote');
+      if (handlers.onRemote) handlers.onRemote(doc, m.from);
+    },
+  }));
+  h.doc = doc;
+  h.Y = Y;
+  h.ySync = why => _rtSend({ t: 'y_sync', room, sv: _yB64(Y.encodeStateVector(doc)), why: why || 'request' });
+  h.isReady = () => ready;
+  const leave = h.leave;
+  h.leave = () => { leave(); doc.destroy(); };
+  return h;
+}
+
+// Shared markdown files (owner, 2026-12-14). Opening a markdown file joins
+// its room; the text is a Y.Text the server keeps and writes to the file, so
+// two people (or a person and a worker) type into one file at once. The
+// editor's own autosave and follow-poll stand down while the room is live; if
+// the room never connects, they carry on as before.
+const _mdxLive = { h: null, path: null, text: '', rel: null };
+function _mdxLiveStop() {
+  if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) {} }
+  _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = '';
+  if (_fileData) delete _fileData.rtLive;
+}
+function _mdxLiveOn() { return !!(_mdxLive.h && _mdxLive.h.isReady() && _fileData && _fileData.path === _mdxLive.path); }
+// Make the Y.Text equal the textarea with the smallest middle edit.
+function _mdxLivePush(ta) {
+  const h = _mdxLive.h; if (!h || !h.isReady()) return;
+  const yt = h.doc.getText('content'), old = yt.toString(), nu = ta.value;
+  if (old === nu) return;
+  let a = 0; while (a < old.length && a < nu.length && old[a] === nu[a]) a++;
+  let b = 0; while (b < old.length - a && b < nu.length - a && old[old.length - 1 - b] === nu[nu.length - 1 - b]) b++;
+  h.doc.transact(() => {
+    if (old.length - a - b) yt.delete(a, old.length - a - b);
+    if (nu.length - a - b) yt.insert(a, nu.slice(a, nu.length - b));
+  }, 'local');
+  _mdxLive.text = nu;
+  _fileData.content = nu;   // the server saves it: nothing is unsaved here
+}
+async function _mdxLiveStart(data) {
+  if (!data || !data.path || data._isNew || !_fileEditable(data) || !/\.(md|markdown)$/i.test(data.path)) { _mdxLiveStop(); return; }
+  if (_mdxLive.path === data.path && _mdxLive.h) return;
+  _mdxLiveStop();
+  _mdxLive.path = data.path;
+  let h;
+  const path = data.path;
+  try {
+    h = await rtJoinY('file:' + path, {
+      onReady: doc => {
+        if (_mdxLive.h !== h) return;
+        const ta = document.getElementById('file-edit-ta');
+        const server = doc.getText('content').toString();
+        if (ta && ta.value !== server) {
+          // Typed before the room answered: those keys win, as an edit on top.
+          if (ta.value !== _mdx.base) _mdxLivePush(ta);
+          else { ta.value = server; _mdxHistReset(ta); }
+        }
+        _mdxLive.text = ta ? ta.value : server;
+        if (_fileData && _fileData.path === path) { _fileData.rtLive = true; _fileData.content = _mdxLive.text; }
+        _mdxHighlight(); _mdxStatus(); _mdxRenderPreview();
+        try { window._clientDebug?.('file-collab', { verdict: 'md_live_joined', peers: h.peers().length, measured: true, n_considered: 1 }); } catch (_) {}
+      },
+      // Keep each caret where it was in the text, through other people's edits.
+      beforeRemote: doc => {
+        const ta = document.getElementById('file-edit-ta'); if (!ta) return;
+        const yt = doc.getText('content');
+        _mdxLive.rel = [h.Y.createRelativePositionFromTypeIndex(yt, ta.selectionStart), h.Y.createRelativePositionFromTypeIndex(yt, ta.selectionEnd), document.activeElement === ta];
+      },
+      onRemote: doc => {
+        if (_mdxLive.h !== h) return;
+        const ta = document.getElementById('file-edit-ta'); if (!ta) return;
+        const text = doc.getText('content').toString();
+        if (text === ta.value) return;
+        const top = ta.scrollTop;
+        ta.value = text;
+        if (_mdxLive.rel) {
+          const abs = r => { const p = h.Y.createAbsolutePositionFromRelativePosition(r, doc); return p ? p.index : 0; };
+          try { ta.setSelectionRange(abs(_mdxLive.rel[0]), abs(_mdxLive.rel[1])); } catch (e) {}
+        }
+        ta.scrollTop = top;
+        _mdxLive.text = text;
+        if (_fileData && _fileData.path === path) _fileData.content = text;
+        _mdxHighlight(); _mdxStatus();
+        clearTimeout(_mdx.timer); _mdx.timer = setTimeout(_mdxRenderPreview, 150);
+      },
+      onMembers: () => _mdxStatus(),
+    });
+  } catch (e) {
+    _rtBeacon('y-failed', { error: String(e && e.message || e) });
+    if (_mdxLive.path === path) _mdxLive.path = null;
+    return;
+  }
+  if (_mdxLive.path !== path) { h.leave(); return; }
+  _mdxLive.h = h;
 }
 
 // ── Draw adapter for realtime rooms ──

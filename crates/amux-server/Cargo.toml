@@ -10,6 +10,7 @@ amux-core = { path = "../amux-core" }
 amux-dashboard = { path = "../amux-dashboard" }
 serde.workspace = true
 serde_json.workspace = true
+yrs.workspace = true
 tokio.workspace = true
 axum.workspace = true
 axum-server.workspace = true

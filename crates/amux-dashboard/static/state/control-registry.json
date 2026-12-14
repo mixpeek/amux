@@ -4002,6 +4002,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_mdxLiveStart": {
+      "kind": "command._mdxLiveStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_mdxRenderHistory": {
       "kind": "command._mdxRenderHistory",
       "feedback_required": true,
@@ -8450,6 +8456,12 @@
     },
     "rtJoin": {
       "kind": "command.rtJoin",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "rtJoinY": {
+      "kind": "command.rtJoinY",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
