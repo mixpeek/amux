@@ -84,8 +84,8 @@ test('shared markdown: two people type at once, the file holds the merge, a disk
     await expect.poll(() => value(A.p), { timeout: 20_000 }).toBe(final);
     await expect.poll(() => readFile(file, 'utf8'), { timeout: 10_000 }).toBe(final);
   } finally {
-    await A.c.close();
-    await B.c.close();
+    await cleanup('close client A', () => A.c.close());
+    await cleanup('close client B', () => B.c.close());
     await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));
   }
 });

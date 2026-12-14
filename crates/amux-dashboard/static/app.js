@@ -87044,7 +87044,7 @@ async function rtJoinY(room, handlers) {
 // the room never connects, they carry on as before.
 const _mdxLive = { h: null, path: null, text: '', rel: null };
 function _mdxLiveStop() {
-  if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) {} }
+  if (_mdxLive.h) { try { _mdxLive.h.leave(); } catch (e) { console.warn('[rt] leaving the markdown room failed', e); } }
   _mdxLive.h = null; _mdxLive.path = null; _mdxLive.text = '';
   if (_fileData) delete _fileData.rtLive;
 }
@@ -87084,7 +87084,7 @@ async function _mdxLiveStart(data) {
         _mdxLive.text = ta ? ta.value : server;
         if (_fileData && _fileData.path === path) { _fileData.rtLive = true; _fileData.content = _mdxLive.text; }
         _mdxHighlight(); _mdxStatus(); _mdxRenderPreview();
-        try { window._clientDebug?.('file-collab', { verdict: 'md_live_joined', peers: h.peers().length, measured: true, n_considered: 1 }); } catch (_) {}
+        try { window._clientDebug?.('file-collab', { verdict: 'md_live_joined', peers: h.peers().length, measured: true, n_considered: 1 }); } catch (e) { console.warn('[rt] md_live_joined beacon failed', e); }
       },
       // Keep each caret where it was in the text, through other people's edits.
       beforeRemote: doc => {
@@ -87101,7 +87101,7 @@ async function _mdxLiveStart(data) {
         ta.value = text;
         if (_mdxLive.rel) {
           const abs = r => { const p = h.Y.createAbsolutePositionFromRelativePosition(r, doc); return p ? p.index : 0; };
-          try { ta.setSelectionRange(abs(_mdxLive.rel[0]), abs(_mdxLive.rel[1])); } catch (e) {}
+          try { ta.setSelectionRange(abs(_mdxLive.rel[0]), abs(_mdxLive.rel[1])); } catch (e) { console.warn('[rt] could not restore the caret after a remote edit', e); }
         }
         ta.scrollTop = top;
         _mdxLive.text = text;

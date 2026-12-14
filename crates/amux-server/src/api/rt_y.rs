@@ -311,7 +311,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension(format!("{}.rt-tmp", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
+        if let Err(rm) = std::fs::remove_file(&tmp) {
+            tracing::warn!(tmp = %tmp.display(), error = %rm, verdict = "rt_y_tmp_left", "a failed save left its temp file behind");
+        }
         e.to_string()
     })
 }

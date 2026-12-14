@@ -697,7 +697,10 @@ impl Hub {
                             return;
                         }
                         g.stats.y_updates += 1;
-                        let r = g.rooms.get_mut(&room).expect("joined room exists");
+                        let Some(r) = g.rooms.get_mut(&room) else {
+                            g.error(cid, Some(&room), "not_joined", "the room closed before the update could be relayed");
+                            return;
+                        };
                         r.seq += 1;
                         r.ops += 1;
                         let seq = r.seq;
