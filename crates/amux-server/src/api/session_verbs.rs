@@ -10403,7 +10403,12 @@ fn steer_row_source(conn: &rusqlite::Connection, id: &str) -> (Option<String>, O
 /// Membership is by producer, not by heuristic, so adding a content-bearing
 /// producer is a deliberate edit here rather than something that has to be
 /// noticed later.
-const NON_COALESCING_GUARDS: &[&str] = &["board-progress"];
+/// `deferred-automation` is a peer's message parked for a busy worker: each
+/// carries content, and under the shared guard a second peer's message
+/// overwrote the first one waiting (found in the 2026-12-14 token audit; 39
+/// parked peer messages that day). One peer's burst still becomes one delivery,
+/// by the same-sender fold in steer_enqueue_precond_with_id.
+const NON_COALESCING_GUARDS: &[&str] = &["board-progress", "deferred-automation"];
 
 /// The suffix the scheduler puts on a `wake` delivery's guard
 /// (`sched:<id>:wake`). A wake is the text a shell schedule PRINTED for one
@@ -10494,6 +10499,15 @@ pub(crate) async fn steer_enqueue_store(
 /// logic at the consumer — the second spelling this repo keeps paying for — and
 /// is unnecessary: every producer here is a periodic trigger, so if the
 /// condition still holds it fires again on the next tick.
+/// Whether a queued message from `sender` folds into that sender's message
+/// already waiting (see steer_enqueue_precond_with_id): a peer worker's, not
+/// the owner's (empty or speaking for the owner) and not a harness producer's,
+/// whose rows have their own coalescing. `AMUX_FOLD_PEER_BURSTS=0` turns it off.
+pub(crate) fn folds_peer_burst(sender: &str) -> bool {
+    let on = crate::environment::process("AMUX_FOLD_PEER_BURSTS").map(|v| v.trim() != "0").unwrap_or(true);
+    on && !sender.is_empty() && !sender.starts_with("harness:") && sender != "owner" && !speaks_for_owner(sender)
+}
+
 #[must_use = "steer_enqueue REFUSES a permanently-blocked target and returns None. \
 Handle it, or write `let _ =` to say the refusal is deliberately unreported here (AF-188)."]
 pub(crate) async fn steer_enqueue_precond(
@@ -10822,6 +10836,40 @@ async fn steer_enqueue_precond_with_id(
     let persisted = store
         .write_async(move |conn| {
             ensure_fleet_tables(conn)?;
+            // ONE TURN FOR A BURST FROM ONE PEER (2026-12-14 token audit). The
+            // boundary drain delivers one queued row per turn, so a worker that
+            // finished a turn with five messages waiting from one peer spent five
+            // turns re-reading its context to take them. A peer's message (a
+            // worker sender, not the owner, not a harness producer, no card
+            // precondition, no stable id) folds into that peer's message still
+            // waiting for this worker, under the same guard. The returned id is
+            // the row it joined: cmd_history links by queue_id, and delivery
+            // stamps every history row on that id, so each send still reads
+            // delivered. Logged steering_folded_same_sender.
+            // Only a plain message folds: a board note (board-progress) or any
+            // other guarded row is its own delivery (two_different_board_notes_*).
+            if stable_w.is_none() && precond_w.is_none() && matches!(guard_s.as_str(), "" | "deferred-automation") && folds_peer_burst(&sender_s) {
+                use rusqlite::OptionalExtension;
+                let waiting: Option<(String, String)> = conn.query_row(
+                    "SELECT id, text FROM steering_queue WHERE session=?1 AND COALESCE(sender,'')=?2 AND COALESCE(guard,'')=?3 \
+                     AND precond_card IS NULL AND delivering_since IS NULL AND id NOT GLOB 'signal-sub:*' \
+                     ORDER BY queued_at DESC LIMIT 1",
+                    rusqlite::params![session, sender_s, guard_s], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+                if let Some((wid, wtext)) = waiting {
+                    let n = conn.execute(
+                        "UPDATE steering_queue SET text = text || ?1 WHERE id=?2 AND delivering_since IS NULL",
+                        rusqlite::params![format!("\n\n---\n\n{text_s}"), wid])?;
+                    if n > 0 {
+                        if let Ok(mut id) = effective_id_w.lock() { *id = wid.clone(); }
+                        if let Ok(mut value) = disposition_w.lock() { *value = StableEnqueueDisposition::AlreadyQueued; }
+                        should_emit_w.store(false, std::sync::atomic::Ordering::SeqCst);
+                        tracing::info!(session, sender = %sender_s, joined = %wid, waiting_chars = wtext.len(), measured = true, n_considered = 1,
+                            verdict = "steering_folded_same_sender",
+                            "a peer's message joined its message already waiting for this worker: one turn for both");
+                        return Ok(crate::db::WriteOutcome { applied: true, events: vec![] });
+                    }
+                }
+            }
             if let Some(ref fixed) = stable_w {
                 if fixed.starts_with("board-drive-resume:") {
                     if !resume_id_is_current(conn, &session, fixed) {
@@ -15500,7 +15548,7 @@ async fn send_text_inner_bound_body(
         // The gate above already refuses Automation into an isolated lane, so
         // this is belt-and-braces there; it matters independently because an
         // empty guard also drops the per-producer dedupe the guard provides.
-        return match steer_enqueue(state, name, &text, park_guard(origin), "").await {
+        return match steer_enqueue(state, name, &text, park_guard(origin), &current_peer_sender()).await {
             Ok(id) => {
                 *queue_id = Some(id);
                 (
@@ -15547,7 +15595,7 @@ async fn send_text_inner_bound_body(
                 verdict = "owner_send_parked_at_selector",
                 "owner message is not an answer to the visible dialog; queued instead of typed into it"
             );
-            return match steer_enqueue(state, name, &text, park_guard(origin), "").await {
+            return match steer_enqueue(state, name, &text, park_guard(origin), &current_peer_sender()).await {
                 Ok(id) => {
                     *queue_id = Some(id);
                     (
@@ -15628,7 +15676,7 @@ async fn send_text_inner_bound_body(
                 origin = ?origin, preview = %chars_truncate(&text, 80), measured = true, n_considered = 1,
                 verdict = RATE_LIMIT_HOLD_VERDICT,
                 "direct send held: the worker is waiting out a usage limit; parked on the steering queue");
-            return match steer_enqueue(state, name, &text, park_guard(origin), "").await {
+            return match steer_enqueue(state, name, &text, park_guard(origin), &current_peer_sender()).await {
                 Ok(id) => {
                     *queue_id = Some(id);
                     (true, format!("queued — {message}"))
@@ -17445,6 +17493,20 @@ fn gemini_session_flag(meta: &mut Map<String, Value>, fresh: bool) -> String {
     );
     meta.insert("gemini_session_id".into(), json!(id));
     format!("--session-id {}", sh_quote(&id))
+}
+
+tokio::task_local! {
+    /// The verified peer worker a send_post delivery is for, so a busy target's
+    /// park records who sent it. The park passed an empty sender, so a queued
+    /// peer message read as unattributed steering (452 turns a day credited to
+    /// "a steering message with no guard", 2026-12-14) and one peer's burst
+    /// could not be folded into one delivery.
+    pub(crate) static PEER_SENDER: String;
+}
+
+/// The peer a send in progress is for; empty for the owner and automation.
+pub(crate) fn current_peer_sender() -> String {
+    PEER_SENDER.try_with(|s| s.clone()).unwrap_or_default()
 }
 
 tokio::task_local! {
@@ -32523,8 +32585,9 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             }
         }
     } else {
+        let peer = if !origin.is_empty() && origin != name && !speaks_for_owner(&origin) { origin.clone() } else { String::new() };
         let (result, parked_id) =
-            send_text_with_queue_id(state, name, &text, defer_busy, send_origin).await;
+            PEER_SENDER.scope(peer, send_text_with_queue_id(state, name, &text, defer_busy, send_origin)).await;
         queue_id = parked_id;
         result
     };
@@ -34503,11 +34566,52 @@ pub(crate) fn workers_with_changed_context(workers: &[String]) -> (usize, Vec<St
         }
         let Ok(on_disk) = std::fs::read_to_string(worker_rules_file(w)) else { continue };
         compared += 1;
-        if crate::api::velocity::without_section(&compose_worker_context(w, false)) != crate::api::velocity::without_section(&on_disk) {
+        if notice_worthy(&compose_worker_context(w, false)) != notice_worthy(&on_disk) {
             changed.push(w.clone());
         }
     }
     (compared, changed)
+}
+
+/// A worker's composed context without the parts that change when nobody
+/// decided anything: its velocity and goal lines, and the roster of workers it
+/// can reach (other workers' auto-generated descriptions move all day). A
+/// change there rewrites the file quietly; only a change in what the worker is
+/// told to do (rules, memory, boundaries, approvals, guides) is worth a turn.
+///
+/// Measured 2026-12-14: in 24 h every one of the 136 scoped-context notices
+/// was the startup "instructions (amux was updated)" kind, sent to 30 running
+/// workers at a time, and the ones read differed only in the roster's
+/// descriptions. Each notice is a turn: 492 turns and $387 that day.
+pub(crate) fn notice_worthy(context: &str) -> String {
+    let mut s = crate::api::velocity::without_section(context);
+    while let Some(start) = s.find("## Workers you can reach (auto-generated") {
+        let rest = &s[start + 2..];
+        let end = rest.find("\n# ").or_else(|| rest.find("\n## ")).map(|i| start + 2 + i + 1).unwrap_or(s.len());
+        // Join the parts with one blank line, so a file with the roster and
+        // one without it compare equal however the section was spaced.
+        let (head, tail) = (s[..start].trim_end(), s[end..].trim_start());
+        s = if tail.is_empty() { head.to_string() } else { format!("{head}\n\n{tail}") };
+    }
+    s.trim_end().to_string()
+}
+
+/// Workers whose rules file is stale only in its volatile parts (roster,
+/// velocity, goal): the file is rewritten so it reads current, and nobody is
+/// woken for it. Returns the workers rewritten.
+pub(crate) fn refresh_quiet_contexts(workers: &[String], told: &[String]) -> Vec<String> {
+    let mut quiet = Vec::new();
+    for w in workers {
+        if told.contains(w) || session_is_isolated(w) {
+            continue;
+        }
+        let Ok(on_disk) = std::fs::read_to_string(worker_rules_file(w)) else { continue };
+        let now = compose_worker_context(w, false);
+        if now != on_disk && write_worker_context_file(w, &now) {
+            quiet.push(w.clone());
+        }
+    }
+    quiet
 }
 
 /// AN AMUX UPDATE CHANGES WHAT EVERY WORKER IS TOLD, AND NOTHING TOLD THE
@@ -34541,7 +34645,13 @@ pub(crate) async fn refresh_changed_worker_contexts(state: &AppState) -> usize {
             write_worker_context_file(w, old);
         }
     }
-    tracing::info!(compared, changed = changed.len(), notified = sent.len(), measured = true, n_considered = compared,
+    let quiet = refresh_quiet_contexts(&workers_in_scope("global", ""), &changed);
+    if !quiet.is_empty() {
+        tracing::info!(workers = quiet.len(), measured = true, n_considered = compared,
+            verdict = "scoped_context_refreshed_quietly",
+            "rules files rewritten for a roster, velocity or goal change only; no worker was woken for it");
+    }
+    tracing::info!(compared, changed = changed.len(), notified = sent.len(), quiet = quiet.len(), measured = true, n_considered = compared,
         verdict = "worker_context_reconciled",
         "compared each worker's launch instructions with the current ones; changed workers were told to re-read");
     changed.len()
@@ -58349,6 +58459,31 @@ mod steer_coalescing_tests {
     /// distinct messages with nothing saying a first had existed. Live
     /// specimen: three notes to AMUX-3935 inside one second produced one steer
     /// carrying note 1's `queued_at` and note 2's text.
+    /// 2026-12-14 token audit: a busy worker took one queued row per turn, so
+    /// a peer's burst cost one turn per message, and under the shared
+    /// `deferred-automation` guard a second peer's message overwrote the first.
+    /// One peer's messages now fold into one delivery; two peers' both survive;
+    /// the owner's are never folded.
+    #[tokio::test]
+    async fn a_peers_burst_is_one_delivery_and_no_peer_message_is_lost() {
+        let (st, _d) = store().await;
+        let _guard = crate::api::settings::test_env::set_home(_d.path());
+        std::fs::create_dir_all(_d.path().join("sessions")).unwrap();
+        for name in ["lane", "meta", "other"] {
+            std::fs::write(_d.path().join(format!("sessions/{name}.env")), "CC_TAGS=test\n").unwrap();
+        }
+        let a = steer_enqueue_store(&st, "lane", "meta: one", "deferred-automation", "meta").await.unwrap();
+        let b = steer_enqueue_store(&st, "lane", "meta: two", "deferred-automation", "meta").await.unwrap();
+        assert_eq!(a, b, "the second message joined the first's row, so both receipts point at it");
+        steer_enqueue_store(&st, "lane", "other: three", "deferred-automation", "other").await.unwrap();
+        let got = pending(&st, "lane");
+        assert_eq!(got.len(), 2, "one row per peer, got {got:?}");
+        assert!(got.iter().any(|t| t.contains("meta: one") && t.contains("meta: two")), "{got:?}");
+        assert!(got.iter().any(|t| t == "other: three"), "another peer's message is not overwritten: {got:?}");
+        assert!(!folds_peer_burst(""), "the owner's sends are never folded");
+        assert!(!folds_peer_burst("harness:signal-subscription"), "harness producers keep their own rules");
+    }
+
     #[tokio::test]
     async fn two_different_board_notes_both_survive_until_delivery() {
         let (st, _d) = store().await;
@@ -59803,6 +59938,15 @@ mod commit_shape_tests {
         assert_eq!(super::workers_with_changed_context(&names), (1, names.clone()));
         assert!(super::write_worker_context_file("memapp", &launch));
         assert_eq!(super::workers_with_changed_context(&names), (1, vec![]));
+        // Another worker's description changing in the roster is not worth a
+        // turn: the file is rewritten quietly and no one is told (2026-12-14:
+        // 136 notices in a day, all of this kind).
+        let roster_only = format!("{launch}\n## Workers you can reach (auto-generated, do not edit)\n\n| `other` | g | a new description |\n");
+        let roster_old = format!("{launch}\n## Workers you can reach (auto-generated, do not edit)\n\n| `other` | g | the old description |\n");
+        assert_eq!(super::notice_worthy(&roster_only), super::notice_worthy(&roster_old));
+        assert_ne!(super::notice_worthy(&format!("{launch}\nA NEW RULE")), super::notice_worthy(&launch), "a real change still counts");
+        assert!(super::write_worker_context_file("memapp", &roster_old));
+        assert_eq!(super::workers_with_changed_context(&names).1, Vec::<String>::new(), "a roster-only change wakes nobody");
         // The worker block points at the verb, not at a file a guard may refuse.
         let block = super::compose_worker_block("memapp", "x");
         assert!(block.contains("amux memory add --stdin") && !block.contains("~/.amux/memory/"), "{block}");

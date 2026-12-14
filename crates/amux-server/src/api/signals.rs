@@ -1589,28 +1589,47 @@ pub(crate) fn send_sender(owner: &str, target: &str) -> String {
     }
 }
 
-/// Fold a subscription's event into its message already waiting for `target`,
-/// so a worker that is busy (or between turns) gets ONE message listing every
-/// event, not one turn per event. Only a row this subscription queued and no
-/// delivery has claimed is extended; the claim re-checks the text, so a
-/// delivery holding the older snapshot retries with the merged one. Returns
-/// the row id it extended, or None when there is nothing to fold into.
-pub(crate) fn coalesce_signal_send(conn: &Connection, sub_id: i64, target: &str, text: &str) -> rusqlite::Result<Option<String>> {
+/// Fold a subscription's event into a subscription message already waiting
+/// for `target`, so a worker gets ONE message listing every event, not one
+/// turn per event. Any subscription's waiting row is extended, not only this
+/// one's: two subscriptions matching the same email used to wake gtm-engine
+/// twice (#15 and #56, 2026-12-14). An event whose text is already in the row
+/// is not appended again. Only a row no delivery has claimed is extended; the
+/// claim re-checks the text, so a delivery holding the older snapshot retries
+/// with the merged one. Returns the row id it extended (or already held the
+/// text), or None when there is nothing to fold into.
+pub(crate) fn coalesce_signal_send(conn: &Connection, _sub_id: i64, target: &str, sender: &str, text: &str) -> rusqlite::Result<Option<String>> {
     use rusqlite::OptionalExtension;
-    let id: Option<String> = conn
+    // Same sender only: the sender is who the steering gate checks, so a
+    // worker's subscription never rides in the owner's message or the reverse.
+    let row: Option<(String, String)> = conn
         .query_row(
-            "SELECT id FROM steering_queue WHERE session=?1 AND id GLOB ?2 AND delivering_since IS NULL \
-             ORDER BY queued_at DESC LIMIT 1",
-            rusqlite::params![target, format!("signal-sub:{sub_id}:{target}:*")],
-            |r| r.get(0),
+            "SELECT id, text FROM steering_queue WHERE session=?1 AND id GLOB ?2 AND COALESCE(sender,'')=?3 \
+             AND delivering_since IS NULL ORDER BY queued_at DESC, id DESC LIMIT 1",
+            rusqlite::params![target, format!("signal-sub:*:{target}:*"), sender],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(id) = id else { return Ok(None) };
+    let Some((id, queued)) = row else { return Ok(None) };
+    // A WHOLE event already waiting (another subscription matched it) is not
+    // repeated. Compare blocks, never substrings: a shorter event whose text sits
+    // inside an earlier one is a different event (land review, 12-14).
+    if queued.split("\n\n---\n\n").any(|b| b.trim() == text.trim()) {
+        return Ok(Some(id));
+    }
     let n = conn.execute(
         "UPDATE steering_queue SET text = text || ?1 WHERE id=?2 AND delivering_since IS NULL",
         rusqlite::params![format!("\n\n---\n\n{text}"), id],
     )?;
     Ok((n > 0).then_some(id))
+}
+
+/// How long a new subscription message waits before it is delivered, so the
+/// events of a burst (a batch of email, a deploy and its follow-ups) fold into
+/// it and reach the worker as one turn. `AMUX_SIGNAL_SETTLE_S`, default 45; 0
+/// delivers at once.
+pub(crate) fn signal_settle_s() -> f64 {
+    crate::environment::process("AMUX_SIGNAL_SETTLE_S").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(45.0).max(0.0)
 }
 
 async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender: &str, text: &str) -> String {
@@ -1619,11 +1638,11 @@ async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender
     if !sessions_dir.join(format!("{target}.env")).exists() {
         return format!("target_not_found:{target}");
     }
-    let (t, body) = (target.to_string(), text.to_string());
+    let (t, body, from) = (target.to_string(), text.to_string(), sender.to_string());
     let folded = state
         .store
         .write_async(move |conn| {
-            let id = coalesce_signal_send(conn, sub_id, &t, &body)?;
+            let id = coalesce_signal_send(conn, sub_id, &t, &from, &body)?;
             Ok(crate::db::WriteOutcome { applied: id.is_some(), events: vec![] })
         })
         .await
@@ -1634,20 +1653,36 @@ async fn execute_send_action(state: &AppState, sub_id: i64, target: &str, sender
             verdict = "signal_send_coalesced", "folded the event into the message already waiting for this worker");
         return "coalesced".to_string();
     }
+    let row_id = format!("signal-sub:{}:{}:{}", sub_id, target, chrono::Utc::now().timestamp_millis());
     match crate::api::session_verbs::steer_enqueue_idempotent(
         state,
         target,
         text,
         "signal-subscription",
         sender,
-        &format!("signal-sub:{}:{}:{}", sub_id, target, chrono::Utc::now().timestamp_millis()),
+        &row_id,
     )
     .await
     {
         // Steering hands it to the worker at its next turn boundary; until
         // then it is queued, and saying "delivered" claimed more than happened
         // (live, 2026-11-11: a busy lane's wake sat in steering_queue).
-        Ok(_) => "queued".to_string(),
+        Ok(_) => {
+            let settle = signal_settle_s();
+            if settle > 0.0 {
+                let at = chrono::Utc::now().timestamp() as f64 + settle;
+                let rid = row_id.clone();
+                let held = state.store.write_async(move |conn| {
+                    let n = conn.execute("UPDATE steering_queue SET deliver_at=?1 WHERE id=?2 AND delivering_since IS NULL", rusqlite::params![at, rid])?;
+                    Ok(crate::db::WriteOutcome { applied: n > 0, events: vec![] })
+                }).await;
+                if let Err(e) = held {
+                    tracing::warn!(target: "amux::signals", subscription_id = sub_id, session = target, error = %e,
+                        verdict = "signal_settle_unset", "the subscription message goes at once: its settle time was not stored");
+                }
+            }
+            "queued".to_string()
+        }
         Err(reason) => format!("refused:{reason}"),
     }
 }
@@ -1816,18 +1851,24 @@ pub(crate) mod tests {
     fn a_waiting_subscription_message_absorbs_the_next_event() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE steering_queue (id TEXT PRIMARY KEY, session TEXT NOT NULL, text TEXT NOT NULL, \
-            queued_at REAL NOT NULL, delivering_since REAL);
-            INSERT INTO steering_queue VALUES ('signal-sub:10:amux:1','amux','build A',1,NULL);
-            INSERT INTO steering_queue VALUES ('signal-sub:11:amux:1','amux','other sub',1,NULL);
-            INSERT INTO steering_queue VALUES ('signal-sub:10:w2:1','w2','build A',1,1.0);").unwrap();
+            queued_at REAL NOT NULL, delivering_since REAL, sender TEXT);
+            INSERT INTO steering_queue VALUES ('signal-sub:10:amux:1','amux','build A',2,NULL,'h');
+            INSERT INTO steering_queue VALUES ('signal-sub:12:amux:1','amux','a peer sub',3,NULL,'gtm-engine');
+            INSERT INTO steering_queue VALUES ('signal-sub:10:w2:1','w2','build A',1,1.0,'h');").unwrap();
         let text = |id: &str| c.query_row("SELECT text FROM steering_queue WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap();
-        assert_eq!(coalesce_signal_send(&c, 10, "amux", "build B").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
-        assert_eq!(coalesce_signal_send(&c, 10, "amux", "build C").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
-        assert_eq!(text("signal-sub:10:amux:1"), "build A\n\n---\n\nbuild B\n\n---\n\nbuild C");
-        assert_eq!(text("signal-sub:11:amux:1"), "other sub", "another subscription's message is left alone");
-        assert_eq!(coalesce_signal_send(&c, 10, "w2", "build B").unwrap(), None,
+        assert_eq!(coalesce_signal_send(&c, 10, "amux", "h", "build B").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
+        // 2026-12-14: two subscriptions on one email woke gtm-engine twice. Another
+        // subscription with the same sender folds into the same message.
+        assert_eq!(coalesce_signal_send(&c, 11, "amux", "h", "email X").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
+        // The same event from a second subscription is not repeated.
+        assert_eq!(coalesce_signal_send(&c, 15, "amux", "h", "email X").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
+        // A shorter event whose text is inside a waiting one is still its own event.
+        assert_eq!(coalesce_signal_send(&c, 15, "amux", "h", "email").unwrap().as_deref(), Some("signal-sub:10:amux:1"));
+        assert_eq!(text("signal-sub:10:amux:1"), "build A\n\n---\n\nbuild B\n\n---\n\nemail X\n\n---\n\nemail");
+        assert_eq!(text("signal-sub:12:amux:1"), "a peer sub", "a message from another sender is left alone");
+        assert_eq!(coalesce_signal_send(&c, 10, "w2", "h", "build B").unwrap(), None,
             "a message a delivery already claimed is never extended");
-        assert_eq!(coalesce_signal_send(&c, 10, "w3", "build B").unwrap(), None, "nothing waiting: enqueue fresh");
+        assert_eq!(coalesce_signal_send(&c, 10, "w3", "h", "build B").unwrap(), None, "nothing waiting: enqueue fresh");
     }
 
     #[test]
