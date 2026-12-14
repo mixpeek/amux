@@ -678,8 +678,10 @@ def teardown(st, why, inst=None) -> bool:
 
 VERIFY_ON_BOX = (
     "test -x /usr/local/sbin/amux-box-idle && test -f /etc/cron.d/amux-box-idle && echo idle_watchdog=ok; "
-    "curl -s -m 2 -H 'Metadata-Flavor: Google' "
-    "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/ "
+    # The access-configs listing reads "0/" on a box with no address too (seen on a real box,
+    # 2026-12-14); the external-ip value is what is empty there.
+    "curl -sf -m 2 -H 'Metadata-Flavor: Google' "
+    "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip "
     "| grep -q . && echo external_ip=present || echo external_ip=none; "
     "test -z \"$(ls /home/*/.ssh/authorized_keys 2>/dev/null | xargs -r cat 2>/dev/null | grep -v google)\" && echo static_keys=none"
 )

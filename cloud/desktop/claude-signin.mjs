@@ -64,15 +64,29 @@ if (link) {
   const nt = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(link)}`, { method: 'PUT' })).json();
   const H = await connect(nt);
   const code6 = await until(async () => { const v = await H.ev('(document.body.innerText.match(/\\b\\d{6}\\b/) || [""])[0]'); return /^\d{6}$/.test(v || '') ? v : null; }, 30000);
+  // What the emailed link showed, digits masked: says whether it was a code or a direct sign-in.
+  console.log('emailed link page:', ((await H.ev('document.body.innerText')) || '').replace(/\d/g, '#').replace(/\s+/g, ' ').trim().slice(0, 200));
+  // The link page offers "Sign in here instead": when the link opened in this same browser (a box's
+  // own Chrome), that signs the shared session in, and the login tab then reopens the authorize URL.
+  // The code path stays for a browser that differs from the one that asked.
+  let here = false;
+  if (await H.click(`[...document.querySelectorAll('a, button')].find(b=>/Sign in here instead/i.test(b.innerText))`)) {
+    here = Boolean(await until(async () => !/magic-link/.test(await H.ev('location.href') || 'magic-link'), 20000));
+    const went = await H.ev('location.host+location.pathname');
+    console.log(here ? `"Sign in here instead" moved on to ${went}` : `"Sign in here instead" stayed on ${went}`);
+  }
   await fetch(`http://127.0.0.1:${port}/json/close/${nt.id}`);
   const field = `document.querySelector('input[autocomplete=one-time-code]')`;
-  if (code6) {
+  if (here) {
+    await L.send('Page.navigate', { url }); await wait(4000);
+  } else if (code6) {
     if (!(await L.ev(`!!${field}`))) await L.click(`[...document.querySelectorAll('button, a')].find(b=>/Enter verification code/i.test(b.innerText))`);
     if (await until(() => L.ev(`!!${field}`), 15000)) {
       await L.click(field); await L.type(code6); await wait(500);
       await L.ev(`(()=>{const i=${field}; const b=[...document.querySelectorAll('button')].find(b=>/^(Verify|Continue)/i.test(b.innerText.trim())); if (i.form && b) i.form.requestSubmit(b); else if (b) b.click(); return 1})()`);
       console.log('entered the emailed code');
       await wait(4000);   // Authorize is not clickable until the session settles
+      console.log('after the code:', await L.ev('location.pathname'), '|', ((await L.ev('document.body.innerText')) || '').replace(/\d/g, '#').replace(/\s+/g, ' ').trim().slice(0, 200));
     }
   }
 } else {
@@ -80,12 +94,24 @@ if (link) {
 }
 
 // 4. Authorize, then read the code off the callback page.
+// When the emailed link opens in this same browser, claude.ai can sign that tab in directly instead
+// of showing a code, and the login tab never moves (a box's own Chrome, 2026-12-14). The session
+// cookie is shared, so opening the authorize URL again lands on Authorize.
+let reopened = false; const t4 = Date.now();
 const cb = await until(async () => {
   if (/oauth\/code/.test(await L.ev('location.href') || '')) return true;
+  if (!reopened && Date.now() - t4 > 8000 && /\/login/.test(await L.ev('location.pathname') || '')) {
+    reopened = true; console.log('still on the login page: opening the authorize URL again with the signed-in session');
+    await L.send('Page.navigate', { url }); await wait(4000);
+  }
   await L.click(`[...document.querySelectorAll('button')].find(b=>/^(Authorize|Allow|Approve)$/i.test(b.innerText.trim()))`);
   return null;
 }, link ? 60000 : 600000);
-if (!cb) { console.log('stuck at', await L.ev('location.host+location.pathname')); process.exit(4); }
+if (!cb) {
+  // Say what the page says, so a refusal (a wrong code, a check, a block) is named, not guessed.
+  const said = ((await L.ev('document.body.innerText')) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  console.log('stuck at', await L.ev('location.host+location.pathname'), '| page:', said); process.exit(4);
+}
 const code = await until(async () => { const t = await L.ev(`(document.querySelector('code, pre')||{}).innerText || (document.querySelector('input[readonly]')||{}).value || ''`); return t && t.length > 20 ? t.trim() : null; }, 20000)
   || (await L.ev('document.body.innerText')).match(/[A-Za-z0-9_\-]{30,}#[A-Za-z0-9_\-]{10,}/)?.[0];
 if (!code) { console.log('no code on the callback page'); process.exit(5); }
