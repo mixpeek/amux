@@ -276,6 +276,9 @@ def main(argv):
             log("tool_resolve_failed", tool=tid, error=str(e))
             continue
         st["upstream"] = up
+        # The app's shared folder (the Craft tab lists it; the proxy grants it).
+        import mcp_proxy
+        os.makedirs(mcp_proxy.craft_dir(tid), exist_ok=True)
         names = at.artifact_names(tid, up["sha"])
         for kind in ("cli", "web"):
             kind_dir = os.path.join(ROOT, tid, kind)

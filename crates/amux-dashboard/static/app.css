@@ -12617,3 +12617,30 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; display: inline-block; }
   .ic-ok { color: var(--green); } .ic-warn { color: var(--yellow); } .ic-err { color: var(--red); } .ic-dim { color: var(--dim); }
   .ic-fill { fill: currentColor; } .ic-info { color: var(--cyan); }
+
+/* Craft tab (app.js _craft*): one row of controls, the sub-tabs scroll sideways on a phone. */
+#craft-view .craft-bar { display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--border);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-height:44px; }
+#craft-view .craft-bar::-webkit-scrollbar { display:none; }
+#craft-view .craft-title { font-weight:600;font-size:var(--fs-lg);flex-shrink:0;margin-right:var(--space-2); }
+#craft-view .craft-tabs { display:flex;gap:var(--space-1);flex-wrap:nowrap; }
+#craft-view .craft-tab { flex-shrink:0;min-height:36px;padding:0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;color:var(--text);font-size:var(--fs-md);cursor:pointer;white-space:nowrap; }
+#craft-view .craft-tab.active { background:var(--accent);color:var(--on-accent);border-color:var(--accent); }
+#craft-view .craft-tab.craft-tab-pending:not(.active) { color:var(--dim); }
+#craft-view .craft-body { flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;padding:var(--space-3); }
+#craft-view .craft-intro { color:var(--dim);font-size:var(--fs-md);margin-bottom:var(--space-3); }
+#craft-view .craft-app { border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-3);margin-bottom:var(--space-3); }
+#craft-view .craft-name { font-size:var(--fs-2xl);font-weight:600; }
+#craft-view .craft-group { font-size:var(--fs-sm);color:var(--dim);font-weight:400;margin-left:var(--space-2); }
+#craft-view .craft-about { margin:var(--space-1) 0 var(--space-2);color:var(--text); }
+#craft-view .craft-line { font-size:var(--fs-md);margin:var(--space-1) 0;display:flex;gap:var(--space-2);align-items:baseline; }
+#craft-view .craft-dot { width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block; }
+#craft-view .craft-dot.ok { background:var(--green); }
+#craft-view .craft-dot.off { background:var(--border); }
+#craft-view .craft-dim { color:var(--dim);font-size:var(--fs-sm); }
+#craft-view .craft-err { color:var(--red);font-size:var(--fs-sm);margin-top:var(--space-1); }
+#craft-view .craft-actions { margin-top:var(--space-2);display:flex;gap:var(--space-2); }
+#craft-view .craft-actions:empty { display:none; }
+#craft-view .craft-files-head { font-weight:600;margin:var(--space-2) 0;display:flex;gap:var(--space-2);align-items:baseline;flex-wrap:wrap; }
+#craft-view .craft-note { color:var(--dim);padding:var(--space-5);text-align:center; }
+#craft-view .craft-open-bar { display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2); }
+#craft-view .craft-frame { flex:1;min-height:420px;border:1px solid var(--border);border-radius:var(--radius-md); }

@@ -162,7 +162,9 @@ class Proxy(unittest.TestCase):
                              "gridcraft": {"label": "GridCraft", "native": [".gridcraft"],
                                            "cli": {"path": bad, "tag": "v1", "mcp_tools": 2}}}},
                   open(os.path.join(self.home, "tools", "state.json"), "w"))
-        env = dict(os.environ, AMUX_HOME=self.home, AMUX_SESSION="tester", TMPDIR="/tmp", AMUX_TOOLS_CALL_TIMEOUT_S="2")
+        self.craft = os.path.realpath(tempfile.mkdtemp())
+        env = dict(os.environ, AMUX_HOME=self.home, AMUX_SESSION="tester", TMPDIR="/tmp", AMUX_TOOLS_CALL_TIMEOUT_S="2",
+                   AMUX_CRAFT_DIR=self.craft)
         self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "mcp_proxy.py")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, env=env, cwd=self.work)
         self.n = 0
@@ -202,7 +204,9 @@ class Proxy(unittest.TestCase):
         r, out = self.call("craft_call", {"app": "figcraft", "tool": "echo", "arguments": {"x": 1}})
         got = json.loads(out)
         self.assertEqual(got["args"], {"name": "echo", "arguments": {"x": 1}})
-        self.assertEqual(set(got["roots"]), {self.work}, "the app is confined to the worker's own folder")
+        self.assertEqual(set(got["roots"]), {self.work, os.path.join(self.craft, "figcraft")},
+                         "the app is confined to the worker's own folder and its shared Craft folder")
+        self.assertEqual(json.loads(apps)[0]["folder"], os.path.join(self.craft, "figcraft"))
         r, out = self.call("craft_call", {"app": "deckcraft", "tool": "x"})
         self.assertTrue(r["isError"])
         self.assertIn("not installed", out)

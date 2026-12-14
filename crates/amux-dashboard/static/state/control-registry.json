@@ -1332,6 +1332,36 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_craftEnter": {
+      "kind": "command._craftEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftFiles": {
+      "kind": "command._craftFiles",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftPanel": {
+      "kind": "command._craftPanel",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftRender": {
+      "kind": "command._craftRender",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_craftSelect": {
+      "kind": "command._craftSelect",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_createAndLaunchPin": {
       "kind": "command._createAndLaunchPin",
       "feedback_required": true,

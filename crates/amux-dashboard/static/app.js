@@ -37155,6 +37155,98 @@ async function _toolMount(data, body, tool) {
   _toolSess = s;
 }
 
+
+// CRAFT TAB (owner 2026-12-14: "Create a global tab called Craft and indicate
+// that it's all the apps from that repo. And make sub tabs for each app").
+// Every app in tools/registry.json, from GET /api/tools: whether its browser
+// build and its worker tools (CLI + MCP) are installed and at which version,
+// the app itself when its browser build is installed, and its shared folder
+// (~/Craft/<id>), which workers write through the craft MCP proxy. A file
+// there opens in the app through the file viewer's bridge (_toolMount).
+let _craftSel = null;
+try { _craftSel = localStorage.getItem('amux_craft_app'); } catch (e) { console.warn('[craft] no saved sub-tab', e); }
+async function _craftEnter() {
+  const body = document.getElementById('craft-body');
+  if (!body) return;
+  if (!_toolsCache) body.innerHTML = '<div class="craft-note">Loading…</div>';
+  const tools = await _toolsList(true);
+  _craftRender(tools);
+}
+function _craftRender(tools) {
+  const tabs = document.getElementById('craft-tabs');
+  const body = document.getElementById('craft-body');
+  if (!tabs || !body) return;
+  const apps = (tools || []).filter(t => t.registered !== false);
+  if (!apps.length) {
+    tabs.innerHTML = '';
+    body.innerHTML = '<div class="craft-note">No apps yet: the installer (scripts/tools/sync.py, every 2 hours) has not run on this machine.</div>';
+    return;
+  }
+  if (!_craftSel || !apps.some(a => a.id === _craftSel)) _craftSel = apps[0].id;
+  tabs.innerHTML = apps.map(a => '<button type="button" role="tab" class="craft-tab' + (a.id === _craftSel ? ' active' : '') +
+    (a.web || a.cli ? '' : ' craft-tab-pending') + '" data-app="' + esc(a.id) + '" aria-selected="' + (a.id === _craftSel) +
+    '" onclick="_craftSelect(\'' + esc(a.id) + '\')">' + esc(a.label || a.id) + '</button>').join('');
+  const cur = tabs.querySelector('.craft-tab.active');
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  _craftPanel(apps.find(a => a.id === _craftSel));
+}
+function _craftSelect(id) {
+  _craftSel = id;
+  try { localStorage.setItem('amux_craft_app', id); } catch (e) { console.warn('[craft] sub-tab not saved', e); }
+  _craftRender(_toolsCache);
+}
+function _craftPanel(a) {
+  const body = document.getElementById('craft-body');
+  const repo = a.repo || ('storytold/' + a.id);
+  const line = (ok, what, detail) => '<div class="craft-line"><span class="craft-dot ' + (ok ? 'ok' : 'off') + '"></span><b>' + what + ':</b> ' + detail + '</div>';
+  const pend = (a.pending || []).length;
+  const notBuilt = 'not built yet. amux builds it from ' + esc(repo) + ' on GitHub every 6 hours and installs it within 2 hours of the build' + (pend ? ' (a build for the newest release is pending)' : '') + '.';
+  const web = a.web ? 'installed, ' + esc(a.web_tag || '') : notBuilt;
+  const cli = a.cli ? 'installed, ' + esc(a.cli_tag || '') + (a.mcp_tools ? ', ' + a.mcp_tools + ' tools through the craft MCP server' : '') : notBuilt;
+  const errs = (a.errors || []).map(e => '<div class="craft-err">' + esc(String(e)) + '</div>').join('');
+  body.innerHTML =
+    '<div class="craft-intro">Craft holds every app from the <a href="https://github.com/storytold" target="_blank" rel="noopener">storytold</a> repos. amux builds each one, keeps it current as its repo changes, opens it here, and gives your workers its tools.</div>' +
+    '<div class="craft-app">' +
+      '<div class="craft-name">' + esc(a.label || a.id) + ' <span class="craft-group">' + esc(a.group || '') + '</span></div>' +
+      (a.about ? '<div class="craft-about">' + esc(a.about) + '</div>' : '') +
+      line(a.web, 'In amux', web) + line(a.cli, 'For workers', cli) +
+      (a.upstream && a.upstream.tag ? '<div class="craft-line craft-dim">Newest release: ' + esc(a.upstream.tag) + ' · <a href="https://github.com/' + esc(repo) + '" target="_blank" rel="noopener">' + esc(repo) + '</a></div>' : '') +
+      errs +
+      '<div class="craft-actions">' + (a.web ? '<button type="button" class="btn primary" onclick="_craftOpen(\'' + esc(a.id) + '\')">Open ' + esc(a.label || a.id) + '</button>' : '') + '</div>' +
+    '</div>' +
+    '<div class="craft-files-head">Files <span class="craft-dim">' + esc(a.folder || '') + '</span></div>' +
+    '<div id="craft-files" class="craft-files"></div>';
+  _craftFiles(a);
+}
+async function _craftFiles(a) {
+  const box = document.getElementById('craft-files');
+  if (!box || !a.folder) return;
+  let data = null;
+  try {
+    const r = await fetch(API + '/api/ls?path=' + encodeURIComponent(a.folder), { headers: _authHeaders() });
+    if (r.ok) data = await r.json();
+  } catch (e) { console.warn('[craft] folder not listed', a.folder, e); }
+  if (_craftSel !== a.id || !document.getElementById('craft-files')) return;
+  box.innerHTML = '';
+  const entries = (data && Array.isArray(data.entries)) ? data.entries : [];
+  if (!entries.length) {
+    box.appendChild(_feEmptyRow('No files yet. A worker saves here through the craft tools' + (a.web ? ', or open ' + (a.label || a.id) + ' and save one.' : '.')));
+    return;
+  }
+  const opts = { openDir: p => { switchView('files'); loadFiles(p); }, openFile: openFilePreview, singleClickOpens: true };
+  for (const e of entries) box.appendChild(_feBuildRow(e, a.folder, 0, '', opts));
+  _fselApply();
+}
+// The app on its own (no file): its browser build fills the panel.
+function _craftOpen(id) {
+  const a = (_toolsCache || []).find(t => t.id === id);
+  const body = document.getElementById('craft-body');
+  if (!a || !a.web_url || !body) return;
+  body.innerHTML = '<div class="craft-open-bar"><button type="button" class="btn" onclick="_craftRender(_toolsCache)">&#x2039; ' + esc(a.label || a.id) + '</button>' +
+    '<span class="craft-dim">Save to ' + esc(a.folder || '') + ' to keep a file here</span></div>' +
+    '<iframe class="file-tool-frame craft-frame" title="' + esc(a.label || a.id) + '" src="' + esc(a.web_url) + 'index.html"></iframe>';
+}
+
 function _renderFileBody(data, mode) {
   // A markdown file with its text is the editor (_mdxShow); anything else
   // puts the viewer's own panes back first.
@@ -50857,7 +50949,7 @@ function switchView(view) {
     ['email', 'email', 'flex'], ['connectors', 'connectors', 'flex'], ['draw', 'draw', 'flex'], ['vault', 'vault', 'flex'], ['tasks', 'tasks', 'flex'],
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
-    ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'],
+    ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['craft', 'craft', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
     const ve = document.getElementById(domId + '-view');
@@ -50913,6 +51005,7 @@ function switchView(view) {
   if (view === 'connectors') _connectorsTabLoad();
   if (view === 'policies') _polLoad();
   if (view === 'boxes') _boxEnter(); else if (typeof _boxLeave === 'function') _boxLeave();
+  if (view === 'craft') _craftEnter();
   if (view === 'photos') _photosEnter(); else if (typeof _photosLeave === 'function') _photosLeave();
   if (view !== 'map' && typeof _mapMeStop === 'function') _mapMeStop();   // live location only while the map is open
   else if (typeof _connOpenId !== 'undefined' && _connOpenId) _connClose();

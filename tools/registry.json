@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "Outside apps amux builds, installs, keeps current and hands to workers and the Files view. docs/design/external-tools.md. Each entry: repo (GitHub owner/name), track (latest-release: the newest release, nightly or stable, at the commit its tag names), cli (cargo package and binary), web (the script that writes the browser build's zip), mcp (the CLI's arguments for a headless MCP session; {read} and {write} are the worker's folders), native (the app's own file extensions: opened in it straight from Files), also (other extensions Files offers to open in it).",
+  "about": "Outside apps amux builds, installs, keeps current and hands to workers and the Files view. docs/design/external-tools.md. Each entry: repo (GitHub owner/name), track (latest-release: the newest release, nightly or stable, at the commit its tag names), cli (cargo package and binary), web (the script that writes the browser build's zip), mcp (the CLI's arguments for a headless MCP session; {read} and {write} are the worker's folders), native (the app's own file extensions: opened in it straight from Files), also (other extensions Files offers to open in it). Each app's files live in ~/Craft/<id> (AMUX_CRAFT_DIR), which the Craft tab lists and the worker proxy lets workers read and write.",
   "defaults": {
     "track": "latest-release",
     "mcp": ["mcp", "--headless", "--automation-read-root", "{read}", "--automation-write-root", "{write}"],
@@ -8,21 +8,21 @@
     "bridge": "craft-web-host"
   },
   "tools": {
-    "figcraft":      {"repo": "storytold/figcraft",      "label": "FigCraft",      "group": "design",   "native": [".figcraft"],      "also": [".fig", ".sketch", ".xd"]},
-    "vectorcraft":   {"repo": "storytold/vectorcraft",   "label": "VectorCraft",   "group": "design",   "native": [".vectorcraft"],   "also": [".svg"]},
-    "designcraft":   {"repo": "storytold/designcraft",   "label": "DesignCraft",   "group": "design",   "native": [".designcraft"],   "also": [".idml"]},
-    "effectcraft":   {"repo": "storytold/effectcraft",   "label": "EffectCraft",   "group": "video",    "native": [".effectcraft"],   "also": [".lottie"]},
-    "filmcraft":     {"mcp": ["mcp", "--headless"], "confined": false, "repo": "storytold/filmcraft",     "label": "FilmCraft",     "group": "video",    "native": [".filmcraft"],     "also": []},
-    "deckcraft":     {"repo": "storytold/deckcraft",     "label": "DeckCraft",     "group": "docs",     "native": [".deckcraft"],     "also": [".pptx", ".ppt"]},
-    "wordcraft":     {"repo": "storytold/wordcraft",     "label": "WordCraft",     "group": "docs",     "native": [".wordcraft"],     "also": [".docx", ".odt", ".rtf"]},
-    "gridcraft":     {"repo": "storytold/gridcraft",     "label": "GridCraft",     "group": "docs",     "native": [".gridcraft"],     "also": [".xlsx", ".xls", ".csv"]},
-    "pdfcraft":      {"repo": "storytold/pdfcraft",      "label": "PdfCraft",      "group": "docs",     "native": [".pdfcraft"],      "also": [".pdf"]},
-    "photocraft":    {"repo": "storytold/photocraft",    "label": "PhotoCraft",    "group": "image",    "native": [".photocraft"],    "also": [".psd", ".jpg", ".jpeg", ".png", ".webp"]},
-    "lightcraft":    {"mcp": ["mcp", "--headless"], "confined": false, "repo": "storytold/lightcraft",    "label": "LightCraft",    "group": "image",    "native": [".lightcraft"],    "also": [".dng"]},
-    "cadcraft":      {"repo": "storytold/cadcraft",      "label": "CADCraft",      "group": "other",    "native": [".cadcraft"],      "also": [".dxf"]},
-    "soundcraft":    {"repo": "storytold/soundcraft",    "label": "SoundCraft",    "group": "audio",    "native": [".soundcraft"],    "also": [".wav"]},
-    "loopcraft":     {"mcp": ["mcp"], "confined": false, "repo": "storytold/loopcraft",     "label": "LoopCraft",     "group": "audio",    "native": [".loopcraft"],     "also": []},
-    "materialcraft": {"repo": "storytold/materialcraft", "label": "MaterialCraft", "group": "other",    "native": [".materialcraft", ".mcmat"], "also": []},
-    "texturecraft":  {"repo": "storytold/texturecraft",  "label": "TextureCraft",  "group": "other",    "native": [".texturecraft", ".tcraft"], "also": []}
+    "figcraft": {"about": "Interface design and prototyping: frames, components, auto layout, click-through prototypes, code export.", "repo": "storytold/figcraft",      "label": "FigCraft",      "group": "design",   "native": [".figcraft"],      "also": [".fig", ".sketch", ".xd"]},
+    "vectorcraft": {"about": "Vector art: logos, icons and illustrations, exported as SVG, PDF and PNG.", "repo": "storytold/vectorcraft",   "label": "VectorCraft",   "group": "design",   "native": [".vectorcraft"],   "also": [".svg"]},
+    "designcraft": {"about": "Page and print layout: posters, one-pagers, letterhead, exported as PDF.", "repo": "storytold/designcraft",   "label": "DesignCraft",   "group": "design",   "native": [".designcraft"],   "also": [".idml"]},
+    "effectcraft": {"about": "Motion graphics and compositing: animated logos and lower thirds, exported as Lottie and video.", "repo": "storytold/effectcraft",   "label": "EffectCraft",   "group": "video",    "native": [".effectcraft"],   "also": [".lottie"]},
+    "filmcraft": {"mcp": ["mcp", "--headless"], "confined": false, "about": "Nonlinear video editing: a multi-track timeline with keyframes, exported as MP4, WebM and ProRes.", "repo": "storytold/filmcraft",     "label": "FilmCraft",     "group": "video",    "native": [".filmcraft"],     "also": []},
+    "deckcraft": {"about": "Presentations: slides, opened from and saved as PowerPoint too.", "repo": "storytold/deckcraft",     "label": "DeckCraft",     "group": "docs",     "native": [".deckcraft"],     "also": [".pptx", ".ppt"]},
+    "wordcraft": {"about": "Word processing: documents with tracked changes and comments, opened from and saved as Word too.", "repo": "storytold/wordcraft",     "label": "WordCraft",     "group": "docs",     "native": [".wordcraft"],     "also": [".docx", ".odt", ".rtf"]},
+    "gridcraft": {"about": "Spreadsheets: formulas and charts, opened from and saved as Excel and CSV too.", "repo": "storytold/gridcraft",     "label": "GridCraft",     "group": "docs",     "native": [".gridcraft"],     "also": [".xlsx", ".xls", ".csv"]},
+    "pdfcraft": {"about": "PDF reading and editing: annotations, comments, forms and signatures.", "repo": "storytold/pdfcraft",      "label": "PdfCraft",      "group": "docs",     "native": [".pdfcraft"],      "also": [".pdf"]},
+    "photocraft": {"about": "Photo editing: layers, masks and adjustments, opened from Photoshop files too.", "repo": "storytold/photocraft",    "label": "PhotoCraft",    "group": "image",    "native": [".photocraft"],    "also": [".psd", ".jpg", ".jpeg", ".png", ".webp"]},
+    "lightcraft": {"mcp": ["mcp", "--headless"], "confined": false, "about": "Non-destructive photo development from raw files.", "repo": "storytold/lightcraft",    "label": "LightCraft",    "group": "image",    "native": [".lightcraft"],    "also": [".dng"]},
+    "cadcraft": {"about": "Computer-aided design and drafting, opened from DXF too.", "repo": "storytold/cadcraft",      "label": "CADCraft",      "group": "other",    "native": [".cadcraft"],      "also": [".dxf"]},
+    "soundcraft": {"about": "A digital audio workstation: record, arrange and mix.", "repo": "storytold/soundcraft",    "label": "SoundCraft",    "group": "audio",    "native": [".soundcraft"],    "also": [".wav"]},
+    "loopcraft": {"mcp": ["mcp"], "confined": false, "about": "Music production and beat making.", "repo": "storytold/loopcraft",     "label": "LoopCraft",     "group": "audio",    "native": [".loopcraft"],     "also": []},
+    "materialcraft": {"about": "Node-based material design for 3D.", "repo": "storytold/materialcraft", "label": "MaterialCraft", "group": "other",    "native": [".materialcraft", ".mcmat"], "also": []},
+    "texturecraft": {"about": "3D texture painting.", "repo": "storytold/texturecraft",  "label": "TextureCraft",  "group": "other",    "native": [".texturecraft", ".tcraft"], "also": []}
   }
 }

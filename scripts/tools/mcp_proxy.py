@@ -60,6 +60,22 @@ def roots():
     return out
 
 
+def craft_dir(tid):
+    """The app's shared folder: the owner sees it in the Craft tab
+    (AMUX_CRAFT_DIR/<id>, default ~/Craft/<id>)."""
+    return os.path.realpath(os.path.join(craft_base(), tid))
+
+
+def craft_base():
+    """AMUX_CRAFT_DIR; else ~/Craft for the real amux home and <AMUX_HOME>/craft
+    for any other (tests), as api/tools.rs craft_dir does."""
+    if os.environ.get("AMUX_CRAFT_DIR"):
+        return os.environ["AMUX_CRAFT_DIR"]
+    home = os.path.expanduser("~")
+    real = os.path.realpath(AMUX_HOME) == os.path.realpath(os.path.join(home, ".amux"))
+    return os.path.join(home, "Craft") if real else os.path.join(AMUX_HOME, "craft")
+
+
 def installed():
     try:
         st = json.load(open(STATE))
@@ -99,6 +115,10 @@ class App:
         # refuse to start (12-14: FilmCraft, LightCraft, LoopCraft).
         if "{read}" not in registry_args(self.tid):
             return argv
+        # The app's shared folder, so a worker can save where the owner looks.
+        shared = craft_dir(self.tid)
+        os.makedirs(shared, exist_ok=True)
+        rs = rs + [shared]
         # Every extra root is readable and writable, as the worker's own folder is.
         for extra in rs[1:]:
             argv += ["--automation-read-root", extra, "--automation-write-root", extra]
@@ -219,8 +239,9 @@ TOOLS = [
     {"name": "craft_apps",
      "description": "The outside design, document, image, audio and video apps installed on this machine "
                     "(FigCraft, VectorCraft, DeckCraft, WordCraft, PdfCraft, FilmCraft, ...): each one's id, what it "
-                    "is for, the file extensions it opens, and its version. Each runs headless on files in your own "
-                    "folder; the owner sees the same files in the amux Files view and can open them in the app there.",
+                    "is for, the file extensions it opens, its version, and its shared `folder`. Each runs headless on "
+                    "files in your own folder and in its shared folder. Save work meant for the owner in the shared "
+                    "folder: the owner sees it in the amux Craft tab and opens it in the app there.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "craft_tools",
      "description": "One app's tools (names and a line each). Pass `tool` for that tool's full description and "
@@ -256,7 +277,8 @@ def handle_call(name, args):
             inst = installed()
             out = [{"id": k, "label": v.get("label"), "group": v.get("group"),
                     "opens": (v.get("native") or []) + (v.get("also") or []),
-                    "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools")}
+                    "version": (v.get("cli") or {}).get("tag"), "tools": (v.get("cli") or {}).get("mcp_tools"),
+                    "folder": craft_dir(k)}
                    for k, v in sorted(inst.items())]
             note = "" if out else " None installed yet: scripts/tools/sync.py installs them."
             return text(json.dumps(out, indent=1) + note)

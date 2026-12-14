@@ -35,14 +35,53 @@ fn valid_id(id: &str) -> bool {
 /// GET /api/tools: every app the installer knows, with what it opens and
 /// whether its browser build and CLI are installed. `measured: false` when
 /// the installer has never run, so an empty list is never read as "none".
+/// The registry the installer last copied in (`lib/registry.json`): every app
+/// amux tracks, built or not, so the Craft tab can say which are not built yet.
+fn read_registry() -> Option<Value> {
+    let text = std::fs::read_to_string(tools_root().join("lib/registry.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Where an app's files live, shared by the owner (the Craft tab) and workers
+/// (the craft MCP proxy grants it): `$AMUX_CRAFT_DIR/<id>`; else ~/Craft/<id>
+/// for the real amux home (~/.amux), and `<AMUX_HOME>/craft/<id>` for any
+/// other, so a test server never writes into the owner's ~/Craft.
+/// scripts/tools/mcp_proxy.py and sync.py resolve it the same way.
+pub fn craft_dir(id: &str) -> PathBuf {
+    if let Some(base) = std::env::var("AMUX_CRAFT_DIR").ok().filter(|v| !v.trim().is_empty()) {
+        return PathBuf::from(base).join(id);
+    }
+    let home = dirs_home();
+    let amux = crate::config::amux_home();
+    if amux == home.join(".amux") { home.join("Craft").join(id) } else { amux.join("craft").join(id) }
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("/"))
+}
+
 async fn list() -> Response {
-    let Some(state) = read_state() else {
+    let registry = read_registry();
+    let Some(mut state) = read_state().or_else(|| registry.as_ref().map(|_| json!({"measured": true, "tools": {}}))) else {
         return Json(json!({
             "measured": false, "n_considered": 0, "tools": [],
             "why_unmeasured": "the installer has not run on this machine (scripts/tools/sync.py; ~/.amux/tools/state.json is missing)",
         }))
         .into_response();
     };
+    // Every registry app is listed; one the installer has not reached yet reads
+    // as not built rather than missing.
+    let reg_tools = registry.as_ref().and_then(|r| r.get("tools")).and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(map) = state.get_mut("tools").and_then(Value::as_object_mut) {
+        for (id, rt) in &reg_tools {
+            let e = map.entry(id.clone()).or_insert_with(|| json!({"verdict": "tool_not_installed"}));
+            for k in ["label", "group", "native", "also", "repo"] {
+                if e.get(k).is_none() {
+                    if let Some(v) = rt.get(k) { e[k] = v.clone(); }
+                }
+            }
+        }
+    }
     let mut tools = Vec::new();
     if let Some(map) = state.get("tools").and_then(Value::as_object) {
         for (id, t) in map {
@@ -56,6 +95,10 @@ async fn list() -> Response {
             let errors: Vec<&Value> = [t.get("cli_error"), t.get("web_error")].into_iter().flatten().collect();
             tools.push(json!({
                 "id": id,
+                "about": reg_tools.get(id).and_then(|r| r.get("about")),
+                "repo": t.get("repo"),
+                "registered": reg_tools.contains_key(id),
+                "folder": craft_dir(id).to_string_lossy(),
                 "label": t.get("label"),
                 "group": t.get("group"),
                 "native": t.get("native").cloned().unwrap_or(json!([])),
@@ -80,6 +123,7 @@ async fn list() -> Response {
         "n_considered": tools.len(),
         "checked_at": state.get("checked_at"),
         "mcp_registered": state.get("mcp_registered"),
+        "registry": registry.is_some(),
         "tools": tools,
     }))
     .into_response()
