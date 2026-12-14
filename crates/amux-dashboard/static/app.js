@@ -807,7 +807,15 @@ function toggleTheme(checked) {
       } catch (e) {}
     }
     themeSyncPending();
-    if (p.ui_theme && !saved && themeById(p.ui_theme)) themeActivate(p.ui_theme, { local: true });
+    // The account's theme wins on every device. It used to apply only where
+    // the device had none saved, so a Mac app window kept an old amux Light
+    // while the browser showed the chosen Ayu Light: two terminal colors for
+    // one owner (2026-12-14, "why are these colors different").
+    const local = localStorage.getItem(_THEME_KEY);
+    if (p.ui_theme && p.ui_theme !== local && _themePreviewing === null && themeById(p.ui_theme)) {
+      console.info('[theme] adopted the account theme', p.ui_theme, 'over this device\'s', local || '(none)', '(verdict=theme_account_adopted)');
+      themeActivate(p.ui_theme, { local: true });
+    }
   }).catch(() => {});
 })();
 
