@@ -3598,6 +3598,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <button class="peek-tab" id="peek-tab-files" onclick="peekSession&&_browseWorkerFiles(peekSession,'peek-tab')" title="Open this worker's directory in Files (the same as clicking its path)"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
     <button class="peek-tab" id="peek-tab-outbound" onclick="setPeekTab('outbound')" title="Every message this worker wants to send outside, to approve, edit or discard: the Outbound tab, for this worker"><span class="tab-ico">&#x27A4;</span><span class="tab-lbl">Outbound</span><span class="peek-tab-count" id="peek-tab-outbound-count"></span></button>
     <button class="peek-tab" id="peek-tab-artifacts" onclick="setPeekTab('artifacts')" title="The decks, PDFs, pages and images this worker made"><span class="tab-ico">&#x1F4C4;</span><span class="tab-lbl">Artifacts</span></button>
+    <button class="peek-tab" id="peek-tab-apps" onclick="setPeekTab('apps')" title="The apps aligned to this worker: its HTML apps, apps inside amux and public apps and files. Assign one in Apps"><span class="tab-ico">&#x25A4;</span><span class="tab-lbl">Apps</span><span class="peek-tab-count" id="peek-tab-apps-count"></span></button>
     <button class="peek-tab" id="peek-tab-simple" onclick="setPeekTab('simple')" title="Translate this worker's output — plain English by default, or your own prompt"><span class="tab-ico">◍</span><span class="tab-lbl">Translate</span></button>
     <button class="peek-tab" id="peek-tab-chat" onclick="setPeekTab('chat')" title="Chat about this worker's work: ask its status in plain language and direct it"><span class="tab-ico">&#128172;</span><span class="tab-lbl">Chat</span></button>
     <button class="peek-tab" id="peek-tab-converse" onclick="setPeekTab('converse')" title="Talk with this worker hands-free by voice; every conversation is logged to replay and expires automatically"><span class="tab-ico">&#x1F399;</span><span class="tab-lbl">Converse</span></button>
@@ -3977,6 +3978,10 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   </div>
   <div id="peek-artifacts-panel" class="peek-tasks-panel" style="padding:0;gap:0;flex-direction:column;">
     <div id="art-peek" class="art-root" data-where="peek"></div>
+  </div>
+  <!-- A worker's own apps: Apps entries whose worker is this one (app.js _peekApps*). -->
+  <div id="peek-apps-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
+    <div id="peek-apps-list" class="wapp-list"></div>
   </div>
   <div id="peek-intent-panel" class="peek-tasks-panel" style="padding:0;gap:0;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div id="peek-msg-convs" class="peek-msg-convs"></div>

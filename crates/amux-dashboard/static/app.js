@@ -18297,6 +18297,12 @@ function setPeekTab(tab) {
     if (tab === 'artifacts') { artP.classList.add('active'); _art.peek.retries = 0; _artLoad('peek'); }
     else artP.classList.remove('active');
   }
+  document.getElementById('peek-tab-apps')?.classList.toggle('active', tab === 'apps');
+  const appsP = document.getElementById('peek-apps-panel');
+  if (appsP) {
+    if (tab === 'apps') { appsP.classList.add('active'); _peekAppsLoad(); }
+    else appsP.classList.remove('active');
+  }
   const messages = document.getElementById('peek-messages-panel');
   if (tab === 'messages') { messages.classList.add('active'); _peekMessagesLoad(); }
   else { messages.classList.remove('active'); }
@@ -26671,10 +26677,10 @@ const _PEEK_TAB_ITEMS = {
   chat: '.chat-msg', schedules: '.sx-row, .sx-fleet-run', messages: '.pm-row', logs: '.wlog-row',
   commits: '.commits-item', shell: '.peek-shell-card', issues: '.peek-issue-item', dictation: '.dict-row', intent: '.home-row',
   scope: '.worker-config-row', cost: '.cost-row, .cost-day', tasks: '.board-card, .peek-issue-item',
-  artifacts: '.art-card', outbound: '.ob-row',
+  artifacts: '.art-card', outbound: '.ob-row', apps: '.wapp-row',
 };
 const _PEEK_TAB_LABELS = { chat: 'chat', schedules: 'schedules and runs', messages: 'messages', logs: 'logs',
-  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', outbound: 'outbound' };
+  commits: 'commits', shell: 'shell runs', issues: 'board', dictation: 'dictation', scope: 'settings', tasks: 'tasks', intent: 'conversations', computer: 'computer use', artifacts: 'artifacts', outbound: 'outbound', apps: 'apps' };
 let _peekTabIdx = -1, _peekTabObs = null, _peekTabObsRoot = null, _peekTabApplying = false, _peekTabTimer = 0;
 function _peekTabName() { return document.getElementById('peek-overlay')?.dataset.peekTab || 'terminal'; }
 function _peekTabRoot(tab = _peekTabName()) {
@@ -75528,8 +75534,15 @@ const _PUB_EMPTY = {
 function _pubName(l) {
   return l.title || (l.file ? l.file.split('/').pop() : 'Port ' + l.port);
 }
-// What a worker (not you) asked for carries its name as a chip.
+// The app's worker carries its name as a chip: the one assigned in Apps, else
+// the worker that published it (public_links.rs Link::worker_of). An app you
+// added has none until you assign one.
 function _pubWorker(l) {
+  if (l.worker !== undefined) return l.worker || '';
+  const c = l.created_by || '';
+  return c && c !== 'owner' && !c.startsWith('member:') ? c : '';
+}
+function _pubPublisher(l) {
   const c = l.created_by || '';
   return c && c !== 'owner' && !c.startsWith('member:') ? c : '';
 }
@@ -75567,8 +75580,9 @@ function _pubStatus(l) {
 }
 function _pubCard(l) {
   const id = escJs(l.id), name = esc(_pubName(l)), worker = _pubWorker(l);
-  const chip = worker ? '<span class="pub-chip">' + esc(worker) + '</span>' : '';
-  const by = ' &middot; by ' + (worker ? esc(worker) : 'you');
+  const chip = worker ? '<span class="pub-chip">' + esc(worker) + '</span>'
+    : '<span class="pub-chip pub-chip-none" title="Assign a worker from this card\'s menu">No worker</span>';
+  const by = ' &middot; by ' + (_pubPublisher(l) ? esc(_pubPublisher(l)) : 'you');
   const internal = l.kind === 'internal';
   const link = _pubAddr(l), shown = l.short_path || link;
   const linkHtml = internal ? esc(shown) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(shown) + '</a>';
@@ -75626,6 +75640,7 @@ function _pubMenu(e, id) {
   m.innerHTML = item('open', '&#x2197;', internal ? 'Open' : 'Open link')
     + item('copy', '&#x2398;', internal ? 'Copy address' : 'Copy link')
     + item('rename', (_icon('pencil')), 'Name and address')
+    + item('worker', '&#x2699;', _pubWorker(l) ? 'Change worker' : 'Assign worker')
     + '<div class="card-menu-sep"></div>' + item('remove', (_icon('x')), internal ? 'Remove from Apps' : 'Turn off');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-act]');
@@ -75638,6 +75653,7 @@ function _pubMenu(e, id) {
     }
     else if (it.dataset.act === 'copy') _copyTextWithToast(_pubAbs(_pubAddr(l)), internal ? 'Address copied: it opens for you, signed in' : 'Link copied');
     else if (it.dataset.act === 'rename') _pubRename(id);
+    else if (it.dataset.act === 'worker') _pubAssignWorker(id);
     else if (it.dataset.act === 'remove') _pubRevoke(id);
   });
   document.body.appendChild(m);
@@ -75712,6 +75728,69 @@ async function _pubRename(id) {
     showToast('Renamed: ' + (internal ? (d.app_path || d.id) : (d.url || d.path)));
   } catch (e) { showToast('Not renamed: ' + e.message); }
   _pubList();
+}
+// Align an app to a worker, so it shows in that worker's Apps tab. Empty goes
+// back to the worker that published it.
+async function _pubAssignWorker(id) {
+  const l = _pubLinks.find(x => x.id === id);
+  if (!l) return;
+  const pub = _pubPublisher(l);
+  const name = await showPrompt('Worker for ' + _pubName(l) + '. It shows in that worker\'s Apps tab.'
+    + (pub ? ' Leave empty for ' + pub + ', which published it.' : ''), 'worker name', _pubWorker(l));
+  if (name == null) return;
+  const want = String(name).trim();
+  if (want && !(sessions || []).some(s => s.name === want)) { showToast('No worker named ' + want); return; }
+  try {
+    const d = await _pubAsPerson('assign a worker', () => _pubFetch('/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ worker: want }) }));
+    showToast(d.worker ? 'Worker: ' + d.worker : 'No worker');
+  } catch (e) { showToast('Not changed: ' + e.message); }
+  _pubList();
+  if (peekSession && _peekTab === 'apps') _peekAppsLoad();
+}
+// A worker's Apps tab: its HTML apps (/api/pages) and its Apps links
+// (/api/page-links), the same entries as the Apps view, filtered by worker.
+let _peekAppsGen = 0;
+async function _peekAppsLoad() {
+  const sess = peekSession, gen = ++_peekAppsGen;
+  const box = document.getElementById('peek-apps-list');
+  if (!sess || !box) return;
+  let pages = [], links = [], err = '';
+  try {
+    const [pr, lr] = await Promise.all([
+      fetch(API + '/api/pages', { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error('apps: HTTP ' + r.status))),
+      fetch(API + '/api/page-links', { headers: _authHeaders() }).then(r => r.ok ? r.json() : Promise.reject(new Error('links: HTTP ' + r.status))),
+    ]);
+    pages = (pr.pages || []).filter(p => p.worker === sess);
+    links = (lr.links || []).filter(l => _pubWorker(l) === sess);
+    _pubLinks = lr.links || _pubLinks;
+  } catch (e) { err = e.message || String(e); }
+  if (gen !== _peekAppsGen || _peekStale(sess, 'apps')) return;
+  const n = pages.length + links.length;
+  const badge = document.getElementById('peek-tab-apps-count');
+  if (badge) badge.textContent = !err && n ? String(n) : '';
+  if (err) { box.innerHTML = '<div class="wapp-empty">Could not load apps: ' + esc(err) + '</div>'; return; }
+  if (!n) {
+    box.innerHTML = '<div class="wapp-empty"><b>No apps for ' + esc(sess) + '.</b> An app this worker publishes shows here. '
+      + 'To align another app, open <a href="#" onclick="event.preventDefault();closePeek();switchView(\'pages\')">Apps</a> and pick Assign worker from its &#x22EE; menu.</div>';
+    return;
+  }
+  const kindOf = l => l.kind === 'internal' ? 'Inside amux' : l.kind === 'file' ? 'Public file' : 'Public app';
+  const row = (name, kind, meta, open, extra) => `<div class="wapp-row"><div class="wapp-main"><b>${name}</b>`
+    + `<span class="ui-help">${kind}${meta ? ' &middot; ' + meta : ''}</span></div>${extra || ''}${open}</div>`;
+  const html = pages.map(p => row(esc(p.title || p.name), 'HTML app', esc(p.url || ''),
+      `<button class="btn" onclick="closePeek();switchView('pages');_pagesOpen('${escJs(p.name)}')">Open</button>`))
+    .concat(links.map(l => {
+      const href = l.kind === 'internal' ? '' : _pubAddr(l);
+      const where = l.file ? esc(l.file) : 'port ' + esc(String(l.port));
+      const meta = (href ? '<a class="pub-url" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(href) + '</a> &middot; ' : '') + where
+        + (l.pending ? ' &middot; <span class="pub-pending-note">waiting for your approval</span>' : '');
+      const open = l.pending ? '' : l.kind === 'internal'
+        ? `<button class="btn" onclick="closePeek();switchView('pages');_pubOpenInternal('${escJs(l.id)}')">Open</button>`
+        : `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener">Open &#x2197;</a>`;
+      const change = `<button class="btn" title="Align this app to another worker" onclick="_pubAssignWorker('${escJs(l.id)}')">Change worker</button>`;
+      return row(esc(_pubName(l)), kindOf(l), meta, open, change);
+    }));
+  box.innerHTML = html.join('');
 }
 async function _pubApprove(id) {
   const l = _pubLinks.find(x => x.id === id);

@@ -88,9 +88,24 @@ pub(crate) struct Link {
     /// opaque-origin sandbox (public_origin.rs), instead of under `/pub/<id>/`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub origin: bool,
+    /// The worker the owner aligned this app to, from Apps. Empty: the worker
+    /// that published it ([`Link::worker_of`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub worker: String,
 }
 
 impl Link {
+    /// The worker this app belongs to: the one the owner assigned, else the
+    /// worker that published it. Empty for an app a person added in Apps and
+    /// never assigned, which Apps shows as "No worker" (Ethan, 2026-12-14:
+    /// a worker's detail view lists its apps, so every app needs a worker).
+    pub(crate) fn worker_of(&self) -> &str {
+        if !self.worker.is_empty() {
+            return &self.worker;
+        }
+        let c = self.created_by.as_str();
+        if c.is_empty() || c == "owner" || c.starts_with("member:") { "" } else { c }
+    }
     pub(crate) fn is_public(&self) -> bool {
         self.kind == "app" || self.kind == "file"
     }
@@ -394,6 +409,7 @@ fn link_json(home: &Path, l: &Link) -> Value {
     json!({
         "id": l.id, "kind": l.kind, "port": l.port, "file": l.path, "title": l.title,
         "created_by": l.created_by, "created_at": l.created_at,
+        "worker": l.worker_of(),
         "public": l.is_public(),
         "pending": l.is_pending(),
         "approved_by": l.approved_by,
@@ -629,7 +645,7 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, bo
     let api_allow = if person.is_some() { api_requested.clone() } else { Vec::new() };
     let link = Link {
         id, kind: kind.clone(), port, path, title, created_by: created_by.clone(), created_at: crate::config::now_f64() as i64, approved_by,
-        aliases: Vec::new(),
+        aliases: Vec::new(), worker: String::new(),
         app_token_sha256: minted.as_ref().map(|(_, h)| h.clone()).unwrap_or_default(),
         api_requested, api_allow,
         origin: body.origin,
@@ -840,25 +856,57 @@ pub(crate) async fn new_app_token(State(state): State<AppState>, headers: Header
 
 #[derive(Deserialize)]
 pub(crate) struct RenameBody {
-    id: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    worker: Option<String>,
+}
+
+/// `PATCH /api/page-links/<id>` with `{"worker": "<name>"}`: align the app to
+/// a worker, so it shows in that worker's Apps tab. `""` goes back to the
+/// worker that published it. The worker must exist.
+fn assign_worker(home: &Path, id: &str, person: &str, worker: &str) -> Response {
+    let w = worker.trim();
+    if !w.is_empty() && !(super::super::session_verbs::valid_session_name(w) && home.join("sessions").join(format!("{w}.env")).is_file()) {
+        return bad(StatusCode::BAD_REQUEST, "no worker by that name");
+    }
+    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut links = load(home);
+    let Some(link) = links.iter_mut().find(|l| l.id == id) else {
+        return bad(StatusCode::NOT_FOUND, "no such link");
+    };
+    let from = link.worker_of().to_string();
+    link.worker = w.to_string();
+    let out = link_json(home, link);
+    if let Err(e) = save(home, &links) {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, &format!("could not save: {e}"));
+    }
+    tracing::warn!(id = %id, from = %from, to = %out["worker"].as_str().unwrap_or(""), by = %person,
+        measured = true, n_considered = 1, verdict = "app_worker_assigned", "an Apps link was aligned to a worker");
+    Json(out).into_response()
 }
 
 /// `PATCH /api/page-links/<id>` with `{"id": "<new name>"}`: give a link the
 /// name its address shows. Only a person may: a public link's name is how
 /// anyone opens it, so a worker cannot choose or change it. The old name
-/// stays as an alias and redirects to the new one.
+/// stays as an alias and redirects to the new one. `{"worker": ...}` assigns
+/// its worker instead ([`assign_worker`]), also a person's call only.
 pub(crate) async fn rename(State(state): State<AppState>, headers: HeaderMap, AxPath(id): AxPath<String>, body: Option<Json<RenameBody>>) -> Response {
     let Some(person) = person_of(&state, &headers) else {
         tracing::warn!(id = %id, measured = true, n_considered = 1, verdict = "public_link_rename_refused",
             "a link rename came from something other than a signed-in person");
         return bad(StatusCode::FORBIDDEN, "only the owner, signed in to the dashboard, can rename an Apps link");
     };
-    let Some(Json(body)) = body else { return bad(StatusCode::BAD_REQUEST, "send {\"id\": \"<new name>\"}") };
-    let new = body.id.trim().to_ascii_lowercase();
+    let Some(Json(body)) = body else { return bad(StatusCode::BAD_REQUEST, "send {\"id\": \"<new name>\"} or {\"worker\": \"<name>\"}") };
+    let home = crate::config::amux_home();
+    if let Some(w) = body.worker.as_deref() {
+        return assign_worker(&home, &id, &person, w);
+    }
+    let Some(new) = body.id.as_deref() else { return bad(StatusCode::BAD_REQUEST, "send {\"id\": \"<new name>\"} or {\"worker\": \"<name>\"}") };
+    let new = new.trim().to_ascii_lowercase();
     if !valid_id(&new) || RESERVED_NAMES.contains(&new.as_str()) {
         return bad(StatusCode::BAD_REQUEST, "a name is 3 to 64 lowercase letters, digits and hyphens, not starting or ending with a hyphen");
     }
-    let home = crate::config::amux_home();
     let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut links = load(&home);
     let Some(i) = links.iter().position(|l| l.id == id) else {
@@ -1189,6 +1237,37 @@ mod tests {
         }
         assert!(g.contains("unless the owner names that host"), "{g}");
         assert!(g.contains("goes into the app itself"), "password and feedback live in the app: {g}");
+    }
+
+    /// Ethan, 2026-12-14: a worker's detail view has an Apps tab, so every app
+    /// names its worker. The publisher is the default; a person's assignment
+    /// wins; an app a person added has none until assigned; "" goes back.
+    #[test]
+    fn every_app_names_its_worker_and_a_person_can_assign_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let _home = crate::api::settings::test_env::set_home(dir.path());
+        let home = dir.path();
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::write(home.join("sessions").join("black-spruce.env"), "").unwrap();
+        let by = |c: &str| Link { id: format!("app-{}", c.len()), kind: "app".into(), port: 8896, created_by: c.into(), ..Default::default() };
+        assert_eq!(by("bsp-super-desk").worker_of(), "bsp-super-desk");
+        assert_eq!(by("owner").worker_of(), "");
+        assert_eq!(by("member:doron@example.com").worker_of(), "");
+        save(home, &[by("bsp-super-desk")]).unwrap();
+        let id = "app-14";
+        let read = || load(home).into_iter().find(|l| l.id == id).unwrap();
+
+        assert_eq!(assign_worker(home, id, "owner", "no-such-worker").status(), StatusCode::BAD_REQUEST);
+        assert_eq!(assign_worker(home, id, "owner", "../x").status(), StatusCode::BAD_REQUEST);
+        assert_eq!(read().worker_of(), "bsp-super-desk", "a refused assignment changes nothing");
+
+        assert_eq!(assign_worker(home, id, "owner", "black-spruce").status(), StatusCode::OK);
+        assert_eq!(read().worker_of(), "black-spruce");
+        assert_eq!(link_json(home, &read())["worker"], "black-spruce", "the list carries it");
+
+        assert_eq!(assign_worker(home, id, "owner", "").status(), StatusCode::OK);
+        assert_eq!(read().worker_of(), "bsp-super-desk", "clearing goes back to the publisher");
+        assert_eq!(assign_worker(home, "nope", "owner", "black-spruce").status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
