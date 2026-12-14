@@ -111,6 +111,13 @@ enum Auth {
         password_env: &'static str,
         base_url_env: &'static str,
     },
+    /// A device pushes the data and nothing is pasted or granted here: Apple
+    /// Health has no cloud API, so the amux iPhone app reads it and uploads
+    /// (api/healthkit.rs). Status comes from what the device last sent.
+    Device {
+        /// Where the owner connects it, shown in the tab.
+        connect: &'static str,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +140,17 @@ struct Provider {
 /// The registry. Add a connector by adding a row here (plus Ethan supplying its
 /// client id/secret or API key). The five in the design plus Slack.
 const REGISTRY: &[Provider] = &[
+    Provider {
+        id: "apple-health",
+        label: "Apple Health",
+        category: "Health",
+        auth: Auth::Device {
+            connect: "On the iPhone: amux > Settings > Apple Health, turn it on and allow the kinds of data to share. The phone uploads to this server; Apple Health has no cloud API.",
+        },
+        setup_note: "Health data is sensitive: only the workers allowed in this connector's scope read it (gainz alone until you allow another). The iPhone app needs the HealthKit build (TestFlight).",
+        docs: "",
+        test_url: "",
+    },
     Provider {
         id: "granola",
         label: "Granola",
@@ -527,6 +545,7 @@ impl From<&'static Provider> for Def {
                 String::new(),
                 String::new(),
             ),
+            Auth::Device { .. } => ("device", String::new(), String::new(), String::new()),
         };
         Def {
             id: p.id.to_string(),
@@ -637,6 +656,7 @@ fn env_keys(p: &Provider) -> Vec<&'static str> {
             password_env,
             base_url_env,
         } => vec![base_url_env, username_env, password_env],
+        Auth::Device { .. } => vec![],
     }
 }
 
@@ -1254,6 +1274,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 // way it does for ApiKey; the credential paste form is the
                 // whole story until POST .../auth actually logs in.
                 Auth::LoginPassword { .. } => ("login_password", Value::Null),
+                Auth::Device { connect } => ("device", json!({"connect": connect})),
             };
             // A Google connector backed by the service-account domain-wide
             // delegation is usable with no per-user grant (AMUX-3347) — but ONLY
@@ -1270,6 +1291,9 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 "needs_credentials"
             } else if (kind == "oauth2" || kind == "login_password") && !has_token(p) {
                 "needs_auth"
+            } else if kind == "device" {
+                // Connected means the device has sent data, not that a key exists.
+                super::healthkit::connector_status(&ctx.home).0
             } else {
                 "connected"
             };
@@ -1298,6 +1322,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
                 "category": p.category,
                 "auth": kind,
                 "oauth": oauth,
+                "device": if kind == "device" { super::healthkit::connector_status(&ctx.home).1 } else { Value::Null },
                 "env_keys": key_status,
                 "status": status,
                 "last_test": last_test,
@@ -1865,6 +1890,7 @@ async fn begin_auth(
             "note": "key-only connector: paste the API key, no browser grant needed",
         }))
         .into_response(),
+        Auth::Device { connect } => Json(json!({"ok": true, "auth": "device", "note": connect})).into_response(),
         // No browser redirect — the login itself happens right here, using
         // the username/password already pasted via /credentials. This is the
         // one Auth kind where "begin" and "complete" the grant are the same
@@ -3330,6 +3356,17 @@ async fn mint_for_inner(
                 .into_response();
         }
         Auth::LoginPassword { .. } => unreachable!("handled above"),
+        Auth::Device { .. } => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "status": "unsupported",
+                    "detail": format!("{id} is a device connector: there is no token. Read its data from the server (GET /api/healthkit/types, /daily, /samples) as a worker this connector allows."),
+                })),
+            )
+                .into_response();
+        }
     };
     let scope = q
         .get("scopes")

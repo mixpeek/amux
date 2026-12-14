@@ -1448,6 +1448,11 @@ pub const TIMESTAMP_COLUMNS: &[(&str, &str, bool)] = &[
     ("chatgpt_oauth_tokens", "revoked_at", false), // chatgpt_app.rs, REAL epoch seconds
     ("bluetooth_samples", "received", false), // bluetooth.rs, epoch seconds
     ("bluetooth_samples", "ts", false),       // reading time, epoch seconds
+    // 0202: Apple Health samples from the iPhone app (api/healthkit.rs), epoch seconds.
+    ("health_samples", "start", false),
+    ("health_samples", "end", false),
+    ("health_samples", "received", false),
+    ("health_deleted", "deleted", false),
     ("location_points", "received", false), // location.rs, epoch seconds
     ("location_points", "ts", false),       // phone fix time, epoch seconds
     ("location_visits", "arrival", false),

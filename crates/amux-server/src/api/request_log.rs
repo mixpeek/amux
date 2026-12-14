@@ -4395,6 +4395,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/healthkit/samples",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/healthkit/types",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/healthkit/daily",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/map",
         methods: &["GET", "POST"],
     },

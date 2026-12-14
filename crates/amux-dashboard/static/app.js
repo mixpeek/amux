@@ -44445,6 +44445,8 @@ function _connBadge(status) {
     connected: ['Connected', 'color-mix(in srgb, var(--green) 74%, var(--bg))'],
     needs_auth: ['Needs sign-in', 'color-mix(in srgb, var(--yellow) 87%, var(--shade))'],
     needs_credentials: ['Needs credentials', 'color-mix(in srgb, var(--orange) 53%, var(--card))'],
+    needs_device: ['Connect on iPhone', 'color-mix(in srgb, var(--orange) 53%, var(--card))'],
+    stale: ['No upload in 2 days', 'color-mix(in srgb, var(--yellow) 87%, var(--shade))'],
   };
   const pair = map[status] || [status, 'color-mix(in srgb, var(--shade) 60%, var(--on-solid))'];
   return '<span class="conn-badge" style="background:' + pair[1] + '">' + esc(pair[0]) + '</span>';
@@ -44631,6 +44633,9 @@ function _cxState(c) {
   const active = rows.filter(r => r.st[1] === 'ok').length;
   if (active) return { kind: 'connected', label: rows.length > active ? 'Needs attention' : 'Connected', cls: rows.length > active ? 'warn' : 'ok', rows };
   if (c.status === 'connected') return { kind: 'connected', label: 'Connected', cls: 'ok', rows };
+  // A device connector (Apple Health): the phone pushes; nothing to paste or grant.
+  if (c.auth === 'device') return c.status === 'stale' ? { kind: 'connected', label: 'No upload in 2 days', cls: 'warn', rows }
+    : { kind: 'available', label: 'Connect on iPhone', cls: 'idle', rows };
   if (rows.length || c.status === 'error') return { kind: 'connected', label: 'Needs attention', cls: 'bad', rows };
   return { kind: 'available', label: c.status === 'needs_credentials' ? 'Needs credentials' : 'Not connected', cls: 'idle', rows };
 }
@@ -44803,6 +44808,25 @@ async function _connDisconnect(id, account) {
   } catch (e) { showToast('Disconnect failed: ' + e); }
 }
 
+// Apple Health and any other device-pushed connector (connectors.rs Auth::Device):
+// how to connect, what arrived and when, and who may read it.
+function _connDeviceOverview(c) {
+  const d = c.device || {};
+  let h = '<div class="cx-sec">Connect</div><p class="cx-p">' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
+  h += '<div class="cx-sec">Status</div>';
+  if (d.last_upload) {
+    h += '<div class="cx-p" data-test="device-last">Last upload ' + esc(_connAgo(d.last_upload)) + (d.last_device ? ' from ' + esc(d.last_device) : '') + ', ' + (d.total || 0) + ' samples stored.</div>';
+    const types = (d.types || []).map(t => esc(t.type) + ' (' + t.n + ')');
+    h += '<div class="cx-sec">Data that syncs</div><div class="cx-p cx-small" data-test="device-types">' + (types.join(', ') || 'none yet') + '</div>';
+  } else {
+    h += '<div class="cx-p" data-test="device-last">Nothing uploaded yet.</div>';
+  }
+  h += '<div class="cx-sec">Who may read it</div><p class="cx-p cx-small">' + esc(d.readers_note || '') + ' Health data is sensitive: allow another worker under Permissions.</p>';
+  if (c.setup_note) h += '<p class="cx-dim cx-small">' + esc(c.setup_note) + '</p>';
+  h += '<div class="cx-actions"><button class="btn" onclick="_connectorsTabLoad()">Refresh</button></div>';
+  return h;
+}
+
 function _connOpen(id, tab) {
   _connOpenId = id;
   _connOpenTab = tab || 'overview';
@@ -44844,7 +44868,11 @@ function _connDrawerRender() {
     + _connPill(s.label, s.cls) + '<button class="cx-x" aria-label="Close" onclick="_connClose()"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>';
   h += '<div class="cx-tabs">' + tab('overview', 'Overview') + tab('connections', 'Connections' + (_connAcctsState === 'ok' ? ' (' + s.rows.length + ')' : '')) + tab('config', 'Configuration') + tab('perms', 'Permissions') + '</div>';
   h += '<div class="cx-dbody">';
-  if (_connOpenTab === 'overview') {
+  if (_connOpenTab === 'overview' && c.auth === 'device') {
+    h += _connDeviceOverview(c);
+  } else if (_connOpenTab === 'config' && c.auth === 'device') {
+    h += '<p class="cx-p">Nothing to paste here: the amux iPhone app reads Apple Health and uploads to this server. ' + esc((c.oauth && c.oauth.connect) || '') + '</p>';
+  } else if (_connOpenTab === 'overview') {
     if (c.setup_note) h += '<p class="cx-p">' + esc(c.setup_note) + (c.create_app ? ' <a href="' + esc(c.create_app) + '" target="_blank" rel="noopener">Create the app ↗</a>' : '') + (c.docs ? ' <a href="' + esc(c.docs) + '" target="_blank" rel="noopener">Docs ↗</a>' : '') + '</p>';
     const caps = c.group ? [].concat(...c.services.map(sv => _CONN_CAPS[sv.id] || [])) : (_CONN_CAPS[c.id] || []);
     for (const cap of caps) h += '<div class="cx-cap"><span class="cx-cap-dot">●</span><span><b>' + esc(cap[0]) + '</b><br><span class="cx-dim">' + esc(cap[1]) + '</span></span></div>';

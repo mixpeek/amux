@@ -9,8 +9,18 @@
 //!
 //! WRITES ARE OWNER-ONLY (the same rule as location history: every worker runs
 //! on this machine, so loopback alone must not let a lane invent health data).
-//! READS follow normal dashboard auth, which is how workers such as `gainz`
-//! read it: GET /api/healthkit/daily?type=...&days=..., /samples, /types.
+//!
+//! READS are the `apple-health` connector's (connectors.rs, Auth::Device).
+//! Health data is sensitive (owner, 2026-12-14), so the gate is closed by
+//! default: the owner reads; a worker reads when the `connectors` scope enables
+//! `apple-health` for it, or, while no layer names it at all, when it is
+//! `gainz`; anyone the server cannot identify is refused. Every refusal logs
+//! `health_read_refused`.
+//!
+//! EVENTS: a new workout emits `health.workout` and a new sleep record
+//! `health.sleep` (source `health`), once per HealthKit sample, so a worker can
+//! subscribe (`amux subscribe`) and be woken. The event names the sample's id,
+//! type and times only; the values stay behind the read gate.
 
 use super::AppState;
 use axum::extract::{OriginalUri, Query, State};
@@ -21,6 +31,71 @@ use axum::{Json, Router};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+/// The worker that may read when no scope layer names `apple-health`.
+pub const DEFAULT_READER: &str = "gainz";
+const CONNECTOR: &str = "apple-health";
+
+/// The refusal to send when this caller may not read health data; None when it may.
+fn read_refusal(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+    let home = crate::config::amux_home();
+    let principal = super::connector_scope::resolve(&home, headers);
+    let lane = match &principal {
+        super::connector_scope::Principal::Human(_) => return None,
+        // A server with no owner credential (first run, tests) has no way to
+        // tell the owner from anyone else; the owner's own calls carry no
+        // worker header there, so they are let through as the owner.
+        super::connector_scope::Principal::Anonymous if state.auth_token.is_none() => return None,
+        super::connector_scope::Principal::Anonymous => None,
+        super::connector_scope::Principal::Worker { lane, .. } => Some(lane.clone()),
+    };
+    let allowed = match &lane {
+        None => false,
+        Some(lane) => {
+            let conn = state.store.read().ok();
+            match super::scope::effective_connectors(conn.as_deref(), &home, lane) {
+                Ok(eff) => match eff.get(CONNECTOR) {
+                    Some(cfg) => cfg.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+                    None => lane == DEFAULT_READER,
+                },
+                Err(_) => false,
+            }
+        }
+    };
+    if allowed {
+        return None;
+    }
+    let who = lane.clone().unwrap_or_else(|| "an unidentified caller".into());
+    tracing::warn!(target: "amux::health", verdict = "health_read_refused", caller = %who, measured = true, n_considered = 1,
+        "health data read refused: the apple-health connector does not allow this caller");
+    Some((StatusCode::FORBIDDEN, Json(json!({"ok": false, "blocked": "connector_scope", "connector": CONNECTOR,
+        "error": format!("{who} may not read health data"),
+        "how_to_change": format!("the owner allows a worker in Connectors > Apple Health (PUT /api/scope capability=connectors, {{\"{CONNECTOR}\": {{\"enabled\": true}}}}); until a layer names it, only {DEFAULT_READER} reads")}))).into_response())
+}
+
+fn status_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("health").join("status.json")
+}
+
+/// The connector card: (status, detail). `needs_device` until the phone has
+/// uploaded; `stale` when the last upload is over two days old.
+pub fn connector_status(home: &std::path::Path) -> (&'static str, Value) {
+    let st: Value = std::fs::read_to_string(status_path(home)).ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(json!({}));
+    let last = st.get("last_upload").and_then(Value::as_f64);
+    let status = match last {
+        None => "needs_device",
+        Some(t) if now() - t > 2.0 * 86_400.0 => "stale",
+        Some(_) => "connected",
+    };
+    let mut detail = st.as_object().cloned().unwrap_or_default();
+    detail.insert("measured".into(), json!(true));
+    detail.insert("default_reader".into(), json!(DEFAULT_READER));
+    detail.insert("readers_note".into(), json!(format!(
+        "Readers: the workers this connector's scope enables; while none is named, only {DEFAULT_READER}.")));
+    (status, Value::Object(detail))
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -144,6 +219,12 @@ async fn ingest(
     let device = batch.device.chars().take(100).collect::<String>();
     let t = now();
     let n = batch.samples.len();
+    // What may wake a worker: workouts and sleep records in this batch.
+    let news: Vec<(String, String, f64, f64)> = batch.samples.iter()
+        .filter(|s| s.kind == "workout" || s.kind_type == "HKCategoryTypeIdentifierSleepAnalysis")
+        .filter(|s| sample_problem(s, t).is_none())
+        .map(|s| (s.id.clone(), s.kind_type.clone(), s.start, s.end))
+        .collect();
     let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
     let s2 = slot.clone();
     let dev = device.clone();
@@ -158,6 +239,7 @@ async fn ingest(
     let out = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     match (res, out) {
         (Ok(_), Some((accepted, duplicate, removed, rejected))) => {
+            after_ingest(&state, &dev, &news, t).await;
             tracing::info!(target: "amux::health", verdict = "health_samples_ingested", device = %dev, n_considered = n,
                 accepted, duplicate, deleted = removed, rejected = rejected.len(), measured = true, "health samples stored");
             if let Some((_, why)) = rejected.first() {
@@ -169,6 +251,41 @@ async fn ingest(
         }
         (Err(e), _) => server_error(e),
         (Ok(_), None) => server_error(anyhow::anyhow!("write produced no result")),
+    }
+}
+
+/// After a stored batch: the connector card's status file, and one event per
+/// new workout or sleep record (idempotent on the sample id, so a retried
+/// upload wakes nobody twice).
+async fn after_ingest(state: &AppState, device: &str, news: &[(String, String, f64, f64)], at: f64) {
+    let types = state.store.read_async(|c| {
+        let mut stmt = c.prepare("SELECT type, COUNT(*) FROM health_samples GROUP BY type ORDER BY type")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await.unwrap_or_default();
+    let total: i64 = types.iter().map(|(_, n)| n).sum();
+    let st = json!({"last_upload": at, "last_device": device, "total": total,
+        "types": types.iter().map(|(t, n)| json!({"type": short_type(t), "n": n})).collect::<Vec<_>>()});
+    let p = status_path(&crate::config::amux_home());
+    if let Some(dir) = p.parent() {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            tracing::warn!(target: "amux::health", verdict = "health_status_unwritten", error = %e, "the Apple Health status folder could not be made");
+        }
+    }
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, st.to_string()).and_then(|_| std::fs::rename(&tmp, &p)).is_err() {
+        tracing::warn!(target: "amux::health", verdict = "health_status_unwritten", "the Apple Health connector status file could not be written");
+    }
+    for (id, t, start, end) in news {
+        let etype = if t == "HKWorkoutTypeIdentifier" { "health.workout" } else { "health.sleep" };
+        crate::api::session_verbs::emit_event_store(&state.store, "health", etype,
+            Some(json!({"id": id, "type": short_type(t), "start": start, "end": end,
+                "read": "GET /api/healthkit/samples?type=... (the apple-health connector must allow you)"})),
+            Some(format!("{etype}:{id}")), "health").await;
+    }
+    if !news.is_empty() {
+        tracing::info!(target: "amux::health", verdict = "health_events_emitted", n = news.len(), measured = true,
+            n_considered = news.len(), "health events emitted for new workouts and sleep");
     }
 }
 
@@ -205,7 +322,10 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 /// GET /samples?type=&since=&until=&limit=: samples oldest first. `type` is a
 /// HealthKit identifier (HKQuantityTypeIdentifierStepCount) or its short form
 /// (StepCount); omitted, every type.
-async fn list(State(state): State<AppState>, Query(q): Query<ListQ>) -> Response {
+async fn list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<ListQ>) -> Response {
+    if let Some(r) = read_refusal(&state, &headers) {
+        return r;
+    }
     let limit = q.limit.unwrap_or(1000).clamp(1, 20_000);
     let since = q.since.unwrap_or(0.0);
     let until = q.until.unwrap_or(f64::MAX);
@@ -231,7 +351,10 @@ async fn list(State(state): State<AppState>, Query(q): Query<ListQ>) -> Response
 /// GET /types: what has arrived, per type: count, unit, first and last sample,
 /// and when the phone last uploaded. Empty with measured:true means the table
 /// was read and holds nothing (the phone has not uploaded yet).
-async fn types(State(state): State<AppState>) -> Response {
+async fn types(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = read_refusal(&state, &headers) {
+        return r;
+    }
     match state
         .store
         .read_async(|c| {
@@ -305,7 +428,10 @@ struct DailyQ {
 /// (sleep counts only asleep stages: HealthKit category values 1 and 3-5).
 /// Overlapping samples from two sources (phone and watch both counting steps)
 /// are summed as stored; `sources` lists who contributed so a reader can tell.
-async fn daily(State(state): State<AppState>, Query(q): Query<DailyQ>) -> Response {
+async fn daily(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<DailyQ>) -> Response {
+    if let Some(r) = read_refusal(&state, &headers) {
+        return r;
+    }
     let t = full_type(&q.kind_type);
     let days = q.days.unwrap_or(30).clamp(1, 3650);
     let since = now() - days as f64 * 86_400.0;

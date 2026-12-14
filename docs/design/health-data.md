@@ -18,8 +18,25 @@ server, which stores and serves.
 | Reads | `GET /api/healthkit/types`, `/samples?type=&since=&until=&limit=`, `/daily?type=&days=` | What workers use. `type` takes the short name (`StepCount`, `HeartRate`, `SleepAnalysis`, `Workout`). `/daily` sums totals, gives avg/min/max for levels, and minutes for sleep (asleep stages only) and workouts, per local day, with the sources that contributed. |
 
 Writes (`POST /api/healthkit/samples`) need the owner's bearer, as location history does: every
-worker runs on this machine, so loopback alone must not let a lane invent health data. Reads follow
-normal dashboard auth, so `gainz` and the owner's other agents read it with a plain `curl`.
+worker runs on this machine, so loopback alone must not let a lane invent health data.
+
+## The connector
+
+Apple Health is a connector (owner, 2026-12-14: "make sure the HealthKit works with connectors"):
+`apple-health` in `connectors.rs`, of a new kind, `Auth::Device`, because nothing is pasted or
+granted on the server. Connect means turning on Settings > Apple Health in the iPhone app and
+allowing the data kinds there; Apple Health has no cloud API. The Connectors tab card shows the
+status (`needs_device` until the first upload, `stale` after two days without one), the last
+upload and device, every data type with its count, and who may read.
+
+Reads are closed by default, because health data is sensitive. The owner reads; a worker reads when
+the `connectors` scope enables `apple-health` for it (global, group or worker, the same scope every
+connector uses), or, while no layer names `apple-health` at all, when it is `gainz`. Anyone the
+server cannot identify is refused. A refusal logs `health_read_refused`.
+
+Events: a new workout emits `health.workout`, a new sleep record `health.sleep` (source `health`),
+once per HealthKit sample, so `amux subscribe "a new workout"` wakes gainz. The event carries the
+sample's id, type and times only; the values stay behind the read gate.
 
 ## Signing
 
