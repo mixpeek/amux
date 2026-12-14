@@ -2237,6 +2237,60 @@ def _land_queue_push_verdict(scrubbed, cwd=None):
                                    "permissionDecisionReason": reason}}
 
 
+def _full_worktree_verdict(scrubbed, cwd=None):
+    """A full `git worktree add` in a repository that ships a sparse helper
+    (scripts/worktree.sh) is refused and pointed at the helper.
+
+    Disk RCA 20261214-051204: free disk sat under the 150G floor for two days.
+    mvs-infra held 25 full Mixpeek checkouts (99G) and mixpeek-frustrations 13
+    (61G), about 4.5G each, made with a raw `git worktree add`. Mixpeek's
+    scripts/worktree.sh makes the same worktree sparse (about 0.3G, measured by
+    mvs-infra on 2026-12-13) and had existed since 2026-09-29, reaching none of
+    them. `--no-checkout` passes (the caller is choosing what to populate), and
+    so does AMUX_FULL_WORKTREE=1 in the command for a task that needs the whole
+    tree. Every refusal is a `full_worktree_refused` line in
+    ~/.amux/logs/tool-corrections.jsonl."""
+    m = re.search(r'\bgit\s+' + GIT_GLOBALS + r'worktree\s+add\b([^;&|\n]*)', scrubbed)
+    if not m or re.search(r'(^|\s)--no-checkout\b', m.group(1)):
+        return None
+    if re.search(r'\bAMUX_FULL_WORKTREE=1\b', scrubbed):
+        return None
+    tree = os.path.realpath(cwd or os.getcwd())
+    shape = r'\bgit\s+' + GIT_GLOBALS_NOT_C + r'-C\s+%s\s*' + GIT_GLOBALS + r'worktree\s+add\b'
+    mC = re.search(shape % r"""(?:'([^']*)'|"([^"]*)"|(\S+))""", _LAST_CMD or scrubbed)
+    if mC:
+        raw = next(g for g in mC.groups() if g is not None)
+        if re.search(r'[$`]', raw):
+            return None  # unreadable before expansion: fail open
+        tree = os.path.realpath(os.path.join(tree, os.path.expanduser(raw)))
+    import subprocess
+    try:
+        top = subprocess.run(["git", "-C", tree, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        return None
+    helper = os.path.join(top, "scripts", "worktree.sh") if top else ""
+    if not helper or not os.path.isfile(helper):
+        return None
+    try:
+        log = pathlib.Path(os.environ.get("AMUX_HOME") or pathlib.Path.home() / ".amux") / "logs/tool-corrections.jsonl"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as stream:
+            stream.write(json.dumps({"ts": time.time(), "event": "full_worktree_refused",
+                                     "session": os.environ.get("AMUX_SESSION", ""), "verdict": "deny",
+                                     "repo": top, "measured": True, "n_considered": 1}) + "\n")
+    except OSError:
+        pass  # unavailable telemetry must not defeat the refusal
+    reason = ("amux: a full worktree of %s is about 4.5G, and lanes holding dozens of them kept "
+              "this Mac's disk under its floor (disk RCA 20261214-051204). Make it sparse instead: "
+              "%s add <path> [--profile p] [--ref origin/main] (about 0.3G; `%s profiles` lists "
+              "them, `widen` adds folders later). A task that needs the whole tree: put "
+              "AMUX_FULL_WORKTREE=1 in front of the command. Nothing ran." % (top, helper, helper))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
 def main():
     data = json.load(sys.stdin)
     if data.get("tool_name") != "Bash":
@@ -2252,6 +2306,10 @@ def main():
     land_deny = _land_queue_push_verdict(scrubbed, data.get("cwd"))
     if land_deny:
         print(json.dumps(land_deny))
+        return 0
+    full_wt = _full_worktree_verdict(scrubbed, data.get("cwd"))
+    if full_wt:
+        print(json.dumps(full_wt))
         return 0
     cwd = data.get("cwd") or os.getcwd()
     shared = [os.path.realpath(os.path.expanduser(p)) for p in
