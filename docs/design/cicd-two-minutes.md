@@ -342,3 +342,36 @@ one invocation on a host with headroom). No before-and-after speed claim is made
 
 The 12-13 load-wait cut (1200 s to 300 s, e38496958) has not fired since it landed: the 13 gates
 after it all saw load `ok`, waited 0 to 3 s, so it has no after number yet.
+
+### 2026-12-14, third audit: the measurement fix confirmed, the prebuild is the next cost
+
+After 1d97e1b80 the receipts agree with the gate's wall clock. Lands on 12-13 after it, in seconds:
+
+| land | `legs_wall_s` | rust `secs` | `prebuild_s` | nextest run |
+|---|---|---|---|---|
+| 18:59 | 764 | 765 | 345 | 21 |
+| 19:30 | 724 | 725 | 333 | 16 |
+| 22:32 | 853 | 853 | 436 | 23 |
+| 22:51 | 799 | 741 | 195 | 23 |
+
+Before it (17:52 land): wall 3809, longest recorded leg 1852. So the earlier reading was right:
+the unrecorded time was build time, now inside the rust leg. The audit's rust p50 moved from 2148 s
+to 970 s over its window because the window now holds lands without the memory-stop retry; the
+change itself did not speed anything up.
+
+What the leg is, on a typical land: 195 to 436 s lib-harness prebuild (a single rustc process,
+one thread of work, the other cores idle), the rest the workspace test build, and 16 to 23 s of
+tests. Dropping the prebuild when memory is `ok` is the obvious lever and I did not land it:
+`amux resources` reads 93 percent memory used and swap 5.9 of 7.0 GB at the same time as level
+`ok`, and the prebuild exists because two amux-server rustc processes in parallel reached 19 GB
+(RCA 20261213-001140). A parallel build that trips the cargo memory cap costs a halved-jobs rerun
+(51 in 7 days), which is slower than the prebuild it saves. It needs a measurement on a quiet host first.
+
+### Needs the owner (no new spend)
+
+mixpeek-dev (48 vCPU, 377 GB, already paid, section above) built this crate's warm incremental
+test binaries in 81 to 87 s and ran amux-server's lib tests in 250 to 300 s. Running the Rust leg
+of the land gate there, rather than on this Mac at 93 percent memory, would take the leg from
+725 to 853 s to roughly 100 to 300 s by those numbers, and removes the memory stops. It means the
+gate ships the composed tree to another machine, which crosses the Mac-only boundary of the gate
+today. Is that move approved?
