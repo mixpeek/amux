@@ -241,7 +241,10 @@ class Gcloud:
             return ""
         r = subprocess.run(cmd, capture_output=True, text=True)
         if check and r.returncode != 0:
-            raise RuntimeError(f"{shlex.join(cmd[:6])}... failed: {r.stderr.strip()[-600:]}")
+            # Keep the head and the tail: a multi-zone refusal puts its reason first, and a 600-character
+            # tail showed mxp-presales only "... failed: t in another" (2026-12-14).
+            e = " ".join(r.stderr.strip().split())
+            raise RuntimeError(f"{shlex.join(cmd[:6])}... failed: " + (e if len(e) <= 900 else e[:450] + " ... " + e[-450:]))
         return r.stdout if r.returncode == 0 else None
 
     def json(self, args):
@@ -600,6 +603,7 @@ def cmd_up(a):
         say(f"WARN verdict=box_create_failed id={box_id} error={e}")
         if not a.dry_run:
             st["state"] = "failed"
+            st["error"] = str(e)[:2000]   # the box record keeps why it failed, for `amux box ls` and the next try
             save(st)
             teardown(st, "create_failed")
         return 1
@@ -2108,15 +2112,23 @@ def cmd_ls(a):
         say(f"{s['id']:<34} {s.get('state', '?'):<18} {s['machine']:<16} owner={s['owner']} left={left}m goal={s['goal'][:60]!r}")
 
 
+def remote_cmd(rest: list) -> str:
+    """One argument is a command line for the remote shell, as with ssh: `amux box ssh ID -- 'a; b'`
+    runs both (shlex.join had quoted it into one program name, mxp-presales and mxp-tubescience,
+    2026-12-14). Several arguments keep each one whole, so `-- sh -c 'a; b'` and the dashboard's
+    `bash -lc '<cmd>'` reach the box with their script as one argument."""
+    return rest[0] if len(rest) == 1 else shlex.join(rest)
+
+
 def cmd_ssh(a):
     st = load(a.id)
     g = Gcloud()
     g.project, g.zone, g.account = st["project"], st["zone"], st.get("account", "")
     if st.get("transport") == "tailscale":
-        os.execvp("tailscale", ["tailscale", "ssh", st["id"]] + ([shlex.join(a.rest)] if a.rest else []))
+        os.execvp("tailscale", ["tailscale", "ssh", st["id"]] + ([remote_cmd(a.rest)] if a.rest else []))
     cmd = g.base() + ["compute", "ssh", st["id"], f"--zone={st['zone']}", "--tunnel-through-iap"]
     if a.rest:
-        cmd += ["--command", shlex.join(a.rest)]
+        cmd += ["--command", remote_cmd(a.rest)]
     os.execvp(cmd[0], cmd)
 
 

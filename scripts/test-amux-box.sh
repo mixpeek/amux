@@ -259,12 +259,16 @@ ok "a role grant is removed from the saved project when the reaper has no AMUX_B
 # 9. A failed create removes what was already made.
 FAKE_CREATE_FAIL=1 up
 ok "a failed create exits 1 and undoes the account and grants" '[[ $(cat "$T/rc") == 1 ]] && grep -q "verdict=box_create_failed" "$T/out" && grep -q "service-accounts delete" "$T/log" && [[ $(grep -c "remove-iam-policy-binding" "$T/log") == 2 ]]'
+ok "a failed create keeps its error on the box record" 'grep -h "quota exceeded" "$T"/boxes/box-*.json >/dev/null'
 
 # 10. A command reaches the box as ONE remote command line on both transports (the dashboard sends bash -lc "<cmd>").
 printf '#!/bin/bash\nfor a in "$@"; do echo "ARG<$a>"; done > "$FAKE_LOG.ts"\n' > "$T/bin/tailscale"; chmod +x "$T/bin/tailscale"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transport"]="tailscale"; json.dump(d,open(p,"w"))' "$T/boxes/$ID.json"
 python3 "$BOX" ssh "$ID" bash -lc 'uptime; df -h /' > "$T/out" 2>&1 || true
 ok "tailscale ssh gets the command as one quoted argument" '[[ $(grep -c ARG "$FAKE_LOG.ts") == 3 ]] && grep -qF "ARG<bash -lc '"'"'uptime; df -h /'"'"'>" "$FAKE_LOG.ts"'
+
+python3 "$BOX" ssh "$ID" -- 'cd /tmp; ls' > "$T/out" 2>&1 || true
+ok "one argument is a command line for the remote shell, as with ssh" 'grep -qF "ARG<cd /tmp; ls>" "$FAKE_LOG.ts"'
 
 # A project that reserves account creation: AMUX_BOX_SERVICE_ACCOUNT, made ahead of time.
 export AMUX_BOX_SERVICE_ACCOUNT=ci-box@proj.iam.gserviceaccount.com
