@@ -14,14 +14,22 @@
 #                           started headed with AMUX_BROWSER_PROFILE (default: a scratch profile)
 #   BOX_USER=amux           the host user that runs amux
 #   SSH_OPTS="-i key"       extra ssh options
+#   SSH_CMD="..."           the whole ssh prefix instead of `ssh $SSH_OPTS <user@host>`; the remote
+#                           command is appended as ONE argument. `amux box` sets it to
+#                           `gcloud compute ssh <box> --tunnel-through-iap --command` (an IAP box
+#                           has no address plain ssh can reach); <user@host> is then only a label.
 # Written from signing mixpeek-dev.amux.io into eight accounts by hand (2026-10-31).
 set -uo pipefail
 TARGET="${1:?usage: claude-accounts.sh <user@host> <folder=email>...}"; shift
 [[ $# -gt 0 ]] || { echo "name at least one folder=email" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 BOX_USER="${BOX_USER:-amux}"
-# shellcheck disable=SC2086
-SSH=(ssh -o ConnectTimeout=15 ${SSH_OPTS:-} "$TARGET")
+if [[ -n "${SSH_CMD:-}" ]]; then
+  read -r -a SSH <<< "$SSH_CMD"
+else
+  # shellcheck disable=SC2086
+  SSH=(ssh -o ConnectTimeout=15 ${SSH_OPTS:-} "$TARGET")
+fi
 # The script goes over stdin: `sudo -i bash -c` joins a multi-line script into one line.
 on_box() { "${SSH[@]}" "sudo -u $BOX_USER -i bash -s" <<< "$1"; }
 CODE_FILE=$(mktemp); trap 'rm -f "$CODE_FILE"' EXIT

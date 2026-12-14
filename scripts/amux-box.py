@@ -4,6 +4,9 @@
     amux box up --goal "<one goal>" [--check "<cmd>"] [--ttl 4h] [--size m]
                 [--grant bucket:<name>:read] [--grant registry:<loc>/<repo>:push]
                 [--grant role:<role>] [--owner <worker>] [--standard] [--dry-run]
+                [--bare] [--no-accounts] [--include-key KEY]
+    amux box provision <id> [--only bootstrap|config|accounts] [--no-accounts] [--include-key KEY]
+    amux box verify <id> [--json] [--no-ssh]
     amux box ls
     amux box ssh <id> [-- <command>]
     amux box down <id> [--why <text>]
@@ -17,6 +20,17 @@ A box ends on whichever comes first:
   - its goal check passing (exit 0, the AMUX_GOAL_CHECK contract), run by the reaper;
   - AMUX_BOX_IDLE_MIN (30) minutes with no login session and a quiet CPU: the box powers
     itself off and the reaper deletes it.
+
+A box is an amux host like this one, without its workers (owner, 2026-12-14: "it should be a
+copy of the amux server without all the workers. Same configurations however"). Once the
+instance is up, `up` provisions it over the SSH session: cloud/desktop/bootstrap.sh in box mode
+(amux on 127.0.0.1 only; the claude, codex, gemini and grok CLIs; Claude account rotation), this
+server's configuration (server.env, the global and group scope files, settings prefs, skills and
+the Claude Code, Gemini and Codex settings, minus CONFIG_DENY), then signs the box into every
+Claude account the local rotation has, each with the box's own token. Values travel on the SSH
+session's stdin only, never in argv or instance metadata. `--bare` gives the old empty machine.
+A failed step says so, stays on the box record and its receipt, and `amux box provision <id>`
+resumes it.
 
 It has no public IP. You reach it through an IAP TCP tunnel with OS Login (no SSH keys in
 instance metadata), or Tailscale when AMUX_BOX_TAILSCALE_CLIENT_ID/SECRET name an OAuth
@@ -35,13 +49,19 @@ to any one company): AMUX_BOX_PROJECT (required), AMUX_BOX_ZONE (us-east1-b),
 AMUX_BOX_ACCOUNT (gcloud --account), AMUX_BOX_NETWORK (default), AMUX_BOX_SUBNET,
 AMUX_BOX_IMAGE (projects/debian-cloud/global/images/family/debian-12) or
 AMUX_BOX_SNAPSHOT, AMUX_BOX_DISK_GB (50), AMUX_BOX_LABELS, AMUX_BOX_CAP_CHECK,
-AMUX_BOX_IDLE_MIN, AMUX_BOX_REAP_EVERY (5m), AMUX_BOX_DIR (~/.amux/boxes).
+AMUX_BOX_IDLE_MIN, AMUX_BOX_REAP_EVERY (5m), AMUX_BOX_DIR (~/.amux/boxes), AMUX_BOX_SSH_WAIT_S
+(300), AMUX_BOX_CONFIG_INCLUDE (denied keys to copy anyway, comma-separated), AMUX_BOX_REPO (where
+cloud/desktop is read from: this checkout, then AMUX_REPO_DIR, then ~/Dev/amux; origin/main's
+bytes when the checkout has them), AMUX_BOX_CLAUDE_ACCOUNTS=0 (skip the Claude sign-ins).
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import io
+import ipaddress
 import json
 import os
 import re
@@ -49,6 +69,8 @@ import secrets
 import shlex
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -428,7 +450,7 @@ def cmd_up(a):
           "project": g.project, "zone": g.zone, "account": g.account, "machine": machine, "spot": spot,
           "disk_gb": disk_gb, "ttl_s": ttl, "created": now, "expires": now + ttl, "service_account": sa,
           "grants": grants, "labels": labels, "quote": q, "state": "creating", "transport": "iap",
-          "fixed_account": bool(fixed)}
+          "fixed_account": bool(fixed), "bare": bool(a.bare)}
     if not a.dry_run:
         save(st)
     try:
@@ -477,6 +499,9 @@ def cmd_up(a):
             teardown(st, "create_failed")
         return 1
     if a.dry_run:
+        say("dry-run: " + ("a bare box: no host provisioning" if a.bare else
+                           "then provision over ssh: bootstrap.sh in box mode, this server's configuration, "
+                           f"{len(local_claude_pairs())} Claude account sign-in(s)"))
         return 0
     st["state"] = "running"
     every = env("AMUX_BOX_REAP_EVERY", "every 5m")
@@ -501,7 +526,10 @@ def cmd_up(a):
     say(f"connect: amux box ssh {box_id}" + ("   (Tailscale)" if ts else "   (IAP tunnel, OS Login)"))
     say(f"ends: TTL at {dt.datetime.fromtimestamp(now + ttl, dt.timezone.utc):%Y-%m-%d %H:%MZ}"
         + (", or when its check passes" if check else "") + f", or after {env('AMUX_BOX_IDLE_MIN', '30')} min idle")
-    return 0
+    if a.bare:
+        say("host: bare (no amux, no CLIs, no configuration); `amux box provision` makes it a host later")
+        return 0
+    return 0 if provision(g, st, a) else 5
 
 
 def instance(g, st):
@@ -582,7 +610,12 @@ def teardown(st, why, inst=None) -> bool:
     receipt = {"id": st["id"], "owner": st["owner"], "goal": st["goal"], "why": why, "machine": st["machine"],
                "spot": st["spot"], "hours": round(hours, 2), "usd": usd, "usd_hour": q.get("usd_hour"),
                "price_source": q.get("source") or q.get("why_unmeasured"), "measured": bool(q.get("measured")),
-               "started": started, "ended": stopped, "cleanup_errors": errors}
+               "started": started, "ended": stopped, "cleanup_errors": errors,
+               "host": "bare" if st.get("bare") else {
+                   "provisioned": (st.get("provision") or {}).get("ok"),
+                   "failed_steps": (st.get("provision") or {}).get("failed", []),
+                   "steps": {k: v.get("detail") for k, v in ((st.get("provision") or {}).get("steps") or {}).items()
+                             if not v.get("ok")}}}
     with open(box_dir() / "receipts.jsonl", "a") as f:
         f.write(json.dumps(receipt) + "\n")
     st["state"], st["receipt"] = ("deleted" if not errors else "cleanup_incomplete"), receipt
@@ -591,6 +624,8 @@ def teardown(st, why, inst=None) -> bool:
     line = f"amux box receipt: {st['id']} ended ({why}) after {hours:.2f} h, {money}, {st['machine']} {'spot' if st['spot'] else 'standard'}."
     if errors:
         line += f" Cleanup left {len(errors)} item(s): " + "; ".join(errors)[:400]
+    if receipt["host"] != "bare" and receipt["host"]["failed_steps"]:
+        line += f" Host provisioning failed at: {', '.join(receipt['host']['failed_steps'])}."
     say(("WARN verdict=box_cleanup_incomplete " if errors else "verdict=box_deleted ") + json.dumps(receipt))
     if st["owner"] != slug(env("AMUX_SESSION"), 50):
         r = subprocess.run(["amux", "send", st["owner"], "--stdin"], input=line, capture_output=True, text=True)
@@ -641,6 +676,9 @@ def cmd_verify(a):
         check("its own service account", sas == [st["service_account"]], ",".join(filter(None, sas)))
         check("owner and cost labels", all(k in inst.get("labels", {}) for k in ("owner", "end-date", "amux-box")),
               ",".join(f"{k}={v}" for k, v in sorted(inst.get("labels", {}).items())))
+        tags = sorted((inst.get("tags") or {}).get("items") or [])
+        check("only the box's network tag", tags == [env("AMUX_BOX_TAG", "amux-box")], ",".join(tags) or "none")
+        check("firewall: only IAP reaches tcp:22", *firewall_check(g, inst))
     member = f"serviceAccount:{st['service_account']}"
     for gr in st.get("grants", []):
         if gr["kind"] == "bucket":
@@ -656,23 +694,32 @@ def cmd_verify(a):
             check(label, False, "policy unreadable")
         else:
             check(label, any(b.get("role") == gr["role"] and member in b.get("members", []) for b in pol.get("bindings", [])))
+    host = not st.get("bare", True)   # a box made before hosts existed has no "bare" field: it is bare
+    providers = {"measured": False, "why_unmeasured": "a bare box has no amux host" if not host else "not checked"}
     if inst is not None and inst.get("status") == "RUNNING" and not a.no_ssh:
-        if st.get("transport") == "tailscale":
-            cmd = ["tailscale", "ssh", st["id"], VERIFY_ON_BOX]
+        # A host box gets the host report in the same session, on stdin (one IAP round trip).
+        if host:
+            rc, out, err = on_box(g, st, "bash -s", stdin=VERIFY_ON_BOX + "\n" + VERIFY_HOST, timeout=180)
         else:
-            cmd = g.base() + ["compute", "ssh", st["id"], f"--zone={st['zone']}", "--tunnel-through-iap", "--command", VERIFY_ON_BOX]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            out = r.stdout
-            check(f"reachable over {st.get('transport', 'iap')}", r.returncode == 0, (r.stderr.strip()[-200:] if r.returncode else "ok"))
-            if r.returncode == 0:
-                check("idle watchdog installed", "idle_watchdog=ok" in out)
-                check("the box sees no public IP", "external_ip=none" in out)
-                check("no static SSH keys on the box", "static_keys=none" in out)
-        except subprocess.TimeoutExpired:
-            check(f"reachable over {st.get('transport', 'iap')}", False, "timed out after 120 s")
+            rc, out, err = on_box(g, st, VERIFY_ON_BOX, timeout=120)
+        check(f"reachable over {st.get('transport', 'iap')}", rc == 0, (err.strip()[-200:] if rc else "ok"))
+        if rc == 0:
+            check("idle watchdog installed", "idle_watchdog=ok" in out)
+            check("the box sees no public IP", "external_ip=none" in out)
+            check("no static SSH keys on the box", "static_keys=none" in out)
+            if host:
+                providers = host_checks(out, st, check)
+        elif host:
+            providers = {"measured": False, "why_unmeasured": f"ssh failed: {err.strip()[-200:]}"}
+    elif host:
+        providers = {"measured": False, "why_unmeasured": "--no-ssh" if a.no_ssh else "the box is not running"}
+    if host and st.get("provision"):
+        failed = st["provision"].get("failed") or []
+        check("host provisioning completed", not failed, ("failed: " + ",".join(failed)) if failed else
+              ",".join(st["provision"].get("steps", {})))
     ok = bool(checks) and all(c["ok"] for c in checks)
-    res = {"id": st["id"], "ok": ok, "measured": True, "n_considered": len(checks), "checks": checks, "at": int(time.time())}
+    res = {"id": st["id"], "ok": ok, "measured": True, "n_considered": len(checks), "checks": checks,
+           "host": host, "providers": providers, "at": int(time.time())}
     st["last_verify"] = res
     save(st)
     if a.json:
@@ -682,6 +729,554 @@ def cmd_verify(a):
             say(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']}" + (f"  ({c['detail']})" if c["detail"] else ""))
         say(f"verdict=box_verified id={st['id']} ok={ok} checks={len(checks)}")
     return 0 if ok else 1
+
+
+# ── Host provisioning: the box becomes this amux, without the workers ─────────────────────────
+#
+# What is copied is an explicit list. Anything not named below stays on this Mac.
+#
+# Copied (CONFIG_FILES, paths under the user's home):
+#   .amux/amux.env           global scope layer (Scope tab, global), filtered by CONFIG_DENY
+#   .amux/env/*.env          group scope layers, filtered by CONFIG_DENY
+#   .amux/skills/**          skills the server seeds into workers
+#   .claude/CLAUDE.md        Claude Code's global instructions
+#   .claude/commands/**      Claude Code slash commands
+#   .claude/skills/**        Claude Code skills
+#   .claude/agents/**        Claude Code subagents
+#   .gemini/settings.json    Gemini CLI settings (auth type, model); no credential in it
+#   .gemini/GEMINI.md        Gemini CLI's global instructions
+#   .codex/config.toml       only the CODEX_KEYS lines; the rest names paths and hooks on this Mac
+# Plus server.env (filtered by CONFIG_DENY, merged into the box's own) and PREFS_ALLOW.
+#
+# Not copied, on purpose:
+#   .amux/sessions/*.env     worker env files: the box starts with no workers
+#   .amux/amux.db*, board.db the board, messages, history and schedules (a copied schedule
+#                            would fire on the box as well as here)
+#   .amux/rules, memory      per-worker rules and memories, written for workers that are not there
+#   .amux/logs, uploads, browser profiles, gmail-tokens, gcal-token.json: this host's records
+#                            and sessions
+#   .claude/settings.json    its hooks name scripts on this Mac; bootstrap writes the box's own
+#   .codex/auth.json, .grok, .claude credentials: OAuth sessions whose refresh tokens rotate on
+#                            use, so a copy can sign this Mac out. The box signs in on its own
+#                            (Claude: claude-accounts.sh; codex: OPENAI_API_KEY when set here).
+CONFIG_FILES = [".amux/amux.env", ".amux/env", ".amux/skills", ".claude/CLAUDE.md", ".claude/commands",
+                ".claude/skills", ".claude/agents", ".gemini/settings.json", ".gemini/GEMINI.md"]
+CONFIG_SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv"}
+CONFIG_FILE_MAX = 2 * 1024 * 1024
+CONFIG_TOTAL_MAX = 64 * 1024 * 1024
+CODEX_KEYS = ("model", "model_reasoning_effort", "model_provider", "personality", "service_tier")
+
+# server.env and scope-file keys that stay here, each with the reason. A key is copied unless it
+# is named here, matches a pattern here, or its value is a path on this Mac. `--include-key` (or
+# AMUX_BOX_CONFIG_INCLUDE) copies a denied key anyway.
+CONFIG_DENY = {
+    "AMUX_PUBLIC_URL": "this Mac's address: links made on the box would point here",
+    "AMUX_OAUTH_ORIGIN": "this Mac's address for connector sign-in callbacks",
+    "AMUX_APPS_URL": "this Mac's apps origin",
+    "AMUX_RS_BIND": "the box binds 127.0.0.1 itself",
+    "AMUX_RS_PORT": "the box serves on 8824",
+    "AMUX_AUTH_TOKEN": "the box's server sets its own",
+    "AMUX_REPO_DIR": "a checkout on this Mac",
+    "DOCKER_CONTEXT": "a Docker context on this Mac",
+    "AMUX_IOS_WEBDRIVER_PORT": "a device attached to this Mac",
+    "AMUX_TUNNEL_TOKEN": "this Mac's tunnel: the box would take over its public name",
+    "AMUX_TUNNEL_MCP": "this Mac's tunnel",
+    "AMUX_OWNER_PHONE": "urgent owner alerts are sent from this Mac only",
+    "AMUX_URGENT_SMS": "urgent owner alerts are sent from this Mac only",
+    "AMUX_URGENT_PUSH": "urgent owner alerts are sent from this Mac only",
+    "AMUX_CLOUD_WORKER_TOKEN": "this Mac's identity to amux Cloud",
+    "AMUX_CLOUD_OBS_TOKEN": "this Mac's identity to amux Cloud",
+    "AMUX_CLOUD_CF_TOKEN": "this Mac's identity to amux Cloud",
+    "AMUX_S3_KEY": "the calendar feed has one writer (this Mac)",
+    "AMUX_S3_BUCKET": "the calendar feed has one writer (this Mac)",
+    "AMUX_S3_REGION": "the calendar feed has one writer (this Mac)",
+    "AMUX_GCAL_ID": "calendar sync runs on this Mac only",
+    "AMUX_TRUST_TAILNET_OWNER": "trusts this Mac's tailnet",
+    "CLAUDE_CODE_OAUTH_TOKEN": "a fixed token pins every worker to one account; rotation owns the box's login",
+}
+CONFIG_DENY_PATTERNS = [
+    (r"^AMUX_VAPID_", "web push identity of this Mac"),
+    (r"REFRESH_TOKEN", "an OAuth session whose refresh token can rotate on use; a second holder can sign this Mac out"),
+    (r"^(X|LINKEDIN)_ACCESS_TOKEN", "an OAuth session held by this Mac's social connectors"),
+    (r"TOKEN_EXPIRES_AT", "bookkeeping for an OAuth session that stays here"),
+    (r"(^|_)LIVE_SECRET", "a production money key stays on this Mac"),
+    (r"VAULT", "keys of the amux store stay with it"),
+    (r"GMAIL|^AMUX_EMAIL_", "email sending belongs to this Mac's connected inboxes"),
+    (r"^WEXUS_AMUX_.*_PASS$", "passwords for another amux host's users"),
+]
+# Prefs are mostly state (nudge markers, dedupe fingerprints, window layouts). These are settings.
+PREFS_ALLOW = ("helper_model", "auto_compact_enabled", "auto_compact_threshold", "rate_limit_action",
+               "resume_mode_action", "yolo_default", "outcome_defaults", "ui_theme", "hotkeys",
+               "tabs_display", "tabs_icons_only", "dictation_settings", "board_autotask",
+               "auto_resume_summary", "peek_tab_layout", "ui_chips", "offline_cache_cap")
+PROVIDERS = ("claude", "codex", "gemini", "grok")
+
+
+def local_home() -> Path:
+    return Path(env("AMUX_BOX_LOCAL_HOME") or Path.home())
+
+
+def repo_dir() -> Path:
+    for cand in (env("AMUX_BOX_REPO"), str(Path(__file__).resolve().parents[1]), env("AMUX_REPO_DIR"),
+                 str(Path.home() / "Dev" / "amux")):
+        if cand and (Path(cand) / "cloud" / "desktop" / "bootstrap.sh").exists():
+            return Path(cand)
+    raise RuntimeError("cloud/desktop/bootstrap.sh not found (set AMUX_BOX_REPO to an amux checkout)")
+
+
+def repo_bytes(rel: str) -> bytes:
+    """Committed bytes from origin/main when the checkout has them (a shared checkout's worktree can
+    hold a peer's draft), else the file on disk."""
+    root = repo_dir()
+    r = subprocess.run(["git", "-C", str(root), "show", f"origin/main:{rel}"], capture_output=True)
+    if r.returncode == 0 and r.stdout and not env("AMUX_BOX_REPO_WORKTREE"):
+        return r.stdout
+    return (root / rel).read_bytes()
+
+
+ENV_LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+
+def parse_env_text(text: str):
+    """[(key or None, raw line, value)] for a KEY=value file."""
+    out = []
+    for line in text.splitlines():
+        m = ENV_LINE.match(line)
+        out.append((m[1] if m else None, line, (m[2].strip().strip('"').strip("'") if m else "")))
+    return out
+
+
+def deny_reason(key: str, value: str, include: set):
+    if key in include:
+        return None
+    if key in CONFIG_DENY:
+        return CONFIG_DENY[key]
+    for pat, why in CONFIG_DENY_PATTERNS:
+        if re.search(pat, key):
+            return why
+    if value.startswith(("/Users/", "~/", str(local_home()) + "/")):
+        return "a path on this Mac"
+    return None
+
+
+def filter_env_text(text: str, include: set, denied: dict, where: str) -> str:
+    keep = []
+    for key, line, value in parse_env_text(text):
+        why = deny_reason(key, value, include) if key else None
+        if why:
+            denied.setdefault(key, f"{why} ({where})")
+            continue
+        keep.append(line)
+    return "\n".join(keep) + "\n"
+
+
+def collect_config(include: set) -> dict:
+    """What the box gets from this server: {tar, server_env, prefs, denied, files, skipped}. Values
+    stay in this process and leave it only on the SSH session's stdin."""
+    home = local_home()
+    denied, skipped = {}, []
+    server_env = {}
+    se = home / ".amux" / "server.env"
+    if se.exists():
+        for key, _, value in parse_env_text(se.read_text(errors="replace")):
+            if key and value:
+                why = deny_reason(key, value, include)
+                if why:
+                    denied.setdefault(key, f"{why} (server.env)")
+                else:
+                    server_env[key] = value
+    buf, total, nfiles, made = io.BytesIO(), 0, 0, set()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        def add_dir(rel):
+            if rel in made:
+                return
+            made.add(rel)
+            ti = tarfile.TarInfo(rel)
+            ti.type, ti.mode, ti.mtime = tarfile.DIRTYPE, 0o700, int(time.time())
+            tar.addfile(ti)
+
+        def add_bytes(rel, data):
+            for parent in reversed(Path(rel).parents[:-1]):
+                add_dir(str(parent))
+            ti = tarfile.TarInfo(rel)
+            ti.size, ti.mode, ti.mtime = len(data), 0o600, int(time.time())
+            tar.addfile(ti, io.BytesIO(data))
+
+        for rel in CONFIG_FILES:
+            src = home / rel
+            paths = []
+            if src.is_file():
+                paths = [src]
+            elif src.is_dir():
+                for root, dirs, files in os.walk(src, followlinks=True):
+                    dirs[:] = sorted(d for d in dirs if d not in CONFIG_SKIP_DIRS)
+                    paths += [Path(root) / f for f in sorted(files)]
+            for path in paths:
+                if not path.is_file():
+                    continue
+                r = str(path.relative_to(home))
+                size = path.stat().st_size
+                if size > CONFIG_FILE_MAX or total + size > CONFIG_TOTAL_MAX:
+                    skipped.append(f"{r} ({size} bytes)")
+                    continue
+                data = path.read_bytes()
+                if r == ".amux/amux.env" or r.startswith(".amux/env/"):
+                    data = filter_env_text(data.decode(errors="replace"), include, denied, r).encode()
+                add_bytes(r, data)
+                total += len(data)
+                nfiles += 1
+        cx = home / ".codex" / "config.toml"
+        if cx.exists():
+            lines = []
+            for line in cx.read_text(errors="replace").splitlines():
+                if line.lstrip().startswith("["):
+                    break   # top-level keys only; the tables name projects and hooks on this Mac
+                if re.match(rf"\s*({'|'.join(CODEX_KEYS)})\s*=", line):
+                    lines.append(line)
+            if lines:
+                add_bytes(".codex/config.toml", ("\n".join(lines) + "\n").encode())
+                nfiles += 1
+    prefs = {}
+    code, body = amux_api("GET", "/api/prefs")
+    if 200 <= code < 300:
+        try:
+            allp = json.loads(body or "{}")
+            prefs = {k: allp[k] for k in PREFS_ALLOW if allp.get(k) is not None}
+        except ValueError:
+            code = 0
+    return {"tar": buf.getvalue(), "server_env": server_env, "prefs": prefs, "prefs_read": 200 <= code < 300,
+            "denied": denied, "files": nfiles, "skipped": skipped}
+
+
+def local_claude_pairs() -> list:
+    """folder=email for every account the local rotation knows: this Mac's folder name when it has
+    one, else a name made from the address."""
+    home = local_home() / ".amux"
+    folders = {}
+    acc_dir = home / "claude-accounts"
+    if acc_dir.is_dir():
+        for d in sorted(acc_dir.iterdir()):
+            try:
+                email = (json.loads((d / ".claude.json").read_text()).get("oauthAccount") or {}).get("emailAddress", "")
+            except (OSError, ValueError):
+                continue
+            if email:
+                folders[email.lower()] = d.name
+    emails = set(folders)
+    try:
+        emails |= {e.lower() for e in json.loads((home / "claude-usage" / "accounts.json").read_text()).get("accounts", {})}
+    except (OSError, ValueError):
+        pass
+    used, out = set(folders.values()), []
+    for email in sorted(emails):
+        folder = folders.get(email)
+        if not folder:
+            local, _, domain = email.partition("@")
+            base = slug(domain.split(".")[0] or local, 30)
+            folder, i = base, 2
+            while folder in used:
+                folder, i = f"{base}-{i}", i + 1
+            used.add(folder)
+        out.append(f"{folder}={email}")
+    return out
+
+
+def local_logins() -> dict:
+    """Whether each provider is signed in here, for verify's comparison. Reads presence only."""
+    h = local_home()
+    se = h / ".amux" / "server.env"
+    keys = {k for k, _, v in parse_env_text(se.read_text(errors="replace")) if k and v} if se.exists() else set()
+    return {
+        "claude": bool(local_claude_pairs()) or "ANTHROPIC_API_KEY" in keys or (h / ".claude" / ".credentials.json").exists(),
+        "codex": (h / ".codex" / "auth.json").exists() or "OPENAI_API_KEY" in keys,
+        "gemini": (h / ".gemini" / "oauth_creds.json").exists() or bool(keys & {"GEMINI_API_KEY", "GOOGLE_API_KEY"}),
+        "grok": (h / ".grok" / "auth.json").exists() or "XAI_API_KEY" in keys,
+    }
+
+
+def remote_argv(g: Gcloud, st: dict, command: str) -> list:
+    """One remote command line over the box's transport (the same as `amux box ssh`)."""
+    if st.get("transport") == "tailscale":
+        return ["tailscale", "ssh", st["id"], command]
+    return g.base() + ["compute", "ssh", st["id"], f"--zone={st['zone']}", "--tunnel-through-iap", "--command", command]
+
+
+def on_box(g, st, command, stdin=b"", timeout=600):
+    """Run `command` on the box. Anything secret goes in `stdin`, never in `command`."""
+    data = stdin if isinstance(stdin, bytes) else stdin.encode()
+    try:
+        r = subprocess.run(remote_argv(g, st, command), input=data, capture_output=True, timeout=timeout)
+        return r.returncode, r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout} s"
+
+
+# Runs on the box as the amux user. It is read from stdin with the payload line in front of it, so
+# no value is ever on a command line.
+APPLY_ON_BOX = r"""
+import base64, json, os, re, ssl, subprocess, time, urllib.request
+P = json.loads(base64.b64decode(PAYLOAD))
+line_re = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
+envf = os.path.join(os.path.expanduser("~"), ".amux", "server.env")
+os.makedirs(os.path.dirname(envf), mode=0o700, exist_ok=True)
+lines = open(envf).read().splitlines() if os.path.exists(envf) else []
+want = dict(P["server_env"]); want.update(P["forced"])
+keep = [l for l in lines if not (line_re.match(l) and line_re.match(l)[1] in want)]
+tmp = envf + ".tmp"
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    f.write("\n".join(keep + [f"{k}={v}" for k, v in want.items()]) + "\n")
+os.chmod(tmp, 0o600); os.replace(tmp, envf)
+out = {"server_env_keys": len(want)}
+key = P["server_env"].get("OPENAI_API_KEY")
+if key:
+    r = subprocess.run(["codex", "login", "--with-api-key"], input=key, capture_output=True, text=True)
+    out["codex_login"] = "ok" if r.returncode == 0 else "failed: " + (r.stderr or r.stdout).strip()[-200:]
+uid = os.getuid()
+e = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+r = subprocess.run(["systemctl", "--user", "restart", "amux-server.service"], env=e, capture_output=True, text=True)
+out["server_restart"] = "ok" if r.returncode == 0 else "failed: " + r.stderr.strip()[-200:]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+up = False
+for _ in range(60):
+    try:
+        urllib.request.urlopen("https://127.0.0.1:8824/health", context=ctx, timeout=3); up = True; break
+    except Exception:
+        time.sleep(2)
+out["health"] = "ok" if up else "unreachable"
+n = 0
+for k, v in P["prefs"].items():
+    try:
+        req = urllib.request.Request("https://127.0.0.1:8824/api/prefs", data=json.dumps({"key": k, "value": v}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, context=ctx, timeout=10); n += 1
+    except Exception:
+        pass
+out["prefs_set"] = n; out["prefs_wanted"] = len(P["prefs"])
+print("AMUX_BOX_APPLY " + json.dumps(out))
+"""
+APPLY_TAG = "AMUX_BOX_APPLY "
+
+
+def provision(g: Gcloud, st: dict, a, only=None) -> bool:
+    """Make the box an amux host like this one. Each step is recorded on the box (st['provision'])
+    and printed as a verdict line; a failed step stops the steps after it."""
+    st.setdefault("provision", {})
+    steps = st["provision"].setdefault("steps", {})
+    include = {k.strip() for k in list(getattr(a, "include_key", None) or []) + env("AMUX_BOX_CONFIG_INCLUDE").split(",")
+               if k.strip()}
+
+    def record(name, ok, detail):
+        steps[name] = {"ok": ok, "detail": detail, "at": int(time.time())}
+        say(("verdict=box_step_ok " if ok else "WARN verdict=box_step_failed ") + f"id={st['id']} step={name}: {detail}")
+        save(st)
+        return ok
+
+    def finish():
+        failed = [k for k, v in steps.items() if not v["ok"]]
+        st["provision"].update({"ok": not failed, "failed": failed, "measured": True, "n_considered": len(steps)})
+        save(st)
+        if failed:
+            say(f"WARN verdict=box_provision_failed id={st['id']} failed={','.join(failed)}: the box is up but is not "
+                f"yet like this amux. Resume with: amux box provision {st['id']}")
+        else:
+            say(f"verdict=box_provisioned id={st['id']} steps={','.join(steps)}")
+        return not failed
+
+    wanted = ["reach", only] if only else ["reach", "bootstrap", "config", "accounts"]
+    deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
+    while True:
+        rc, _, err = on_box(g, st, "true", timeout=90)
+        if rc == 0:
+            record("reach", True, f"ssh over {st.get('transport', 'iap')} answers")
+            break
+        if time.time() >= deadline:
+            record("reach", False, f"no ssh over {st.get('transport', 'iap')}: {err.strip()[-200:]}")
+            return finish()
+        time.sleep(10)
+    if "bootstrap" in wanted:
+        try:
+            script = repo_bytes("cloud/desktop/bootstrap.sh")
+        except (OSError, RuntimeError) as e:
+            record("bootstrap", False, str(e))
+            return finish()
+        say(f"verdict=box_bootstrap_started id={st['id']} (several minutes: packages, amux server, CLIs)")
+        cmd = ("sudo sh -c 'umask 077; cat > /root/amux-box-bootstrap.sh' && "
+               "sudo env AMUX_BOX_MODE=1 AMUX_CLAUDE_ROTATE=1 AMUX_AUTO_UPDATE=0 bash /root/amux-box-bootstrap.sh "
+               "</dev/null >/tmp/amux-box-bootstrap.out 2>&1; rc=$?; tail -n 25 /tmp/amux-box-bootstrap.out; exit $rc")
+        rc, out, err = on_box(g, st, cmd, stdin=script, timeout=int(env("AMUX_BOX_BOOTSTRAP_TIMEOUT_S", "2700")))
+        tail = (out + err).strip().splitlines()
+        if not record("bootstrap", rc == 0, f"exit {rc}" + (f": {' | '.join(tail[-3:])[-400:]}" if tail else "")):
+            return finish()
+    if "config" in wanted:
+        try:
+            cfg = collect_config(include)
+        except OSError as e:
+            record("config", False, f"could not read this server's configuration: {e}")
+            return finish()
+        rc, out, err = on_box(g, st, "sudo -u amux -H sh -c 'umask 077; cd && tar -xzf - --no-same-owner'",
+                              stdin=cfg["tar"], timeout=600)
+        if rc != 0:
+            record("config", False, f"files: exit {rc}: {(out + err).strip()[-300:]}")
+            return finish()
+        payload = base64.b64encode(json.dumps({"server_env": cfg["server_env"], "prefs": cfg["prefs"],
+                                               "forced": {"AMUX_RS_BIND": "127.0.0.1"}}).encode()).decode()
+        rc, out, err = on_box(g, st, "sudo -u amux -H python3 -", stdin=f"PAYLOAD = {payload!r}\n{APPLY_ON_BOX}",
+                              timeout=600)
+        res = next((json.loads(l[len(APPLY_TAG):]) for l in out.splitlines() if l.startswith(APPLY_TAG)), {})
+        st["config"] = {"server_env_keys": sorted(cfg["server_env"]), "denied": cfg["denied"], "files": cfg["files"],
+                        "skipped": cfg["skipped"], "prefs": sorted(cfg["prefs"]), "prefs_read": cfg["prefs_read"],
+                        "applied": res}
+        ok = rc == 0 and res.get("health") == "ok" and not str(res.get("codex_login", "ok")).startswith("failed")
+        detail = (f"{len(cfg['server_env'])} server.env keys, {cfg['files']} files, {res.get('prefs_set', 0)}/"
+                  f"{len(cfg['prefs'])} prefs" + ("" if cfg["prefs_read"] else " (local prefs unreadable)")
+                  + f", {len(cfg['denied'])} keys kept here ({', '.join(sorted(cfg['denied']))[:300]})"
+                  + (f", {len(cfg['skipped'])} files over the size cap" if cfg["skipped"] else "")
+                  + f"; server restart {res.get('server_restart', '?')}, health {res.get('health', '?')}"
+                  + (f", codex login {res['codex_login']}" if "codex_login" in res else "")
+                  + ("" if res else f"; exit {rc}: {(out + err).strip()[-300:]}"))
+        if not record("config", ok, detail):
+            return finish()
+    if "accounts" in wanted:
+        if getattr(a, "no_accounts", False) or env("AMUX_BOX_CLAUDE_ACCOUNTS") == "0":
+            record("accounts", True, f"skipped (--no-accounts); sign in later: amux box provision {st['id']} --only accounts")
+        else:
+            pairs = local_claude_pairs()
+            if not pairs:
+                record("accounts", True, "this server's rotation knows no Claude account")
+            else:
+                record("accounts", *run_claude_accounts(g, st, pairs))
+    return finish()
+
+
+def run_claude_accounts(g, st, pairs):
+    """cloud/desktop/claude-accounts.sh against the box over its own transport. It signs each account
+    in with the box's own token (never this Mac's) and skips a folder already signed in."""
+    script = env("AMUX_BOX_ACCOUNTS_SCRIPT")
+    with tempfile.TemporaryDirectory(prefix="amux-box-acct-") as tmp:
+        if not script:
+            for rel in ("cloud/desktop/claude-accounts.sh", "cloud/desktop/claude-signin.mjs"):
+                (Path(tmp) / Path(rel).name).write_bytes(repo_bytes(rel))
+            script = str(Path(tmp) / "claude-accounts.sh")
+        ssh_cmd = shlex.join(remote_argv(g, st, "")[:-1])
+        try:
+            r = subprocess.run(["bash", script, st["id"], *pairs], env={**os.environ, "SSH_CMD": ssh_cmd, "BOX_USER": "amux"},
+                               capture_output=True, text=True, timeout=int(env("AMUX_BOX_ACCOUNTS_TIMEOUT_S", "3600")))
+        except subprocess.TimeoutExpired:
+            return False, f"{len(pairs)} local account(s); claude-accounts.sh timed out"
+    lines = (r.stdout + r.stderr).strip().splitlines()
+    for line in lines:
+        say(f"  claude-accounts: {line}")
+    done = next((l for l in reversed(lines) if l.startswith("done:")), f"exit {r.returncode}")
+    return r.returncode == 0, f"{len(pairs)} local account(s); {done}"
+
+
+def cmd_provision(a):
+    st = load(a.id)
+    if st.get("state") in ("deleted", "failed"):
+        raise SystemExit(f"amux box: {st['id']} is {st['state']}")
+    g = Gcloud()
+    g.project, g.zone, g.account = st["project"], st["zone"], st.get("account", "")
+    st["bare"] = False
+    return 0 if provision(g, st, a, only=a.only) else 5
+
+
+VERIFY_HOST = r"""
+echo amux_box_host_verify=1
+curl -sk -m 5 -o /dev/null https://127.0.0.1:8824/health && echo amux_health=ok || echo amux_health=none
+echo "listen_8824=$(ss -Htln | awk '$4 ~ /:8824$/ {print $4}' | paste -sd, -)"
+echo "listen_public=$(ss -Htln | awk '{print $4}' | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' | grep -vE ':22$' | paste -sd, -)"
+sudo -u amux -i bash -s <<'AMUXEOF'
+env_has() { grep -qE "^$1=." ~/.amux/server.env 2>/dev/null; }
+for p in claude codex gemini grok; do command -v "$p" >/dev/null && echo "cli_$p=installed" || echo "cli_$p=missing"; done
+n=0; for d in ~/.amux/claude-accounts/*/; do [ -d "$d" ] || continue
+  CLAUDE_CONFIG_DIR="$d" timeout 20 claude auth status 2>/dev/null | grep -q '"loggedIn": true' && n=$((n+1)); done
+echo "claude_accounts_signed=$n"
+if timeout 20 claude auth status 2>/dev/null | grep -q '"loggedIn": true'; then echo login_claude=yes:oauth
+elif env_has ANTHROPIC_API_KEY; then echo login_claude=yes:api_key_env; else echo login_claude=no; fi
+if timeout 20 codex login status >/dev/null 2>&1; then echo login_codex=yes:codex_login
+elif env_has OPENAI_API_KEY; then echo login_codex=yes:api_key_env; else echo login_codex=no; fi
+if [ -s ~/.gemini/oauth_creds.json ]; then echo login_gemini=yes:oauth
+elif env_has GEMINI_API_KEY || env_has GOOGLE_API_KEY; then echo login_gemini=yes:api_key_env
+elif env_has GOOGLE_GENAI_USE_VERTEXAI; then echo login_gemini=yes:vertex; else echo login_gemini=no; fi
+if [ -s ~/.grok/auth.json ]; then echo login_grok=yes:grok_login
+elif env_has XAI_API_KEY; then echo login_grok=yes:api_key_env; else echo login_grok=no; fi
+AMUXEOF
+"""
+
+
+def is_loopback(addr: str) -> bool:
+    host = addr.rsplit(":", 1)[0].strip("[]").split("%")[0]
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or (getattr(ip, "ipv4_mapped", None) is not None and ip.ipv4_mapped.is_loopback)
+
+
+def firewall_check(g, inst):
+    """Ingress rules that reach this instance: each must admit only the IAP range to tcp:22."""
+    rules = g.json(["compute", "firewall-rules", "list"])
+    if rules is None:
+        return False, "firewall rules unreadable"
+    nics = inst.get("networkInterfaces", [])
+    net = (nics[0].get("network") or "").rsplit("/", 1)[-1] if nics else ""
+    net = net or env("AMUX_BOX_NETWORK", "default")
+    tags = set((inst.get("tags") or {}).get("items") or [])
+    sas = {x.get("email") for x in inst.get("serviceAccounts", [])}
+    iap = ipaddress.ip_network("35.235.240.0/20")
+    bad, n = [], 0
+    for r in rules:
+        if r.get("direction", "INGRESS") != "INGRESS" or r.get("disabled") or not r.get("allowed"):
+            continue
+        if (r.get("network") or "").rsplit("/", 1)[-1] != net:
+            continue
+        tt, ts = set(r.get("targetTags") or []), set(r.get("targetServiceAccounts") or [])
+        if (tt or ts) and not (tt & tags or ts & sas):
+            continue
+        n += 1
+        srcs = [ipaddress.ip_network(s, strict=False) for s in (r.get("sourceRanges") or [])]
+        srcs_ok = bool(srcs) and not r.get("sourceTags") and not r.get("sourceServiceAccounts") \
+            and all(s.version == 4 and s.subnet_of(iap) for s in srcs)
+        ports_ok = all(x.get("IPProtocol") == "tcp" and (x.get("ports") or []) == ["22"] for x in r["allowed"])
+        if not (srcs_ok and ports_ok):
+            bad.append(f"{r.get('name')} ({','.join(r.get('sourceRanges') or r.get('sourceTags') or ['?'])} to "
+                       + ",".join(f"{x.get('IPProtocol')}:{'/'.join(x.get('ports') or ['all'])}" for x in r["allowed"]) + ")")
+    if bad:
+        return False, f"{len(bad)} of {n} ingress rule(s) admit more than IAP to tcp:22: " + "; ".join(bad)[:500]
+    return True, f"{n} ingress rule(s) reach the box, each IAP 35.235.240.0/20 to tcp:22 only"
+
+
+def host_checks(out: str, st: dict, check) -> dict:
+    """Turn VERIFY_HOST's key=value lines into checks; returns the per-provider summary."""
+    kv = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+    if kv.get("amux_box_host_verify") != "1":
+        check("host report read", False, "the box printed no host report")
+        return {"measured": False, "why_unmeasured": "no host report from the box"}
+    check("amux answers on the box", kv.get("amux_health") == "ok", kv.get("amux_health", ""))
+    l8824 = [x for x in kv.get("listen_8824", "").split(",") if x]
+    check("amux listens on loopback only", bool(l8824) and all(is_loopback(x) for x in l8824), ",".join(l8824) or "not listening")
+    pub = [x for x in kv.get("listen_public", "").split(",") if x]
+    check("nothing but sshd listens off loopback", not pub, ",".join(pub) or "none")
+    here = local_logins()
+    providers = {"measured": True}
+    for p in PROVIDERS:
+        installed = kv.get(f"cli_{p}") == "installed"
+        login = kv.get(f"login_{p}", "no")
+        logged = login.startswith("yes")
+        providers[p] = {"installed": installed, "logged_in": logged, "how": login.partition(":")[2] or None,
+                        "logged_in_here": here[p]}
+        check(f"{p} CLI installed", installed, kv.get(f"cli_{p}", "unreported"))
+        check(f"{p} signed in as it is here", logged or not here[p],
+              f"box: {login}; here: {'signed in' if here[p] else 'not signed in'}")
+    local_n = len(local_claude_pairs())
+    try:
+        signed = int(kv.get("claude_accounts_signed", ""))
+    except ValueError:
+        signed = None
+    providers["claude_accounts"] = {"signed_on_box": signed, "local": local_n, "measured": signed is not None}
+    check("Claude accounts signed in", signed is not None and signed >= local_n,
+          f"{signed if signed is not None else '?'} of {local_n} local account(s)")
+    return providers
 
 
 def cmd_ls(a):
@@ -730,6 +1325,14 @@ def main(argv=None):
     up.add_argument("--owner", default="")
     up.add_argument("--standard", action="store_true", help="on-demand instead of spot")
     up.add_argument("--dry-run", action="store_true")
+    up.add_argument("--bare", action="store_true", help="an empty machine: no amux, CLIs or configuration")
+    up.add_argument("--no-accounts", action="store_true", help="skip the Claude account sign-ins")
+    up.add_argument("--include-key", action="append", default=[], help="copy a key CONFIG_DENY keeps here")
+    pv = sub.add_parser("provision")
+    pv.add_argument("id")
+    pv.add_argument("--only", choices=["bootstrap", "config", "accounts"])
+    pv.add_argument("--no-accounts", action="store_true")
+    pv.add_argument("--include-key", action="append", default=[])
     qp = sub.add_parser("quote")
     qp.add_argument("--size", default="m")
     qp.add_argument("--ttl", default="4h")
@@ -753,7 +1356,7 @@ def main(argv=None):
     if getattr(a, "rest", None) and a.rest[:1] == ["--"]:
         a.rest = a.rest[1:]
     return {"up": cmd_up, "quote": cmd_quote, "reap": cmd_reap, "down": cmd_down, "ls": cmd_ls,
-            "ssh": cmd_ssh, "receipts": cmd_receipts, "verify": cmd_verify}[a.cmd](a) or 0
+            "ssh": cmd_ssh, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

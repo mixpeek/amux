@@ -20,13 +20,39 @@ case "$*" in
     [[ "$st" == missing ]] && { echo "NOT_FOUND" >&2; exit 1; }
     python3 -c 'import datetime as d, json, os, sys; n = d.datetime.now(d.timezone.utc)
 nic = {"accessConfigs": [{"natIP": "34.1.2.3"}]} if os.environ.get("FAKE_PUBLIC_IP") else {}
-print(json.dumps({"status": sys.argv[1], "lastStartTimestamp": (n - d.timedelta(hours=2)).isoformat(), "lastStopTimestamp": n.isoformat(),
+nic["network"] = "https://www.googleapis.com/compute/v1/projects/p1/global/networks/default"
+print(json.dumps({"status": sys.argv[1], "tags": {"items": os.environ.get("FAKE_TAGS", "amux-box").split(",")}, "lastStartTimestamp": (n - d.timedelta(hours=2)).isoformat(), "lastStopTimestamp": n.isoformat(),
   "networkInterfaces": [nic], "scheduling": {"maxRunDuration": {"seconds": "14400"}, "instanceTerminationAction": "DELETE", "provisioningModel": "SPOT"},
   "metadata": {"items": [{"key": "enable-oslogin", "value": "TRUE"}, {"key": "block-project-ssh-keys", "value": "TRUE"}]},
   "serviceAccounts": [{"email": os.environ.get("FAKE_SA", "")}], "labels": {"owner": "bench-lane", "end-date": "x", "amux-box": "x"}}))' "$st" ;;
   *"get-iam-policy"*) python3 -c 'import json, os; m = "serviceAccount:" + os.environ.get("FAKE_SA", "")
 print(json.dumps({"bindings": [{"role": "roles/storage.objectViewer", "members": [m]}, {"role": "roles/artifactregistry.writer", "members": [m]}]}))' ;;
-  *"compute ssh"*) echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none ;;
+  *"firewall-rules list"*) python3 -c 'import json, os
+n = "projects/p1/global/networks/default"
+r = [{"name": "allow-iap-ssh", "network": n, "direction": "INGRESS", "sourceRanges": ["35.235.240.0/20"], "targetTags": ["amux-box"],
+      "allowed": [{"IPProtocol": "tcp", "ports": ["22"]}]},
+     {"name": "web-only", "network": n, "direction": "INGRESS", "sourceRanges": ["0.0.0.0/0"], "targetTags": ["web"],
+      "allowed": [{"IPProtocol": "tcp", "ports": ["443"]}]}]
+if os.environ.get("FAKE_FW_OPEN"):
+    r.append({"name": "default-allow-internal", "network": n, "direction": "INGRESS", "sourceRanges": ["10.128.0.0/9"], "allowed": [{"IPProtocol": "all"}]})
+print(json.dumps(r))' ;;
+  *"compute ssh"*)
+    # Every remote call carries its input on stdin; keep it, so a case can prove where values went.
+    raw=$(mktemp); cat > "$raw"; { echo "=== $*"; cat "$raw"; echo; } >> "$FAKE_STDIN"
+    case "$*" in
+      *"--command true") rm -f "$raw"; exit "${FAKE_SSH_RC:-0}" ;;
+      *amux-box-bootstrap.sh*) echo "[amux-desktop] bootstrap tail"; rm -f "$raw"; exit "${FAKE_BOOTSTRAP_RC:-0}" ;;
+      *"tar -xzf"*) mv "$raw" "$FAKE_STDIN.tgz" ;;
+      *"python3 -"*) echo 'AMUX_BOX_APPLY {"server_env_keys": 3, "codex_login": "ok", "server_restart": "ok", "health": "ok", "prefs_set": 1, "prefs_wanted": 1}' ;;
+      *"--command bash -s")
+        echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none; echo amux_box_host_verify=1; echo amux_health=ok
+        if [[ -n "${FAKE_HOST_PUBLIC:-}" ]]; then echo listen_8824=0.0.0.0:8824; echo listen_public=0.0.0.0:8824
+        else echo listen_8824=127.0.0.1:8824; echo listen_public=; fi
+        for p in claude codex gemini grok; do echo "cli_$p=installed"; done
+        echo "claude_accounts_signed=${FAKE_ACCOUNTS_SIGNED:-2}"
+        echo login_claude=yes:oauth; echo login_codex=yes:codex_login; echo login_gemini=yes:api_key_env; echo login_grok=no ;;
+      *) echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none ;;
+    esac ;;
   *"instances create"*) [[ -n "${FAKE_CREATE_FAIL:-}" ]] && { echo "quota exceeded" >&2; exit 1; } ;;
 esac
 exit 0
@@ -37,11 +63,43 @@ case "$1" in
   send) echo "amux send $2 $(cat)" >> "$FAKE_LOG" ;;
   box) [[ "$2" == _api ]] || exit 9
        echo "api $3 $4 $(cat)" >> "$FAKE_LOG"
-       if [[ "$3" == POST ]]; then printf '{"id":"SCHED-9"}\n201'; else printf '{}\n200'; fi ;;
+       if [[ "$3" == POST ]]; then printf '{"id":"SCHED-9"}\n201'
+       elif [[ "$4" == /api/prefs ]]; then printf '{"helper_model":"sonnet","commit_nudge:w1:7":"state"}\n200'
+       else printf '{}\n200'; fi ;;
 esac
+EOF
+# claude-accounts.sh stand-in: records what it was asked to sign in, and over which ssh.
+cat > "$T/bin/fake-claude-accounts.sh" <<'EOF'
+#!/usr/bin/env bash
+{ echo "SSH_CMD=$SSH_CMD"; echo "BOX_USER=$BOX_USER"; echo "ARGS=$*"; } >> "$FAKE_ACCT"
+echo "done: $(($# - 1)) signed in, 0 failed"
 EOF
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_STATE="$T/state" AMUX_BOX_DIR="$T/boxes"
+export FAKE_STDIN="$T/stdin" FAKE_ACCT="$T/acct" AMUX_BOX_ACCOUNTS_SCRIPT="$T/bin/fake-claude-accounts.sh"
+# The repo's own cloud/desktop files, from this worktree (not origin/main), and a fake home
+# standing in for this Mac's ~/.amux, ~/.claude, ~/.codex and ~/.gemini.
+export AMUX_BOX_REPO="$(cd "$HERE/.." && pwd)" AMUX_BOX_REPO_WORKTREE=1 AMUX_BOX_LOCAL_HOME="$T/home" AMUX_BOX_SSH_WAIT_S=0
+H="$T/home"; mkdir -p "$H/.amux/env" "$H/.amux/sessions" "$H/.amux/skills" "$H/.amux/claude-usage" "$H/.amux/claude-accounts/work" \
+  "$H/.claude/commands" "$H/.claude/skills/big/node_modules" "$H/.codex" "$H/.gemini"
+cat > "$H/.amux/server.env" <<'EOF'
+OPENAI_API_KEY=sk-SECRET-openai-123
+GOOGLE_API_KEY=gk-SECRET-google-456
+AMUX_MAX_CONCURRENT_ACTIVE=6
+AMUX_PUBLIC_URL=https://mac.example.test
+X_REFRESH_TOKEN_ETHAN=xr-DENIED-789
+GOOGLE_SA_KEY_FILE=/Users/someone/key.json
+AMUX_OWNER_PHONE=+15550000000
+EOF
+printf 'GLOBAL_SETTING=g1\nGDRIVE_REFRESH_TOKEN=gd-DENIED-000\n' > "$H/.amux/amux.env"
+printf 'AMUX_GROUP_SETTING=t1\n' > "$H/.amux/env/team.env"
+printf 'WORKER_ONLY=sess-NOT-COPIED\n' > "$H/.amux/sessions/w1.env"
+echo '{"accounts": {"a@work.com": {}, "b@home.org": {}}}' > "$H/.amux/claude-usage/accounts.json"
+echo '{"oauthAccount": {"emailAddress": "a@work.com"}}' > "$H/.amux/claude-accounts/work/.claude.json"
+echo "skill" > "$H/.amux/skills/s1.md"; echo "global rules" > "$H/.claude/CLAUDE.md"; echo "cmd" > "$H/.claude/commands/c.md"
+echo "dep" > "$H/.claude/skills/big/node_modules/x.js"; echo '{"hooks": "mac"}' > "$H/.claude/settings.json"
+printf 'model = "gpt-5.5"\nnotify = ["/Users/someone/notify.sh"]\n[projects."/Users/someone/Dev"]\ntrust_level = "trusted"\n' > "$H/.codex/config.toml"
+echo '{"auth_mode": "chatgpt"}' > "$H/.codex/auth.json"; echo '{"selectedAuthType": "gemini-api-key"}' > "$H/.gemini/settings.json"
 export AMUX_BOX_PROJECT=p1 AMUX_BOX_ZONE=us-east1-b AMUX_BOX_LABELS="cost-center=ci" AMUX_SESSION=box-tester
 # The scope layers (amux.env, group and worker env files) come from here, never this machine's ~/.amux.
 export AMUX_HOME="$T/home"; mkdir -p "$T/home/env" "$T/home/sessions"
@@ -55,7 +113,9 @@ json.dump({"Spot Preemptible N2 Instance Core running in Americas": 0.02, "Spot 
            "Spot Preemptible G4 Instance Core running in South Carolina": 0.01396, "Spot Preemptible G4 Instance Ram running in South Carolina": 0.001677,
            "Hyperdisk Balanced Capacity in South Carolina": 0.09}, open(sys.argv[1], "w"))
 EOF
-up() { : > "$T/log"; python3 "$BOX" up --goal "run the bench, then stop" --ttl 4h --size m --grant bucket:b1:read --grant registry:us-east1/r1:push --owner bench-lane "$@" > "$T/out" 2>&1 && echo 0 > "$T/rc" || echo $? > "$T/rc"; }
+# Sections 1 to 10 exercise the cloud side, so their boxes are bare; the host cases come after.
+up_host() { : > "$T/log"; : > "$FAKE_STDIN"; : > "$FAKE_ACCT"; python3 "$BOX" up --goal "run the bench, then stop" --ttl 4h --size m --grant bucket:b1:read --grant registry:us-east1/r1:push --owner bench-lane "$@" > "$T/out" 2>&1 && echo 0 > "$T/rc" || echo $? > "$T/rc"; }
+up() { up_host --bare "$@"; }
 box_id() { sed -n 's/.*verdict=box_up id=\([^ ]*\).*/\1/p' "$T/out"; }
 
 # GPU (owner, 12-14): a gpu box is a G4 (RTX PRO 6000) that boots from Hyperdisk
@@ -130,10 +190,10 @@ ok "an idle box that powered off is deleted with reason idle" 'grep -q "\"why\":
 echo RUNNING > "$T/state"; up; ID=$(box_id)
 export FAKE_SA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["service_account"])' "$T/boxes/$ID.json")
 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
-ok "verify passes every check on a correct box" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=13" "$T/out" && ! grep -q "^FAIL" "$T/out"'
+ok "verify passes every check on a correct box" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=15" "$T/out" && ! grep -q "^FAIL" "$T/out"'
 FAKE_PUBLIC_IP=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "verify fails a box with a public IP and names it" '[[ $rc == 1 ]] && grep -q "^FAIL  no public IP  (34.1.2.3)" "$T/out"'
-ok "verify --json carries measured and the checks" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"measured\"] and d[\"n_considered\"] == 13 and d[\"ok\"]"'
+ok "verify --json carries measured and the checks" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"measured\"] and d[\"n_considered\"] == 15 and d[\"ok\"]"'
 ok "reap records what it saw" 'python3 "$BOX" reap "$ID" >/dev/null; python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"last_seen\"][\"status\"] == \"RUNNING\"" "$T/boxes/$ID.json"'
 
 # 8. A project role is removed from the box's own project, whatever the reaper's environment says.
@@ -187,5 +247,67 @@ env -u AMUX_BOX_PROJECT AMUX_BOX_SCOPE=0 python3 "$BOX" up --goal g --check "exi
 ok "AMUX_BOX_SCOPE=0 reads the process env only" 'grep -q "set AMUX_BOX_PROJECT" "$T/out"'
 rm -f "$T/home/amux.env" "$T/home/env/grp.env" "$T/home/sessions/box-tester.env"
 
-[[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts)"
+# 11. A box is an amux host by default: bootstrap in box mode (grok included), this server's
+#     configuration over the SSH session's stdin, and every local Claude account signed in.
+echo RUNNING > "$T/state"; unset FAKE_SA; up_host --check "exit 1"; ID=$(box_id)
+export FAKE_SA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["service_account"])' "$T/boxes/$ID.json")
+ok "a default box is provisioned and up exits 0" '[[ $(cat "$T/rc") == 0 ]] && grep -q "verdict=box_provisioned id=$ID steps=reach,bootstrap,config,accounts" "$T/out"'
+ok "bootstrap runs in box mode over IAP ssh, its script on stdin" 'grep "compute ssh $ID" "$T/log" | grep -q -- "--tunnel-through-iap --command sudo sh -c .umask 077; cat > /root/amux-box-bootstrap.sh. && sudo env AMUX_BOX_MODE=1 AMUX_CLAUDE_ROTATE=1 AMUX_AUTO_UPDATE=0 bash /root/amux-box-bootstrap.sh"'
+ok "the bootstrap the box runs installs grok, codex, gemini and claude" 'grep -aq "https://x.ai/cli/install.sh" "$FAKE_STDIN" && grep -aq "@openai/codex" "$FAKE_STDIN" && grep -aq "@google/gemini-cli" "$FAKE_STDIN" && grep -aq "@anthropic-ai/claude-code" "$FAKE_STDIN"'
+ok "no secret value is in any gcloud argv or the instance metadata" '! grep -qE "sk-SECRET-openai-123|gk-SECRET-google-456" "$T/log"'
+PAY=$(grep -a "^PAYLOAD = " "$FAKE_STDIN" | head -1 | sed "s/^PAYLOAD = '\(.*\)'$/\1/")
+dec() { printf '%s' "$PAY" | python3 -c "import base64,json,sys; d=json.loads(base64.b64decode(sys.stdin.read())); $1"; }
+ok "the provider keys reach the box on stdin, with the loopback bind forced" 'dec "assert d[\"server_env\"][\"OPENAI_API_KEY\"] == \"sk-SECRET-openai-123\" and d[\"server_env\"][\"GOOGLE_API_KEY\"] and d[\"server_env\"][\"AMUX_MAX_CONCURRENT_ACTIVE\"] == \"6\" and d[\"forced\"] == {\"AMUX_RS_BIND\": \"127.0.0.1\"}"'
+ok "this Mac's address, rotating OAuth tokens, owner alerts and Mac paths stay here" 'dec "s = d[\"server_env\"]; assert not {\"AMUX_PUBLIC_URL\", \"X_REFRESH_TOKEN_ETHAN\", \"GOOGLE_SA_KEY_FILE\", \"AMUX_OWNER_PHONE\"} & set(s)" && ! grep -aq "xr-DENIED-789" "$FAKE_STDIN"'
+ok "settings prefs are copied, state prefs are not" 'dec "assert d[\"prefs\"] == {\"helper_model\": \"sonnet\"}"'
+TL=$(python3 -c 'import sys, tarfile; t = tarfile.open(sys.argv[1]); print("\n".join(f"{m.name} {oct(m.mode)}" for m in t.getmembers()))' "$FAKE_STDIN.tgz")
+TX() { python3 -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).extractfile(sys.argv[2]).read().decode())' "$FAKE_STDIN.tgz" "$1"; }
+ok "the config files go: global and group scope, skills, CLAUDE.md, commands, gemini and codex settings" 'for f in .amux/amux.env .amux/env/team.env .amux/skills/s1.md .claude/CLAUDE.md .claude/commands/c.md .gemini/settings.json .codex/config.toml; do grep -q "^$f 0o600$" <<< "$TL" || exit 1; done'
+ok "worker env files, Claude settings hooks, codex login and node_modules stay here" '! grep -qE "sessions/|\.claude/settings.json|auth.json|node_modules" <<< "$TL"'
+ok "a scope file is filtered by the same deny list" '[[ "$(TX .amux/amux.env)" == *GLOBAL_SETTING=g1* && "$(TX .amux/amux.env)" != *gd-DENIED* ]]'
+ok "codex gets its model line only, none of this Mac's paths" '[[ "$(TX .codex/config.toml)" == "model = \"gpt-5.5\"" ]]'
+ok "every local Claude account is signed in over the box's IAP ssh" 'grep -q "^ARGS=$ID work=a@work.com home=b@home.org$" "$FAKE_ACCT" && grep -q "^SSH_CMD=gcloud --quiet --project=p1 compute ssh $ID --zone=us-east1-b --tunnel-through-iap --command$" "$FAKE_ACCT" && grep -q "^BOX_USER=amux$" "$FAKE_ACCT"'
+ok "the box record keeps what was copied and what was kept here" 'python3 -c "import json,sys; c=json.load(open(sys.argv[1]))[\"config\"]; assert \"AMUX_PUBLIC_URL\" in c[\"denied\"] and \"OPENAI_API_KEY\" in c[\"server_env_keys\"] and c[\"applied\"][\"health\"] == \"ok\"" "$T/boxes/$ID.json"'
+
+# 12. Verify on a host box: per-provider status, loopback-only amux, firewall, Claude accounts.
+python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "verify passes a correct host box with every host check" '[[ $rc == 0 ]] && grep -q "verdict=box_verified id=$ID ok=True checks=28" "$T/out" && ! grep -q "^FAIL" "$T/out"'
+ok "verify names each provider" 'for p in claude codex gemini grok; do grep -q "^PASS  $p CLI installed" "$T/out" && grep -q "^PASS  $p signed in as it is here" "$T/out" || exit 1; done'
+ok "verify --json reports providers and Claude accounts, measured" 'python3 "$BOX" verify "$ID" --json | python3 -c "import json,sys; d=json.load(sys.stdin); p=d[\"providers\"]; assert p[\"measured\"] and p[\"codex\"][\"how\"] == \"codex_login\" and p[\"grok\"][\"logged_in\"] is False and p[\"claude_accounts\"] == {\"signed_on_box\": 2, \"local\": 2, \"measured\": True}"'
+FAKE_HOST_PUBLIC=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "amux listening off loopback fails verify by name" '[[ $rc == 1 ]] && grep -q "^FAIL  amux listens on loopback only  (0.0.0.0:8824)" "$T/out" && grep -q "^FAIL  nothing but sshd listens off loopback  (0.0.0.0:8824)" "$T/out"'
+FAKE_ACCOUNTS_SIGNED=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a missing Claude account fails verify with the count" '[[ $rc == 1 ]] && grep -q "^FAIL  Claude accounts signed in  (1 of 2 local account(s))" "$T/out"'
+FAKE_FW_OPEN=1 python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a firewall rule wider than IAP to 22 fails verify and is named" '[[ $rc == 1 ]] && grep -q "^FAIL  firewall: only IAP reaches tcp:22  (1 of 2 ingress rule(s) admit more than IAP to tcp:22: default-allow-internal (10.128.0.0/9 to all:all))" "$T/out"'
+FAKE_TAGS=amux-box,http-server python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "an extra network tag fails verify" '[[ $rc == 1 ]] && grep -q "^FAIL  only the box.s network tag  (amux-box,http-server)" "$T/out"'
+
+# 13. A failed step says so in up's output, on the box and in its receipt; provision resumes it.
+FAKE_BOOTSTRAP_RC=1 up_host --check "exit 1"; ID=$(box_id)
+ok "a failed bootstrap exits 5 and names the step" '[[ $(cat "$T/rc") == 5 ]] && grep -q "WARN verdict=box_step_failed id=$ID step=bootstrap: exit 1" "$T/out" && grep -q "WARN verdict=box_provision_failed id=$ID failed=bootstrap" "$T/out"'
+ok "a failed bootstrap stops before config and accounts" '! grep -q "tar -xzf" "$T/log" && [[ ! -s "$FAKE_ACCT" ]]'
+python3 "$BOX" verify "$ID" --no-ssh > "$T/out" 2>&1 || true
+ok "verify reports the unfinished provisioning" 'grep -q "^FAIL  host provisioning completed  (failed: bootstrap)" "$T/out"'
+: > "$T/log"; python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
+ok "the receipt carries the failed step" 'tail -1 "$T/boxes/receipts.jsonl" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r[\"host\"][\"failed_steps\"] == [\"bootstrap\"]" && grep -q "Host provisioning failed at: bootstrap" "$T/log"'
+FAKE_BOOTSTRAP_RC=1 up_host --check "exit 1"; ID=$(box_id); : > "$T/log"
+python3 "$BOX" provision "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "amux box provision resumes a failed box to done" '[[ $rc == 0 ]] && grep -q "verdict=box_provisioned id=$ID" "$T/out" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"provision\"][\"ok\"]" "$T/boxes/$ID.json"'
+python3 "$BOX" provision "$ID" --only accounts > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "--only accounts runs just the sign-ins" '[[ $rc == 0 ]] && grep -q "step=accounts" "$T/out" && ! grep -q "step=bootstrap" "$T/out"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
+
+# 14. --bare keeps the old empty machine; --no-accounts skips the sign-ins.
+up_host --bare --check "exit 1"; ID=$(box_id)
+export FAKE_SA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["service_account"])' "$T/boxes/$ID.json")
+ok "--bare makes no ssh call and provisions nothing" '[[ $(cat "$T/rc") == 0 ]] && ! grep -q "compute ssh" "$T/log" && grep -q "host: bare" "$T/out"'
+python3 "$BOX" verify "$ID" > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a bare box verifies without host checks" '[[ $rc == 0 ]] && grep -q "checks=15" "$T/out" && ! grep -q "CLI installed" "$T/out"'
+up_host --no-accounts --check "exit 1"
+ok "--no-accounts provisions without sign-ins" '[[ $(cat "$T/rc") == 0 ]] && [[ ! -s "$FAKE_ACCT" ]] && grep -q "step=accounts: skipped (--no-accounts)" "$T/out"'
+ok "--include-key copies a denied key on purpose" 'up_host --include-key AMUX_OWNER_PHONE --no-accounts --check "exit 1"; PAY=$(grep -a "^PAYLOAD = " "$FAKE_STDIN" | head -1 | sed "s/^PAYLOAD = '"'"'\(.*\)'"'"'$/\1/"); dec "assert d[\"server_env\"][\"AMUX_OWNER_PHONE\"]"'
+ok "bootstrap.sh parses" 'bash -n "$HERE/../cloud/desktop/bootstrap.sh" && bash -n "$HERE/../cloud/desktop/claude-accounts.sh"'
+
+[[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config copy, provider verify)"
 exit $fail

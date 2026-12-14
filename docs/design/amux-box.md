@@ -54,7 +54,101 @@ Each box runs as its own service account, `amux-<id>`. That account holds only t
 - `registry:<location>/<repo>:read|push`: `artifactregistry.reader` or `writer` on that repository
 - `role:<role>`: a project role. This is broad, so name it on purpose.
 
-The account is deleted with the box. No secret reaches the box unless the goal brings it.
+The account is deleted with the box.
+
+## A box is this amux, without the workers
+
+Owner decision, 2026-12-14: "Make sure amux box stuff uses the same Claude Code (with
+account rotations), gemini, codex, grok etc. stuff as the local one", "i want it to just be
+amux there should be no difference", and "it should be a copy of the amux server without
+all the workers. Same configurations however. Make sure its the most secure connection
+possible too." This replaces the earlier rule that no secret reaches a box unless the goal
+brings it: a box now carries this server's provider keys and settings.
+
+After the instance is up, `amux box up` provisions it over the box's SSH session (IAP, or
+Tailscale when configured). Each step prints `verdict=box_step_ok` or
+`WARN verdict=box_step_failed` and is kept on the box record:
+
+1. **reach**: wait up to `AMUX_BOX_SSH_WAIT_S` (300) for SSH.
+2. **bootstrap**: `cloud/desktop/bootstrap.sh` with `AMUX_BOX_MODE=1`, read from
+   origin/main. It installs the amux server (CI image binary, systemd user unit), Node, the
+   `claude`, `codex` and `gemini` CLIs (npm) and `grok` (xAI's installer, linked into
+   `/usr/local/bin`), installs Claude account rotation (`AMUX_CLAUDE_ROTATE=1`), sets
+   `AMUX_RS_BIND=127.0.0.1` and lets ufw admit port 22 only. Box mode skips the desktop,
+   RDP, Caddy, the door, edge hardening and self-updates.
+3. **config**: this server's configuration (below), then a server restart and a health
+   check. When `OPENAI_API_KEY` is set here, `codex login --with-api-key` reads it from stdin.
+4. **accounts**: `cloud/desktop/claude-accounts.sh` signs the box into every account the
+   local rotation knows (`~/.amux/claude-usage/accounts.json` and
+   `~/.amux/claude-accounts/*`), reaching the box through `SSH_CMD` (the same
+   `gcloud compute ssh --tunnel-through-iap` command `amux box ssh` uses). Each account gets
+   the box's own token. This Mac's Claude, Codex and Grok OAuth files are never copied:
+   their refresh tokens rotate on use, so a copy can sign this Mac out.
+
+A failed step stops the steps after it, `up` exits 5 with
+`WARN verdict=box_provision_failed`, the receipt carries `host.failed_steps`, and
+`amux box provision <id>` (or `--only bootstrap|config|accounts`) resumes it. A folder
+already signed in is skipped, so the accounts step is safe to re-run.
+
+### What is copied
+
+Values go on the SSH session's stdin and land in files of mode 600 owned by the box's
+`amux` user. None is ever in a command line, instance metadata or a log line.
+
+| Copied | Why |
+|---|---|
+| `~/.amux/server.env`, merged into the box's own | provider keys and server settings |
+| `~/.amux/amux.env`, `~/.amux/env/*.env` | global and group scope layers |
+| prefs in `PREFS_ALLOW` (helper model, compaction, rate-limit and resume policy, theme, ...) | settings; the other prefs are state |
+| `~/.amux/skills` | skills the server seeds into workers |
+| `~/.claude/CLAUDE.md`, `commands`, `skills`, `agents` | Claude Code configuration |
+| `~/.gemini/settings.json`, `GEMINI.md` | Gemini CLI settings |
+| top-level `model`, `model_reasoning_effort`, `model_provider`, `personality`, `service_tier` from `~/.codex/config.toml` | Codex settings; its tables name paths on this Mac |
+
+Not copied: worker env files (`~/.amux/sessions`), the database (board, messages,
+history, schedules: a copied schedule would fire twice), per-worker rules and memories,
+logs, uploads, browser profiles, mail and calendar tokens, `~/.claude/settings.json` (its
+hooks name scripts on this Mac) and every OAuth login file.
+
+`CONFIG_DENY` and `CONFIG_DENY_PATTERNS` in `scripts/amux-box.py` keep these keys here,
+each with its reason in the code: this Mac's address (`AMUX_PUBLIC_URL`,
+`AMUX_OAUTH_ORIGIN`, `AMUX_APPS_URL`), its tunnel, amux Cloud identity, owner alert
+channels and web push identity, the calendar feed, rotating OAuth tokens (`*REFRESH_TOKEN*`,
+social access tokens), production money keys (`*LIVE_SECRET*`), store keys, email
+sending, another host's passwords, `CLAUDE_CODE_OAUTH_TOKEN` (rotation owns the login) and
+any value that is a path on this Mac. `--include-key KEY` or `AMUX_BOX_CONFIG_INCLUDE`
+copies a denied key on purpose. The box record lists what was copied and what was kept
+(`config.server_env_keys`, `config.denied`).
+
+### The connection
+
+- No public IP, OS Login, `block-project-ssh-keys`, IAP to tcp:22 (unchanged).
+- amux on the box binds 127.0.0.1:8824 only; reach the dashboard through the SSH session.
+- ufw on the box admits 22 only. No Caddy, no door, no RDP. Tailscale only when configured.
+
+`amux box verify` checks each of these as its own line: the instance's network tags are
+only `AMUX_BOX_TAG`, every enabled ingress firewall rule that reaches the box admits only
+35.235.240.0/20 to tcp:22 (a broader rule, such as the default network's
+`default-allow-internal`, fails by name), amux answers on the box, port 8824 listens on
+loopback only, and nothing but sshd listens off loopback. On a host box it also reports,
+per provider, whether the CLI is installed and signed in, compared with how it is signed in
+here, and how many Claude accounts are signed in against the local count. `--json` carries
+these under `providers` with `measured`.
+
+### What differs from this Mac, and why
+
+- Codex here signs in with ChatGPT. The box uses `OPENAI_API_KEY` when it is set here, and
+  is otherwise unsigned until someone runs `codex login --device-auth` on it.
+- Grok signs in with its own login or `XAI_API_KEY`. Without the key here, the box's grok
+  is installed but unsigned (`grok login --device-auth` on the box).
+- Gemini uses the key in server.env (`GEMINI_API_KEY` or `GOOGLE_API_KEY`) and the copied
+  settings; an OAuth login here is not copied.
+
+### Opting out
+
+`--bare` makes the old empty machine (startup script only). `--no-accounts` (or
+`AMUX_BOX_CLAUDE_ACCOUNTS=0`) skips the Claude sign-ins, which need a headed browser on
+this machine.
 
 ## Spend
 
@@ -87,6 +181,10 @@ The account is deleted with the box. No secret reaches the box unless the goal b
 | `AMUX_BOX_REAP_EVERY` | `every 5m` | |
 | `AMUX_BOX_TAG` | `amux-box` | network tag for the IAP rule |
 | `AMUX_BOX_DIR` | `~/.amux/boxes` | state and receipts |
+| `AMUX_BOX_SSH_WAIT_S` | 300 | how long provisioning waits for SSH |
+| `AMUX_BOX_CONFIG_INCLUDE` | | denied keys to copy anyway, comma-separated |
+| `AMUX_BOX_CLAUDE_ACCOUNTS` | 1 | 0 skips the Claude sign-ins |
+| `AMUX_BOX_REPO` | this checkout | where `cloud/desktop` is read from (origin/main's bytes when present) |
 
 Sizes: `xs` e2-standard-2, `s` e2-standard-4, `m` n2-standard-8, `hm` n2-highmem-8,
 `l` n2-standard-16, or any machine type.
@@ -127,7 +225,10 @@ The account in `AMUX_BOX_ACCOUNT` needs these roles on the project:
 It also needs the right to set IAM on each bucket and repository a grant names, and a
 reader role on the Cloud Billing catalog (any authenticated account can read it). The tests
 are in `scripts/test-amux-box.sh` (fake gcloud; covers the cap refusal, isolation flags,
-grants, every ending and the receipts).
+grants, every ending and the receipts, host provisioning, the config copy and its deny
+list, that no secret value reaches argv, and verify's per-provider report). It also needs
+`compute.firewalls.list` for verify's firewall check (`compute.securityReviewer` or any role
+that reads firewall rules).
 
 ## Example: a company's settings
 
