@@ -15,7 +15,7 @@
 //!    ends, after Back plus [`RELEASE_GRACE`] with no use, or after `AMUX_BOX_UI_IDLE_MIN`
 //!    (15) minutes unused.
 //! 2. This server signs in at the box's door as its owner, with the password provisioning
-//!    left in `<AMUX_BOX_DIR>/<id>.owner.json` (`{"user": ..., "password": ...}`, mode 0600;
+//!    left in `<AMUX_BOX_DIR>/secrets/<id>.login` (`{"email": ..., "password": ...}`, mode 0600;
 //!    anything looser is refused). The door's session cookies stay in this process and ride
 //!    on every request upstream; the browser never holds them or the password.
 //! 3. The box's UI is served at `/` on a port of its own (app_ports.rs, the apps' range and
@@ -363,7 +363,9 @@ fn ensure(id: &str, rec: &Value) -> bool {
 
 /// Where provisioning leaves the box door's owner sign-in, on this machine.
 pub(crate) fn secret_path(id: &str) -> std::path::PathBuf {
-    super::boxes::box_dir(&crate::config::amux_home()).join(format!("{id}.owner.json"))
+    // The file `amux box up` writes (scripts/amux-box.py login_path): 0600 in a 0700 secrets dir,
+    // outside the `box-*.json` records every box reader globs.
+    super::boxes::box_dir(&crate::config::amux_home()).join("secrets").join(format!("{id}.login"))
 }
 
 /// The owner's door sign-in for box `id`: None when there is no file, Err when it is unusable.
@@ -390,7 +392,8 @@ fn read_secret_file(id: &str, path: &std::path::Path) -> Result<Option<(String, 
     }
     let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok())
         .ok_or_else(|| format!("{} is not JSON with user and password", path.display()))?;
-    match (v["user"].as_str(), v["password"].as_str()) {
+    let user = v["email"].as_str().or_else(|| v["user"].as_str());
+    match (user, v["password"].as_str()) {
         (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => Ok(Some((u.to_string(), p.to_string()))),
         _ => Err(format!("{} names no user and password", path.display())),
     }
@@ -790,7 +793,7 @@ mod tests {
     fn the_owner_password_file_must_be_private_and_complete() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("box-t.owner.json");
+        let p = d.path().join("box-t.login");
         assert_eq!(read_secret_file("box-t", &p).unwrap(), None, "no file: no door sign-in");
         std::fs::write(&p, r#"{"user":"owner@x.com","password":"pw-not-printed"}"#).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -798,6 +801,9 @@ mod tests {
         assert!(e.contains("chmod 600") && !e.contains("pw-not-printed"), "{e}");
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(read_secret_file("box-t", &p).unwrap(), Some(("owner@x.com".into(), "pw-not-printed".into())));
+        std::fs::write(&p, r#"{"email":"box@x.com","password":"pw-not-printed"}"#).unwrap();
+        assert_eq!(read_secret_file("box-t", &p).unwrap(), Some(("box@x.com".into(), "pw-not-printed".into())),
+            "the file amux box up writes names the owner by email");
         std::fs::write(&p, r#"{"user":"owner@x.com"}"#).unwrap();
         assert!(read_secret_file("box-t", &p).unwrap_err().contains("no user and password"));
     }

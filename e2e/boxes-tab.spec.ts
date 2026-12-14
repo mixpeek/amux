@@ -32,8 +32,8 @@ function seed(home: string, lane: string) {
       { name: 'no public IP', ok: true, detail: '' },
       { name: 'claude CLI installed', ok: true, detail: 'installed' },
       { name: 'Claude accounts signed in', ok: true, detail: '8 of 8' },
-      { name: 'grok CLI installed', ok: true, detail: 'installed' },
-      { name: 'grok signed in as it is here', ok: false, detail: 'box: no; here: signed in' }],
+      { name: 'gemini CLI installed', ok: true, detail: 'installed' },
+      { name: 'gemini signed in as it is here', ok: false, detail: 'box: no; here: signed in' }],
       providers: { claude_accounts: { signed_on_box: 8, local: 8 } } },
   }));
   const receipt = { id: ended, owner: lane, goal: 'old bench', why: 'goal_met', machine: 'e2-standard-2', spot: true, hours: 1.5, usd: 0.12,
@@ -91,8 +91,9 @@ test('boxes show under their owner\'s group with time, cost and actions, and onl
     await expect(card.locator('[data-chip="ready"]')).toHaveClass(/active/);
     await expect(card.locator('[data-chip="claude"]')).toHaveText(/claude 8\/8/);
     await expect(card.locator('[data-chip="codex"]'), 'a provider the verify never checked is not red').toHaveClass(/idle/);
-    await expect(card.locator('[data-chip="grok"]')).toHaveClass(/box-fail/);
-    await card.locator('[data-chip="grok"]').click();
+    await expect(card.locator('[data-chip="grok"]'), 'grok is left off boxes').toHaveCount(0);
+    await expect(card.locator('[data-chip="gemini"]')).toHaveClass(/box-fail/);
+    await card.locator('[data-chip="gemini"]').click();
     await expect(page.locator('#modal-backdrop.open')).toContainText('box: no; here: signed in');
     await page.locator('#modal-backdrop.open').getByRole('button', { name: 'OK' }).click();
     // Grants expand to their receipt labels.
@@ -192,7 +193,7 @@ test('on a phone the Boxes tab keeps one row of controls and the cards fit', asy
 // in the amux box tab contents", over "the most secure connection possible". The tunnel is the
 // record's ui_tunnel (api/box_ui.rs): here a TCP forward from the tunnel's port to a stub that
 // stands in for the box's door and amux: it asks for a sign-in like door.py, then serves a page
-// and a WebSocket like the terminals. The owner password sits in <id>.owner.json (0600) on this
+// and a WebSocket like the terminals. The owner password sits in secrets/<id>.login (0600, written by amux box up) on this
 // side; the server signs in and keeps the door's cookie, so the browser never holds either.
 const STUB_PAGE = `<!doctype html><html><body><h1>box amux</h1><p id="path"></p><p id="ws"></p>
 <script>
@@ -227,8 +228,9 @@ function seedUi(home: string, lane: string, tunnel: string, suffix: string, pass
   }));
   const files = [file, env];
   if (password) {
-    const secret = path.join(dir, `${id}.owner.json`);
-    fs.writeFileSync(secret, JSON.stringify({ user: 'owner@example.com', password }), { mode: 0o600 });
+    fs.mkdirSync(path.join(dir, 'secrets'), { recursive: true, mode: 0o700 });
+    const secret = path.join(dir, 'secrets', `${id}.login`);
+    fs.writeFileSync(secret, JSON.stringify({ email: 'owner@example.com', password }), { mode: 0o600 });
     fs.chmodSync(secret, 0o600);
     files.push(secret);
   }

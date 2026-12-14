@@ -151,7 +151,8 @@ pub(crate) fn health_chips(v: &Value) -> Value {
             | "nothing but sshd listens off loopback" | "amux listens on loopback only" | "OS Login, no project SSH keys")),
     ];
     let p = &v["providers"];
-    for name in ["claude", "codex", "gemini", "grok"] {
+    // Grok is left off boxes (owner, 2026-12-14: "Forget grok in box").
+    for name in ["claude", "codex", "gemini"] {
         let label = if name == "claude" {
             let a = &p["claude_accounts"];
             match (a["signed_on_box"].as_i64(), a["local"].as_i64()) {
@@ -458,8 +459,8 @@ mod tests {
             {"name": "nothing but sshd listens off loopback", "ok": false, "detail": "0.0.0.0:80"},
             {"name": "claude CLI installed", "ok": true, "detail": "installed"},
             {"name": "Claude accounts signed in", "ok": true, "detail": "8 of 8"},
-            {"name": "grok CLI installed", "ok": true, "detail": ""},
-            {"name": "grok signed in as it is here", "ok": false, "detail": "box: no; here: signed in"}],
+            {"name": "gemini CLI installed", "ok": true, "detail": ""},
+            {"name": "gemini signed in as it is here", "ok": false, "detail": "box: no; here: signed in"}],
             "providers": {"claude_accounts": {"signed_on_box": 8, "local": 8}}});
         let h = health_chips(&v);
         let by = |k: &str| h["chips"].as_array().unwrap().iter().find(|c| c["key"] == k).unwrap().clone();
@@ -468,7 +469,8 @@ mod tests {
         assert!(by("private")["detail"].as_str().unwrap().contains("0.0.0.0:80"));
         assert_eq!(by("claude")["label"], json!("claude 8/8"));
         assert_eq!(by("claude")["ok"], json!(true));
-        assert_eq!(by("grok")["ok"], json!(false));
+        assert_eq!(by("gemini")["ok"], json!(false));
+        assert!(h["chips"].as_array().unwrap().iter().all(|c| c["key"] != "grok"), "grok is never a box chip");
         assert_eq!(by("codex")["ok"], Value::Null, "a provider the verify never checked is unmeasured, not red");
     }
 
