@@ -115,7 +115,7 @@ Scopes: tweet.read, tweet.write, users.read, like.write, follows.write, dm.read,
         id: "linkedin",
         base: "https://api.linkedin.com",
         cred: Cred::Bearer("LINKEDIN_ACCESS_TOKEN"),
-        headers: &[("LinkedIn-Version", "202411"), ("X-Restli-Protocol-Version", "2.0.0")],
+        headers: &[("LinkedIn-Version", super::social_native::LI_VERSION), ("X-Restli-Protocol-Version", "2.0.0")],
         guide: "LinkedIn APIs. Posting as yourself is self-serve; page posts, comments and page analytics need the Community Management API (an application LinkedIn approves). There is no DM API: DMs are browser actions.\n\
 - Me: GET /v2/userinfo\n\
 - Post (write): POST /rest/posts {author:urn:li:person:<id>, commentary, visibility:PUBLIC, distribution:{feedDistribution:MAIN_FEED}, lifecycleState:PUBLISHED}\n\
@@ -360,7 +360,7 @@ mod tests {
         let r = app.clone().oneshot(req("GET", json!({"method": "GET", "path": "/v2/userinfo", "query": {"a": "1"}}), &[("x-amux-session", "social-media")])).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);
         let calls = seen.lock().unwrap().clone();
-        assert_eq!(calls, vec![("/v2/userinfo?a=1".to_string(), "Bearer tok-123".to_string(), "202411".to_string())]);
+        assert_eq!(calls, vec![("/v2/userinfo?a=1".to_string(), "Bearer tok-123".to_string(), super::super::social_native::LI_VERSION.to_string())]);
 
         let r = app.clone().oneshot(req("GET", json!({"method": "GET", "path": "https://evil.example/x"}), &[])).await.unwrap();
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "only a platform path");

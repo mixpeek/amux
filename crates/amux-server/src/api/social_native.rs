@@ -178,6 +178,11 @@ async fn call(what: &str, rb: reqwest::RequestBuilder, creates: bool) -> Result<
         return Ok(Reply { headers, json: serde_json::from_str(&text).unwrap_or(Value::Null) });
     }
     let msg = format!("{what}: HTTP {status}: {}", api_error(&text));
+    if status.as_u16() == 426 {
+        // The platform retired the API version amux pins (LinkedIn's LI_VERSION).
+        tracing::warn!(what, error = %msg, verdict = "social_api_version_retired", measured = true, n_considered = 1,
+            "social: the platform no longer accepts the API version amux sends; bump it in social_native.rs");
+    }
     Err(if status.as_u16() == 429 {
         Failure::retry(msg)
     } else if status.is_server_error() {
@@ -507,7 +512,13 @@ impl Publisher for XPublisher {
 
 // --------------------------------------------------------- LinkedIn ----
 
-const LI_VERSION: &str = "202411";
+/// LinkedIn's API version (YYYYMM). LinkedIn retires each version after about
+/// a year and then answers 426 NONEXISTENT_VERSION: 202411 stopped working by
+/// 2026-12-13 and failed every queued LinkedIn post. Measured that day with
+/// the stored token: 202601 to 202611 active, 202512 and older and 202612
+/// not. Expect to bump this again by about 2027-11; a 426 logs
+/// verdict=social_api_version_retired. social_api.rs sends the same value.
+pub(crate) const LI_VERSION: &str = "202611";
 const LI_MAX_CHARS: usize = 3000;
 /// The amux company page, which the browser publisher's `amux` account posts as.
 const AMUX_PAGE: &str = "146906104";
