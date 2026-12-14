@@ -22,7 +22,9 @@ case "$*" in
   *workflows/rust.yml/runs*) printf '%s\n' "${RUST_ROW:-$(printf '101\tfailure\tabc123def456\thttps://example/run/101')}" ;;
   *workflows/checks.yml/runs*) printf '' ;;
   *rerun-failed-jobs*) echo "$*" >> "${RERUNS:-/dev/null}"; printf '{}' ;;
+  *'(e2e|test$)'*) [ -n "${OTHER_JOBS:-}" ] && printf '%s\n' "$OTHER_JOBS" ;;
   *runs/*/jobs*.name*) printf '%s\n' "${JOB_NAMES:-test-shards (1)}" ;;
+  *jobs/8/logs*) printf '2026-12-14T11:58:10.0353385Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped.\n' ;;
   *runs/*/jobs*) printf '7\n' ;;
   # "1) [ios-safari] " is 16 bytes and the filler 72, so the 3-byte "›" sits at
   # bytes 89-91: a byte-counting cut at 90 splits it (the 13:31 failure).
@@ -142,6 +144,21 @@ rm -f "$FIX/state.json" "$FIX/bodies" "$FIX/reruns"
 out=$(run4 "$(printf '302\tfailure\tfff666fff666\thttps://example/run/302\t1')" "$(printf 'e2e-shards (2)\ntest-shards (1)')")
 check "a non-e2e failure is reported at once" 1 "$(grep -c . "$FIX/bodies")"
 check "and is not re-run"                     0 "$(grep -c rerun-failed-jobs "$FIX/reruns" 2>/dev/null || echo 0)"
+
+echo "5. a job the runner was shut down under is re-run once, named; a real failure beside it is not"
+rm -f "$FIX/state.json" "$FIX/bodies" "$FIX/reruns"; echo todo > "$FIX/card_status"
+run5() { OTHER_JOBS="$3" run4 "$1" "$2"; }
+out=$(run5 "$(printf '401\tfailure\tggg777ggg777\thttps://example/run/401\t1')" "$(printf 'test-build\ntest')" "$(printf '8\ttest-build')")
+check "a killed test-build is re-run"          1 "$(grep -c rerun-failed-jobs "$FIX/reruns" 2>/dev/null || echo 0)"
+check "no card for a killed runner"           0 "$(grep -c . "$FIX/bodies" 2>/dev/null || echo 0)"
+check "the tick names the killed job"         yes "$(has "$out" '"verdict":"runner_shutdown_rerun","workflow":"rust","sha":"ggg777ggg","run":"https://example/run/401","jobs":"test-build"')"
+out=$(run5 "$(printf '401\tfailure\tggg777ggg777\thttps://example/run/401\t2')" "$(printf 'test-build\ntest')" "$(printf '8\ttest-build')")
+check "a second kill files a card"            1 "$(grep -c . "$FIX/bodies")"
+check "and is not re-run again"               1 "$(grep -c rerun-failed-jobs "$FIX/reruns")"
+rm -f "$FIX/state.json" "$FIX/bodies" "$FIX/reruns"
+out=$(run5 "$(printf '402\tfailure\thhh888hhh888\thttps://example/run/402\t1')" "$(printf 'test-build\ntest-shards (3)\ntest')" "$(printf '8\ttest-build\n7\ttest-shards (3)')")
+check "a real failure beside a kill is reported" 1 "$(grep -c . "$FIX/bodies")"
+check "and nothing is re-run"                 0 "$(grep -c rerun-failed-jobs "$FIX/reruns" 2>/dev/null || echo 0)"
 
 [ "$fails" = 0 ] || { echo "--- last script output ---"; printf '%s\n' "$out" | tail -20; }
 if [ "$fails" = 0 ]; then echo "PASS: main-ci-watch — all checks passed"; else echo "main-ci-watch: $fails check(s) FAILED"; exit 1; fi

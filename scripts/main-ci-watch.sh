@@ -97,7 +97,35 @@ for wf in rust.yml checks.yml; do
   [ "$conclusion" = failure ] || { st_set "$wf" seen "$id.$attempt"; continue; }
   if [ "$conclusion" = failure ] && [ "$attempt" = 1 ]; then
     failed_jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]|select(.conclusion=="failure")|.name' 2>/dev/null || true)
-    if [ -n "$failed_jobs" ] && ! printf '%s\n' "$failed_jobs" | grep -qv '^e2e'; then
+    # A job the hosted runner was shut down under (exit 143, "The runner has
+    # received a shutdown signal") ran no test to judge. 22 of 39 test-build
+    # compiles on main from 12-13 to 12-14 died that way 5 to 6 min in, and each
+    # was filed as a red main naming no test (AF-1873). Such a job, and the
+    # `test` gate that fails only because its shards were skipped, is re-run
+    # once like an e2e-only failure, and the tick names it runner_shutdown_rerun.
+    killed=""
+    others=$(printf '%s\n' "$failed_jobs" | grep -v '^e2e' | grep -vx 'test' || true)
+    if [ -n "$others" ]; then
+      killed_all=1
+      while IFS=$'\t' read -r j jname; do
+        [ -n "$j" ] || continue
+        if gh api "repos/$REPO/actions/jobs/$j/logs" 2>/dev/null | grep -aqF 'The runner has received a shutdown signal'; then
+          killed="${killed:+$killed, }$jname"
+        else
+          killed_all=0
+        fi
+      done < <(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]|select(.conclusion=="failure" and (.name|test("^(e2e|test$)")|not))|"\(.id)\t\(.name)"' 2>/dev/null || true)
+      [ "$killed_all" = 1 ] && [ -n "$killed" ] || killed=""
+    fi
+    if [ -n "$killed" ]; then
+      if [ "${DRY:-0}" = 1 ] || gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" >/dev/null 2>&1; then
+        reruns=$((reruns + 1))
+        echo "{\"verdict\":\"runner_shutdown_rerun\",\"workflow\":\"${wf%.yml}\",\"sha\":\"${sha:0:9}\",\"run\":\"$url\",\"jobs\":$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$(clean "$killed" 300)")}"
+        st_set "$wf" seen "$id.$attempt"
+        continue
+      fi
+      echo "could not re-run the jobs the runner was shut down under ($killed) in $url; reporting it as red" >&2
+    elif [ -n "$failed_jobs" ] && ! printf '%s\n' "$failed_jobs" | grep -qv '^e2e'; then
       flaky=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '.jobs[]|select(.conclusion=="failure")|.id' | head -6 | while read -r j; do
           gh api "repos/$REPO/actions/jobs/$j/logs" 2>/dev/null | grep -av WebServer | grep -aE '^\S+\s+[0-9]+\) \[' | sed 's/^[0-9TZ:.-]* //' | head -2 || true
         done | sed 's/^ *//' | sort -u | head -4 || true)

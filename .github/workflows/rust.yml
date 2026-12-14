@@ -350,6 +350,18 @@ jobs:
           df -h / | tail -1
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           echo "free after cleanup: $(df -BG --output=avail / | tail -1 | tr -d ' ')"
+      # 22 of 39 compiles from 12-13 to 12-14 ended in "The runner has received a
+      # shutdown signal" 5 to 6 min in, with 109 GB of disk free, while the
+      # 16 GB runner linked amux-server's test binaries (AF-1873). The disk is
+      # spare, so add 16 GB of swap: a link that needs more memory runs slower
+      # instead of taking the runner down.
+      - name: Add swap for the test-binary links
+        run: |
+          sudo fallocate -l 16G /swap-test-build
+          sudo chmod 600 /swap-test-build
+          sudo mkswap /swap-test-build >/dev/null
+          sudo swapon /swap-test-build
+          free -m
       - uses: dtolnay/rust-toolchain@stable
       - name: Rust-input key (scripts/ci-rust-key.mjs)
         id: key
@@ -390,7 +402,16 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - name: Build all workspace test binaries into a nextest archive
         if: ${{ needs.affected.outputs.rust != 'targeted' && steps.restore.outputs.cache-hit != 'true' }}
-        run: cargo nextest archive --workspace --archive-file ${{ runner.temp }}/nextest.tar.zst
+        # A memory line every 30 s, so a run the runner is shut down under still
+        # shows how close the build was to the limit in its last lines.
+        run: |
+          (while sleep 30; do free -m | awk '/^Mem:/{m=$3"/"$2} /^Swap:/{w=$3"/"$2} END{print "build memory: used " m " MB, swap " w " MB"}'; done) &
+          sampler=$!
+          rc=0
+          cargo nextest archive --workspace --archive-file ${{ runner.temp }}/nextest.tar.zst || rc=$?
+          kill "$sampler" 2>/dev/null || true
+          free -m
+          exit $rc
       - name: Save the archive (push to main only)
         if: ${{ github.event_name == 'push' && steps.key.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
