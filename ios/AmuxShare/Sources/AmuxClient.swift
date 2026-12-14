@@ -24,6 +24,26 @@ enum AmuxClient {
                                             delegate: TrustAll(),
                                             delegateQueue: nil)
 
+    /// Hosts whose door cookies are in the session's jar for this process.
+    private static var doorLoaded: Set<String> = []
+
+    /// Put the app's door sign-in for `server` in the session's cookie jar, once per process (and
+    /// again after a 401, in case the app signed in again since). Returns
+    /// whether there was one.
+    @discardableResult
+    private static func loadDoorCookies(_ server: URL, force: Bool = false) -> Bool {
+        guard let host = server.host?.lowercased() else { return false }
+        if doorLoaded.contains(host) && !force { return true }
+        let cookies = DoorSession.cookies(for: server)
+        guard !cookies.isEmpty else { return false }
+        // The session's own in-memory jar, so its requests carry them and its
+        // cookie handling (the owner cookie's redirect) is unchanged.
+        let jar = session.configuration.httpCookieStorage
+        cookies.forEach { jar?.setCookie($0) }
+        doorLoaded.insert(host)
+        return true
+    }
+
     struct Worker: Identifiable, Hashable, Codable {
         let name: String
         let status: String
@@ -63,6 +83,9 @@ enum AmuxClient {
 
     enum ClientError: LocalizedError {
         case noServer
+        /// The server's door refused the request: this device has no sign-in
+        /// for it that the share sheet can use.
+        case signIn(String)
         case http(Int, String)
         case malformed(String)
 
@@ -70,6 +93,9 @@ enum AmuxClient {
             switch self {
             case .noServer:
                 return "No amux server selected. Open the amux app and pick one first."
+            case let .signIn(host):
+                return "Open the amux app and sign in to \(host), then share again. "
+                    + "The share sheet uses the app's sign-in."
             case let .http(code, body):
                 return "amux returned \(code): \(body)"
             case let .malformed(what):
@@ -84,6 +110,12 @@ enum AmuxClient {
         }
         guard (200..<300).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
+            // The door's own refusal (cloud/desktop/door.py), not amux's: amux
+            // never saw the request. Say what fixes it instead of the raw body.
+            if http.statusCode == 401, body.contains("sign in required") {
+                NSLog("share_auth verdict=door_sign_in_missing host=%@", http.url?.host ?? "-")
+                throw ClientError.signIn(http.url?.host ?? "this server")
+            }
             throw ClientError.http(http.statusCode, String(body.prefix(400)))
         }
     }
@@ -155,6 +187,7 @@ enum AmuxClient {
     }
 
     private static func fetchToken(server: URL) async throws -> String {
+        let viaDoor = loadDoorCookies(server)
         var html = ""
         // Twice, not once: the first GET is answered with a redirect to
         // `/api/_clear_sw`, so the bootstrap only appears on a request that
@@ -171,6 +204,10 @@ enum AmuxClient {
         // AF-639's distinction, kept rather than collapsed: an empty token has
         // two causes and only one is worth a human's attention.
         if bootstrapFlag(html, key: "_AMUX_AUTH_WITHHELD") == "true" {
+            // Behind the door a teammate never gets the owner's bearer: the
+            // door names them to amux (Caddy forwards their member cookie), so
+            // a request with no bearer is the correct one for them.
+            if viaDoor { return "" }
             throw ClientError.malformed(
                 "this device is not signed in as the owner, so amux withheld the "
                 + "credential. Open the amux app and connect to this server first.")
@@ -202,6 +239,7 @@ enum AmuxClient {
         let (data, response) = try await session.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
             cachedToken = nil
+            loadDoorCookies(server, force: true)
             var retry = build()
             try await authorized(&retry, server: server)
             let (d2, r2) = try await session.data(for: retry)
@@ -245,6 +283,7 @@ enum AmuxClient {
         var (data, response) = try await session.upload(for: req, fromFile: fileURL)
         if let http = response as? HTTPURLResponse, http.statusCode == 401 {
             cachedToken = nil
+            loadDoorCookies(server, force: true)
             var retry = build()
             try await authorized(&retry, server: server)
             (data, response) = try await session.upload(for: retry, fromFile: fileURL)
