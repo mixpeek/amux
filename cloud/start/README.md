@@ -19,8 +19,22 @@ name, email and hash to `/api/checkout`. Stripe Checkout takes payment. On
 gets its own Let's Encrypt certificate and runs its first self-update. A cron every minute
 sends the ready email as hello@amux.io once the server's `/_door/status` shows a commit, a
 dashboard that loads and an update verdict. On `customer.subscription.deleted` it snapshots the
-server (kept 30 days), then deletes the server and the record. Deleting the account from the
+server (kept 30 days), then deletes the server and the record. A later signup never restores that
+snapshot by itself, because Stripe never verifies an email address: a new order whose email owned
+a kept snapshot gets a fresh server, and the snapshot's owner address gets a one-time link
+(`/start/restore/`, 24 hours) that restores it onto the new server with a password chosen on that
+page, only while the new subscription is live. Logged as `restore.offered`, `restore.done` and
+`restore.refused`; the snapshot stays until it expires either way. Deleting the account from the
 billing page (an emailed one-hour link) ends the subscription and erases everything at once.
+
+`/api/billing` and `/api/delete` make hello@amux.io send mail to any address, so each is limited
+per hour: 4 requests per address, 10 per client IP, and 60 sends in total. The counts live in the
+`RATE_KV` KV namespace that `deploy.sh` creates and binds (`amux-cloud-rate-<mode>`); without it they
+are per isolate and `ratelimit.memory_only` is logged. A refusal is HTTP 429 and `ratelimit.refused`.
+
+Every value in a server's user_data is shell-quoted, and the email and password hash are checked
+against the checkout formats again right there; a mismatch creates nothing and logs
+`provision.refused_unsafe`.
 
 Every step of provisioning is idempotent. If the webhook fails part way (no Hetzner capacity, a
 DNS error), Stripe redelivers it and the cron's `reconcile()` finishes any paid subscription

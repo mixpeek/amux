@@ -54,8 +54,20 @@ fi
 [[ -s "$WF" ]] || { log "FATAL: the $MODE webhook exists but its secret is not in $WF"; exit 1; }
 if [[ -n "$PREPARE" ]]; then log "prepared amux Cloud's own Stripe account (webhook secret in $WF); the live function is unchanged"; exit 0; fi
 GOLDEN=$(curl -fsS -H "Authorization: Bearer $HC" 'https://api.hetzner.cloud/v1/images?type=snapshot&label_selector=amux-golden&sort=created:desc' | python3 -c 'import json,sys;print(json.load(sys.stdin)["images"][0]["id"])')
+# Rate limits for the mail endpoints (/api/billing, /api/delete): one KV namespace per mode, found or
+# created here and bound as RATE_KV. Without it the Worker counts per isolate only and logs
+# ratelimit.memory_only; the deploy goes on, with a warning.
+KVT="amux-cloud-rate-$MODE"
+KVID=$(cfapi "https://api.cloudflare.com/client/v4/accounts/$ACCT/storage/kv/namespaces?per_page=100" 2>/dev/null |
+  python3 -c 'import json,sys;print(next((n["id"] for n in json.load(sys.stdin)["result"] if n["title"]==sys.argv[1]),""))' "$KVT" || true)
+if [[ -z "$KVID" ]]; then
+  KVID=$(cfapi -X POST -H 'Content-Type: application/json' "https://api.cloudflare.com/client/v4/accounts/$ACCT/storage/kv/namespaces" \
+    -d "{\"title\":\"$KVT\"}" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["id"])' || true)
+  [[ -n "$KVID" ]] && log "created KV namespace $KVT"
+fi
+[[ -n "$KVID" ]] || log "WARN no KV namespace $KVT (does AMUX_CLOUD_WORKER_TOKEN have Workers KV Storage edit?): rate limits count per isolate only"
 META=$(mktemp); trap 'rm -f "$META"' EXIT; chmod 600 "$META"
-APPLE_BUNDLE_ID="$(envv APPLE_BUNDLE_ID)" POSTHOG_KEY="$(envv POSTHOG_PERSONAL_API_KEY)" python3 - "$META" "$MODE" "$URL" "$KEY" "$(cat "$WF")" "$HC" "$CF" "$ZID" "$GOLDEN" "$HERE/../control/plans.json" "$S" "$(cat "$PF")" <<'EOF'
+RATE_KV_ID="$KVID" APPLE_BUNDLE_ID="$(envv APPLE_BUNDLE_ID)" POSTHOG_KEY="$(envv POSTHOG_PERSONAL_API_KEY)" python3 - "$META" "$MODE" "$URL" "$KEY" "$(cat "$WF")" "$HC" "$CF" "$ZID" "$GOLDEN" "$HERE/../control/plans.json" "$S" "$(cat "$PF")" <<'EOF'
 import base64, json, os, sys
 meta, mode, url, key, whs, hc, cf, zid, golden, plans, s, portal = sys.argv[1:]
 gt = os.path.expanduser("~/.amux/gmail-tokens/hello@amux.io.json")
@@ -107,6 +119,8 @@ if os.environ.get("POSTHOG_KEY"):
     b.append({"type": "plain_text", "name": "POSTHOG_PROJECT", "text": "378145"})   # PostHog project "amux"
 # Activation emails to customers (no model after a day, no worker after three). Off unless the deploy
 # runs with NUDGES=on, because a deploy replaces every binding: say it each time you mean it.
+if os.environ.get("RATE_KV_ID"):
+    b.append({"type": "kv_namespace", "name": "RATE_KV", "namespace_id": os.environ["RATE_KV_ID"]})
 b.append({"type": "plain_text", "name": "NUDGES", "text": "on" if os.environ.get("NUDGES") == "on" else "off"})
 if mode == "test":
     b.append({"type": "secret_text", "name": "TEST_KEY", "text": open(os.path.join(s, "start-test-key")).read().strip()})
