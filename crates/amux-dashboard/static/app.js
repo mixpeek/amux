@@ -40927,6 +40927,44 @@ async function _downloadFileBytes(url, filename) {
   }
 }
 
+// A folder as one zip (GET /api/file/zip, streamed by the server). Checked
+// first, so a refused or missing folder shows a message instead of saving an
+// error body as "x.zip", and a big folder says how big before it starts. The
+// download itself is a plain link: the browser streams it to disk, where a
+// fetch()+blob would hold the whole zip in memory.
+const _ZIP_CONFIRM_BYTES = 1024 * 1048576;
+async function _downloadFolderZip(path) {
+  const q = API + '/api/file/zip?path=' + encodeURIComponent(path);
+  let d;
+  try {
+    const r = await fetch(q + '&check=1');
+    d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  } catch (e) {
+    showToast('Zip download failed: ' + e.message);
+    _zipBeacon('refused', 0);
+    return false;
+  }
+  const what = d.files + ' file' + (d.files === 1 ? '' : 's') + (d.truncated ? '+' : '') + ', ' + _fmtSize(d.bytes) + (d.truncated ? '+' : '');
+  if (!d.files && !d.dirs) { showToast('"' + d.name.replace(/\.zip$/, '') + '" is empty'); _zipBeacon('empty', 0); return false; }
+  if (d.truncated || d.bytes >= _ZIP_CONFIRM_BYTES) {
+    if (!(await showConfirm('Download "' + d.name + '"? It holds ' + what + ' before compression.', 'Download'))) { _zipBeacon('declined', d.files); return false; }
+  }
+  const a = document.createElement('a');
+  a.href = _authUrl(q);
+  a.download = d.name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+  showToast('Downloading ' + d.name + ' (' + what + (d.skipped ? ', ' + d.skipped + ' left out' : '') + ')');
+  _zipBeacon('started', d.files);
+  return true;
+}
+function _zipBeacon(verdict, files) {
+  fetch(API + '/api/client-debug', {method: 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true,
+    body: JSON.stringify({kind: 'folder-zip-download', verdict, measured: true, n_considered: files, ver: APP_VER})}).catch(() => {});
+}
+
 async function _fileDownload() {
   const dlBtn = document.getElementById('file-download-btn');
   try {
@@ -42310,7 +42348,7 @@ function _fselRenderBar() {
   const files = _fselSelected().filter(e => e.type === 'file').length;
   bar.innerHTML = '<span class="fsel-count">' + n + ' selected</span>'
     + '<button class="btn" onclick="_fselCopyPaths()">Copy paths</button>'
-    + '<button class="btn" onclick="_fselDownload()"' + (files ? '' : ' disabled title="Folders cannot be downloaded"') + '>Download' + (files && files < n ? ' ' + files : '') + '</button>'
+    + '<button class="btn" onclick="_fselDownload()"' + (files < n ? ' title="Folders download as zips"' : '') + '>Download</button>'
     + '<button class="btn" onclick="_fselMove()">Move to\u2026</button>'
     + '<button class="btn fsel-danger" onclick="_fselDelete()">Delete</button>'
     + ('<button class="btn fsel-close" onclick="_fselClear()" title="Clear selection (Esc)" aria-label="Clear selection">' + _icon('x') + '</button>');
@@ -42343,8 +42381,11 @@ async function _fselCopyPaths() {
   catch (e) { showToast('Copy failed: ' + e.message); }
 }
 async function _fselDownload() {
-  const items = _fselSelected().filter(e => e.type === 'file');
-  const res = await _fselEach(items, async it => { await _downloadFileBytes(API + '/api/file/raw?path=' + encodeURIComponent(it.path), it.path.split('/').pop()); });
+  const items = _fselSelected();
+  const res = await _fselEach(items, async it => {
+    if (it.type === 'file') await _downloadFileBytes(API + '/api/file/raw?path=' + encodeURIComponent(it.path), it.path.split('/').pop());
+    else if (!(await _downloadFolderZip(it.path))) return 'not zipped';
+  });
   _fselReport('Downloaded', items, res);
 }
 async function _fselMove() {
@@ -43147,6 +43188,12 @@ function _spShowMenu(path, btn, type) {
       catch (e) { showToast('Download failed: ' + e.message); }
     };
     popup.appendChild(dlItem);
+  } else {
+    const zipItem = document.createElement('button');
+    zipItem.className = 'explore-menu-item';
+    zipItem.textContent = 'Download as zip';
+    zipItem.onclick = () => { popup.remove(); _downloadFolderZip(path); };
+    popup.appendChild(zipItem);
   }
   const archItem = document.createElement('button');
   archItem.className = 'explore-menu-item';
@@ -46387,6 +46434,13 @@ function _showFilesMenu(path, btn, type) {
       } catch (e) { showToast('Download failed: ' + e.message); }
     };
     popup.appendChild(dlItem);
+  } else {
+    // A folder downloads as one zip (_downloadFolderZip).
+    const zipItem = document.createElement('button');
+    zipItem.className = 'explore-menu-item';
+    zipItem.textContent = 'Download as zip';
+    zipItem.onclick = () => { popup.remove(); _downloadFolderZip(path); };
+    popup.appendChild(zipItem);
   }
   // Delete
   const delItem = document.createElement('button');

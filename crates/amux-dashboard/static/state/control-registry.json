@@ -1938,6 +1938,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_downloadFolderZip": {
+      "kind": "command._downloadFolderZip",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_draftClear": {
       "kind": "command._draftClear",
       "feedback_required": true,
@@ -7532,6 +7538,12 @@
     },
     "_xlsxSave": {
       "kind": "command._xlsxSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_zipBeacon": {
+      "kind": "command._zipBeacon",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

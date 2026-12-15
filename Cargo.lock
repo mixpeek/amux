@@ -185,6 +185,7 @@ dependencies = [
  "wait-timeout",
  "whatsapp-rust",
  "yrs",
+ "zip",
 ]
 
 [[package]]

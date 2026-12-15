@@ -3174,6 +3174,10 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: ANY,
     },
     RouteEntry {
+        path: "/api/file/zip",
+        methods: ANY,
+    },
+    RouteEntry {
         path: "/api/file/transcode",
         methods: ANY,
     },
