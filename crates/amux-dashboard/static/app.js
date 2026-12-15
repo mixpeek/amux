@@ -75767,7 +75767,12 @@ function _annToggle(on) {
 function _annDraw(focusLast) {
   const layer = document.querySelector('#pages-frame .ann-layer'), list = document.getElementById('ann-list');
   if (!_ann || !list) return;
-  if (layer) layer.innerHTML = _ann.notes.map((n, i) => '<span class="ann-pin" style="left:' + n.x + '%;top:' + n.y + '%">' + (i + 1) + '</span>').join('');
+  if (layer) layer.replaceChildren(..._ann.notes.map((n, i) => {
+    const pin = document.createElement('span');
+    pin.className = 'ann-pin'; pin.textContent = String(i + 1);
+    pin.style.left = n.x + '%'; pin.style.top = n.y + '%';
+    return pin;
+  }));
   list.innerHTML = _ann.notes.map((n, i) => '<li><div class="ann-row"><textarea class="input" data-ann="' + i + '" aria-label="Note ' + (i + 1) + '" placeholder="What should change here?">'
     + esc(n.text) + '</textarea><button class="btn" aria-label="Remove note ' + (i + 1) + '" onclick="_annRemove(' + i + ')">&times;</button></div></li>').join('');
   list.querySelectorAll('textarea[data-ann]').forEach(t => t.addEventListener('input', () => { _ann.notes[+t.dataset.ann].text = t.value; _annSave(); _annCount(); }));
