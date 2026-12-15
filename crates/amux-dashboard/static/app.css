@@ -11044,7 +11044,7 @@ details.settings-fold[open] > summary::before { transform: rotate(90deg); }
 .pub-card-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:var(--space-0-5); }
 .pub-card-text b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pub-card-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.pub-status { display:inline-block; font-size:var(--fs-sm); font-weight:500; padding:1px var(--space-2); margin-left:var(--space-1-5); border-radius:var(--radius-pill); vertical-align:middle; border:1px solid var(--border); color:var(--dim); }
+.pub-status { display:inline-block; align-self:flex-start; font-size:var(--fs-sm); font-weight:500; padding:1px var(--space-2); margin-left:var(--space-1-5); border-radius:var(--radius-pill); vertical-align:middle; border:1px solid var(--border); color:var(--dim); }
 .pub-status-wait { border-color:var(--warning, #d29922); color:var(--warning, #d29922); }
 .pub-status-on { border-color:var(--success, #2ea043); color:var(--success, #2ea043); }
 .pub-status-pub { border-color:var(--accent); color:var(--accent); }

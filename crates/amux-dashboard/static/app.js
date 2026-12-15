@@ -75800,7 +75800,9 @@ function _annMount(l, page) {
   let notes = [];
   try { notes = JSON.parse(localStorage.getItem(_annKey(l.id)) || '[]'); } catch (e) { console.warn('annotate: draft unreadable, starting empty', e); }
   notes.forEach((n, i) => { if (!n.id) { n.id = 'd' + i; n.at = i; } });
-  _ann = { link: l, worker, page, notes, on: false, h: null, cursors: new Map() };
+  let pageNote = '';
+  try { pageNote = localStorage.getItem(_annKey(l.id) + ':page') || ''; } catch (e) { console.warn('annotate: page-note draft unreadable', e); }
+  _ann = { link: l, worker, page, notes, pageNote, on: false, h: null, cursors: new Map() };
   _annButton();
   const me = _ann;
   if (typeof rtJoinY !== 'function') return;
@@ -75813,6 +75815,12 @@ function _annMount(l, page) {
         doc.transact(() => me.notes.forEach(n => { const y = new h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local');
         me.notes = []; _annSave();
       }
+      if (me.pageNote) {
+        const meta = doc.getMap('meta');
+        if (!(meta.get('page_note') || '').trim()) meta.set('page_note', me.pageNote);
+        me.pageNote = '';
+      }
+      try { localStorage.removeItem(_annKey(l.id) + ':page'); } catch (e) { console.warn('annotate: page-note draft not cleared', e); }
       _annRefresh();
     },
     onRemote() { if (_ann === me) _annRefresh(); },
@@ -75922,7 +75930,11 @@ function _annPageNote() {
 }
 function _annSetPageNote(v) {
   const d = _ann && _ann.h && _ann.h.isReady() ? _ann.h.doc.getMap('meta') : null;
-  if (d) d.set('page_note', v); else if (_ann) _ann.pageNote = v;
+  if (d) { d.set('page_note', v); return; }
+  if (!_ann) return;
+  _ann.pageNote = v;
+  try { if (v) localStorage.setItem(_annKey(_ann.link.id) + ':page', v); else localStorage.removeItem(_annKey(_ann.link.id) + ':page'); }
+  catch (e) { console.warn('annotate: page-note draft not saved', e); }
 }
 // Ask the app's own page (app_viewer.js) which element is at a point; the
 // answer lands on the note as its element and label. No answer (an app off
@@ -76089,8 +76101,7 @@ async function _annSend() {
   const r = await _annPost(worker, text);
   window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, shared, left_during_send: _ann !== me, measured: true, n_considered: notes.length });
   if (!r.ok) {
-    _annRestore(me, link, notes);
-    if (pageNote && _ann === me) _annSetPageNote(pageNote);
+    _annRestore(me, link, notes, pageNote);
     showToast('Not sent: ' + r.error);
     if (_ann === me) _annDraw(false);
     return;
@@ -76141,8 +76152,9 @@ async function _annPost(worker, text) {
     return { ok: false, error: 'amux could not be reached (' + (e && e.message || e) + ')' };
   }
 }
-function _annRestore(me, link, notes) {
+function _annRestore(me, link, notes, pageNote) {
   if (_ann === me) {
+    if (pageNote) _annSetPageNote(pageNote);
     const m = _annDoc();
     if (m) { me.h.doc.transact(() => notes.forEach(n => { const y = new me.h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local'); return; }
     me.notes.push(...notes); _annSave(); return;
@@ -76150,6 +76162,7 @@ function _annRestore(me, link, notes) {
   try {
     const draft = JSON.parse(localStorage.getItem(_annKey(link.id)) || '[]');
     localStorage.setItem(_annKey(link.id), JSON.stringify(draft.concat(notes)));
+    if (pageNote) localStorage.setItem(_annKey(link.id) + ':page', pageNote);
   } catch (e) { console.warn('annotate: unsent notes could not be kept as a draft', e); }
 }
 // Pages on the apps origin (static_files/app_viewer.js) tell the frame that
