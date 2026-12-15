@@ -603,6 +603,21 @@ def filter_scope(expr, tree):
     return out + [f for t in sorted(tests) for f in ("--test", t)]
 
 
+def prune_unbuilt(expr, scope):
+    """`expr` without the `!binary(=X)` exclusions of binaries `scope` does not
+    build. filter_scope builds only the integration binaries a clause can run,
+    so a crate-wide clause's exclusions of the slow binaries name binaries that
+    are not in the build, and nextest refuses the whole filterset ("operator
+    didn't match any binary names", exit 94): every change touching a module
+    root (api/mod.rs) came back rust_unmeasured with no test run (12-15, the
+    file-pins and HealthKit lands). An exclusion of an unbuilt binary excludes
+    nothing, so dropping it changes no selection."""
+    if "--workspace" in scope:
+        return expr
+    built = {scope[i + 1] for i, f in enumerate(scope[:-1]) if f == "--test"}
+    return re.sub(r" & !binary\(=([^)]+)\)", lambda m: m.group(0) if m.group(1) in built else "", expr)
+
+
 def build_scope(expr, tree=None):
     """Cargo target flags that build only the test binaries `expr` names.
 
@@ -680,6 +695,10 @@ def nextest(tree, expr, extra=(), timeout=RUST_TIMEOUT_S):
     prebuild_s = time.time() - t0
     if prebuild_s >= 5:
         log("verdict=rust_prebuild_secs prebuild_s=%d" % prebuild_s)
+    pruned = prune_unbuilt(expr, scope)
+    if pruned != expr:
+        log("verdict=rust_filter_pruned dropped exclusions of binaries this scope does not build")
+        expr = pruned
     cmd = [*cargo, "nextest", "run", *scope, "--no-fail-fast", "--no-tests=pass", "-E", expr, *extra]
     try:
         r = sh(cmd, cwd=tree, env=env, timeout=timeout)

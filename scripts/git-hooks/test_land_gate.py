@@ -94,6 +94,19 @@ def deleted_scratch_checkout(tmp):
     check("a deleted scratch checkout git still lists is re-created, not an error", ok, True)
 
 
+def unbuilt_exclusions_are_pruned():
+    """filter_scope builds only some test binaries; a filter excluding one it
+    does not build is refused by nextest, so those exclusions are dropped."""
+    import land_gate
+    expr = "(package(=amux-server) & kind(test) & !binary(=board_api) & !binary(=restart_persistence)) | (package(=amux-server) & binary(=file_pins_api))"
+    scope = ["-p", "amux-server", "--lib", "--test", "file_pins_api", "--test", "restart_persistence"]
+    got = land_gate.prune_unbuilt(expr, scope)
+    check("an exclusion of an unbuilt binary is dropped", "!binary(=board_api)" in got, False, got)
+    check("an exclusion of a built binary stays", "!binary(=restart_persistence)" in got, True, got)
+    check("the binaries it selects are kept", "binary(=file_pins_api)" in got, True, got)
+    check("a workspace build is left alone", land_gate.prune_unbuilt(expr, ["--workspace"]), expr)
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Approvals)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -296,6 +309,7 @@ def main():
     static_readers(tmp)
     review_convergence(tmp)
     deleted_scratch_checkout(tmp)
+    unbuilt_exclusions_are_pruned()
     e2e_serves_the_composed_tree(tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\nland gate: %d passed, %d failed" % (passed, failed))
