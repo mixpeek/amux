@@ -221,6 +221,23 @@ pub(super) async fn begin(ctx: &ConnectorsCtx, s: &Spec, account: &str) -> Respo
         )
             .into_response();
     };
+    if s.id == "instagram" {
+        if let Some(name) = facebook_app_name(ctx, &file_env, &client_id, secret.as_deref().unwrap_or_default()).await {
+            tracing::warn!(platform = s.id, app = %name, verdict = "instagram_app_id_is_facebook_app", "INSTAGRAM_APP_ID is a Facebook App ID; Instagram login answers Invalid platform app");
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": format!("INSTAGRAM_APP_ID is the Facebook App ID of \"{name}\". Instagram login needs the Instagram app ID and Instagram app secret, or Instagram answers \"Invalid platform app\"."),
+                    "code": "instagram_app_id_is_facebook_app",
+                    "need_env": client_envs(s),
+                    "how": "In the Meta app, open Instagram > API setup with Instagram login, copy the Instagram app ID and Instagram app secret, and set them as INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (POST /api/connectors/instagram/credentials).",
+                    "console_url": s.console,
+                })),
+            )
+                .into_response();
+        }
+    }
     let ep = endpoints(s, &file_env);
     let redirect = redirect_uri(s);
     let scope = scopes(s, &file_env);
@@ -267,6 +284,25 @@ pub(super) async fn begin(ctx: &ConnectorsCtx, s: &Spec, account: &str) -> Respo
         "note": format!("open authorize_url in a browser and approve. The callback stores the token as {} in server.env; the token itself is never returned.", keyed(s.token_env, &sl)),
     }))
     .into_response()
+}
+
+/// Instagram login takes the Instagram app ID, a different number from the
+/// Meta app's Facebook App ID on the same app. The two are easy to swap, and
+/// Instagram's consent page then says only "Invalid platform app". A Facebook
+/// App ID answers the Graph app lookup with its own app token; an Instagram
+/// app ID does not. Any failure to ask (network, 4xx) reads as "not a
+/// Facebook app" so a check that cannot run never blocks a grant.
+async fn facebook_app_name(ctx: &ConnectorsCtx, file_env: &BTreeMap<String, String>, id: &str, secret: &str) -> Option<String> {
+    let base = env_val(file_env, "AMUX_INSTAGRAM_OAUTH_BASE")
+        .map(|b| b.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| "https://graph.facebook.com/v21.0".to_string());
+    let url = format!("{base}/{}?fields=id,name&access_token={}", urlencode(id), urlencode(&format!("{id}|{secret}")));
+    match ctx.http.get(&url, None).await {
+        Ok((200, body)) if body.get("id").and_then(Value::as_str) == Some(id) => {
+            Some(body.get("name").and_then(Value::as_str).unwrap_or("this app").to_string())
+        }
+        _ => None,
+    }
 }
 
 fn fail_page(s: &Spec, why: &str) -> Response {
@@ -694,6 +730,7 @@ mod tests {
                     }
                 }),
             )
+            .route("/fbapp", get(|| async { Json(json!({"id":"fbapp","name":"Brand Scout"})) }))
             .route(
                 "/refresh_access_token",
                 get(move |headers: HeaderMap, Query(q): Query<BTreeMap<String, String>>| {
@@ -873,6 +910,19 @@ mod tests {
         let (app2, _db2) = router(org.path());
         let (_, q2) = start(&app2, "/api/connectors/linkedin/auth").await;
         assert_eq!(q2["scope"], "openid profile w_member_social w_organization_social r_organization_social");
+    }
+
+    #[tokio::test]
+    async fn instagram_refuses_a_facebook_app_id_and_names_the_right_one() {
+        let (base, _seen) = fake().await;
+        let h = home(&base, "INSTAGRAM_APP_ID=fbapp\n");
+        let (app, _db) = router(h.path());
+        let (st, body) = send(&app, "POST", "/api/connectors/instagram/auth?account=mixpeek").await;
+        assert_eq!(st, StatusCode::CONFLICT, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["code"], "instagram_app_id_is_facebook_app");
+        assert!(v["error"].as_str().unwrap().contains("Brand Scout"), "{body}");
+        assert!(v.get("authorize_url").is_none());
     }
 
     #[tokio::test]

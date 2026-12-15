@@ -58,3 +58,29 @@ test('social cards list every account with its state, and Connect starts that ac
   await expect(page.locator('.cx-card').filter({ hasText: 'Instagram' }).first()).toContainText('Not connected', { timeout: 15_000 });
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+// Owner, 2026-12-15: "all connectors should support multiple". A connected
+// social card keeps an Add account button, which names the new account and
+// starts its grant beside the ones already there.
+test('a connected X card adds a second account by name', async ({ page }) => {
+  const starts: string[] = [];
+  await page.route(/\/api\/social\/tokens$/, r => r.fulfill({ json: TOKENS }));
+  await page.route(/\/api\/connectors\/x\/auth\?/, r => {
+    starts.push(new URL(r.request().url()).searchParams.get('account') || '');
+    return r.fulfill({ json: { ok: true, auth: 'oauth2', authorize_url: '/#consent-opened' } });
+  });
+  await page.addInitScript(() => localStorage.setItem('amux_walkthrough_done', '1'));
+  await page.goto('/#view=connectors');
+  const x = page.locator('.cx-card').filter({ has: page.getByText('X', { exact: true }) }).first();
+  await expect(x).toContainText('mixpeek', { timeout: 15_000 });
+  const add = x.getByRole('button', { name: /Add account/ });
+  await expect(add).toBeVisible();
+  const overflow = await x.evaluate(el => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  await add.click();
+  const input = page.locator('input:focus');
+  await input.fill('amux');
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect.poll(() => starts).toEqual(['amux']);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

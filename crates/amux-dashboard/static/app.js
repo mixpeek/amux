@@ -44484,7 +44484,7 @@ function _connectorsRender(d) {
     h += '</div>';
     if (s.kind === 'connected' && s.rows.length) {
       for (const r of s.rows) h += _connAcctRow(c, r, false);
-      if (c.auth === 'oauth2') h += '<button class="cx-add" onclick="event.stopPropagation();_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add account</button>';
+      if (_connCanAdd(c)) h += '<button class="cx-add" onclick="event.stopPropagation();_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add account</button>';
     } else if (c.auth === 'oauth2' && _connAcctsState !== 'ok' && c.status !== 'needs_credentials') {
       h += _connAcctsNote();
     } else {
@@ -44560,12 +44560,21 @@ async function _connSocialGrant(id) {
   _connReconnect(id, account);
 }
 
+// Every connector that grants per account can hold several: Google and custom
+// OAuth by email or label, and x, linkedin and instagram by account name.
+function _connCanAdd(c) {
+  return c.auth === 'oauth2' || !!(c.oauth && c.oauth.browser_grant);
+}
+
 async function _connAddAccount(id) {
   const c = _connById(id);
   if (!c) return;
+  if (c.auth !== 'oauth2' && c.oauth && c.oauth.browser_grant) { _connSocialGrant(id); return; }
   if (_connIsGoogle(c)) {
     const email = String((await showPrompt('Google account to connect (one approval covers Gmail, Calendar, Drive and Docs):', 'you@example.com')) || '').trim();
-    if (email) _connReconnect('google', email);
+    // The shared Google grant leaves YouTube's scopes out; the YouTube card's
+    // own grant asks for them too, so an account added there can upload.
+    if (email) _connReconnect(c.id === 'google-youtube' ? c.id : 'google', email);
     return;
   }
   if (c.custom && c.auth === 'oauth2') {
@@ -44651,13 +44660,13 @@ function _connDrawerRender() {
     h += '<div class="cx-sec">Quick actions</div><div class="cx-actions">'
       + (c.group ? '' : '<button class="btn" onclick="_connectorTest(\'' + escJs(c.id) + '\', this)">Test connection</button>')
       + '<button class="btn" onclick="_connectorsTabLoad()">Refresh health</button>'
-      + (c.auth === 'oauth2' ? '<button class="btn primary" onclick="_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add account</button>' : '')
+      + (_connCanAdd(c) ? '<button class="btn primary" onclick="_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add account</button>' : '')
       + '</div>' + (c.group ? '' : '<div class="conn-test-result cx-small" id="conn-test-' + esc(c.id) + '"></div>');
   } else if (_connOpenTab === 'connections') {
     h += '<div class="cx-row-head"><span class="cx-sec" style="margin:0">Your connections (' + s.rows.length + ')</span>'
-      + (c.auth === 'oauth2' ? '<button class="btn" onclick="_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add connection</button>' : '') + '</div>';
+      + (_connCanAdd(c) ? '<button class="btn" onclick="_connAddAccount(\'' + escJs(c.id) + '\')">＋ Add connection</button>' : '') + '</div>';
     if (_connAcctsState !== 'ok') h += _connAcctsNote();
-    else if (!s.rows.length) h += '<div class="cx-dim cx-small">No accounts yet.' + (c.auth === 'oauth2' ? ' Add one to grant access.' : ' This connector authenticates with its key, set under Configuration.') + '</div>';
+    else if (!s.rows.length) h += '<div class="cx-dim cx-small">No accounts yet.' + (_connCanAdd(c) ? ' Add one to grant access.' : ' This connector authenticates with its key, set under Configuration.') + '</div>';
     for (const r of s.rows) h += _connAcctRow(c, r, true);
     if (_connIsGoogle(c) && s.rows.length) h += '<div class="cx-dim cx-small" style="margin-top:var(--space-2)">One Google approval per account covers Gmail, Calendar, Drive and Docs, and every worker mints its token from it.</div>';
   } else if (_connOpenTab === 'config') {
