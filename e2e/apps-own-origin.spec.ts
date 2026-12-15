@@ -57,7 +57,7 @@ test('an app opens at / on its own port: module imports, fonts, fetches and its 
     await page.goto('/?_token=' + encodeURIComponent(token));
     await page.waitForURL(/_fresh=1/, { timeout: 20000 });
     await page.goto('/#view=apps');
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(String(port));
     await page.locator('#pub-new-title').fill(tag);
     await page.locator('#modal-btns').getByRole('button', { name: 'Add' }).click();

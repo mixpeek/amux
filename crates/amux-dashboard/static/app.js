@@ -75545,7 +75545,8 @@ function _pagesEmptyBox(icon, title, text) {
 }
 const _PUB_EMPTY = {
   internal: '',
-  app: _pagesEmptyBox((_icon('globe')), 'Nothing shared.', 'A worker shares an app with <code>amux publish &lt;port&gt;</code> when you ask it to.'),
+  // Apps share one grid with one empty state (#apps-empty, _appsChips); only files keep their own.
+  app: '',
   file: _pagesEmptyBox((_icon('folder')), 'No public files.', 'Only a file or folder you add here can be opened by others.'),
 };
 function _pubName(l) {
@@ -75606,8 +75607,10 @@ function _pubCard(l) {
   // An app names its port; a file inside amux names its path.
   const where = l.file ? esc(l.file) : 'port ' + esc(String(l.port));
   const meta = linkHtml + ' &middot; ' + where + by;
+  const state = l.pending ? 'wait' : l.running === false ? 'stopped' : 'running';
+  const audience = internal ? _icon('lock') + ' Only you' : _icon('globe') + ' Anyone with the link';
   if (l.pending) {
-    return `<div class="pub-card pub-pending" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
+    return `<div class="pub-card pub-pending" data-pub="${esc(l.id)}" data-state="wait" data-public="${internal ? '0' : '1'}" data-search="${esc(_pubSearchText(l))}">
       <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}
         <span class="ui-help pub-pending-note">Waiting for your approval: ${internal ? 'it does not open yet.' : 'nobody can open it yet.'}</span>
         <span class="ui-help pub-card-meta">${where}${by}</span>
@@ -75616,8 +75619,9 @@ function _pubCard(l) {
         <button class="btn danger" onclick="_pubRevoke('${id}')">Decline</button></div></div>`;
   }
   const open = internal ? ` role="button" tabindex="0" onclick="_pubOpenInternal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();_pubOpenInternal('${id}')}"` : '';
-  return `<div class="pub-card" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}"${open}>
+  return `<div class="pub-card" data-pub="${esc(l.id)}" data-state="${state}" data-public="${internal ? '0' : '1'}" data-search="${esc(_pubSearchText(l))}"${open}>
     <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}<span class="ui-help pub-card-meta">${meta}</span>
+      <span class="ui-help apps-audience">${audience}</span>
       <span class="ui-help pub-api" data-pub-api="${esc(l.id)}">${esc(_pubApiText(l))}</span></div>
       <button class="btn pub-more" aria-label="More actions for ${name}" onclick="event.stopPropagation();_pubMenu(event,'${id}')">&#x22EE;</button></div>
     <div class="pub-preview" data-preview="${esc(l.id)}" aria-hidden="true">${l.running === false
@@ -75858,6 +75862,17 @@ async function _pubList() {
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
   }
   _pubWaiting();
+  const nf = _pubLinks.filter(l => l.kind === 'file').length;
+  const fn = document.getElementById('apps-files-n');
+  if (fn) fn.textContent = nf ? '(' + nf + ')' : '';
+  const fd = document.getElementById('apps-files');
+  // Folded by default; it opens for a file waiting on you, and for a file shared since the last
+  // render, so what you just shared is in sight.
+  const fileIds = _pubLinks.filter(l => l.kind === 'file').map(l => l.id);
+  const fresh = _appsFilesSeen && fileIds.some(id => !_appsFilesSeen.has(id));
+  _appsFilesSeen = new Set(fileIds);
+  if (fd && (fresh || _pubLinks.some(l => l.kind === 'file' && l.pending))) fd.open = true;
+  _appsChips();
   _pubPreviews(document.getElementById('pages-list-wrap'));
   const q = document.getElementById('pages-search');
   if (q && q.value) _pagesFilter(q.value);
@@ -76515,15 +76530,74 @@ async function _pagesList() {
   }
   const pages = d.pages || [];
   if (!pages.length) {
-    el.innerHTML = _pagesEmptyBox((_icon('file-text')), 'Create your first HTML app', 'An HTML app here has a worker and a database as its backend: the app saves to its database, and the worker does anything that needs judgment or outside data. Create one, then tell its worker what to build.');
+    // The grid's one empty state says what goes here (_appsChips); no box per kind.
+    el.innerHTML = '';
+    _appsPages = [];
+    _appsChips();
     return;
   }
   const ago = iso => iso ? timeAgo(Date.parse(iso) / 1000) : '';
-  el.innerHTML = pages.map(p => `<div class="pages-row" role="button" tabindex="0" data-page="${esc(p.name)}" data-search="${esc((p.title + ' ' + p.name + ' ' + p.worker).toLowerCase())}"
-      onclick="_pagesOpen('${escJs(p.name)}')" onkeydown="if(event.key==='Enter'){event.preventDefault();_pagesOpen('${escJs(p.name)}')}">
-      <div class="pages-row-main"><b>${esc(p.title)}</b><span class="ui-help">/pages/${esc(p.name)} · worker ${esc(p.worker)}</span></div>
-      <span class="ui-help pages-row-when">${p.data_updated_at ? 'Data changed ' + esc(ago(p.data_updated_at)) : ''}</span></div>`).join('');
+  _appsPages = pages;
+  // The same card as every other app (docs/design/apps-redesign/1-apps-list.png): what it is, its
+  // status, the worker that built it, its address and who can open it; the rest is in the ⋮ menu.
+  el.innerHTML = pages.map(p => `<div class="pub-card pages-row pages-card" role="button" tabindex="0" data-page="${esc(p.name)}" data-state="running"
+      data-search="${esc((p.title + ' ' + p.name + ' ' + p.worker).toLowerCase())}"
+      onclick="_pagesOpen('${escJs(p.name)}')" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();_pagesOpen('${escJs(p.name)}')}">
+      <div class="pub-preview pages-preview" aria-hidden="true"><div class="pub-preview-note">${_icon('file-text')} HTML app</div></div>
+      <div class="pub-card-head"><div class="pub-card-text"><b>${esc(p.title)}</b>
+        <span class="ui-help pub-card-meta"><span class="pub-status pub-status-on">Running</span><span class="pub-chip">${esc(p.worker)}</span></span>
+        <span class="ui-help pub-card-meta">/pages/${esc(p.name)}</span>
+        <span class="ui-help apps-audience">${_icon('lock')} Only you${p.data_updated_at ? ' &middot; data changed ' + esc(ago(p.data_updated_at)) : ''}</span></div>
+        <button class="btn pub-more" aria-label="More actions for ${esc(p.title)}" onclick="event.stopPropagation();_pagesMenu(event,'${escJs(p.name)}')">&#x22EE;</button></div></div>`).join('');
+  _appsChips();
 }
+let _appsPages = [];
+let _appsFilesSeen = null;   // the shared files the list last showed (null before its first render)
+// An HTML app's ⋮ menu: the same shared .card-menu as the other apps.
+function _pagesMenu(e, name) {
+  _pubMenuClose();
+  const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" tabindex="0" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
+  const m = document.createElement('div');
+  m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = item('open', '&#x2197;', 'Open') + item('annotate', _icon('pencil'), 'Annotate and send')
+    + item('versions', _icon('clock'), 'Versions') + item('worker', _icon('bot'), 'Its worker')
+    + item('copy', '&#x2398;', 'Copy address');
+  m.addEventListener('click', async ev => {
+    const it = ev.target.closest('[data-act]');
+    if (!it) return;
+    ev.stopPropagation(); _pubMenuClose();
+    const act = it.dataset.act;
+    if (act === 'copy') return _copyTextWithToast(location.origin + '/pages/' + name, 'Address copied: it opens for you, signed in');
+    await _pagesOpen(name);
+    if (act === 'annotate' && typeof _annToggle === 'function') _annToggle();
+    else if (act === 'versions') _pagesVersions();
+    else if (act === 'worker') _pagesWorker();
+  });
+  document.body.appendChild(m);
+  _placeMenuAtPointer(m, e);
+  setTimeout(() => document.addEventListener('click', _pubMenuClose), 0);
+}
+// The filter chips over the one grid: All, Waiting on you, Running, Stopped, Public.
+let _appsShow = 'all';
+function _appsChips() {
+  const el = document.getElementById('apps-chips');
+  if (!el) return;
+  const cards = [...document.querySelectorAll('#apps-grid [data-state]')];
+  const n = st => cards.filter(c => st === 'all' || c.dataset.state === st || (st === 'public' && c.dataset.public === '1')).length;
+  const chips = [['all', 'All'], ['wait', 'Waiting on you'], ['running', 'Running'], ['stopped', 'Stopped'], ['public', 'Public']];
+  el.innerHTML = chips.filter(([k]) => k === 'all' || n(k)).map(([k, label]) => '<button class="btn apps-chip' + (k === _appsShow ? ' active' : '')
+    + '" aria-pressed="' + (k === _appsShow) + '" data-show="' + k + '" onclick="_appsSetShow(\'' + k + '\')">' + esc(label) + ' <span class="apps-chip-n">' + n(k) + '</span></button>').join('');
+  for (const c of cards) {
+    const keep = _appsShow === 'all' || c.dataset.state === _appsShow || (_appsShow === 'public' && c.dataset.public === '1');
+    c.classList.toggle('apps-hidden', !keep);
+  }
+  const empty = document.getElementById('apps-empty');
+  if (empty) {
+    empty.hidden = cards.length > 0;
+    if (!cards.length) empty.innerHTML = _pagesEmptyBox(_icon('file-text'), 'No apps yet', 'Ask a worker for an app: an HTML app with a worker and a database behind it. Or add one already running on this machine, or share one with <code>amux publish &lt;port&gt;</code>. Each shows here with its worker, its address and who can open it.');
+  }
+}
+function _appsSetShow(k) { _appsShow = k; _appsChips(); }
 async function _pagesNew() {
   const ok = await showFormModal('New HTML app',
     '<label class="ui-field">Name<input id="pages-new-name" class="input" placeholder="e.g. lead-research" autocomplete="off" autocapitalize="off" spellcheck="false">'

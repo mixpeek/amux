@@ -61,7 +61,7 @@ test('the owner renames a public app and an app inside amux; old addresses still
 
     // 2. An app inside amux: renamed, it opens from Apps, and its /app/<name>/
     // address on the apps origin answers while the old id redirects there.
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(String(port));
     await page.locator('#pub-new-title').fill(`inren ${stamp}`);
     await modalBtn('Add').click();

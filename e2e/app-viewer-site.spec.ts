@@ -46,7 +46,7 @@ test('an app inside amux keeps its links in the viewer, with Back', async ({ pag
     await signIn(page);
     const tag = `viewer ${testInfo.project.name}`;
     await page.goto('/#view=apps');
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(String(port));
     await page.locator('#pub-new-title').fill(tag);
     await page.locator('#modal-btns').getByRole('button', { name: 'Add' }).click();

@@ -2097,31 +2097,34 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 <div id="pages-view" style="display:none;flex-direction:column;flex:1;min-height:0;">
   <div id="pages-list-wrap" class="pages-list-wrap">
-    <div class="pages-top">
-      <div class="pages-top-text"><h1 class="pages-h1">Apps</h1><p class="ui-help">Apps with a backend, inside amux or public, and files shared outside amux.</p></div>
-      <button id="pub-waiting" class="btn pub-waiting" hidden onclick="_pubJumpWaiting()"></button>
-      <input id="pages-search" class="input pages-search" type="search" placeholder="Search apps or files&hellip;"
-        aria-label="Search apps or files" autocomplete="off" oninput="_pagesFilter(this.value)">
+    <div class="pages-top apps-top">
+      <div class="pages-top-text"><h1 class="pages-h1">Apps</h1><p class="ui-help">What your workers built for you. Open one, point at what to change, and its worker gets the note.</p></div>
+      <span class="pages-head-actions apps-actions">
+        <button class="btn" onclick="_pubNew('internal')">Add a running app</button>
+        <button class="btn" onclick="_pubNew('app')">Share an app</button>
+        <button class="btn primary" onclick="_pagesNew()">Ask a worker for an app</button>
+      </span>
     </div>
-    <section class="pages-sec pages-sec-inside" aria-labelledby="pages-h-inside">
-      <div class="pages-head"><span class="pages-icon" aria-hidden="true">&#x25A4;</span>
-        <div class="pages-head-text"><h2 id="pages-h-inside">Inside amux</h2><p class="ui-help">HTML apps whose backend is a worker and a database, and apps running on this machine. Only you, signed in.</p></div>
-        <span class="pages-head-actions"><button class="btn primary" onclick="_pagesNew()">+ New HTML app</button>
-        <button class="btn" onclick="_pubNew('internal')">+ Add app</button></span></div>
-      <div class="pages-grid"><div id="pages-list" class="pages-list"></div><div id="pub-internal" class="pub-cards"></div></div>
-    </section>
-    <section class="pages-sec pages-sec-public" aria-labelledby="pages-h-public">
-      <div class="pages-head"><span class="pages-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
-        <div class="pages-head-text"><h2 id="pages-h-public">Public apps</h2><p class="ui-help">An app on this machine for anyone with the link, no amux sign-in, until you turn it off.</p></div>
-        <span class="pages-head-actions"><button class="btn primary" onclick="_pubNew('app')">Share an app</button></span></div>
+    <div class="apps-bar">
+      <div id="apps-chips" class="apps-chips" role="group" aria-label="Show"></div>
+      <button id="pub-waiting" class="btn pub-waiting" hidden onclick="_pubJumpWaiting()"></button>
+      <input id="pages-search" class="input pages-search" type="search" placeholder="Search apps"
+        aria-label="Search apps" autocomplete="off" oninput="_pagesFilter(this.value)">
+    </div>
+    <!-- One grid: apps waiting on you first, then every app, whatever its kind. The three lists
+         keep their ids and are display:contents, so their cards are the grid's items. -->
+    <div id="apps-grid" class="apps-grid" aria-label="Apps">
+      <div id="pub-internal" class="pub-cards"></div>
       <div id="pub-apps" class="pub-cards"></div>
-    </section>
-    <section class="pages-sec pages-sec-files" aria-labelledby="pages-h-files">
-      <div class="pages-head"><span class="pages-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span>
-        <div class="pages-head-text"><h2 id="pages-h-files">Public files</h2><p class="ui-help">A file or folder for anyone with the link. Only what you add here is public.</p></div>
-        <span class="pages-head-actions"><button class="btn primary" onclick="_pubNew('file')">Share a file</button></span></div>
+      <div id="pages-list" class="pages-list"></div>
+    </div>
+    <div id="apps-empty" class="apps-empty" hidden></div>
+    <details id="apps-files" class="apps-files">
+      <summary><span class="apps-files-title">Files shared outside amux</span> <span id="apps-files-n" class="ui-help"></span>
+        <span class="pages-head-actions"><button class="btn" onclick="event.preventDefault();_pubNew('file')">Share a file</button></span></summary>
+      <p class="ui-help">A file or folder for anyone with the link. Only what you add here is public.</p>
       <div id="pub-files" class="pub-files"></div>
-    </section>
+    </details>
   </div>
   <div id="pages-open" class="pages-open" style="display:none;">
     <div class="pages-bar">

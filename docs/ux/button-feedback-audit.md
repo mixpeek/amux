@@ -680,7 +680,8 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Asks | `_pagesAsks` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | index.html | Back to all apps | `_pagesClose` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | Edit HTML | `_pagesEditHtml` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| index.html | + New HTML app | `_pagesNew` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | More actions for ${esc(p.title)} | `_pagesMenu` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| index.html | Ask a worker for an app | `_pagesNew` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | div | `_pagesOpen` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Restore | `_pagesRestore` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Save a version now | `_pagesSnapshotNow` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
@@ -741,7 +742,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Approve | `_pubApprove` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Change worker | `_pubAssignWorker` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | More actions for ${name} | `_pubMenu` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| index.html | + Add app | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| index.html | Add a running app | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Share a file | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Share an app | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | ? | `_pubOpenInternal` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -1433,6 +1434,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Done | `_annToggle` | onclick |
 | index.html | amux Cloud account | `_appBridge` | onclick |
 | app.js | Hide this banner | `_apprDismiss` | onclick |
+| app.js | … | `_appsSetShow` | onclick |
 | app.js | ${l} | `_artSetKind` | onclick |
 | index.html | New | `_askNewThread` | onclick |
 | index.html | New | `_askNewThread` | onclick |
@@ -1875,6 +1877,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `_xlsxShowSheet` | onclick |
 | app.js | button | `act` | onclick |
 | app.js | + Add column | `addBoardStatus` | onclick |
+| app.js | m | `async` | addEventListener |
 | app.js | modal.querySelector('#invite-copy-button') | `async` | addEventListener |
 | app.js | submit | `async` | addEventListener |
 | app.js | submit | `async` | addEventListener |

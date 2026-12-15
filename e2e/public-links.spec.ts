@@ -41,10 +41,15 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     await page.goto('/?_token=' + encodeURIComponent(token));
     await page.waitForURL(/_fresh=1/, { timeout: 20000 });
     await page.goto('/#view=apps');
-    for (const h of ['Inside amux', 'Public apps', 'Public files']) await expect(page.getByRole('heading', { name: h })).toBeVisible();
+    // One list (docs/design/apps-redesign/1-apps-list.png): the Apps heading, its one main action,
+    // the filter chips, the grid, and the shared files folded below.
+    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Ask a worker for an app' })).toBeVisible();
+    await expect(page.locator('#apps-grid')).toBeAttached();
+    await expect(page.locator('#apps-files summary')).toContainText('Files shared outside amux');
 
     // 1. Inside amux: listed, and opens in the amux UI.
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(String(port));
     await page.locator('#pub-new-title').fill(`inside ${tag}`);
     await modalBtn('Add').click();
@@ -74,7 +79,7 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
 
     // 1b. A file inside amux, added by path: shown in the amux UI with no
     // server started, and only that file.
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(path.join(deckDir, 'deck.html'));
     await page.locator('#pub-new-title').fill(`deck ${tag}`);
     await modalBtn('Add').click();
@@ -94,7 +99,7 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     // is what real Chrome follows (checked live on the sandbox). The dashboard
     // must be dark for it to mean anything: a light one is inherited as light.
     await page.evaluate(() => (window as any).themeActivate('amux-dark'));
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(path.join(deckDir, 'notes.txt'));
     await page.locator('#pub-new-title').fill(`notes ${tag}`);
     await modalBtn('Add').click();
@@ -124,11 +129,13 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     expect(body).toContain('<h1>shared app</h1>');
     expect(body).not.toContain('amux_member');
     expect(opened.headers()['content-security-policy']).toContain('sandbox');
+    // Previews load as their card scrolls into view: one grid holds every app now.
+    await pub.scrollIntoViewIfNeeded();
     await expect(pub.locator('.pub-preview iframe')).toHaveAttribute('src', /\/pub\/[0-9a-f]{32}\/$/);
     await expect(pub.locator('.pub-preview iframe')).toHaveAttribute('sandbox', 'allow-scripts');
 
     // An app that is not running shows a placeholder instead of a preview.
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill('65002');
     await page.locator('#pub-new-title').fill(`stopped ${tag}`);
     await modalBtn('Add').click();

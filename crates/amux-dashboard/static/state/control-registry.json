@@ -4956,6 +4956,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_pagesMenu": {
+      "kind": "command._pagesMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_pagesWorker": {
       "kind": "command._pagesWorker",
       "feedback_required": true,

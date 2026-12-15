@@ -17,8 +17,8 @@ test('Apps loads on a click even when the interaction receipt never completes', 
   else await page.evaluate(() => (window as any).switchView('pages'));
   const list = page.locator('#pages-list');
   await expect(list).not.toHaveText(/^\s*Loading/, { timeout: 15_000 });
-  // The shared sections drew (a card or their empty box), so /api/page-links
-  // returned too. (Inside amux has no empty box of its own.)
-  await expect(page.locator('#pub-apps')).not.toBeEmpty();
+  // The list drew from /api/page-links too: the filter chips render after it, and the shared
+  // files keep their own empty box. (Apps share one grid with one empty state.)
+  await expect(page.locator('#apps-chips')).not.toBeEmpty();
   await expect(page.locator('#pub-files')).not.toBeEmpty();
 });

@@ -12756,3 +12756,42 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .tp-float-time { font-variant-numeric:tabular-nums; font-weight:600; margin-right:auto; }
 @keyframes tp-float-pulse { 50% { opacity:.35; } }
 @media (max-width: 600px) { .tp-float { width:150px; } }
+/* The Apps tab as one list (docs/design/apps-redesign/1-apps-list.png, owner 2026-12-15). */
+.apps-top { align-items:flex-start; flex-wrap:wrap; gap:var(--space-3); }
+.apps-actions { display:flex; gap:var(--space-2); flex-wrap:wrap; margin-left:auto; }
+.apps-bar { display:flex; align-items:center; gap:var(--space-2); margin:var(--space-3) 0; flex-wrap:nowrap; overflow-x:auto; }
+.apps-bar .pages-search { margin-left:auto; min-width:180px; max-width:320px; }
+.apps-chips { display:flex; gap:var(--space-1-5, 6px); flex-wrap:nowrap; }
+.apps-chip { border-radius:999px; white-space:nowrap; }
+.apps-chip.active { background:var(--text); color:var(--bg); border-color:var(--text); }
+.apps-chip-n { opacity:.7; margin-left:var(--space-1); }
+.apps-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:var(--space-3); }
+.apps-grid > .pub-cards, .apps-grid > .pages-list { display:contents; }
+/* Approvals first: a card waiting on you spans the grid as a band at the top. */
+.apps-grid .pub-pending { grid-column:1 / -1; order:-1; flex-direction:row; align-items:center; background:color-mix(in srgb, var(--warning, #d97706) 8%, var(--card)); border-color:color-mix(in srgb, var(--warning, #d97706) 40%, var(--border)); }
+.apps-grid .pub-pending .pub-preview { display:none; }
+.apps-grid .pub-pending > .pub-card-head { flex:1; min-width:0; }
+.apps-grid .pub-pending > .pages-head-actions { margin-left:auto; flex:none; }
+/* The Waiting on you chip filters to them; the separate jump button is not needed in one list. */
+.apps-bar .pub-waiting { display:none; }
+/* The preview is the top of every card, as in the mockup. */
+.apps-grid .pub-card > .pub-preview { order:-1; height:160px; }
+.apps-grid .apps-hidden { display:none !important; }
+.pages-card { cursor:pointer; min-height:0; padding:var(--space-3); border-bottom:1px solid var(--border); align-items:stretch; }
+.pages-card .pages-preview { display:flex; align-items:center; justify-content:center; }
+.pages-card .pages-preview .pub-preview-note { display:flex; align-items:center; gap:var(--space-2); }
+.apps-audience { display:inline-flex; align-items:center; gap:var(--space-1); }
+.apps-audience svg { width:14px; height:14px; }
+.apps-files { margin-top:var(--space-5, 24px); border-top:1px solid var(--border); padding-top:var(--space-3); }
+.apps-files > summary { display:flex; align-items:center; gap:var(--space-2); cursor:pointer; min-height:44px; list-style:none; font-weight:600; }
+.apps-files > summary::-webkit-details-marker { display:none; }
+.apps-files > summary .pages-head-actions { margin-left:auto; }
+@media (max-width: 600px) {
+  /* One row that scrolls sideways, the main action first; no label is cut off. */
+  .apps-actions { width:100%; flex-wrap:nowrap; overflow-x:auto; margin-left:0; }
+  .apps-actions .btn { white-space:nowrap; min-height:44px; flex:none; }
+  .apps-actions .btn.primary { order:-1; }
+  .apps-bar .pages-search { min-width:140px; }
+  .apps-grid { grid-template-columns:1fr; }
+  .apps-grid .pub-pending { flex-direction:column; align-items:stretch; }
+}

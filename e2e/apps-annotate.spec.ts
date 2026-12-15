@@ -30,7 +30,7 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
       else await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
     });
     await page.goto('/#view=apps');
-    await page.getByRole('button', { name: 'Add app' }).click();
+    await page.getByRole('button', { name: 'Add a running app' }).click();
     await page.locator('#pub-new-target').fill(String(port));
     await page.locator('#pub-new-title').fill(tag);
     await modalBtn('Add').click();
@@ -139,7 +139,7 @@ test('two people annotate one app together: shared notes, a live cursor, one sen
     await signIn(A); await signIn(B);
     await A.route('**/api/sessions/*/send', async route => { sent.push(route.request().postDataJSON()); await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
     await A.goto('/#view=apps');
-    await A.getByRole('button', { name: 'Add app' }).click();
+    await A.getByRole('button', { name: 'Add a running app' }).click();
     await A.locator('#pub-new-target').fill(String(port));
     await A.locator('#pub-new-title').fill(tag);
     await A.locator('#modal-btns').getByRole('button', { name: 'Add' }).click();
