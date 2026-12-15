@@ -69723,7 +69723,7 @@ async function _handleDeeplink(hash) {
       }
       try { switchView('connectors'); } catch (e) { console.warn('reconnect deeplink: switchView', e); }
       amuxTrack('deeplink_reconnect', {verdict: 'offered', family, measured: true, n_considered: 1});
-      if (await showConfirm('Reconnect ' + account + '? It can no longer be refreshed, so workers using it are failing. Google asks you to approve once.', 'Reconnect')) {
+      if (await showConfirm('Reconnect ' + account + '? It can no longer be refreshed, so workers using it are failing. ' + ({google:'Google', instagram:'Instagram', linkedin:'LinkedIn', x:'X'}[family] || 'The provider') + ' asks you to approve once.', 'Reconnect')) {
         _connReconnect(family, account);
       }
     };

@@ -99,6 +99,43 @@ fn reconnect_hash(family: &str, account: &str) -> String {
     format!("/#reconnect={}:{}", enc(family), enc(account))
 }
 
+/// Who shows the approval screen for a reconnect of `family`.
+fn provider_label(family: &str) -> &'static str {
+    match family {
+        "google" => "Google",
+        "instagram" => "Instagram",
+        "linkedin" => "LinkedIn",
+        "x" => "X",
+        "slack" => "Slack",
+        _ => "the provider",
+    }
+}
+
+/// The social sweep's `warn` list (`api/social_oauth.rs` `sweep_in`) as reauth
+/// entries: keyed `<platform>:<account>` for the alert record, with the bare
+/// account kept for the reconnect link. A refresh that failed only because the
+/// provider was unreachable is skipped: the next pass retries it, and an alert
+/// would ask the owner to fix a network blip.
+pub(crate) fn social_reauth_entries(social: &Value) -> Vec<Value> {
+    social["warn"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| !w["problem"].as_str().unwrap_or("").contains("unreachable"))
+        .filter_map(|w| {
+            let platform = w["platform"].as_str().filter(|p| !p.is_empty())?;
+            let account = w["account"].as_str().unwrap_or("");
+            let bare = if account == "(default)" { "" } else { account };
+            Some(json!({
+                "account": format!("{platform}:{}", if bare.is_empty() { "default" } else { bare }),
+                "reconnect_account": bare,
+                "reconnect": w["reconnect"],
+                "broken": [w["problem"]],
+            }))
+        })
+        .collect()
+}
+
 fn load(home: &Path) -> serde_json::Map<String, Value> {
     std::fs::read_to_string(home.join(ALERTS_FILE))
         .ok()
@@ -136,12 +173,15 @@ pub(crate) async fn reauth_alerts(
     }
     let mut record = load(home);
     let candidates = report["needs_reauth"].as_array().cloned().unwrap_or_default();
-    let confirmed: Vec<Value> = if candidates.is_empty() {
+    let mut confirmed: Vec<Value> = if candidates.is_empty() {
         Vec::new()
     } else {
         let fresh = crate::api::connectors::accounts_rollup(&ctx.http, home, true).await;
         fresh["needs_reauth"].as_array().cloned().unwrap_or_default()
     };
+    // The pass's social sweep read server.env and tried each refresh just now,
+    // so its warnings need no second confirmation.
+    confirmed.extend(social_reauth_entries(&report["social"]));
     let broken: Vec<(String, String)> = confirmed
         .iter()
         .filter_map(|e| e["account"].as_str().map(|a| (a.to_string(), reconnect_family(e))))
@@ -158,7 +198,9 @@ pub(crate) async fn reauth_alerts(
         let family = reconnect_family(entry);
         let Some(&(_, stage)) = plan.due.iter().find(|(a, _)| a.as_str() == account) else { continue };
         let since = record.get(account).and_then(|p| p["since"].as_f64()).unwrap_or(now);
-        let hash = reconnect_hash(&family, account);
+        // A social entry is keyed `<platform>:<account>` so it cannot collide
+        // with a Google address; the reconnect itself names the bare account.
+        let hash = reconnect_hash(&family, entry["reconnect_account"].as_str().unwrap_or(account));
         let services = entry["broken"].as_array().map(|b| {
             b.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         }).unwrap_or_default();
@@ -172,9 +214,10 @@ pub(crate) async fn reauth_alerts(
         let link = crate::api::static_files::public_links::public_url(home)
             .map(|b| format!("{}{hash}", b.trim_end_matches('/')));
         let body = format!(
-            "{account} can no longer be refreshed by amux ({services}), so every worker that uses it fails until you approve it once.{lasted}{}\n\nReconnect:\n\n{}\n\nThat opens Connectors in amux and starts the reconnect; Google then asks you to approve.{next}",
+            "{account} can no longer be refreshed by amux ({services}), so every worker that uses it fails until you approve it once.{lasted}{}\n\nReconnect:\n\n{}\n\nThat opens Connectors in amux and starts the reconnect; {} then asks you to approve.{next}",
             if reminder { format!(" It has been broken for {:.0} hours.", (now - since) / 3600.0) } else { String::new() },
             link.clone().unwrap_or_else(|| "open amux, go to Connectors, and press Reconnect beside this account (set AMUX_PUBLIC_URL in server.env to get a direct link here)".into()),
+            provider_label(&family),
         );
         let push = crate::push::send_all(state, "amux", &push_text, "", "connector-reauth", &hash).await;
         let push = crate::api::alerts::push_delivery_verdict(&push);
@@ -342,5 +385,29 @@ mod tests {
         assert_eq!(reconnect_family(&e), "google");
         assert_eq!(reconnect_hash("google", "a+b@gmail.com"), "/#reconnect=google:a%2Bb@gmail.com");
         assert_eq!(reconnect_family(&json!({"account": "x"})), "google");
+    }
+
+    /// 12-15: the sweep warned that @mixpeekai posted with no token, and that
+    /// reached only a log line. It must become an owner alert entry whose link
+    /// reconnects Instagram for `mixpeek`; a refresh that failed on an
+    /// unreachable provider must not.
+    #[test]
+    fn social_warnings_become_reauth_entries_with_an_instagram_reconnect() {
+        let social = json!({"warn": [
+            {"platform": "instagram", "account": "mixpeek",
+             "problem": "posted 9 times in the last 30 days (last 2026-12-11) with no stored API token",
+             "reconnect": "POST /api/connectors/instagram/auth?account=mixpeek"},
+            {"platform": "x", "account": "ethan",
+             "problem": "refresh failed: refresh endpoint unreachable: timed out",
+             "reconnect": "POST /api/connectors/x/auth?account=ethan"},
+        ]});
+        let entries = social_reauth_entries(&social);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        let e = &entries[0];
+        assert_eq!(e["account"], "instagram:mixpeek");
+        assert_eq!(reconnect_family(e), "instagram");
+        assert_eq!(reconnect_hash(&reconnect_family(e), e["reconnect_account"].as_str().unwrap()), "/#reconnect=instagram:mixpeek");
+        assert_eq!(provider_label("instagram"), "Instagram");
+        assert!(social_reauth_entries(&json!({})).is_empty());
     }
 }
