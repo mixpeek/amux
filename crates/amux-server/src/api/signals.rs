@@ -1490,6 +1490,14 @@ pub(crate) async fn dispatch_one(
     fired
 }
 
+/// A deploy of a worker's own commit reaches that worker as its deploy-wake.
+/// A subscription sending the same `deploy.wake` to the same worker was a
+/// second turn about one deploy (token audit, 12-14: subscription #10 woke
+/// amux twice for each of its own deploys).
+pub(crate) fn author_already_woken(event_type: &str, ev: &Value, target: &str) -> bool {
+    event_type == "deploy.wake" && !target.is_empty() && ev.get("session").and_then(Value::as_str) == Some(target)
+}
+
 /// Run a subscription's action for one event and record the fire.
 #[allow(clippy::too_many_arguments)]
 async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_type: &str, data: &Value, ev: &Value,
@@ -1500,6 +1508,12 @@ async fn act(state: &AppState, sub: &mut LiveSub, event_id: Option<i64>, event_t
         super::event_subs::fill(&render_template(&sub.action_template, event_type, data), ev)
     };
     let outcome = match sub.action.as_str() {
+        "send" if author_already_woken(event_type, ev, &sub.action_target) => {
+            tracing::info!(target: "amux::signals", subscription = %sub.name, session = %sub.action_target, measured = true,
+                n_considered = 1, verdict = "signal_send_skipped_author_woken",
+                "a deploy of this worker's own commit already woke it with its deploy-wake; the subscription did not send it again");
+            "skipped_author_already_woken".to_string()
+        }
         "send" => execute_send_action(state, sub.id, &sub.action_target, &send_sender(&sub.owner, &sub.action_target), &text).await,
         "board" => execute_board_action(state, &sub.action_target, event_type, &text).await,
         "schedule" => execute_schedule_action(state, &sub.action_target, ev).await,
@@ -1839,6 +1853,14 @@ async fn execute_shell_action(command: &str, _text: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_deploy_wake_is_not_sent_again_to_its_own_author() {
+        let ev = json!({"type": "deploy.wake", "session": "amux"});
+        assert!(author_already_woken("deploy.wake", &ev, "amux"));
+        assert!(!author_already_woken("deploy.wake", &ev, "amux-app"), "another worker's deploy still sends");
+        assert!(!author_already_woken("email.received", &ev, "amux"));
+    }
 
     // gtm-engine's #15 (email.received -> send to gtm-engine) was refused 20 of 20
     // times as worker_group_boundary: the send went out as "signal-dispatcher", a

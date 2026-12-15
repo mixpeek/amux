@@ -76,6 +76,37 @@ pub fn attach(home: &Path, name: &str, text: &str) -> (String, usize) {
 /// Drop the first `n` receipts. The file is renamed away first, so a receipt
 /// appended while this runs lands in a fresh file and is never lost; the
 /// unconsumed remainder is appended back.
+/// Hold a note for `name`'s next wake instead of waking it now. `key` dedupes:
+/// a note whose key is already pending is not added again. Returns whether
+/// the note was added; a write failure is logged and reported false.
+pub fn hold(home: &Path, name: &str, from: &str, text: &str, key: &str) -> bool {
+    use std::io::Write;
+    let p = path(home, name);
+    if !key.is_empty() {
+        if let Ok(body) = std::fs::read_to_string(&p) {
+            if body.lines().any(|l| serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v["key"] == key)) {
+                return false;
+            }
+        }
+    }
+    if let Some(dir) = p.parent() {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            tracing::warn!(target: "amux::receipts", session = %name, error = %e, verdict = "receipt_add_failed",
+                measured = true, n_considered = 1, "could not create the receipts folder");
+            return false;
+        }
+    }
+    let line = serde_json::json!({"ts": crate::config::now_f64(), "from": from, "text": text, "key": key});
+    match std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(format!("{line}\n").as_bytes())) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(target: "amux::receipts", session = %name, error = %e, verdict = "receipt_add_failed",
+                measured = true, n_considered = 1, "could not hold a receipt");
+            false
+        }
+    }
+}
+
 pub fn consume(home: &Path, name: &str, n: usize) {
     if n == 0 {
         return;
@@ -102,6 +133,17 @@ pub fn consume(home: &Path, name: &str, n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_note_waits_for_the_next_wake_once_per_key() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(hold(home.path(), "w1", "group boundary", "peer tried to reach you", "k1"));
+        assert!(!hold(home.path(), "w1", "group boundary", "peer tried to reach you", "k1"), "the same key is not held twice");
+        assert!(hold(home.path(), "w1", "group boundary", "another peer", "k2"));
+        let (text, n) = attach(home.path(), "w1", "a schedule fired");
+        assert_eq!(n, 2);
+        assert!(text.contains("peer tried to reach you") && text.contains("another peer") && text.contains("a schedule fired"), "{text}");
+    }
 
     fn add(home: &Path, name: &str, text: &str) {
         let p = path(home, name);

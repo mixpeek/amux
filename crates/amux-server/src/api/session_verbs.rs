@@ -32230,10 +32230,13 @@ pub(crate) async fn send_post(state: &AppState, name: &str, headers: &HeaderMap,
             if let Some((note, key)) = refused_reply_notice(&origin, name, refusal.code,
                 &lane_groups(&origin), &lane_groups(name), now_i64())
             {
-                let told = steer_enqueue_idempotent(state, name, &note, "", "harness:admin-reply", &key).await;
-                tracing::info!(origin = %origin, target = name, told = told.is_ok(), verdict = "admin_reply_refused",
+                // Held for the admin worker's next wake, not a wake of its own: 37 of these
+                // in three days each cost a full turn to learn of a message that was never
+                // delivered (token audit, 12-14). The owner is still asked above.
+                let held = crate::runtime_jobs::receipts::hold(&home(), name, "group boundary", &note, &key);
+                tracing::info!(origin = %origin, target = name, held, verdict = "admin_reply_refused",
                     measured = true, n_considered = 1,
-                    "a worker's message to an admin-group worker was refused; the admin worker was told who tried, without the text");
+                    "a worker's message to an admin-group worker was refused; the admin worker is told who tried, without the text, on its next wake");
             }
             return jresp(StatusCode::FORBIDDEN, json!({"ok":false,"code":refusal.code,"error":refusal.reason,"submitted":false}));
         }
