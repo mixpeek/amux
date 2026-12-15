@@ -324,8 +324,8 @@ BOOT_JS=$(node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8"); c
 ok "runcmd runs worker.mjs's BOOT byte for byte" '[[ -n "$BOOT_JS" ]] && grep -qF -- "$BOOT_JS\"]" "$UD"'
 LOGIN="$T/boxes/secrets/$ID.login"
 PW=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["password"])' "$LOGIN")
-ok "the plaintext password lives only in a 0600 file here" '[[ $(stat -f %Lp "$LOGIN" 2>/dev/null || stat -c %a "$LOGIN") == 600 ]] && [[ ${#PW} -ge 24 ]] && ! grep -rqF -- "$PW" "$T/log" "$T/out" "$UD" "$FAKE_STDIN" "$T/boxes/$ID.json"'
-ok "the login lives outside every box-record glob, in a 0700 directory" '[[ ! -e "$T/boxes/$ID.login.json" ]] && [[ $(stat -f %Lp "$T/boxes/secrets" 2>/dev/null || stat -c %a "$T/boxes/secrets") == 700 ]] && ! ls "$T/boxes"/box-*.json | xargs grep -l "\"password\"" >/dev/null 2>&1'
+ok "the plaintext password lives only in a 0600 file here" '[[ $(stat -c %a "$LOGIN" 2>/dev/null || stat -f %Lp "$LOGIN") == 600 ]] && [[ ${#PW} -ge 24 ]] && ! grep -rqF -- "$PW" "$T/log" "$T/out" "$UD" "$FAKE_STDIN" "$T/boxes/$ID.json"'
+ok "the login lives outside every box-record glob, in a 0700 directory" '[[ ! -e "$T/boxes/$ID.login.json" ]] && [[ $(stat -c %a "$T/boxes/secrets" 2>/dev/null || stat -f %Lp "$T/boxes/secrets") == 700 ]] && ! ls "$T/boxes"/box-*.json | xargs grep -l "\"password\"" >/dev/null 2>&1'
 echo '{"email": "stray@example.test", "password": "x"}' > "$T/boxes/box-stray.login.json"
 ok "amux box ls skips a file that is not a box record instead of crashing" 'python3 "$BOX" ls > "$T/ls" 2> "$T/ls.err" && grep -q "$ID" "$T/ls" && grep -q "verdict=box_record_skipped file=box-stray.login.json" "$T/ls.err"'
 rm -f "$T/boxes/box-stray.login.json"
