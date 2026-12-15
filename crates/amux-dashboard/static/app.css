@@ -12844,5 +12844,34 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .apps-bar .pages-search { min-width:140px; }
   .apps-grid { grid-template-columns:1fr; }
   .apps-grid .pub-pending { flex-direction:column; align-items:stretch; }
+/* Sidecars: an accordion of named terminals beside a worker (api/sidecars.rs, 2026-12-15). */
+.sc-panel { padding:var(--space-3); gap:var(--space-3); flex-direction:column; overflow-y:auto; }
+.sc-head { display:flex; align-items:center; gap:var(--space-3); }
+.sc-head-text { display:flex; flex-direction:column; gap:var(--space-1); flex:1; min-width:0; }
+.sc-list { display:flex; flex-direction:column; gap:var(--space-2); }
+.sc-item { border:1px solid var(--border); border-radius:var(--radius-dialog); background:var(--card); }
+.sc-item > summary { display:flex; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); min-height:44px; cursor:pointer; list-style:none; }
+.sc-item > summary::-webkit-details-marker { display:none; }
+.sc-chev { display:inline-block; transition:transform .15s; color:var(--dim); }
+.sc-item[open] > summary .sc-chev { transform:rotate(90deg); }
+.sc-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sc-meta { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.sc-actions { margin-left:auto; display:flex; gap:var(--space-1-5, 6px); flex:none; }
+.sc-dot { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none; }
+.sc-dot.sc-on { background:var(--success, #16a34a); }
+.sc-dot.sc-off { background:var(--border); }
+.sc-body { display:flex; flex-direction:column; gap:var(--space-2); padding:0 var(--space-3) var(--space-3); }
+.sc-term { margin:0; min-height:240px; max-height:min(60vh, 560px); overflow:auto; padding:var(--space-2); background:var(--term-bg, #111); color:var(--term-fg, #ddd); border-radius:var(--radius-control); font:var(--fs-sm)/1.35 var(--mono, "IBM Plex Mono", monospace); white-space:pre-wrap; word-break:break-word; }
+.sc-keys { display:flex; gap:var(--space-1-5, 6px); flex-wrap:nowrap; overflow-x:auto; }
+.sc-keys .btn { flex:none; min-height:36px; }
+.sc-compose { display:flex; gap:var(--space-2); align-items:flex-end; }
+.sc-input { flex:1; min-width:0; resize:vertical; font-family:var(--mono, "IBM Plex Mono", monospace); }
+.sc-transcript { display:flex; flex-direction:column; gap:var(--space-2); max-height:min(60vh, 560px); overflow:auto; }
+.sc-msg { white-space:pre-wrap; }
+@media (max-width: 600px) {
+  .sc-head { flex-wrap:nowrap; }
+  .sc-head .ui-help { display:none; }
+  .sc-keys .btn, .sc-actions .btn, .sc-compose .btn { min-height:44px; }
+  .sc-term { min-height:200px; }
 }
 

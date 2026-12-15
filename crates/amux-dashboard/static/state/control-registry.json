@@ -6456,6 +6456,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_scMenu": {
+      "kind": "command._scMenu",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_scheduleDeltaSyncRetry": {
       "kind": "command._scheduleDeltaSyncRetry",
       "feedback_required": true,

@@ -1,0 +1,381 @@
+//! Sidecars: named terminals beside a worker (owner, 2026-12-15: "add a sidecar tab in the
+//! workers detail page, these should just be a list of interactions (terminal) tied to a worker,
+//! it should have all the same worker terminal capabilities but it does not receive anything. I
+//! should be able to name individual sidecars too"; then "Real terminals").
+//!
+//! A sidecar is a tmux pane running the worker's CLI the way its Chat tab terminal does
+//! (`chat_worker::terminal_route`): the worker's provider, flags, model and rules, its folder, its
+//! environment and its vault secrets, on a conversation of its own. It is keyed
+//! `<worker>@sc-<id>`, which can never be a worker name (`@` is refused by valid_session_name), so
+//! the fleet, the board, steering, schedules and messages never see it: nothing is delivered to it.
+//! Its pane runs without the worker's identity (`AMUX_SESSION` and friends are unset after the
+//! worker's prelude), so its hooks report nothing as the worker either.
+//!
+//! History: the pane stays after its CLI exits (`remain-on-exit`), and every peek also writes the
+//! capture to `<amux home>/sidecars/<worker>/<id>.txt`, so a stopped or lost pane still shows what
+//! it last showed. Records: `<amux home>/sidecars/<worker>.json`.
+//!
+//! Routes (owner, or the worker itself; never another worker):
+//!   GET    /api/sessions/{name}/sidecars                 list, with Converse's sidecar if it has one
+//!   POST   /api/sessions/{name}/sidecars                 {name} -> create and start
+//!   PATCH  /api/sessions/{name}/sidecars/{id}            {name} -> rename
+//!   DELETE /api/sessions/{name}/sidecars/{id}            stop and forget it, history included
+//!   POST   /api/sessions/{name}/sidecars/{id}/stop       stop its CLI, keep its history
+//!   POST   /api/sessions/{name}/sidecars/{id}/start      start it again, on a new conversation
+//!   GET    /api/sessions/{name}/sidecars/{id}/peek       {output (ANSI), running, from}
+//!   POST   /api/sessions/{name}/sidecars/{id}/send       {text} -> typed, then Enter
+//!   POST   /api/sessions/{name}/sidecars/{id}/keys       {keys: ["Escape", "C-c", ...]}
+//!
+//! Verdicts: sidecar_created, sidecar_start_failed, sidecar_stopped, sidecar_deleted,
+//! sidecar_renamed, sidecar_send_failed, sidecar_refused.
+
+use super::session_verbs::{self as sv, sh_quote};
+use axum::extract::{Path as AxPath, Query};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+const KEYS: &[&str] = &["Enter", "Escape", "C-c", "C-d", "Tab", "BTab", "Up", "Down", "Left", "Right", "BSpace", "PageUp", "PageDown"];
+
+fn dir() -> PathBuf {
+    crate::config::amux_home().join("sidecars")
+}
+fn records_path(worker: &str) -> PathBuf {
+    dir().join(format!("{worker}.json"))
+}
+fn history_path(worker: &str, id: &str) -> PathBuf {
+    dir().join(worker).join(format!("{id}.txt"))
+}
+/// The lane key: tmux names its session `amux-<key>`; never a worker name.
+pub(crate) fn key(worker: &str, id: &str) -> String {
+    format!("{worker}@sc-{id}")
+}
+
+fn load(worker: &str) -> Vec<Value> {
+    std::fs::read_to_string(records_path(worker)).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["sidecars"].as_array().cloned())
+        .unwrap_or_default()
+}
+fn save(worker: &str, list: &[Value]) -> Result<(), String> {
+    let p = records_path(worker);
+    std::fs::create_dir_all(p.parent().unwrap_or(&dir())).map_err(|e| e.to_string())?;
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&json!({"sidecars": list})).unwrap_or_default()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+fn err(code: StatusCode, verdict: &'static str, msg: &str) -> Response {
+    (code, Json(json!({"ok": false, "error": msg, "verdict": verdict}))).into_response()
+}
+
+/// The worker must exist, and the caller is the owner (no worker header) or the worker itself.
+fn admit(worker: &str, headers: &HeaderMap) -> Result<(), Box<Response>> {
+    if !sv::valid_session_name(worker) || !sv::env_path(worker).is_file() {
+        return Err(Box::new(err(StatusCode::NOT_FOUND, "sidecar_refused", "no such worker")));
+    }
+    let caller = headers.get("x-amux-session").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
+    if !caller.is_empty() && caller != worker && super::chat_worker::lane_owner(caller) != worker {
+        tracing::warn!(worker, caller, measured = true, n_considered = 1, verdict = "sidecar_refused",
+            "another worker tried to drive this worker's sidecars");
+        return Err(Box::new(err(StatusCode::FORBIDDEN, "sidecar_refused", "only the owner or this worker can use its sidecars")));
+    }
+    Ok(())
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 6 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn clean_name(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(60).collect()
+}
+
+async fn pane_state(k: &str) -> Option<bool> {
+    // Some(true) running, Some(false) gone or its CLI exited, None tmux did not answer.
+    let alive = sv::chat_terminal_alive(k).await?;
+    if !alive {
+        return Some(false);
+    }
+    let out = sv::tmux(&["display-message", "-p", "-t", &sv::pt(k), "#{pane_dead}"]).await?;
+    Some(String::from_utf8_lossy(&out.stdout).trim() != "1")
+}
+
+/// Start the pane: the worker's CLI as its Chat tab terminal launches it, on a new conversation.
+async fn spawn(worker: &str, id: &str) -> Result<(), String> {
+    let k = key(worker, id);
+    let provider = super::chat_worker::provider_of(worker);
+    let cfg = crate::config::parse_env_file(&sv::env_path(worker));
+    let flags = cfg.get("CC_FLAGS").cloned().unwrap_or_default();
+    let model = cfg.get("CC_MODEL").cloned().unwrap_or_default();
+    let isolated = sv::env_flag_on(cfg.get("CC_ISOLATED").map(String::as_str));
+    let conv = if provider == "codex" { String::new() } else { super::chat_worker::new_conversation_id() };
+    let mut args = super::chat_worker::terminal_args(&provider, &flags, &model, &conv, false);
+    args.extend(sv::worker_rules_args(worker, &provider, isolated));
+    let launch = std::iter::once(super::chat_worker::provider_bin(&provider)).chain(args)
+        .map(|a| sh_quote(&a)).collect::<Vec<_>>().join(" ");
+    let work_dir = {
+        let d = cfg.get("CC_DIR").cloned().unwrap_or_default();
+        if d.trim().is_empty() { std::env::var("HOME").unwrap_or_default() } else { sv::expanduser(&d).to_string_lossy().into_owned() }
+    };
+    // The worker's environment, then without its identity: a sidecar is not the worker.
+    let prelude = format!("{}unset AMUX_SESSION AMUX_WORKER AMUX_WORKER_TOKEN AMUX_LANE; export AMUX_SIDECAR={}; ",
+        sv::headless_turn_prelude(worker, &provider, &work_dir), sh_quote(&k));
+    let secrets = super::vault_secrets::deliver(&crate::config::amux_home(), worker, super::vault_secrets::DeliveryPath::Launch)
+        .map(|d| d.values).unwrap_or_default();
+    sv::chat_terminal_spawn(&k, &work_dir, &prelude, &secrets, &launch).await?;
+    // The pane stays when its CLI exits, so its last screen is still there to read.
+    let _ = sv::tmux(&["set-option", "-t", &sv::st(&k), "remain-on-exit", "on"]).await;
+    Ok(())
+}
+
+pub async fn list(AxPath(worker): AxPath<String>, headers: HeaderMap) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    let mut out = Vec::new();
+    for mut s in load(&worker) {
+        let id = s["id"].as_str().unwrap_or("").to_string();
+        let st = pane_state(&key(&worker, &id)).await;
+        s["running"] = json!(st);
+        s["has_history"] = json!(history_path(&worker, &id).is_file());
+        out.push(s);
+    }
+    // Converse's own sidecar, when the worker has one: a headless lane, shown as its transcript.
+    let converse = super::chat_worker::converse_key(&worker);
+    let has_converse = crate::config::amux_home().join("chat").join("companions")
+        .join(format!("{worker}.converse.meta.json")).is_file();
+    Json(json!({"ok": true, "measured": true, "n_considered": out.len(), "worker": worker, "sidecars": out,
+                "converse": if has_converse { json!({"key": converse, "name": "Converse"}) } else { Value::Null }})).into_response()
+}
+
+pub async fn create(AxPath(worker): AxPath<String>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    let mut list = load(&worker);
+    let id = loop {
+        // Six hex characters from a new conversation id (random, as that id is).
+        let candidate: String = super::chat_worker::new_conversation_id().chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect::<String>().to_ascii_lowercase();
+        if !list.iter().any(|s| s["id"] == json!(candidate)) {
+            break candidate;
+        }
+    };
+    let name = body.as_ref().and_then(|b| b["name"].as_str()).map(clean_name).filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("Sidecar {}", list.len() + 1));
+    let rec = json!({"id": id, "name": name, "created": crate::config::now_f64(),
+                     "provider": super::chat_worker::provider_of(&worker)});
+    list.push(rec.clone());
+    if let Err(e) = save(&worker, &list) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_start_failed", &e);
+    }
+    if let Err(e) = spawn(&worker, &id).await {
+        tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_start_failed",
+            "a sidecar's terminal could not be started");
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "sidecar": rec, "error": e, "verdict": "sidecar_start_failed"}))).into_response();
+    }
+    tracing::info!(worker, id, name = %name, measured = true, n_considered = 1, verdict = "sidecar_created",
+        "a sidecar terminal was opened beside a worker");
+    (StatusCode::CREATED, Json(json!({"ok": true, "sidecar": rec}))).into_response()
+}
+
+fn find(worker: &str, id: &str) -> Option<(Vec<Value>, usize)> {
+    if !valid_id(id) {
+        return None;
+    }
+    let list = load(worker);
+    let i = list.iter().position(|s| s["id"] == json!(id))?;
+    Some((list, i))
+}
+
+pub async fn rename(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    let Some((mut list, i)) = find(&worker, &id) else { return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar") };
+    let name = clean_name(body["name"].as_str().unwrap_or(""));
+    if name.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "sidecar_refused", "a sidecar needs a name");
+    }
+    list[i]["name"] = json!(name);
+    if let Err(e) = save(&worker, &list) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_refused", &e);
+    }
+    tracing::info!(worker, id, name = %name, measured = true, n_considered = 1, verdict = "sidecar_renamed", "a sidecar was renamed");
+    Json(json!({"ok": true, "sidecar": list[i]})).into_response()
+}
+
+pub async fn stop(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    if find(&worker, &id).is_none() {
+        return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
+    }
+    let k = key(&worker, &id);
+    snapshot(&worker, &id).await;
+    sv::chat_terminal_kill(&k).await;
+    tracing::info!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_stopped", "a sidecar's terminal was stopped; its history is kept");
+    Json(json!({"ok": true})).into_response()
+}
+
+pub async fn start(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    if find(&worker, &id).is_none() {
+        return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
+    }
+    let k = key(&worker, &id);
+    if pane_state(&k).await == Some(true) {
+        return Json(json!({"ok": true, "started": false})).into_response();
+    }
+    sv::chat_terminal_kill(&k).await;   // a dead pane kept for its history
+    match spawn(&worker, &id).await {
+        Ok(()) => Json(json!({"ok": true, "started": true})).into_response(),
+        Err(e) => {
+            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_start_failed", "a sidecar could not be started again");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_start_failed", &e)
+        }
+    }
+}
+
+pub async fn delete(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    let Some((mut list, i)) = find(&worker, &id) else { return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar") };
+    sv::chat_terminal_kill(&key(&worker, &id)).await;
+    list.remove(i);
+    let _ = save(&worker, &list);
+    let _ = std::fs::remove_file(history_path(&worker, &id));
+    tracing::info!(worker, id, measured = true, n_considered = 1, verdict = "sidecar_deleted", "a sidecar and its history were removed");
+    Json(json!({"ok": true})).into_response()
+}
+
+/// The pane's screen and scrollback, with colour, kept on disk as its history.
+async fn snapshot(worker: &str, id: &str) -> Option<String> {
+    let k = key(worker, id);
+    let out = sv::tmux(&["capture-pane", "-p", "-e", "-J", "-S", "-3000", "-t", &sv::pt(&k)]).await?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+    if !text.is_empty() {
+        let p = history_path(worker, id);
+        let _ = std::fs::create_dir_all(p.parent().unwrap_or(&dir()));
+        let _ = std::fs::write(&p, &text);
+    }
+    Some(text)
+}
+
+pub async fn peek(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    if find(&worker, &id).is_none() {
+        return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
+    }
+    let _ = q;
+    let running = pane_state(&key(&worker, &id)).await;
+    if sv::chat_terminal_alive(&key(&worker, &id)).await == Some(true) {
+        if let Some(text) = snapshot(&worker, &id).await {
+            return Json(json!({"ok": true, "running": running, "from": "live", "output": text})).into_response();
+        }
+    }
+    let text = std::fs::read_to_string(history_path(&worker, &id)).unwrap_or_default();
+    Json(json!({"ok": true, "running": running, "from": "history", "output": text})).into_response()
+}
+
+pub async fn send(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    if find(&worker, &id).is_none() {
+        return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
+    }
+    let k = key(&worker, &id);
+    if pane_state(&k).await != Some(true) {
+        return err(StatusCode::CONFLICT, "sidecar_send_failed", "this sidecar is not running; start it first");
+    }
+    let text = body["text"].as_str().unwrap_or("");
+    if !text.is_empty() {
+        if let Err(e) = sv::send_literal(&k, text).await {
+            tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_send_failed", "a sidecar send did not reach its pane");
+            return err(StatusCode::BAD_GATEWAY, "sidecar_send_failed", &e);
+        }
+        // Long input is pasted; give the CLI a moment before Enter, as a worker send does.
+        tokio::time::sleep(std::time::Duration::from_millis(if text.len() > 200 { 400 } else { 120 })).await;
+    }
+    let _ = sv::tmux(&["send-keys", "-t", &sv::pt(&k), "Enter"]).await;
+    Json(json!({"ok": true})).into_response()
+}
+
+pub async fn keys(AxPath((worker, id)): AxPath<(String, String)>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(r) = admit(&worker, &headers) {
+        return *r;
+    }
+    if find(&worker, &id).is_none() {
+        return err(StatusCode::NOT_FOUND, "sidecar_refused", "no such sidecar");
+    }
+    let k = key(&worker, &id);
+    let wanted: Vec<String> = body["keys"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    if wanted.is_empty() || wanted.len() > 20 || wanted.iter().any(|x| !KEYS.contains(&x.as_str())) {
+        return err(StatusCode::BAD_REQUEST, "sidecar_refused", &format!("keys must be from: {}", KEYS.join(", ")));
+    }
+    let pt = sv::pt(&k);
+    let mut args: Vec<&str> = vec!["send-keys", "-t", &pt];
+    args.extend(wanted.iter().map(String::as_str));
+    match sv::tmux(&args).await {
+        Some(o) if o.status.success() => Json(json!({"ok": true})).into_response(),
+        _ => err(StatusCode::BAD_GATEWAY, "sidecar_send_failed", "the keys did not reach the pane"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sidecar_key_can_never_be_a_worker_name() {
+        let k = key("w1", "a1b2c3");
+        assert_eq!(k, "w1@sc-a1b2c3");
+        assert!(!sv::valid_session_name(&k), "the fleet, board and messages never see a sidecar");
+    }
+
+    #[test]
+    fn names_ids_and_keys_are_checked() {
+        assert!(valid_id("a1b2c3") && !valid_id("../x") && !valid_id("a1b2c3d"));
+        assert_eq!(clean_name("  review\u{7}  "), "review");
+        assert_eq!(clean_name(&"x".repeat(200)).len(), 60);
+        assert!(KEYS.contains(&"C-c") && !KEYS.contains(&"C-z"));
+    }
+
+    #[test]
+    fn another_worker_is_refused_and_the_owner_admitted() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/w1.env"), "CC_NAME=\"w1\"\n").unwrap();
+        let mut h = HeaderMap::new();
+        assert!(admit("w1", &h).is_ok(), "the owner (no worker header)");
+        h.insert("x-amux-session", "w1".parse().unwrap());
+        assert!(admit("w1", &h).is_ok(), "the worker itself");
+        h.insert("x-amux-session", "other".parse().unwrap());
+        assert_eq!(admit("w1", &h).unwrap_err().status(), StatusCode::FORBIDDEN);
+        assert_eq!(admit("nope", &HeaderMap::new()).unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn records_round_trip_and_history_has_its_own_path() {
+        let home = tempfile::tempdir().unwrap();
+        let _g = crate::api::settings::test_env::set_home(home.path());
+        save("w1", &[json!({"id": "a1b2c3", "name": "review"})]).unwrap();
+        assert_eq!(load("w1")[0]["name"], "review");
+        assert!(find("w1", "a1b2c3").is_some() && find("w1", "ffffff").is_none() && find("w1", "../../x").is_none());
+        assert!(history_path("w1", "a1b2c3").ends_with("sidecars/w1/a1b2c3.txt"));
+    }
+}

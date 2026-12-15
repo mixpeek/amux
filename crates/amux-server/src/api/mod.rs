@@ -67,6 +67,7 @@ pub mod chat_stream;
 pub mod chat_delegate;
 pub mod chat_context;
 pub mod chat_worker;
+pub mod sidecars;
 pub mod commit_mentions;
 pub mod computer;
 pub mod computer_mac;

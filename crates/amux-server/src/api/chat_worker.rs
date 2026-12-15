@@ -591,7 +591,7 @@ pub(crate) fn default_chat_dir(name: &str) -> String {
     home().join("chat").join(name).to_string_lossy().into_owned()
 }
 
-fn provider_of(name: &str) -> String {
+pub(crate) fn provider_of(name: &str) -> String {
     parse_env(name)
         .get_or("CC_PROVIDER", "claude")
         .trim()
@@ -607,7 +607,7 @@ fn running(name: &str) -> bool {
 
 /// A UUID-shaped id (v4 bits set) from a ULID: `claude --session-id` requires
 /// the UUID format, and the crate has no uuid dependency.
-fn new_conversation_id() -> String {
+pub(crate) fn new_conversation_id() -> String {
     let mut n = u128::from(ulid::Ulid::new());
     n = (n & !(0xF << 76)) | (0x4 << 76);
     n = (n & !(0x3 << 62)) | (0x2 << 62);
@@ -992,7 +992,7 @@ fn turn_args(provider: &str, flags: &str, cc_model: &str, conv: &str, fresh: boo
     a
 }
 
-fn provider_bin(provider: &str) -> String {
+pub(crate) fn provider_bin(provider: &str) -> String {
     let key = if provider == "codex" {
         "AMUX_CHAT_CODEX_BIN"
     } else {
@@ -2508,7 +2508,7 @@ static TERMINAL_WATCHERS: LazyLock<Mutex<std::collections::HashSet<String>>> =
 /// argv (after the binary) for the Terminal tab's interactive CLI.
 /// `resumable` = the conversation already has turns; otherwise `conv` is a
 /// new id the CLI is started on.
-fn terminal_args(provider: &str, flags: &str, cc_model: &str, conv: &str, resumable: bool) -> Vec<String> {
+pub(crate) fn terminal_args(provider: &str, flags: &str, cc_model: &str, conv: &str, resumable: bool) -> Vec<String> {
     let model = model_flag(flags).or_else(|| Some(cc_model.to_string()).filter(|m| !m.is_empty()));
     if provider == "codex" {
         let mut a: Vec<String> = Vec::new();

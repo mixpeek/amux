@@ -1289,7 +1289,7 @@ pub(crate) fn session_work_dir(name: &str) -> String {
     work_dir_of(&parse_env(name))
 }
 
-fn expanduser(p: &str) -> PathBuf {
+pub(crate) fn expanduser(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/") {
         return PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest);
     }
@@ -1468,11 +1468,11 @@ fn tmux_name(name: &str) -> String {
 }
 /// Session-level target (`=amux-<n>`), exact match (py:4323 tmux_target notes
 /// the 2026-08-08 prefix-match kill; L2 keeps the format in tmux.rs).
-fn st(name: &str) -> String {
+pub(crate) fn st(name: &str) -> String {
     session_target(&tmux_name(name))
 }
 /// Pane-level target (`=amux-<n>:`).
-fn pt(name: &str) -> String {
+pub(crate) fn pt(name: &str) -> String {
     pane_target(&tmux_name(name))
 }
 
@@ -1495,7 +1495,7 @@ pub(crate) async fn run_cmd(
 
 /// Every tmux command here goes through the control connection when it can
 /// (`backend::tmux_ctl`), and inside a send is added to its profile.
-async fn tmux(args: &[&str]) -> Option<std::process::Output> {
+pub(crate) async fn tmux(args: &[&str]) -> Option<std::process::Output> {
     let t = std::time::Instant::now();
     let (out, control) = crate::backend::tmux_ctl::run_traced(args, OP_TIMEOUT).await;
     crate::api::send_profile::note_tmux(args.first().copied().unwrap_or(""), t.elapsed().as_micros() as u64, control);
@@ -1633,7 +1633,7 @@ pub(crate) fn pane_text(text: &str) -> std::borrow::Cow<'_, str> {
         "a message carried control characters; they were removed so the pane receives text, not keys");
     std::borrow::Cow::Owned(out)
 }
-async fn send_literal(name: &str, text: &str) -> Result<(), String> {
+pub(crate) async fn send_literal(name: &str, text: &str) -> Result<(), String> {
     let text = &*pane_text(text);
     let pt = pt(name);
     match tmux(&["send-keys", "-t", &pt, "-l", text]).await {

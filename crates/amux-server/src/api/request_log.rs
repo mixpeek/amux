@@ -3582,6 +3582,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         path: "/api/sessions/{name}/chat/terminal",
         methods: &["POST"],
     },
+    // -- sidecars: named terminals beside a worker (api/sidecars.rs)
+    RouteEntry { path: "/api/sessions/{name}/sidecars", methods: &["GET", "POST"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}", methods: &["PATCH", "DELETE"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}/stop", methods: &["POST"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}/start", methods: &["POST"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}/peek", methods: &["GET"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}/send", methods: &["POST"] },
+    RouteEntry { path: "/api/sessions/{name}/sidecars/{id}/keys", methods: &["POST"] },
     // -- realtime rooms (api/rt.rs): WebSocket + SSE/POST fallback + debug
     RouteEntry { path: "/api/rt", methods: &["GET"] },
     RouteEntry { path: "/api/rt/events", methods: &["GET"] },

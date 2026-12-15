@@ -145,6 +145,14 @@ pub fn routes() -> Router<AppState> {
             "/api/sessions/{name}/chat/terminal",
             post(super::chat_worker::terminal_route),
         )
+        // Sidecars: named terminals beside a worker that receive nothing (api/sidecars.rs).
+        .route("/api/sessions/{name}/sidecars", get(super::sidecars::list).post(super::sidecars::create))
+        .route("/api/sessions/{name}/sidecars/{id}", axum::routing::patch(super::sidecars::rename).delete(super::sidecars::delete))
+        .route("/api/sessions/{name}/sidecars/{id}/stop", post(super::sidecars::stop))
+        .route("/api/sessions/{name}/sidecars/{id}/start", post(super::sidecars::start))
+        .route("/api/sessions/{name}/sidecars/{id}/peek", get(super::sidecars::peek))
+        .route("/api/sessions/{name}/sidecars/{id}/send", post(super::sidecars::send))
+        .route("/api/sessions/{name}/sidecars/{id}/keys", post(super::sidecars::keys))
 }
 
 /// The registry, so the create/edit UI renders options and requirements from

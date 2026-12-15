@@ -141,6 +141,13 @@ unset TMUX TMUX_PANE
 export TMUX_TMPDIR="$AMUX_HOME/tmux"
 mkdir -p "$TMUX_TMPDIR"
 echo "[e2e] tmux: a private server under $TMUX_TMPDIR, so the fleet's panes are not read or written (verdict=e2e_tmux_private)."
+# A spec that needs a live pane (sidecars, real worker starts) asks for spawns with
+# AMUX_E2E_TMUX_SPAWN=1. They land on the private server above, never the fleet's, which is the
+# isolation the throwaway-home refusal (backend/tmux_health.rs SPAWN_OVERRIDE) exists to demand.
+if [ "${AMUX_E2E_TMUX_SPAWN:-}" = 1 ]; then
+  export AMUX_ALLOW_TMUX_SPAWN_FROM_TEST_HOME=1
+  echo "[e2e] tmux: spawns allowed on the private server (AMUX_E2E_TMUX_SPAWN=1, verdict=e2e_tmux_spawn_allowed)."
+fi
 
 dirty="$(git -C "$REPO" status --porcelain -- crates/ Cargo.toml Cargo.lock 2>/dev/null || true)"
 

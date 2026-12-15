@@ -18307,6 +18307,12 @@ function setPeekTab(tab) {
     if (tab === 'outbound') { obP.classList.add('active'); if (_ob.peek.sess === peekSession) _obRender('peek'); _obLoad(false, 'peek'); }
     else obP.classList.remove('active');
   }
+  document.getElementById('peek-tab-sidecars')?.classList.toggle('active', tab === 'sidecars');
+  const scP = document.getElementById('peek-sidecars-panel');
+  if (scP) {
+    if (tab === 'sidecars') { scP.classList.add('active'); _scLoad(); }
+    else { scP.classList.remove('active'); _scStopAll(); }
+  }
   document.getElementById('peek-tab-artifacts')?.classList.toggle('active', tab === 'artifacts');
   const artP = document.getElementById('peek-artifacts-panel');
   if (artP) {
@@ -92467,3 +92473,174 @@ function _keepAwakeRenderSettings() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { try { _keepAwakeRenderSettings(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); } });
 else try { _keepAwakeRenderSettings(); } catch (e) { console.debug('[bluetooth] ignored', e && e.message); }
+
+// ── Sidecars (owner, 2026-12-15): named terminals beside a worker, an accordion in its Sidecars
+// tab. Each runs the worker's CLI in its folder on a conversation of its own and receives nothing
+// (api/sidecars.rs). Expanded, a sidecar shows its live terminal (the worker view's capture,
+// rendered by ansiToHtml) with an input and the terminal's keys; collapsed, it polls nothing.
+const _sc = { worker: '', list: [], converse: null, open: new Set(), timers: {}, seq: 0 };
+function _scUrl(id, tail) {
+  return API + '/api/sessions/' + encodeURIComponent(_sc.worker) + '/sidecars' + (id ? '/' + encodeURIComponent(id) : '') + (tail || '');
+}
+async function _scFetch(url, init) {
+  const r = await fetch(url, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
+  let d = null;
+  try { d = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+  return d || {};
+}
+function _scStopAll() {
+  for (const t of Object.values(_sc.timers)) clearTimeout(t);
+  _sc.timers = {};
+}
+async function _scLoad() {
+  const el = document.getElementById('sc-list');
+  if (!el || !peekSession) return;
+  if (_sc.worker !== peekSession) { _scStopAll(); _sc.open = new Set(); _sc.worker = peekSession; }
+  const seq = ++_sc.seq;
+  let d;
+  try { d = await _scFetch(_scUrl()); } catch (e) { el.innerHTML = '<div class="ui-error">Sidecars could not be loaded: ' + esc(e.message) + '</div>'; return; }
+  if (seq !== _sc.seq || _sc.worker !== peekSession) return;
+  _sc.list = d.sidecars || [];
+  _sc.converse = d.converse || null;
+  const n = document.getElementById('peek-tab-sidecars-count');
+  if (n) n.textContent = _sc.list.length ? String(_sc.list.length) : '';
+  _scRender();
+}
+function _scDot(s) {
+  if (s.running === true) return '<span class="sc-dot sc-on" title="Running"></span>';
+  if (s.running === false) return '<span class="sc-dot sc-off" title="Stopped"></span>';
+  return '<span class="sc-dot" title="Unknown: tmux did not answer"></span>';
+}
+function _scRender() {
+  const el = document.getElementById('sc-list');
+  if (!el) return;
+  const items = _sc.list.map(s => {
+    const id = esc(s.id), J = escJs(s.id), open = _sc.open.has(s.id);
+    const when = s.created ? timeAgo(s.created) : '';
+    return `<details class="sc-item" data-sc="${id}"${open ? ' open' : ''} ontoggle="_scToggle('${J}', this.open)">
+      <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span>${_scDot(s)}<b class="sc-name">${esc(s.name || 'Sidecar')}</b>
+        <span class="ui-help sc-meta">${esc(s.provider || '')}${when ? ' &middot; ' + esc(when) : ''}${s.running === false ? ' &middot; stopped' : ''}</span>
+        <span class="sc-actions" onclick="event.preventDefault();event.stopPropagation()">
+          ${s.running === true ? `<button class="btn" onclick="_scStop('${J}')">Stop</button>` : `<button class="btn" onclick="_scStart('${J}')">Start</button>`}
+          <button class="btn pub-more" aria-label="More for ${esc(s.name || 'sidecar')}" onclick="_scMenu(event,'${J}')">&#x22EE;</button>
+        </span></summary>
+      <div class="sc-body">
+        <pre class="sc-term" id="sc-term-${id}" tabindex="0" aria-label="Terminal of ${esc(s.name || 'sidecar')}">${open ? '' : ''}</pre>
+        <div class="sc-keys" role="group" aria-label="Keys">
+          ${[['Escape', 'Esc'], ['C-c', 'Ctrl-C'], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Up', '&#x2191;'], ['Down', '&#x2193;']].map(([k, l]) =>
+            `<button class="btn" onclick="_scKey('${J}','${k}')">${l}</button>`).join('')}
+        </div>
+        <div class="sc-compose">
+          <textarea class="input sc-input" id="sc-in-${id}" rows="2" placeholder="Type to ${esc(s.name || 'this sidecar')}&hellip; (Enter sends, Shift+Enter is a new line)"
+            onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();_scSend('${J}')}"></textarea>
+          <button class="btn primary" onclick="_scSend('${J}')">Send</button>
+        </div>
+      </div></details>`;
+  });
+  if (_sc.converse) {
+    const open = _sc.open.has('converse');
+    items.unshift(`<details class="sc-item sc-converse" data-sc="converse"${open ? ' open' : ''} ontoggle="_scToggle('converse', this.open)">
+      <summary><span class="sc-chev" aria-hidden="true">&#x25B8;</span><span class="sc-dot sc-on"></span><b class="sc-name">Converse</b>
+        <span class="ui-help sc-meta">the voice's own sidecar &middot; read only here</span></summary>
+      <div class="sc-body"><div class="sc-transcript" id="sc-term-converse"></div></div></details>`);
+  }
+  el.innerHTML = items.length ? items.join('') : _pagesEmptyBox('&#x29C9;', 'No sidecars yet', 'A sidecar is a terminal beside this worker: its CLI and folder, on a conversation of its own, and nothing is delivered to it. Make one for a side question, a check or a second line of work, and name it.');
+  for (const id of _sc.open) _scPoll(id, true);
+}
+function _scToggle(id, open) {
+  if (open) { _sc.open.add(id); _scPoll(id, true); }
+  else { _sc.open.delete(id); clearTimeout(_sc.timers[id]); delete _sc.timers[id]; }
+}
+async function _scPoll(id, now) {
+  clearTimeout(_sc.timers[id]);
+  if (!_sc.open.has(id) || !document.getElementById('peek-sidecars-panel')?.classList.contains('active')) return;
+  const worker = _sc.worker;
+  try {
+    if (id === 'converse') {
+      const r = await fetch(API + '/api/sessions/' + encodeURIComponent(_sc.converse.key) + '/chat?limit=40', { headers: _authHeaders() });
+      const d = await r.json();
+      const el = document.getElementById('sc-term-converse');
+      const msgs = (d.messages || d.history || d.items || []);
+      if (el && worker === _sc.worker) el.innerHTML = msgs.length ? msgs.map(m => '<div class="sc-msg sc-' + esc(m.role || '') + '"><b>' + esc(m.role === 'user' ? 'Converse' : 'Sidecar') + '</b> ' + esc(String(m.text || m.content || '')) + '</div>').join('') : '<div class="ui-help">Nothing asked yet.</div>';
+    } else {
+      const d = await _scFetch(_scUrl(id, '/peek'));
+      const el = document.getElementById('sc-term-' + id);
+      if (el && worker === _sc.worker) {
+        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        el.innerHTML = d.output ? ansiToHtml(d.output) : '<span class="ui-help">' + (d.running === false ? 'Stopped. Start it to type here.' : 'Starting&hellip;') + '</span>';
+        if (atBottom || now) el.scrollTop = el.scrollHeight;
+        const item = _sc.list.find(s => s.id === id);
+        if (item && item.running !== d.running) { item.running = d.running; const dot = el.closest('.sc-item')?.querySelector('.sc-dot'); if (dot) dot.outerHTML = _scDot(item); }
+      }
+    }
+  } catch (e) {
+    console.warn('[sidecars] could not read', id, e);
+  }
+  if (_sc.open.has(id) && worker === _sc.worker) _sc.timers[id] = setTimeout(() => _scPoll(id), id === 'converse' ? 4000 : 1500);
+}
+async function _scNew() {
+  const name = await showPrompt('Name this sidecar', 'e.g. review, tests, a side question', '');
+  if (name === null || name === undefined) return;
+  try {
+    const d = await _scFetch(_scUrl(), { method: 'POST', body: JSON.stringify({ name: String(name).trim() }) });
+    _sc.open.add(d.sidecar.id);
+    showToast('Sidecar ' + (d.sidecar.name || '') + ' started');
+  } catch (e) { showToast('Not started: ' + e.message); }
+  _scLoad();
+}
+async function _scSend(id) {
+  const box = document.getElementById('sc-in-' + id);
+  if (!box) return;
+  const text = box.value;
+  try {
+    await _scFetch(_scUrl(id, '/send'), { method: 'POST', body: JSON.stringify({ text }) });
+    box.value = '';
+    setTimeout(() => _scPoll(id, true), 300);
+  } catch (e) { showToast('Not sent: ' + e.message); }
+}
+async function _scKey(id, key) {
+  try { await _scFetch(_scUrl(id, '/keys'), { method: 'POST', body: JSON.stringify({ keys: [key] }) }); setTimeout(() => _scPoll(id), 250); }
+  catch (e) { showToast('Key not sent: ' + e.message); }
+}
+async function _scStop(id) {
+  try { await _scFetch(_scUrl(id, '/stop'), { method: 'POST' }); showToast('Stopped; its history is kept'); }
+  catch (e) { showToast('Not stopped: ' + e.message); }
+  _scLoad();
+}
+async function _scStart(id) {
+  try { await _scFetch(_scUrl(id, '/start'), { method: 'POST' }); _sc.open.add(id); }
+  catch (e) { showToast('Not started: ' + e.message); }
+  _scLoad();
+}
+async function _scRename(id) {
+  const s = _sc.list.find(x => x.id === id);
+  const name = await showPrompt('Rename sidecar', '', (s && s.name) || '');
+  if (name === null || name === undefined || !String(name).trim()) return;
+  try { await _scFetch(_scUrl(id), { method: 'PATCH', body: JSON.stringify({ name: String(name).trim() }) }); }
+  catch (e) { showToast('Not renamed: ' + e.message); }
+  _scLoad();
+}
+async function _scDelete(id) {
+  const s = _sc.list.find(x => x.id === id);
+  if (!(await showConfirm('Delete ' + ((s && s.name) || 'this sidecar') + '? Its terminal stops and its history is removed.', 'Delete', true))) return;
+  try { await _scFetch(_scUrl(id), { method: 'DELETE' }); _sc.open.delete(id); }
+  catch (e) { showToast('Not deleted: ' + e.message); }
+  _scLoad();
+}
+function _scMenu(e, id) {
+  _pubMenuClose();
+  const item = (act, icon, label) => '<div class="card-menu-item" role="menuitem" tabindex="0" data-act="' + act + '"><span class="mi">' + icon + '</span> ' + label + '</div>';
+  const m = document.createElement('div');
+  m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = item('rename', _icon('pencil'), 'Rename') + '<div class="card-menu-sep"></div>' + item('delete', _icon('x'), 'Delete');
+  m.addEventListener('click', ev => {
+    const it = ev.target.closest('[data-act]');
+    if (!it) return;
+    ev.stopPropagation(); _pubMenuClose();
+    if (it.dataset.act === 'rename') _scRename(id); else _scDelete(id);
+  });
+  document.body.appendChild(m);
+  _placeMenuAtPointer(m, e);
+  setTimeout(() => document.addEventListener('click', _pubMenuClose), 0);
+}
