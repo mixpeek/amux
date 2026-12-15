@@ -4987,6 +4987,81 @@ fn verification_contract(conn: &Connection, id: &str) -> rusqlite::Result<Option
     )))
 }
 
+// VERIFICATION BUDGET (owner, 2026-12-14: "update amux to make the board
+// automation more efficient"). An idle worker was offered batch after batch
+// of its done cards to re-verify, the next one as soon as it moved one card:
+// mixpeek-frustrations re-checked hundreds of old cards a day, $656 a day of
+// API-equivalent turns (token audit, 12-14). Two limits, each a scoped
+// setting (worker > group > global):
+// - AMUX_VERIFY_BATCHES_PER_DAY (default 2; 0 turns verification off): how
+//   many verification batches a worker is offered in 24 h.
+// - AMUX_VERIFY_MAX_AGE_DAYS (default 14; 0 = no limit): only cards finished
+//   that recently are offered, newest first. A card with no recorded finish
+//   time is still offered.
+pub(crate) const VERIFY_BATCHES_KEY: &str = "AMUX_VERIFY_BATCHES_PER_DAY";
+pub(crate) const VERIFY_MAX_AGE_KEY: &str = "AMUX_VERIFY_MAX_AGE_DAYS";
+const VERIFY_BATCHES_DEFAULT: i64 = 2;
+const VERIFY_MAX_AGE_DEFAULT_DAYS: f64 = 14.0;
+
+fn scoped_number(session: &str, key: &str) -> Option<f64> {
+    crate::environment::resolve(crate::environment::Scope::Lane(session), key)
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+pub(crate) fn verify_batches_per_day(session: &str) -> i64 {
+    scoped_number(session, VERIFY_BATCHES_KEY).map(|v| v as i64).unwrap_or(VERIFY_BATCHES_DEFAULT)
+}
+/// The SQL that keeps a card's finish time inside the age limit (empty when
+/// there is no limit). Shared by the selector and the count.
+fn verify_age_sql(session: &str, now: f64) -> String {
+    let days = scoped_number(session, VERIFY_MAX_AGE_KEY).unwrap_or(VERIFY_MAX_AGE_DEFAULT_DAYS);
+    if days <= 0.0 {
+        return String::new();
+    }
+    format!(" AND (closed_at IS NULL OR closed_at > {}) ", (now - days * 86_400.0) as i64)
+}
+/// Whether the daily budget stops this batch, and why. A batch that only
+/// re-offers cards already offered before is a RE-CHECK of new output (the
+/// card's verification contract changed, e.g. a newly integrated head), not the
+/// old-card churn the budget exists for, so it is exempt.
+fn verify_budget_refusal(conn: &Connection, session: &str, now: f64, cards: &[(String, String, String)], total: i64) -> Option<String> {
+    let budget = verify_batches_per_day(session);
+    let offered_before: std::collections::HashSet<String> = conn
+        .prepare("SELECT data FROM session_events WHERE session=?1 AND type='verify.nudge' AND ts>?2")
+        .and_then(|mut st| {
+            st.query_map(rusqlite::params![session, now - VERIFY_NUDGE_COOLDOWN_S], |r| r.get::<_, String>(0))
+                .map(|rows| rows.flatten().collect::<Vec<_>>())
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        .flat_map(|v| v.get("cards").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect();
+    let recheck = !cards.is_empty() && cards.iter().all(|(id, _, _)| offered_before.contains(id));
+    if recheck && budget > 0 {
+        return None;
+    }
+    let today = verify_batches_today(conn, session, now);
+    if today < budget {
+        return None;
+    }
+    Some(if budget == 0 {
+        format!("verification is off for this worker ({VERIFY_BATCHES_KEY}=0)")
+    } else {
+        format!("{today} verification batch(es) in the last 24 h, the daily budget ({VERIFY_BATCHES_KEY}={budget}); {total} done card(s) wait")
+    })
+}
+
+fn verify_batches_today(conn: &Connection, session: &str, now: f64) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM session_events WHERE session=?1 AND type='verify.nudge' AND ts>?2",
+        rusqlite::params![session, now - 86_400.0],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
+}
+
 /// Hold an unchanged verification batch, but immediately offer the next batch
 /// after the worker makes terminal progress in the previous one. Previously
 /// one unresolved card starved every unoffered card for a day. Selection excludes
@@ -5053,8 +5128,9 @@ fn done_verify_candidates(conn: &Connection, session: &str) -> Vec<(String, Stri
         }
         let mut stmt = conn.prepare(&format!(
             "SELECT id,title,COALESCE(type,'code') FROM issues WHERE session=?1 AND status='done' \
-             AND deleted IS NULL AND COALESCE(archived,0)=0 AND owner_type='agent' {} {} ORDER BY updated ASC,id ASC",
-            unverifiable_types_sql(), needs_human_sql()))?;
+             AND deleted IS NULL AND COALESCE(archived,0)=0 AND owner_type='agent' {} {} {} \
+             ORDER BY COALESCE(closed_at, 0) DESC, updated ASC, id ASC",
+            unverifiable_types_sql(), needs_human_sql(), verify_age_sql(session, now_f64())))?;
         let rows = stmt.query_map([session], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -5091,9 +5167,10 @@ fn done_card_count(conn: &Connection, session: &str) -> i64 {
     conn.query_row(
         &format!(
             "SELECT COUNT(*) FROM issues WHERE session=?1 AND status='done' \
-             AND deleted IS NULL AND COALESCE(archived,0)=0 AND owner_type='agent' {} {}",
+             AND deleted IS NULL AND COALESCE(archived,0)=0 AND owner_type='agent' {} {} {}",
             unverifiable_types_sql(),
-            needs_human_sql()
+            needs_human_sql(),
+            verify_age_sql(session, now_f64())
         ),
         rusqlite::params![session],
         |r| r.get(0),
@@ -8128,7 +8205,10 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
                         )) || (eligible == 0
                         && open_execution_count(conn, &wake_lane).ok() == Some(0)
                         && !verify_batch_pending(conn, &wake_lane, now_f64())
-                        && !done_verify_candidates(conn, &wake_lane).is_empty())
+                        && {
+                            let cards = done_verify_candidates(conn, &wake_lane);
+                            !cards.is_empty() && verify_budget_refusal(conn, &wake_lane, now_f64(), &cards, 0).is_none()
+                        })
                 }
             })).await {
             Ok(wake) => wake,
@@ -9130,6 +9210,9 @@ async fn drive_lane<F: Fleet>(state: &AppState, fleet: &F, lane: &str) -> LaneTr
                     let cards = done_verify_candidates(conn, lane);
                     if cards.is_empty() {
                         return Err(None);
+                    }
+                    if let Some(why) = verify_budget_refusal(conn, lane, now, &cards, total) {
+                        return Err(Some(why));
                     }
                     let contracts: serde_json::Map<String, Value> = cards
                         .iter()
@@ -13133,6 +13216,41 @@ mod tests {
             "unresolved member of previous batch stays quiet"
         );
         assert_eq!(drive_status(&store, "VERIFY-1"), "done");
+    }
+
+    /// Owner, 2026-12-14: board automation re-verified hundreds of old cards a
+    /// day. A worker gets at most AMUX_VERIFY_BATCHES_PER_DAY batches in 24 h
+    /// (default 2), and only cards finished in the last AMUX_VERIFY_MAX_AGE_DAYS.
+    #[tokio::test]
+    async fn verification_has_a_daily_budget_and_skips_cards_finished_long_ago() {
+        let (_dir, state, store) = drive_state();
+        for n in 0..40 {
+            drive_card(&store, &format!("VB-{n:02}"), "done", "agent", "code");
+        }
+        store.write(|conn| {
+            // Half were finished two months ago: never offered.
+            conn.execute("UPDATE issues SET closed_at = CAST(strftime('%s','now') AS INTEGER) - 60*86400 WHERE id >= 'VB-20'", [])?;
+            conn.execute("UPDATE issues SET closed_at = CAST(strftime('%s','now') AS INTEGER) - 3600 WHERE id < 'VB-20'", [])?;
+            Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+        }).unwrap();
+        let fleet = BoundaryFleet::default();
+        let mut offered = 0;
+        for round in 0..6 {
+            let t = drive_lane(&state, &fleet, "lane").await;
+            if t.outcome == "verify-nudge" {
+                offered += 1;
+            }
+            // The worker clears its batch every time, so only the budget can stop the next one.
+            store.write(move |conn| {
+                conn.execute("UPDATE issues SET status='verified' WHERE status='done' AND id IN \
+                    (SELECT id FROM issues WHERE status='done' AND id < 'VB-20' ORDER BY id LIMIT 8)", [])?;
+                let _ = round;
+                Ok(crate::db::WriteOutcome { applied: true, events: vec![] })
+            }).unwrap();
+        }
+        assert_eq!(offered, 2, "two batches a day by default, not one per cleared batch");
+        let messages = fleet.delivered.lock().unwrap();
+        assert!(messages.iter().all(|(_, m)| !m.contains("VB-2") && !m.contains("VB-3")), "no card finished two months ago is offered: {messages:?}");
     }
 
     #[tokio::test]
