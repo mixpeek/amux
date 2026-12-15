@@ -81847,7 +81847,17 @@ function _scrToggle() {
     _scrPost('amuxRecorder', msg);
     return;
   }
-  if (k === 'browser') { if (_scr.state === 'idle') _scrBrowserStart(); else _scrBrowserStop(); return; }
+  if (k === 'browser') {
+    if (_scr.state !== 'idle') { _scrBrowserStop(); return; }
+    if (_scrInOldMacApp()) {
+      _recorderBeacon('screen_recorder_mac_app_too_old', {});
+      showConfirm('This copy of the amux Mac app records the screen through its own window, so the recording pauses when you minimize amux or hide it. '
+        + 'Update the Mac app to record while you work in other apps, or record from Chrome. Record here anyway?', 'Record anyway')
+        .then(ok => { if (ok) _scrBrowserStart(); });
+      return;
+    }
+    _scrBrowserStart(); return;
+  }
   _scr.msg = _scrInOldIosApp() ? 'Update the amux app to record the screen.' : 'This browser cannot record the screen.';
   _scrRender();
 }
@@ -81857,6 +81867,14 @@ function _scrToggle() {
 // work ... at all"). Say the app is out of date instead, and beacon it once
 // per page so the logs show how many phones run a copy that predates it.
 let _scrOldAppTold = false;
+// The amux Mac app built before its own screen recorder (2026-12-10) answers
+// no screen ops, so its page fell back to recording through the app's web
+// view, and that capture stops once the window is minimized or hidden
+// (Ethan, 2026-12-14: "When I minimized or did other tasks while a screen
+// recorder happened it stopped"). Say so before it starts.
+function _scrInOldMacApp() {
+  return /Amux-Desktop/.test(navigator.userAgent || '') && _scrKind() === 'browser';
+}
 function _scrInOldIosApp() {
   const old = /AmuxApp/.test(navigator.userAgent || '') && _scrKind() === 'none';
   if (old && !_scrOldAppTold) { _scrOldAppTold = true; _recorderBeacon('screen_recorder_app_too_old', {}); }
@@ -81915,6 +81933,18 @@ async function _scrBrowserStart() {
   rec.onstop = () => _scrBrowserFinish();
   // The browser's own "Stop sharing" ends the recording the same way.
   display.getVideoTracks().forEach(t => t.addEventListener('ended', () => { if (_scr.state === 'recording') _scrBrowserStop(); }));
+  // A capture that goes quiet under a running recording (the page hidden or
+  // its window minimized, where the engine pauses it) is said on screen and
+  // reported, so a recording that "just stopped" shows in the log with why.
+  display.getVideoTracks().forEach(t => {
+    t.addEventListener('mute', () => {
+      if (_scr.state !== 'recording') return;
+      _scr.msg = 'Paused: the screen stopped coming through' + (document.hidden ? ' while amux was hidden' : '') + '. It resumes when it comes back.';
+      _scrEvent('interrupted', {id: _scr.id, reason: 'video_muted hidden=' + (document.hidden ? 1 : 0) + ' after_ms=' + (Date.now() - _scr.started)});
+      _scrRender();
+    });
+    t.addEventListener('unmute', () => { if (_scr.state === 'recording') { _scr.msg = 'Recording again.'; _scrRender(); } });
+  });
   rec.start(1000);
   _scrEvent('started', {id: _scr.id, reason: (display.getVideoTracks()[0] && display.getVideoTracks()[0].label || '') + ' audio=' + audioIn.length + ' mic=' + (mic ? 1 : 0)});
   _scr.timer = setInterval(_scrRender, 1000);
