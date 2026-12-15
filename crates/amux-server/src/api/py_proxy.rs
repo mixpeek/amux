@@ -201,6 +201,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/inference", "models: Ollama on this server + on-device runners"),
     ("/api/bluetooth", "bluetooth sensor readings + live stream"),
     ("/api/tools", "the Craft apps: install state and their files"),
+    ("/api/healthkit", "Apple Health samples from the iPhone app"),
     ("/api/share", "token-addressed reads with no session: a device's push notification (push/mod.rs) and read-only shared map lists (api/map.rs)"),
     ("/api/graph", "Map tab graph mode: mind-map store + Obsidian vault import + fleet org-chart projection (api/graph.rs, AMUX-2886)"),
     ("/api/terminal", "Workspace tab web-terminal panes: local-shell PTY, base64 I/O, long-poll output (api/terminal.rs, AMUX-2885)"),

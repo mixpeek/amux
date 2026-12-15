@@ -563,7 +563,21 @@ async fn every_builtin_connector_lifecycle_over_http_and_sigkill() {
         .iter()
         .map(|c| c["id"].as_str().unwrap())
         .collect();
-    assert_eq!(actual, ids, "inventory additions need flow coverage");
+    // Apple Health (Auth::Device, api/healthkit.rs) has its own flow below:
+    // nothing is pasted or granted, the phone pushes. Listed, not in `ids`.
+    let inventory: Vec<&str> = std::iter::once("apple-health").chain(ids.iter().copied()).collect();
+    assert_eq!(actual, inventory, "inventory additions need flow coverage");
+    let health_row = |list: &Value| list["connectors"].as_array().unwrap().iter().find(|c| c["id"] == "apple-health").unwrap().clone();
+    let row = health_row(&list);
+    assert_eq!((row["auth"].as_str(), row["status"].as_str()), (Some("device"), Some("needs_device")), "no upload yet: {row}");
+    std::fs::create_dir_all(rig.home.join("health")).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    std::fs::write(rig.home.join("health/status.json"), json!({"last_upload": now - 60.0, "last_device": "iphone-matrix", "total": 3}).to_string()).unwrap();
+    let (_, list) = rig.call(reqwest::Method::GET, "/api/connectors", json!({}), false).await;
+    assert_eq!(health_row(&list)["status"], "connected", "an upload a minute ago reads connected");
+    std::fs::write(rig.home.join("health/status.json"), json!({"last_upload": now - 3.0 * 86_400.0}).to_string()).unwrap();
+    let (_, list) = rig.call(reqwest::Method::GET, "/api/connectors", json!({}), false).await;
+    assert_eq!(health_row(&list)["status"], "stale", "three days without an upload reads stale");
     assert_eq!(
         rig.client
             .get(format!("http://127.0.0.1:{port}/api/connectors"))
