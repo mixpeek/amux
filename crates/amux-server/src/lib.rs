@@ -844,6 +844,12 @@ async fn async_main() {
         let st = state.clone();
         tokio::task::spawn_blocking(move || {
             let dir = crate::api::skills::user_commands_dir();
+            if !crate::config::amux_home_is_default() {
+                tracing::info!(dir = %dir.display(), measured = true, n_considered = 0,
+                    verdict = "shipped_skills_skipped_non_default_home",
+                    "AMUX_HOME is not the default ~/.amux, so this server shares HOME with the owner's Claude config; left its commands folder alone");
+                return;
+            }
             let (written, n) = crate::api::skills::install_shipped(&dir, crate::api::skills::SHIPPED_COMMANDS);
             tracing::info!(written, measured = true, n_considered = n, verdict = "shipped_skills_installed",
                 "installed or refreshed the skills amux ships (e.g. /amux-contribute)");
