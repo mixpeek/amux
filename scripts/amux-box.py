@@ -855,11 +855,24 @@ def teardown(st, why, inst=None) -> bool:
         stopped = int(dt.datetime.fromisoformat(inst["lastStopTimestamp"]).timestamp())
     elif inst is None and why == "ttl":
         stopped = min(stopped, st["expires"])
+    if st.get("goal_agent") and not st.get("worker_screen") and (is_modal(st) or inst is not None):
+        try:
+            rc_, out_, _ = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(
+                f"tmux capture-pane -p -t amux-{GOAL_WORKER} -S -80 2>/dev/null | grep -v '^\\s*$' | tail -40"), timeout=60)
+            st["worker_screen"] = out_[-4000:] if rc_ == 0 else None
+        except Exception:  # noqa: BLE001 - evidence is best effort; teardown must go on
+            st["worker_screen"] = None
     if is_modal(st):
         try:
             modal_call(["terminate", st["sandbox_id"]], timeout=180)
-            if (modal_call(["status", st["sandbox_id"]], timeout=120) or {}).get("running"):
-                errors.append("modal sandbox still running after terminate")
+            # Terminating takes a few seconds; one immediate check read "still running" on a box that
+            # stopped moments later (2026-12-15, box-amux-cloud-46874b).
+            for _ in range(9):
+                if not (modal_call(["status", st["sandbox_id"]], timeout=120) or {}).get("running"):
+                    break
+                time.sleep(10)
+            else:
+                errors.append("modal sandbox still running 90 s after terminate")
         except RuntimeError as e:
             errors.append(f"modal sandbox: {e}")
     elif inst is not None:
@@ -897,6 +910,7 @@ def teardown(st, why, inst=None) -> bool:
                "started": started, "ended": stopped, "cleanup_errors": errors,
                "grants": [grant_label(gr) for gr in st.get("grants", [])],
                **({"result": st["result"][:2000]} if st.get("result") else {}),
+               **({"worker_screen": st["worker_screen"]} if st.get("worker_screen") else {}),
                "host": "bare" if st.get("bare") else {
                    "provisioned": (st.get("provision") or {}).get("ok"),
                    "failed_steps": (st.get("provision") or {}).get("failed", []),
@@ -2197,12 +2211,28 @@ def start_goal_worker(g, st, agent: str) -> tuple:
     brief = GOAL_BRIEF.format(goal=st["goal"], done=done, workdir=workdir, outbox=OUTBOX_DIR, done_file=DONE_FILE,
                               pr_note=pr_note)
     flags = "--yolo" + ("" if agent == "claude" else f" --provider {shlex.quote(agent)}")
+    # A fresh box has a tmux socket folder and no tmux server, which amux reads as a fleet it cannot
+    # see and refuses to replace ("tmux server is unreachable; refusing to replace its socket"); a
+    # held server makes the start safe. The start is then checked, not assumed (2026-12-15: the step
+    # said "started" while the box's server logged "/start spawned nothing").
     # Quoted, with a leading ~ kept expandable (review F3).
     qdir = ('"$HOME"' + ("/" + shlex.quote(workdir[2:]) if workdir[2:] else "")) if workdir in ("~",) or workdir.startswith("~/") \
         else shlex.quote(workdir)
-    cmd = (f"cd && amux register {GOAL_WORKER} --dir {qdir} {flags} >/dev/null 2>&1 || true; "
-           f"amux start {GOAL_WORKER} --detach >/dev/null 2>&1; sleep 8; amux send {GOAL_WORKER} --stdin")
-    rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(cmd), stdin=brief, timeout=300)
+    pane = f"amux-{GOAL_WORKER}"
+    one_line = " ".join(brief.split())
+    cmd = (f"cd && (tmux has-server 2>/dev/null || tmux new-session -d -s amux-keep) && "
+           f"(amux register {GOAL_WORKER} --dir {qdir} {flags} >/dev/null 2>&1 || true) && "
+           f"amux start {GOAL_WORKER} --detach >/dev/null 2>&1; "
+           f"for i in $(seq 1 60); do tmux has-session -t {pane} 2>/dev/null && break; sleep 2; done; "
+           f"tmux has-session -t {pane} 2>/dev/null || {{ echo 'NO_WORKER'; tail -5 ~/.amux/logs/server-rs.log | grep -a session_start; exit 3; }}; "
+           # The first message to a new worker waits for amux to see it ready, and a Codex worker's
+           # screen reads as busy at its prompt, so it never arrived (2026-12-15). The brief is typed
+           # at the composer once it shows; later messages go through amux send as usual.
+           f"for i in $(seq 1 90); do tmux capture-pane -p -t {pane} | grep -qE '^[›❯>] |Ask Codex|Type your message' && break; sleep 2; done; "
+           f"tmux send-keys -t {pane} -l \"$(cat)\" && sleep 1 && tmux send-keys -t {pane} Enter && echo BRIEF_TYPED")
+    rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(cmd), stdin=one_line, timeout=420)
+    if rc == 0 and "BRIEF_TYPED" not in out:
+        rc = 4
     st["goal_worker"] = {"agent": agent, "workdir": workdir, "started": int(time.time()), "rc": rc}
     save(st)
     return rc == 0, (f"{agent} worker '{GOAL_WORKER}' started on the goal in {workdir}" if rc == 0
@@ -2267,10 +2297,16 @@ def open_box_prs(g, st) -> list:
             lines.append(f"skipped {repo or '?'}:{head or '?'}: not a repo this box may push to")
             continue
         env_ = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
-        r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--head", head, "--base", str(q.get("base") or "main"),
-                            "--title", str(q.get("title") or f"amux box {st['id']}")[:200],
-                            "--body", (str(q.get("body") or "") + f"\n\nOpened for amux box {st['id']}.")[:20000]],
-                           capture_output=True, text=True, timeout=120, env=env_)
+        try:
+            r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--head", head, "--base", str(q.get("base") or "main"),
+                                "--title", str(q.get("title") or f"amux box {st['id']}")[:200],
+                                "--body", (str(q.get("body") or "") + f"\n\nOpened for amux box {st['id']}.")[:20000]],
+                               capture_output=True, text=True, timeout=120, env=env_)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            # One slow or missing gh must not lose the others' URLs or the notes relay (review F1).
+            lines.append(f"{repo}:{head}: gh pr create did not finish: {str(e)[:160]}")
+            say(f"WARN verdict=box_pr_open_failed id={st['id']} repo={repo} head={head}: {str(e)[:160]}")
+            continue
         url = next((w for w in r.stdout.split() if w.startswith("https://github.com/")), "")
         lines.append(url if r.returncode == 0 and url else f"{repo}:{head}: gh pr create failed: {(r.stdout + r.stderr).strip()[-200:]}")
         say(f"verdict=box_pr_opened_here id={st['id']} repo={repo} head={head} ok={r.returncode == 0} {url}")

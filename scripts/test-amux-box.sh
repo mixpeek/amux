@@ -75,6 +75,7 @@ srv.serve_forever()' "$lp" "$rp" ;;
       *"cat > /opt/amux/bootstrap.sh"*) echo "bootstrap rerun"; rm -f "$raw"; exit "${FAKE_BOOTSTRAP_RC:-0}" ;;
       *"grep -q BOOTSTRAP_FAILED"*) rm -f "$raw"; [[ -n "${FAKE_BOOT_FAILED:-}" ]] && { echo "E: Unable to locate package xrdp"; echo BOOTSTRAP_FAILED; exit 0; }; exit 1 ;;
       *"tar -xzf"*) mv "$raw" "$FAKE_STDIN.tgz" ;;
+      *"amux start goal --detach"*) [[ -n "${FAKE_NO_WORKER:-}" ]] && { echo NO_WORKER; exit 3; }; echo BRIEF_TYPED ;;
       *"python3 -"*) grep -q GITHUB_ON_BOX_MARK "$raw" 2>/dev/null; grep -q '"repo"' "$raw" && echo 'AMUX_BOX_GITHUB {"repo": "x", "file": "f"}'; echo 'AMUX_BOX_APPLY {"server_env_keys": 3, "codex_login": "ok", "server_restart": "ok", "health": "ok", "prefs_set": 1, "prefs_wanted": 1}' ;;
       *"--command bash -s")
         echo idle_watchdog=ok; echo external_ip=none; echo static_keys=none; echo amux_box_host_verify=1; echo amux_health=ok
@@ -534,6 +535,9 @@ up_host --no-accounts --check "exit 1"; GID=$(box_id)
 ok "a goal box switches needs-you and the guards off on itself" 'grep -q "step=switches: AMUX_NEEDS_YOU=0 and AMUX_GUARDS=0" "$T/out" && grep -aq "AMUX_NEEDS_YOU=0 AMUX_GUARDS=0" "$T/log"'
 ok "the goal worker is registered, started and briefed on the box" 'grep -aq "amux register goal" "$T/log" && grep -aq "amux start goal --detach" "$T/log" && grep -aq "You are the only worker on an amux box" "$FAKE_STDIN" && grep -q "step=worker: codex worker" "$T/out"'
 python3 "$BOX" down "$GID" >/dev/null 2>&1 || true
+FAKE_NO_WORKER=1 up_host --no-accounts --check "exit 1"; NID=$(box_id)
+ok "a worker that did not start fails the worker step, with what the box said" 'grep -q "step=worker" "$T/out" && grep -q "box_step_failed id=$NID step=worker" "$T/out" && grep -q NO_WORKER "$T/out"'
+python3 "$BOX" down "$NID" >/dev/null 2>&1 || true
 up_host --no-accounts --no-worker --check "exit 1"
 ok "--no-worker starts no worker" '! grep -aq "amux register goal" "$T/log" && ! grep -q "step=worker" "$T/out"'
 ID=$(box_id); : > "$T/log"
