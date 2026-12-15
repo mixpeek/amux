@@ -12633,7 +12633,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 #craft-view .craft-group { font-size:var(--fs-sm);color:var(--dim);font-weight:400;margin-left:var(--space-2); }
 #craft-view .craft-about { margin:var(--space-1) 0 var(--space-2);color:var(--text); }
 #craft-view .craft-line { font-size:var(--fs-md);margin:var(--space-1) 0;display:flex;gap:var(--space-2);align-items:baseline; }
-#craft-view .craft-dot { width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block; }
+#craft-view .craft-dot { width:8px;height:8px;border-radius:var(--radius-round);flex-shrink:0;display:inline-block; }
 #craft-view .craft-dot.ok { background:var(--green); }
 #craft-view .craft-dot.off { background:var(--border); }
 #craft-view .craft-dim { color:var(--dim);font-size:var(--fs-sm); }
