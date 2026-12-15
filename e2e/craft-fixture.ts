@@ -10,11 +10,13 @@ export function fakeApp(app: string): string {
   return `<!doctype html><meta charset="utf-8"><textarea id="doc"></textarea><button id="save">Save</button><div id="status">app home</div>
 <script>
 const app = '${app}'; let n = 0;
+// By id: a bare status is window.status, a string, not the element.
+const say = t => { document.getElementById('status').textContent = t; };
 const post = (k, f) => parent.postMessage(Object.assign({ type: app + ':' + k }, f || {}), location.origin);
 addEventListener('message', e => {
   const m = e.data || {};
-  if (m.type === app + ':open') { doc.value = new TextDecoder().decode(m.bytes); status.textContent = 'opened ' + m.name; post('dirty', { dirty: false }); }
-  if (m.type === app + ':saved') { status.textContent = 'saved ' + m.id; post('dirty', { dirty: false }); }
+  if (m.type === app + ':open') { doc.value = new TextDecoder().decode(m.bytes); say('opened ' + m.name); post('dirty', { dirty: false }); }
+  if (m.type === app + ':saved') { say('saved ' + m.id); post('dirty', { dirty: false }); }
 });
 doc.addEventListener('input', () => post('dirty', { dirty: true }));
 save.onclick = () => post('save', { name: document.title || 'doc.' + app, bytes: new TextEncoder().encode(doc.value).buffer, id: 'save-' + (++n) });
@@ -27,7 +29,8 @@ function build(home: string, app: string, sha: string) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'index.html'), fakeApp(app));
   const cur = path.join(home, 'tools', app, 'web', 'current');
-  if (!fs.existsSync(cur)) fs.symlinkSync(sha, cur);
+  // Both specs seed one home in parallel: the other may make the link first.
+  try { fs.symlinkSync(sha, cur); } catch (e: any) { if (e.code !== 'EEXIST') throw e; }
 }
 
 // Writes the registry, the installer's state and the fake builds; returns the
