@@ -724,15 +724,20 @@ AMUX_BOX_FLEET_USD_DAY_MAX=50</code></pre>
 <h3 id="boxes-use">Start one</h3>
 
 <pre><code>amux box quote --size m --ttl 4h          # price first
-amux box up --goal "Label 20,000 articles and push the labels" \
-  --check "test -f ~/labeler/out/labels.parquet" --ttl 4h --size m \
-  --dir ~/data --repo mixpeek/labeler --grant github:mixpeek/labeler:push</code></pre>
+amux box up --goal "Label 20,000 articles, push the labels and open a pull request" \
+  --ttl 4h --size m --dir ~/data --grant github:mixpeek/labeler:push</code></pre>
+
+<p>That is the whole job. The box starts one worker of its own on the goal, with needs-you and the amux guards off on the box (never on this machine), so nobody is asked anything. The worker does the work, pushes, opens the pull request and writes its result to <code>~/.amux-box-done</code>. The box then ends itself and the receipt, with that result, comes back to the worker that started it. A worker that cannot finish writes <code>FAILED:</code> and the reason, and the box still ends.</p>
 
 <table>
 <thead><tr><th>Flag</th><th>What it does</th></tr></thead>
 <tbody>
 <tr><td><code>--goal</code></td><td>What the box is for. Shown on its card and in its receipt.</td></tr>
-<tr><td><code>--check</code></td><td>A shell command run every 5 minutes; exit 0 ends the box. Defaults to <code>AMUX_GOAL_CHECK</code>.</td></tr>
+<tr><td><code>--agent</code></td><td>The worker the box starts on its goal: <code>codex</code> (default, or <code>AMUX_BOX_AGENT</code>), <code>claude</code> or <code>gemini</code>.</td></tr>
+<tr><td><code>--workdir</code></td><td>Where that worker starts, under the box's home (for example <code>~/labeler</code>).</td></tr>
+<tr><td><code>--no-worker</code></td><td>Start no worker; you drive the box yourself.</td></tr>
+<tr><td><code>--check</code></td><td>Optional. A shell command run here every 5 minutes; exit 0 ends the box. Without it, the worker's result file ends the box.</td></tr>
+<tr><td><code>--check-on-box</code></td><td>Optional. The same, run on the box.</td></tr>
 <tr><td><code>--ttl</code></td><td>The longest it may run (10m to 7d), enforced by Google Cloud, which deletes the machine.</td></tr>
 <tr><td><code>--size</code></td><td><code>xs</code>, <code>s</code>, <code>m</code>, <code>hm</code>, <code>l</code>, a GPU size, or any machine type.</td></tr>
 <tr><td><code>--standard</code></td><td>On-demand instead of spot.</td></tr>
@@ -752,6 +757,7 @@ amux box verify &lt;id&gt;              # every security and provider check, pas
 amux box ssh &lt;id&gt; -- 'cd ~/labeler &amp;&amp; git log -1'
 amux box pull &lt;id&gt; labeler/out    # bring results back here
 amux box provision &lt;id&gt; --only files --dir ~/more
+amux box send &lt;id&gt; --stdin       # a message to the box's worker; its notes come back to yours
 amux box down &lt;id&gt;                # end it now
 amux box receipts                 # hours and cost of every box that ended</code></pre>
 
@@ -776,11 +782,12 @@ amux box receipts                 # hours and cost of every box that ended</code
 <li>Your model keys and non-secret settings, from an allowlist. Never this machine's other tokens, your workers, their history, schedules, mail or calendar logins.</li>
 <li>Its own service account, holding only the grants you named, deleted with the box.</li>
 <li>Secrets travel over the SSH session, never on a command line or in instance metadata.</li>
+<li>A GitHub push grant is a token for that one repository, renewed every 40 minutes. If your GitHub App may push but not open pull requests, the box pushes its branch and lists the pull request it wants, and this machine opens it when the box ends.</li>
 </ul>
 
 <h3 id="boxes-ending">How a box ends</h3>
 
-<p>When its <code>--check</code> passes, when its time limit is reached (Google Cloud deletes it even if amux is down), or after 30 idle minutes. Teardown deletes the machine, its account, every grant and any transfer bucket, and sends the receipt to the worker that started it.</p>
+<p>When its worker writes its result (or its <code>--check</code> passes), when its time limit is reached (Google Cloud deletes it even if amux is down), or after 30 idle minutes. Teardown deletes the machine, its account, every grant and any transfer bucket, and sends the receipt to the worker that started it.</p>
 
 <h2 id="config">Configuration</h2>
 
