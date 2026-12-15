@@ -530,6 +530,7 @@ ok "the owner password reaches Modal only as its scrypt hash" 'PW=$(python3 -c "
 ok "no gcloud call is made for a Modal box" '! grep -q "^gcloud" "$T/log"'
 ok "Google Cloud grants are refused on Modal before anything is made" '! AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal g --grant bucket:b1:read --owner bench-lane >/dev/null 2>&1'
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" verify "$ID" --no-ssh > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "a Modal box records the Box tab's way in: the loopback relay to its address" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); t=d[\"ui_tunnel\"]; assert \"ui-relay \"+d[\"id\"]+\" {port}\" in t and t.startswith(\"exec python3 \"), t" "$T/boxes/$ID.json"'
 ok "verify reads a Modal box without Google Cloud checks (review F2)" '! grep -q Traceback "$T/out" && grep -q "PASS  sandbox running" "$T/out" && grep -q "verdict=box_verified id=$ID" "$T/out" && ! grep -q "service account" "$T/out"'
 echo running > "$T_MODAL/state"; : > "$T/log"
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true

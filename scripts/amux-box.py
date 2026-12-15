@@ -520,6 +520,58 @@ def box_task_close(st, line, why):
     say(f"verdict=box_task_{'updated' if code in (200, 201) else 'update_failed'} id={st['id']} task={t['id']} code={code}")
 
 
+def cmd_ui_relay(a):
+    """`amux box ui-relay ID PORT`: the Box tab's way into a Modal box (owner, 2026-12-15: "I can
+    open it as a new amux window"). A Google Cloud box is reached over an IAP SSH forward; a Modal
+    box has one public HTTPS address with the door in front. This listens on 127.0.0.1:PORT only
+    and joins each connection to a TLS connection to that address, with the certificate and name
+    checked, passing the bytes through unchanged (HTTP and WebSocket alike). Modal routes on the TLS
+    name, so the Host the Box tab sends does not matter. Ends when the box record ends."""
+    import selectors
+    import threading
+    st = load(a.id)
+    url = urllib.parse.urlparse(st.get("url") or "")
+    if not url.hostname:
+        raise SystemExit(f"amux box ui-relay: {a.id} has no Modal address")
+    host, port = url.hostname, url.port or 443
+    ctx = ssl.create_default_context()
+    srv = socket.create_server(("127.0.0.1", int(a.port)))
+    say(f"verdict=box_ui_relay_listening id={a.id} port={a.port} upstream={host}")
+
+    def pipe(local):
+        try:
+            remote = ctx.wrap_socket(socket.create_connection((host, port), timeout=20), server_hostname=host)
+        except OSError as e:
+            say(f"WARN verdict=box_ui_relay_upstream_failed id={a.id}: {str(e)[:160]}")
+            local.close()
+            return
+        sel = selectors.DefaultSelector()
+        local.setblocking(False); remote.setblocking(False)
+        sel.register(local, selectors.EVENT_READ, remote); sel.register(remote, selectors.EVENT_READ, local)
+        try:
+            while True:
+                for key, _ in sel.select(timeout=300):
+                    try:
+                        data = key.fileobj.recv(65536)
+                    except (ssl.SSLWantReadError, BlockingIOError):
+                        continue
+                    if not data:
+                        return
+                    key.data.setblocking(True); key.data.sendall(data); key.data.setblocking(False)
+        except OSError:
+            return
+        finally:
+            for so in (local, remote):
+                try:
+                    so.close()
+                except OSError:
+                    pass
+
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=pipe, args=(conn,), daemon=True).start()
+
+
 def cmd_quote(a):
     g = Gcloud()
     if not g.project:
@@ -817,7 +869,9 @@ def cmd_up_modal(a):
         st["state"], st["error"] = "failed", str(e)[:2000]
         save(st)
         return 1
-    st.update({"sandbox_id": v["sandbox_id"], "url": v["url"], "image_id": v["image_id"], "state": "running"})
+    st.update({"sandbox_id": v["sandbox_id"], "url": v["url"], "image_id": v["image_id"], "state": "running",
+               # The Box tab reaches it through this relay (box_ui.rs runs `ui_tunnel`, {port} filled in).
+               "ui_tunnel": f"exec python3 {shlex.quote(str(Path(__file__).resolve()))} ui-relay {box_id} {{port}}"})
     save(st)
     say(f"verdict=box_up id={box_id} owner={owner} provider=modal sandbox={v['sandbox_id']} image={v['image_id']}"
         f"{' (reused)' if v.get('image_reused') else ' (built)'} ttl={ttl / 3600:g}h")
@@ -2724,6 +2778,9 @@ def main(argv=None):
     sp_send.add_argument("worker", nargs="?", default=GOAL_WORKER)
     sp_send.add_argument("text", nargs="*")
     sp_send.add_argument("--stdin", action="store_true")
+    ur = sub.add_parser("ui-relay")
+    ur.add_argument("id")
+    ur.add_argument("port")
     pl = sub.add_parser("pull")
     pl.add_argument("id")
     pl.add_argument("path", help="a path under the box's amux home")
@@ -2738,7 +2795,7 @@ def main(argv=None):
     if getattr(a, "rest", None) and a.rest[:1] == ["--"]:
         a.rest = a.rest[1:]
     return {"up": cmd_up, "quote": cmd_quote, "reap": cmd_reap, "down": cmd_down, "ls": cmd_ls,
-            "ssh": cmd_ssh, "pull": cmd_pull, "send": cmd_send, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
+            "ssh": cmd_ssh, "pull": cmd_pull, "send": cmd_send, "ui-relay": cmd_ui_relay, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":
