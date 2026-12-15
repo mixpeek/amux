@@ -369,6 +369,18 @@ pub fn setup_page(url: &str) -> Option<&'static str> {
     if host == "instagram.com" && path.starts_with("/accounts/manage_access") {
         return Some("connected_apps");
     }
+    // Signing an account in reaches nobody either (owner, 2026-12-15: "You
+    // should be able to do all 4 yourself").
+    let sign_in = match host.as_str() {
+        "x.com" | "twitter.com" => path.starts_with("/i/flow/login") || path == "/login" || path.starts_with("/account/access") || path.starts_with("/account/login_challenge"),
+        "instagram.com" => path.starts_with("/accounts/login") || path.starts_with("/accounts/password/reset") || path.starts_with("/accounts/onetap") || path.starts_with("/challenge") || path.starts_with("/accounts/emailsignup") || path.starts_with("/_n/"),
+        "linkedin.com" => path == "/login" || path.starts_with("/login/") || path.starts_with("/uas/login") || path.starts_with("/checkpoint/"),
+        "facebook.com" | "m.facebook.com" => path == "/login" || path.starts_with("/login/") || path.starts_with("/checkpoint/"),
+        _ => false,
+    };
+    if sign_in {
+        return Some("sign_in");
+    }
     None
 }
 
@@ -1203,6 +1215,11 @@ mod tests {
             "https://www.facebook.com/v21.0/dialog/oauth?client_id=1",
             "https://developers.facebook.com/apps/1/roles/roles/",
             "https://developer.x.com/en/portal/dashboard",
+            "https://x.com/i/flow/login",
+            "https://www.instagram.com/accounts/login/?next=%2F",
+            "https://www.instagram.com/accounts/password/reset/",
+            "https://www.linkedin.com/uas/login?session_redirect=x",
+            "https://www.linkedin.com/checkpoint/challenge/abc",
         ] {
             assert!(setup_page(u).is_some(), "{u} is setup");
         }
@@ -1210,6 +1227,8 @@ mod tests {
             "https://x.com/compose/post",
             "https://x.com/messages/123",
             "https://x.com/i/oauth2x",
+            "https://x.com/login_help_someone",
+            "https://www.instagram.com/accounts/edit/",
             "https://www.instagram.com/direct/inbox/",
             "https://www.linkedin.com/feed/",
             "https://www.linkedin.com/messaging/thread/1",

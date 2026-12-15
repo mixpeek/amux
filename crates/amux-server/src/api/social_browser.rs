@@ -10,7 +10,10 @@
 //! Anything that goes wrong after Post is clicked is `uncertain`, never
 //! retried, because a second send is a duplicate public post.
 //!
-//! Two accounts. `ethan` posts on Ethan Steininger's own profile from the feed
+//! `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>=<page id>|<page name>` adds a company
+//! page the `ethan` login administers, driven like the amux page.
+//!
+//! Two built-in accounts. `ethan` posts on Ethan Steininger's own profile from the feed
 //! composer; `amux` posts as the amux company page (id 146906104, which the
 //! `ethan` login administers) from the page's admin composer, and the
 //! composer's identity is checked to read "amux" before anything is typed.
@@ -179,7 +182,62 @@ const PAGE: Target = Target {
 };
 
 fn target(account: &str) -> Option<&'static Target> {
-    [&PERSONAL, &PAGE].into_iter().find(|t| t.account == account.trim())
+    let account = account.trim();
+    [&PERSONAL, &PAGE].into_iter().find(|t| t.account == account).or_else(|| env_page(account))
+}
+
+/// `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>` as (page id, page name): digits, a
+/// `|`, then the name the page's composer shows, for example `12345|Acme`.
+fn page_spec(raw: &str) -> Option<(String, String)> {
+    let (id, name) = raw.trim().split_once('|')?;
+    let (id, name) = (id.trim(), name.trim());
+    let name_ok = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '.' | '&'));
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) && name_ok).then(|| (id.to_string(), name.to_string()))
+}
+
+/// The composer of a company page named in the environment, driven exactly as
+/// the amux page is: its admin composer, with the identity checked to read the
+/// page's name before anything is typed.
+fn page_target(account: &str, id: &str, name: &str) -> Target {
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let name_re: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_string() } else { format!("\\{c}") }).collect();
+    Target {
+        account: leak(account.to_string()),
+        who: leak(format!("the {name} company page")),
+        url: leak(format!("https://www.linkedin.com/company/{id}/admin/page-posts/published/?share=true")),
+        ready_js: PAGE.ready_js,
+        open_js: "",
+        editor: PAGE.editor,
+        identity_js: leak(format!(
+            "(()=>{{const d=[...document.querySelectorAll('[role=dialog]')].find(d=>/create post modal/i.test(d.innerText||''));return !!d&&[...d.querySelectorAll('button')].some(b=>/^\\s*{name_re}\\b/i.test(b.innerText||''))}})()"
+        )),
+        media_label: PAGE.media_label,
+        list_url: leak(format!("https://www.linkedin.com/company/{id}/admin/page-posts/published/")),
+    }
+}
+
+/// A page from `AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT>`, built once per distinct
+/// setting and kept for the life of the process.
+fn env_page(account: &str) -> Option<&'static Target> {
+    static PAGES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static Target>>> = std::sync::OnceLock::new();
+    let slug: String = account.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
+    if slug.is_empty() {
+        return None;
+    }
+    let raw = std::env::var(format!("AMUX_SOCIAL_LINKEDIN_PAGE_{slug}")).ok()?;
+    let Some((id, name)) = page_spec(&raw) else {
+        tracing::warn!(platform = "linkedin", account, verdict = "social_linkedin_page_setting_invalid", measured = true, n_considered = 1,
+            "AMUX_SOCIAL_LINKEDIN_PAGE_<ACCOUNT> must read <page id>|<page name>; this account has no page");
+        return None;
+    };
+    let mut pages = PAGES.get_or_init(Default::default).lock().ok()?;
+    let key = format!("{account}\u{1}{id}\u{1}{name}");
+    Some(*pages.entry(key).or_insert_with(|| Box::leak(Box::new(page_target(account, &id, &name)))))
+}
+
+/// Whether `account` posts as a company page through the browser.
+pub fn is_page(account: &str) -> bool {
+    target(account).is_some_and(|t| t.account != PERSONAL.account)
 }
 
 /// Run a JavaScript expression in the LinkedIn session's page.
@@ -626,6 +684,14 @@ mod tests {
         d.account = "amux".into();
         assert!(p.check(&open, &d).is_ok(), "the amux company page posts");
         assert_eq!(target("amux").map(|t| t.url), Some(PAGE.url));
+        assert_eq!(page_spec("88001262|Mixpeek"), Some(("88001262".into(), "Mixpeek".into())));
+        for bad in ["88001262", "abc|Mixpeek", "1|", "1|a')+alert(1)//"] {
+            assert_eq!(page_spec(bad), None, "{bad}");
+        }
+        let t = page_target("mixpeek", "88001262", "Mixpeek");
+        assert_eq!(t.url, "https://www.linkedin.com/company/88001262/admin/page-posts/published/?share=true");
+        assert!(t.identity_js.contains("/^\\s*Mixpeek\\b/i"), "the composer is checked to post as the page: {}", t.identity_js);
+        assert_eq!(t.who, "the Mixpeek company page");
         d.account = "company:amux".into();
         assert!(p.check(&open, &d).unwrap_err().error.contains("is neither"));
         d.account = String::new();

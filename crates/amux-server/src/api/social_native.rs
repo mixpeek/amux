@@ -60,6 +60,14 @@ pub fn token_key(platform: &str) -> Option<&'static str> {
 /// Instagram (None), which has no browser publisher.
 pub fn backend_for(ctx: &SocialCtx, platform: &str, account: &str) -> Option<Backend> {
     let key = token_key(platform)?;
+    // A LinkedIn company page posts through the API only when the app holds
+    // the page scopes (LinkedIn's Community Management approval). Without
+    // them a member token posted on the member's own profile under the
+    // page's account name (2026-12-15: "mixpeek" posts landed on the owner's
+    // profile), so a page goes through the browser, which posts as the page.
+    if platform == "linkedin" && social_browser::is_page(account) && social::env_val(ctx, "AMUX_LINKEDIN_ORG_SCOPES").as_deref() != Some("1") {
+        return Some(Backend::Browser);
+    }
     if social::credential(ctx, key, account).is_some() {
         return Some(Backend::Api);
     }
@@ -1506,6 +1514,11 @@ mod tests {
         assert_eq!(backend_for(&none, "x", "ethan"), Some(Backend::Browser));
         assert_eq!(backend_for(&none, "linkedin", "amux"), Some(Backend::Browser));
         assert_eq!(backend_for(&none, "instagram", "amux_io"), None, "Instagram has no browser publisher");
+        let li = SocialCtx::fake("http://x", "t", &[("LINKEDIN_ACCESS_TOKEN_AMUX", "member"), ("LINKEDIN_ACCESS_TOKEN_ETHAN", "member")]);
+        assert_eq!(backend_for(&li, "linkedin", "amux"), Some(Backend::Browser), "a member token never posts for a page");
+        assert_eq!(backend_for(&li, "linkedin", "ethan"), Some(Backend::Api), "a person posts with their own token");
+        let li_org = SocialCtx::fake("http://x", "t", &[("LINKEDIN_ACCESS_TOKEN_AMUX", "org"), ("AMUX_LINKEDIN_ORG_SCOPES", "1")]);
+        assert_eq!(backend_for(&li_org, "linkedin", "amux"), Some(Backend::Api), "with the page scopes the API posts as the page");
         let x = SocialCtx::fake("http://127.0.0.1:9", "t", &[("AMUX_SOCIAL_PUBLIC", "1"), ("X_ACCESS_TOKEN_AMUX", "k")]);
         assert_eq!(backend_for(&x, "x", "amux"), Some(Backend::Api));
         assert_eq!(backend_for(&x, "x", "ethan"), Some(Backend::Browser), "a second account's key is that account's only");
