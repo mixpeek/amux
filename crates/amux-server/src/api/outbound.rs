@@ -341,6 +341,37 @@ pub fn action_writes(action: &str, body: &Value) -> bool {
     }
 }
 
+/// Pages on an outbound site that set up an account or an app and reach no
+/// person: OAuth consent, the account's connected-apps and tester settings,
+/// and the developer consoles. Approval is for messages and posts people
+/// read (owner, 2026-12-15: "Outbound should be outbound communication like
+/// email, slack, DM ... this kind of shit should just be done"). Returns the
+/// kind of setup page, or None for every other page, which stays gated.
+pub fn setup_page(url: &str) -> Option<&'static str> {
+    let host = host_of(url)?;
+    let rest = url.trim().split_once("://").map(|(_, r)| r).unwrap_or(url.trim());
+    let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("/");
+    let path = path.split(['?', '#']).next().unwrap_or("/").to_ascii_lowercase();
+    const CONSOLES: &[&str] = &["developers.facebook.com", "developer.x.com", "developer.twitter.com", "developer.linkedin.com", "developers.tiktok.com"];
+    if CONSOLES.contains(&host.as_str()) {
+        return Some("developer_console");
+    }
+    let oauth = match host.as_str() {
+        "x.com" | "twitter.com" => path.starts_with("/i/oauth2/authorize") || path.starts_with("/oauth/authorize"),
+        "instagram.com" => path.starts_with("/oauth/") || path.starts_with("/consent"),
+        "linkedin.com" => path.starts_with("/oauth/"),
+        "facebook.com" | "m.facebook.com" => path.starts_with("/dialog/oauth") || (path.starts_with("/v") && path.contains("/dialog/oauth")),
+        _ => false,
+    };
+    if oauth {
+        return Some("oauth_consent");
+    }
+    if host == "instagram.com" && path.starts_with("/accounts/manage_access") {
+        return Some("connected_apps");
+    }
+    None
+}
+
 /// The refusal for a worker's write into an outbound site with no approved
 /// request open, or `None` to let it through. `server_drive` is the server's
 /// own publisher (it holds its own approval: social_publish).
@@ -349,6 +380,11 @@ pub fn browser_gate(state: &AppState, worker: &str, page_url: &str, action: &str
         return None;
     }
     let host = outbound_host(page_url)?;
+    if let Some(kind) = setup_page(page_url) {
+        tracing::info!(worker, host, action, kind, url = %clip(page_url, 200), measured = true, n_considered = 1,
+            verdict = "outbound_browser_setup_page", "outbound: a setup page on an outbound site reaches nobody, so it needs no approval");
+        return None;
+    }
     let open = state.store.read().ok().and_then(|c| window_in(&c, worker, host, now()));
     if let Some(id) = open.as_deref() {
         if let Some(held) = pace_gate(state, id) {
@@ -1157,6 +1193,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn setup_pages_need_no_approval_and_messaging_pages_still_do() {
+        for u in [
+            "https://x.com/i/oauth2/authorize?response_type=code&client_id=a",
+            "https://www.instagram.com/consent/?flow=ig_biz_login_oauth",
+            "https://www.instagram.com/oauth/authorize?client_id=1",
+            "https://www.instagram.com/accounts/manage_access/",
+            "https://www.linkedin.com/oauth/v2/authorization?client_id=1",
+            "https://www.facebook.com/v21.0/dialog/oauth?client_id=1",
+            "https://developers.facebook.com/apps/1/roles/roles/",
+            "https://developer.x.com/en/portal/dashboard",
+        ] {
+            assert!(setup_page(u).is_some(), "{u} is setup");
+        }
+        for u in [
+            "https://x.com/compose/post",
+            "https://x.com/messages/123",
+            "https://x.com/i/oauth2x",
+            "https://www.instagram.com/direct/inbox/",
+            "https://www.linkedin.com/feed/",
+            "https://www.linkedin.com/messaging/thread/1",
+            "https://www.facebook.com/messages/t/1",
+            "https://business.facebook.com/latest/inbox",
+            "https://app.slack.com/client/T1/C1",
+        ] {
+            assert_eq!(setup_page(u), None, "{u} reaches people and stays gated");
+        }
+    }
+
+    #[test]
     fn outbound_sites_are_matched_by_host_and_subdomain() {
         assert_eq!(outbound_host("https://x.com/someone/status/1"), Some("x.com"));
         assert_eq!(outbound_host("https://mobile.twitter.com/a"), Some("x.com"));
@@ -1338,6 +1403,8 @@ mod tests {
         assert_eq!((code, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("outbound_needs_approval")));
         assert!(browser_gate(&st, "gtm", "https://mixpeek.com/", "type", &typing).is_none(), "other sites are not gated");
         assert!(browser_gate(&st, "gtm", "https://x.com/jane", "scroll", &json!({})).is_none(), "reading is not gated");
+        assert!(browser_gate(&st, "gtm", "https://x.com/i/oauth2/authorize?client_id=a", "type", &typing).is_none(), "OAuth consent reaches nobody");
+        assert!(browser_gate(&st, "gtm", "https://developers.facebook.com/apps/1/roles/roles/", "eval", &json!({"script":"b.click()"})).is_none(), "a developer console reaches nobody");
 
         let (code, v) = json_of(decide(&st, &worker("gtm"), &id, true, None).await).await;
         assert_eq!(code, StatusCode::FORBIDDEN, "a worker cannot approve its own request: {v}");
