@@ -12648,7 +12648,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-ui-bar .btn .ic { width:16px; height:16px; }
 #box-ui-dot { display:inline-flex; }
 /* A phone's "Open in window": the box fills the screen, its header kept. */
-.box-ui.box-ui-full { position:fixed; inset:0; z-index:9000; background:var(--bg); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.box-ui.box-ui-full { position:fixed; inset:0; z-index:9000; background:var(--bg); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); height:auto; }
 .box-ui-body { flex:1; min-height:0; display:flex; }
 .box-ui-body > .box-ui-frame { flex:1; width:100%; height:100%; border:0; background:var(--bg); }
 .box-ui-msg { margin:auto; max-width:36rem; padding:var(--space-4); display:flex; flex-direction:column; gap:var(--space-2); align-items:flex-start; overflow-wrap:anywhere; }
