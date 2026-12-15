@@ -27,6 +27,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 
 | file | control | handler | kind | handler's own feedback today | gap | covered by shared layer |
 |---|---|---|---|---|---|---|
+| index.html | Send | `_annSend` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Send email | `_apprApprove` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | Send now | `_apprApprove` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | … | `_apprApprove` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
@@ -734,8 +735,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | + Add app | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Share a file | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | index.html | Share an app | `_pubNew` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| app.js | ? | `_pubOpenInternal` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| app.js | ${internal ? Remove : Turn off} | `_pubRevoke` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | ? | `_pubOpenInternal` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Decline | `_pubRevoke` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Decline | `_pubRevoke` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Turn off | `_pubRevoke` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
@@ -1415,6 +1415,9 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | button | `_addConnPreset` | onclick |
 | index.html | button | `_addConnPreset` | onclick |
 | index.html | Add | `_addConnectionSave` | onclick |
+| app.js | x | `_annDelete` | addEventListener |
+| index.html | Annotate | `_annToggle` | onclick |
+| index.html | Done | `_annToggle` | onclick |
 | index.html | amux Cloud account | `_appBridge` | onclick |
 | app.js | Hide this banner | `_apprDismiss` | onclick |
 | app.js | ${l} | `_artSetKind` | onclick |
@@ -1700,6 +1703,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Try again | `_photosEnter` | onclick |
 | app.js | ov.querySelector('.present-close') | `_presentClose` | addEventListener |
 | app.js | ov | `_presentGo` | addEventListener |
+| index.html | pub-waiting | `_pubJumpWaiting` | onclick |
 | app.js | … | `_raDelete` | onclick |
 | app.js | Replay | `_raReplay` | onclick |
 | app.js | Add | `_recAddWorker` | onclick |

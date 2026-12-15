@@ -12,6 +12,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_annPost": {
+      "kind": "command._annPost",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_annSend": {
       "kind": "command._annSend",
       "feedback_required": true,
@@ -7532,6 +7538,12 @@
     },
     "_workerModelsFor": {
       "kind": "command._workerModelsFor",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_workerRoomJoin": {
+      "kind": "command._workerRoomJoin",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

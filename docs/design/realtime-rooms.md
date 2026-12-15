@@ -24,10 +24,16 @@ Server: `crates/amux-server/src/api/rt.rs`. Client: the "Realtime rooms" and
 - **Rooms** are keyed by resource:
   - `file:<absolute path>`: the server resolves the path the way the file API
     does, so two spellings of one file share a room.
-  - `doc:<name>`: a Yjs document with no file behind it, such as an app's (the Apps tab uses `doc:apps.<id>`, one Y.Map of notes)
-    shared notes. Names are letters, digits, `.`, `_`, `-` and `:`.
-  - `worker:<name>` and `card:<id>` are the intended next kinds: add a branch
-    to `normalize_room` and `room_access`.
+  - `doc:<name>`: a Yjs document with no file behind it, such as an app's
+    shared notes (the Apps tab uses `doc:apps.<id>`, one Y.Map of notes).
+    Names are letters, digits, `.`, `_`, `-` and `:`.
+  - `worker:<name>`: who has a worker open. The open worker view joins it and
+    shows who else is there by the composer; the server mirrors
+    `POST /api/sessions/<name>/typing` into it as presence from `server`
+    (`data.typing`, `data.ttl_ms`), beside the SSE `typing` event it already
+    sends. A scoped member may join only a worker their scope allows.
+  - `card:<id>` is the intended next kind: add a branch to `normalize_room`
+    and `room_access`.
 
 ## Messages
 
@@ -147,6 +153,12 @@ while the room is live). Next: the Apps redesign's shared notes (`doc:` rooms;
   whose truth lives elsewhere.
 
 ## How Draw uses it
+
+Draw stays on ops rather than a Y.Doc, deliberately: Excalidraw already merges
+by element `version` (with `versionNonce` breaking ties), which is the same
+last-writer-per-element merge a Y.Map of elements would give, and its live
+freehand stroke needs per-frame point deltas a Yjs update would not make
+cheaper. It shares the transport, presence and saver with every other room.
 
 - Joins `file:<path>` when a drawing opens (or is created or renamed), leaves
   when the tab is left or another drawing opens.

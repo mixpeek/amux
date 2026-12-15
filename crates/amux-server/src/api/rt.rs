@@ -313,8 +313,13 @@ pub(crate) fn normalize_room(room: &str) -> Result<String, &'static str> {
     if let Some(name) = room.strip_prefix("doc:") {
         return if super::rt_y::valid_doc_name(name) { Ok(room.to_string()) } else { Err("doc rooms are doc:<name>: letters, digits, . _ - and :") };
     }
+    // worker:<name>: who has a worker open, and who is typing to it (the
+    // server mirrors /api/sessions/<name>/typing into the room as presence).
+    if let Some(name) = room.strip_prefix("worker:") {
+        return if super::deep_links::worker_hash(name).is_some() { Ok(room.to_string()) } else { Err("worker rooms are worker:<worker name>") };
+    }
     let Some(path) = room.strip_prefix("file:") else {
-        return Err("unknown room kind (file:<absolute path> or doc:<name>)");
+        return Err("unknown room kind (file:<absolute path>, doc:<name> or worker:<name>)");
     };
     if !path.starts_with('/') {
         return Err("file rooms need an absolute path");
@@ -325,6 +330,13 @@ pub(crate) fn normalize_room(room: &str) -> Result<String, &'static str> {
 
 /// The file API's rules applied to a room: read to watch, write to change.
 pub(crate) fn room_access(ident: &Ident, room: &str) -> Result<Access, &'static str> {
+    if let Some(worker) = room.strip_prefix("worker:") {
+        // Only someone who may see the worker learns who else has it open.
+        return match &ident.scope {
+            Some(scope) if !scope.allows_worker(worker) => Err("not one of your workers"),
+            _ => Ok(Access::Write),
+        };
+    }
     if room.starts_with("doc:") {
         // A doc with no file behind it: the owner and unscoped callers write;
         // a scoped member watches.
@@ -1053,6 +1065,21 @@ pub(crate) fn y_save_pass() {
             g.send(m, Item::new(Some(&room), None, Some(seq), body.clone()));
         }
     }
+}
+
+/// Presence the server itself publishes into a room (no client sends it):
+/// the typing list for `worker:<name>`. Nothing is sent when nobody is in
+/// the room. Returns how many members got it.
+pub(crate) fn server_presence(room: &str, label: &str, data: Value) -> usize {
+    let mut g = hub().inner.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(r) = g.rooms.get(room) else { return 0 };
+    let members = r.members.clone();
+    let body = json!({"type": "presence", "room": room, "from": {"cid": 0, "actor": "server", "label": label, "color": "#5A5A5A"}, "data": data});
+    g.stats.presence += 1;
+    for m in &members {
+        g.send(*m, Item::state(Some(room), Some("p:server".into()), body.clone()));
+    }
+    members.len()
 }
 
 pub fn routes() -> Router<AppState> {

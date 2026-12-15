@@ -16436,6 +16436,42 @@ function _typingPing(session, active) {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({active}), _skipOutbox: true, _background: true,
   }).then(r => r.ok ? r.json() : null).then(d => { if (d && d.actor) _typingSelf = d.actor; }).catch(() => {});
 }
+// WHO ELSE HAS THIS WORKER OPEN (owner, 2026-12-14: the "typing" indicator
+// on the one multiplayer layer). The open worker's room, worker:<name>, lists
+// everyone viewing it, shown as "N here" by the composer, and carries the
+// typing list the server mirrors into it as presence. The SSE typing event
+// still arrives too; both feed one state keyed by person, so nothing shows twice.
+let _workerRoom = null;
+function _workerRoomJoin(name) {
+  if (_workerRoom && _workerRoom.worker === name) return;
+  if (_workerRoom) { try { _workerRoom.h.leave(); } catch (e) { console.warn('[rt] leaving the worker room failed', e); } _workerRoom = null; }
+  _workerHereRender();
+  if (!name || typeof rtJoin !== 'function' || !/^[A-Za-z0-9._-]{1,128}$/.test(name)) return;
+  const me = { worker: name, h: null };
+  me.h = rtJoin('worker:' + name, {
+    onMembers() { if (_workerRoom === me) _workerHereRender(); },
+    onPresence(m) {
+      if (_workerRoom !== me || !m.data || !Array.isArray(m.data.typing)) return;
+      _typingOnEvent({ session: name, who: m.data.typing, ttl_ms: m.data.ttl_ms });
+    },
+    onError(m) { console.warn('[rt] worker room refused', m && m.error); },
+  });
+  _workerRoom = me;
+}
+function _workerHereRender() {
+  let el = document.getElementById('peek-here');
+  // Your own other tabs and devices are not someone else.
+  const self = _rt.me && _rt.me.actor;
+  const peers = (_workerRoom && _workerRoom.h ? _workerRoom.h.peers() : []).filter(p => p.actor !== self);
+  if (!peers.length) { if (el) el.remove(); return; }
+  const input = document.getElementById('peek-cmd-input');
+  const row = input && (input.closest('.send-row') || input.parentElement);
+  if (!row) return;
+  if (!el) { el = document.createElement('div'); el.id = 'peek-here'; el.className = 'typing-ind peek-here'; el.setAttribute('role', 'status'); row.parentElement.insertBefore(el, row); }
+  const names = peers.map(p => p.label || p.actor);
+  el.textContent = (names.length === 1 ? names[0] + ' also has this worker open' : names.length + ' others have this worker open');
+  el.title = names.join(', ');
+}
 function _typingOnEvent(msg) {
   if (!msg || !msg.session) return;
   const until = Date.now() + (msg.ttl_ms || 8000);
@@ -21563,6 +21599,7 @@ function openPeek(name, opts) {
   _peekAgentsReset();
   _vxOnPeekOpen(name);   // switching worker ends another worker's live conversation
   if (_chat.name && _chat.name !== name) _chatUnmount();
+  _workerRoomJoin(name);
   _bindPeekScrollAffordance();
   requestAnimationFrame(_peekScrollAffordance);
   // AMUX-5025. Fired once per open, two frames in, so the overlay has been laid
@@ -21920,6 +21957,7 @@ function closePeek() {
   _chatUnmount();
   _vxOnPeekClose();   // a live Converse conversation must not keep the mic open
   _peekFollowBottom = false;
+  _workerRoomJoin(null);
   _peekStopBottomWatch();
   _peekAgentsReset();
   _closePeekFilters();
@@ -75822,15 +75860,42 @@ function _annToggle(on) {
   host.querySelector('.ann-layer')?.remove();
   if (panel) panel.hidden = !_ann.on;
   _annButton();
-  if (!_ann.on) { if (_ann.h) _ann.h.presence({ away: true }); _pagesFit(); return; }
+  if (!_ann.on) { document.removeEventListener('keydown', _annEsc); if (_ann.h) _ann.h.presence({ away: true }); _pagesFit(); return; }
   const layer = document.createElement('div');
   layer.className = 'ann-layer'; layer.setAttribute('aria-label', 'Click where something should change');
-  layer.addEventListener('click', e => {
+  // A click pins a spot; a drag of more than a few pixels marks an area.
+  const pct = (v, size) => Math.round(Math.min(Math.max(v / size, 0), 1) * 1000) / 10;
+  let down = null, box = null;
+  layer.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    down = { x: e.clientX, y: e.clientY };
+    layer.setPointerCapture && layer.setPointerCapture(e.pointerId);
+  });
+  layer.addEventListener('pointermove', e => {
+    if (!down) return;
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (!box && Math.hypot(dx, dy) < 8) return;
     const r = layer.getBoundingClientRect();
-    const x = Math.round((e.clientX - r.left) / r.width * 1000) / 10, y = Math.round((e.clientY - r.top) / r.height * 1000) / 10;
-    _annAdd({ x, y, text: '', page: _ann.page(), w: Math.round(r.width), h: Math.round(r.height), by: (_rt.me && _rt.me.label) || 'you' });
+    if (!box) { box = document.createElement('div'); box.className = 'ann-area ann-drawing'; layer.appendChild(box); }
+    box.style.left = (Math.min(e.clientX, down.x) - r.left) + 'px'; box.style.top = (Math.min(e.clientY, down.y) - r.top) + 'px';
+    box.style.width = Math.abs(dx) + 'px'; box.style.height = Math.abs(dy) + 'px';
+  });
+  layer.addEventListener('pointerup', e => {
+    if (!down) return;
+    const r = layer.getBoundingClientRect(), start = down;
+    down = null;
+    const area = !!box;
+    if (box) { box.remove(); box = null; }
+    const x0 = Math.min(start.x, e.clientX) - r.left, y0 = Math.min(start.y, e.clientY) - r.top;
+    const n = { x: pct(area ? x0 : e.clientX - r.left, r.width), y: pct(area ? y0 : e.clientY - r.top, r.height), text: '', page: _ann.page(),
+      w: Math.round(r.width), h: Math.round(r.height), by: (_rt.me && _rt.me.label) || 'you' };
+    if (area) { n.aw = pct(Math.abs(e.clientX - start.x), r.width); n.ah = pct(Math.abs(e.clientY - start.y), r.height); }
+    _annAdd(n);
+    // Ask the app which element is there (its centre, for an area).
+    _annProbe(n.id, (n.x + (n.aw || 0) / 2) / 100, (n.y + (n.ah || 0) / 2) / 100);
     _annDraw(true);
   });
+  layer.addEventListener('pointercancel', () => { down = null; if (box) { box.remove(); box = null; } });
   let last = 0;
   layer.addEventListener('pointermove', e => {
     if (!_ann.h || Date.now() - last < 50) return;
@@ -75840,7 +75905,47 @@ function _annToggle(on) {
   });
   layer.addEventListener('pointerleave', () => { if (_ann.h) _ann.h.presence({ away: true }); });
   host.appendChild(layer);
+  document.addEventListener('keydown', _annEsc);
+  const pn = document.getElementById('ann-page-note');
+  if (pn) { pn.value = _annPageNote(); pn.oninput = () => { _annSetPageNote(pn.value); _annCount(); }; }
   _annDraw(false);
+}
+function _annEsc(e) {
+  if (e.key !== 'Escape' || !_ann || !_ann.on) return;
+  if (document.querySelector('.modal-overlay.show, .modal-overlay.open')) return;
+  e.preventDefault(); _annToggle(false);
+}
+// The whole-page note: shared like the others (meta.page_note), else local.
+function _annPageNote() {
+  const d = _ann && _ann.h && _ann.h.isReady() ? _ann.h.doc.getMap('meta') : null;
+  return d ? (d.get('page_note') || '') : ((_ann && _ann.pageNote) || '');
+}
+function _annSetPageNote(v) {
+  const d = _ann && _ann.h && _ann.h.isReady() ? _ann.h.doc.getMap('meta') : null;
+  if (d) d.set('page_note', v); else if (_ann) _ann.pageNote = v;
+}
+// Ask the app's own page (app_viewer.js) which element is at a point; the
+// answer lands on the note as its element and label. No answer (an app off
+// the apps origin, or a page that has not loaded the viewer) leaves the
+// note with its position only.
+function _annProbe(id, fx, fy) {
+  const f = document.querySelector('#pages-frame .pub-app-frame');
+  if (!f || !f.contentWindow) return;
+  try { f.contentWindow.postMessage({ amux_ann_probe: 1, id, x: fx, y: fy }, '*'); } catch (e) { console.warn('annotate: element probe not sent', e); }
+}
+window.addEventListener('message', e => {
+  const d = e.data;
+  if (!d || d.amux_ann_hit !== 1 || !_ann || !d.el) return;
+  const f = document.querySelector('#pages-frame .pub-app-frame');
+  if (!f || e.source !== f.contentWindow) return;
+  _annSetField(d.id, { el: String(d.el).slice(0, 120), label: String(d.label || '').slice(0, 80), size: String(d.size || '').slice(0, 20) });
+  _annDraw(false);
+});
+function _annSetField(id, fields) {
+  const m = _annDoc();
+  if (!m) { const n = _ann.notes.find(x => x.id === id); if (n) Object.assign(n, fields); _annSave(); return; }
+  const y = m.get(id); if (!y) return;
+  _ann.h.doc.transact(() => { for (const [k, v] of Object.entries(fields)) y.set(k, v); }, 'local');
 }
 // Another person's pointer, labelled with their name in their colour.
 function _annCursor(m) {
@@ -75868,9 +75973,15 @@ function _annDraw(focusLast) {
   const notes = _annNotes();
   if (layer) {
     layer.querySelectorAll('.ann-pin').forEach(p => p.remove());
+    layer.querySelectorAll('.ann-area:not(.ann-drawing)').forEach(p => p.remove());
     notes.forEach((n, i) => {
       const pin = document.createElement('span');
       pin.className = 'ann-pin'; pin.textContent = String(i + 1);
+      if (n.aw) {
+        const a = document.createElement('div'); a.className = 'ann-area';
+        a.style.left = n.x + '%'; a.style.top = n.y + '%'; a.style.width = n.aw + '%'; a.style.height = n.ah + '%';
+        a.appendChild(pin); layer.appendChild(a); return;
+      }
       pin.style.left = n.x + '%'; pin.style.top = n.y + '%';
       layer.appendChild(pin);
     });
@@ -75893,7 +76004,10 @@ function _annDraw(focusLast) {
     const x = document.createElement('button');
     x.className = 'btn'; x.innerHTML = '&times;'; x.setAttribute('aria-label', 'Remove note ' + (i + 1));
     x.addEventListener('click', () => { _annDelete([n.id]); _annDraw(false); });
-    row.append(t, x); li.appendChild(row);
+    const where = document.createElement('span'); where.className = 'ann-where';
+    where.textContent = _annWhere(n);
+    const col = document.createElement('div'); col.className = 'ann-col'; col.append(t, where);
+    row.append(col, x); li.appendChild(row);
     return li;
   });
   list.replaceChildren(...rows);
@@ -75902,6 +76016,9 @@ function _annDraw(focusLast) {
   document.getElementById('ann-to').textContent = (_ann.worker ? 'Sent to ' + _ann.worker + ', who built it' : 'No worker built this app: you pick one when you send')
     + (_annDoc() ? ' · shared live with everyone here' : '');
   _annCount();
+  _annSentRender();
+  const pn = document.getElementById('ann-page-note');
+  if (pn && document.activeElement !== pn) pn.value = _annPageNote();
   _pagesFit();
   if (focusLast) list.querySelector('li:last-child textarea')?.focus({ preventScroll: true });
 }
@@ -75915,41 +76032,125 @@ function _annTakeRemote(t, nu) {
   t.value = nu;
   t.setSelectionRange(map(s0), map(s1));
 }
+// "area · div.tier.pro · 292×262" or "h2 · Pricing that grows" for a note.
+function _annWhere(n) {
+  const kind = n.aw ? 'area' : 'spot';
+  const bits = [kind];
+  if (n.el) bits.push(n.el);
+  if (n.label) bits.push('"' + n.label + '"');
+  else if (!n.el) bits.push(n.x + '%, ' + n.y + '%');
+  if (n.page && n.page !== '/') bits.push(n.page);
+  return bits.join(' · ');
+}
 function _annCount() {
   const s = document.getElementById('ann-send');
   if (!s || !_ann) return;
   const n = _annNotes().filter(x => (x.text || '').trim()).length;
-  s.disabled = !n;
-  s.textContent = n ? 'Send ' + n + ' note' + (n === 1 ? '' : 's') + (_ann.worker ? ' to ' + _ann.worker : '') : 'Send';
+  s.disabled = !n && !_annPageNote().trim();
+  const total = n + (_annPageNote().trim() ? 1 : 0);
+  s.textContent = total ? 'Send ' + total + ' note' + (total === 1 ? '' : 's') + (_ann.worker ? ' to ' + _ann.worker : '') : 'Send';
 }
 // The message a worker gets: what app, where to look, and each note in order.
-function _annText(l, notes) {
+function _annText(l, notes, pageNote) {
   const addr = _pubAbs(_pubAddr(l));
   // Who wrote each note, only when more than one person did.
   const many = new Set(notes.map(n => n.by || '')).size > 1;
-  const lines = notes.map((n, i) => (i + 1) + '. ' + n.text.trim() + (many && n.by ? ' (from ' + n.by + ')' : '') + '\n   (page ' + n.page + ', ' + n.x + '% across and ' + n.y + '% down a ' + n.w + 'x' + n.h + ' view)');
+  const lines = notes.map((n, i) => {
+    const on = n.el ? 'on ' + n.el + (n.label ? ' "' + n.label + '"' : '') + (n.size ? ' (' + n.size + ')' : '') + ', ' : '';
+    const at = n.aw ? 'an area ' + n.aw + '% wide and ' + n.ah + '% tall from ' + n.x + '% across and ' + n.y + '% down'
+      : n.x + '% across and ' + n.y + '% down';
+    return (i + 1) + '. ' + n.text.trim() + (many && n.by ? ' (from ' + n.by + ')' : '') + '\n   (' + on + 'page ' + n.page + ', ' + at + ' a ' + n.w + 'x' + n.h + ' view)';
+  });
+  const page = (pageNote || '').trim();
   return 'Notes on the app "' + _pubName(l) + '" (' + addr + '), marked on the app itself:\n\n' + lines.join('\n\n')
+    + (page ? (lines.length ? '\n\n' : '') + 'For the whole page: ' + page : '')
     + '\n\nMake these changes, then reply with what you changed.';
 }
 async function _annSend() {
   if (!_ann) return;
   const notes = _annNotes().filter(n => (n.text || '').trim());
-  if (!notes.length) return;
+  const pageNote = _annPageNote().trim();
+  if (!notes.length && !pageNote) return;
   let worker = _ann.worker;
   if (!worker) {
     worker = await showPrompt('Which worker should get these notes?', 'worker name', '');
     worker = worker && worker.trim();
     if (!worker) return;
   }
-  const text = _annText(_ann.link, notes);
+  // The app view can close while the send is in flight (Back, another app),
+  // so take the notes out first and put them back only if the send fails:
+  // into the shared set if this app is still open, else into its draft.
+  const me = _ann, link = _ann.link, shared = !!_annDoc();
+  const text = _annText(link, notes, pageNote);
   const btn = document.getElementById('ann-send');
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-  const r = await _niSend(worker, text, 'annotate:' + _ann.link.id, 'send');
-  window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, shared: !!_annDoc(), measured: true, n_considered: notes.length });
-  if (!r.ok) { showToast('Not sent: ' + r.error); _annCount(); return; }
-  showToast((r.queued ? 'Queued for ' : 'Sent to ') + worker + ': ' + notes.length + ' note' + (notes.length === 1 ? '' : 's'));
-  // Sent notes leave the shared set for everyone; an empty note stays.
-  _annDelete(notes.map(n => n.id)); _annToggle(false);
+  _annDelete(notes.map(n => n.id));
+  if (pageNote) _annSetPageNote('');
+  const r = await _annPost(worker, text);
+  window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, shared, left_during_send: _ann !== me, measured: true, n_considered: notes.length });
+  if (!r.ok) {
+    _annRestore(me, link, notes);
+    if (pageNote && _ann === me) _annSetPageNote(pageNote);
+    showToast('Not sent: ' + r.error);
+    if (_ann === me) _annDraw(false);
+    return;
+  }
+  const count = notes.length + (pageNote ? 1 : 0);
+  showToast((r.queued ? 'Queued for ' : 'Sent to ') + worker + ': ' + count + ' note' + (count === 1 ? '' : 's'));
+  _annRecordSent(me, { at: Date.now(), n: count, worker, state: r.queued ? 'queued' : 'delivered', by: (_rt.me && _rt.me.label) || 'you' });
+  if (_ann === me) { const pn = document.getElementById('ann-page-note'); if (pn) pn.value = ''; _annToggle(false); }
+}
+// What was sent, shared with everyone who has the app open (newest first,
+// last five): when, how many notes, to whom, and whether it was delivered or
+// queued behind the worker's current turn.
+function _annRecordSent(me, rec) {
+  if (_ann !== me) return;
+  const d = me.h && me.h.isReady() ? me.h.doc.getArray('sent') : null;
+  if (d) { me.h.doc.transact(() => { d.push([rec]); if (d.length > 5) d.delete(0, d.length - 5); }, 'local'); }
+  else { me.sent = (me.sent || []).concat([rec]).slice(-5); }
+  _annSentRender();
+}
+function _annSentRender() {
+  const el = document.getElementById('ann-sent');
+  if (!el || !_ann) return;
+  const d = _ann.h && _ann.h.isReady() ? _ann.h.doc.getArray('sent').toArray() : (_ann.sent || []);
+  el.hidden = !d.length;
+  el.replaceChildren(...d.slice().reverse().map(r => {
+    const row = document.createElement('div');
+    const when = new Date(r.at);
+    const day = when.toDateString() === new Date().toDateString() ? 'today' : when.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    row.textContent = 'Sent ' + day + ' at ' + when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' · ' + r.n + ' note' + (r.n === 1 ? '' : 's')
+      + ' to ' + r.worker + (r.by && r.by !== 'you' && r.by !== (_rt.me && _rt.me.label) ? ' by ' + r.by : '') + ' · ' + (r.state === 'queued' ? 'Queued: the worker reads them when its turn ends' : 'Delivered');
+    return row;
+  }));
+}
+// The send itself, past the offline outbox: the notes stay in the shared set
+// until the worker has them, so a failure puts them back rather than parking
+// a copy in this browser. Deduped by its msg_id like every owner message.
+async function _annPost(worker, text) {
+  const msg_id = 'annotate-' + _niHash(worker + '|' + text);
+  try {
+    const r = await fetch(API + '/api/sessions/' + encodeURIComponent(worker) + '/send', {
+      method: 'POST', _skipOutbox: true, headers: _authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ text, record_history: true, msg_id }), signal: AbortSignal.timeout(60000),
+    });
+    const d = await _niJson(r);
+    if (r.ok && d.ok !== false) return { ok: true, queued: d.submission === 'queued' || d.queued === true };
+    return { ok: false, error: _niErr(d, r) };
+  } catch (e) {
+    return { ok: false, error: 'amux could not be reached (' + (e && e.message || e) + ')' };
+  }
+}
+function _annRestore(me, link, notes) {
+  if (_ann === me) {
+    const m = _annDoc();
+    if (m) { me.h.doc.transact(() => notes.forEach(n => { const y = new me.h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local'); return; }
+    me.notes.push(...notes); _annSave(); return;
+  }
+  try {
+    const draft = JSON.parse(localStorage.getItem(_annKey(link.id)) || '[]');
+    localStorage.setItem(_annKey(link.id), JSON.stringify(draft.concat(notes)));
+  } catch (e) { console.warn('annotate: unsent notes could not be kept as a draft', e); }
 }
 // Pages on the apps origin (static_files/app_viewer.js) tell the frame that
 // holds them which page they are on, and a page whose session is gone asks to
@@ -76108,10 +76309,11 @@ function _pagesFit() {
   if (!el || !_pagesCur) return;
   const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
   const bottom = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  // An open notes panel below the frame (annotate) keeps its room; on a phone it is a sheet over it.
+  // An open notes panel below the frame (annotate) keeps its room, on a phone too.
   const ann = document.getElementById('ann-panel');
-  const below = ann && !ann.hidden && getComputedStyle(ann).position !== 'fixed' ? ann.offsetHeight + 8 : 0;
-  const h = Math.max(320, (bottom - el.getBoundingClientRect().top - below) / zoom - 12);
+  const below = ann && !ann.hidden ? ann.offsetHeight + 8 : 0;
+  const h = Math.max(below ? 180 : 320, (bottom - el.getBoundingClientRect().top - below) / zoom - 12);
+  el.style.minHeight = below ? '180px' : '';
   el.style.height = Math.round(h) + 'px';
 }
 window.addEventListener('resize', () => { if (_pagesCur) _pagesFit(); });

@@ -2130,8 +2130,11 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div id="pages-frame" class="pages-frame"></div>
     <div id="ann-panel" class="ann-panel" hidden>
       <div class="ann-head"><b>Notes</b><span id="ann-to" class="ui-help"></span></div>
+      <p class="ui-help ann-hint">Click to pin a note, drag to mark an area &middot; Esc to stop</p>
       <ol id="ann-list" class="ann-list"></ol>
       <p id="ann-empty" class="ui-help">Click the app where something should change.</p>
+      <textarea id="ann-page-note" class="input ann-page-note" aria-label="A note for the whole page" placeholder="Anything else for the whole page? (optional)"></textarea>
+      <div id="ann-sent" class="ann-sent ui-help" hidden></div>
       <div class="ann-actions"><button class="btn" onclick="_annToggle(false)">Done</button>
         <button class="btn primary" id="ann-send" onclick="_annSend()" disabled>Send</button></div>
     </div>

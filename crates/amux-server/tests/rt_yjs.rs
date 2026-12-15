@@ -175,3 +175,43 @@ async fn yjs_concurrent_edits_and_a_reconnect_converge_over_a_real_socket() {
     yapply(&dc, st["u"].as_str().unwrap());
     assert_eq!(ytext(&dc), "> hello, dear world! (offline)", "reloaded from the saved doc");
 }
+
+// ── worker:<name> rooms (owner, 2026-12-14: the typing indicator on the one
+// multiplayer layer): who has a worker open, and the typing list the server
+// mirrors from POST /api/sessions/<name>/typing into the room as presence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worker_room_lists_who_is_there_and_carries_typing_presence() {
+    let (url, _dir) = serve().await;
+    let http = url.replace("ws://", "http://").replace("/api/rt", "");
+    let (mut a, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    until(&mut a, "hello").await;
+    until(&mut b, "hello").await;
+    send(&mut a, json!({"t": "join", "room": "worker:lane-x"})).await;
+    until(&mut a, "joined").await;
+    send(&mut b, json!({"t": "join", "room": "worker:lane-x"})).await;
+    until(&mut b, "joined").await;
+    let members = loop {
+        let m = until(&mut a, "members").await;
+        if m["members"].as_array().map(|v| v.len()) == Some(2) { break m; }
+    };
+    assert_eq!(members["room"], "worker:lane-x");
+
+    // Someone types to the worker: both viewers get the list as presence.
+    let r = reqwest::Client::new()
+        .post(format!("{http}/api/sessions/lane-x/typing"))
+        .header("x-amux-session", "peer-lane")
+        .json(&json!({"active": true}))
+        .send().await.unwrap();
+    assert!(r.status().is_success(), "{}", r.status());
+    for ws in [&mut a, &mut b] {
+        let p = until(ws, "presence").await;
+        assert_eq!(p["room"], "worker:lane-x");
+        assert_eq!(p["from"]["actor"], "server");
+        assert_eq!(p["data"]["typing"][0]["actor"], "peer-lane", "{p}");
+    }
+    // A room name that is not a worker name is refused.
+    send(&mut a, json!({"t": "join", "room": "worker:bad name"})).await;
+    let e = until(&mut a, "error").await;
+    assert!(e.to_string().contains("worker rooms"), "{e}");
+}

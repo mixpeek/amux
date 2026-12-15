@@ -50,6 +50,29 @@
     var f = history[k];
     history[k] = function () { var r = f.apply(history, arguments); tell(); return r; };
   });
+  // Annotate (Apps tab): the viewer asks which element sits at a point of the
+  // view, so a note says "a.cta Book a demo" rather than only a position.
+  // Only the frame's parent is answered, with a description, never content
+  // beyond a short visible label.
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.amux_ann_probe !== 1) return;
+    if (parentOrigin !== '*' && e.origin !== parentOrigin) return;
+    var el = document.elementFromPoint(d.x * innerWidth, d.y * innerHeight);
+    var out = { amux_ann_hit: 1, id: String(d.id || '') };
+    if (el && el !== document.documentElement && el !== document.body) {
+      var t = el.tagName.toLowerCase();
+      if (el.id) t += '#' + el.id;
+      var cls = (typeof el.className === 'string' ? el.className : '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
+      if (cls.length) t += '.' + cls.join('.');
+      var label = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('alt') || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim();
+      var r = el.getBoundingClientRect();
+      out.el = t;
+      out.label = label.length > 60 ? label.slice(0, 60) + '…' : label;
+      out.size = Math.round(r.width) + '×' + Math.round(r.height);
+    }
+    try { parent.postMessage(out, parentOrigin); } catch (err) {}
+  });
   window.addEventListener('popstate', tell);
   window.addEventListener('hashchange', tell);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tell); else tell();

@@ -158,7 +158,11 @@ async fn post_typing(
             "ttl_ms": TTL.as_millis() as u64,
         });
         let receivers = channel().send(ev.to_string()).unwrap_or(0);
-        tracing::debug!(session = %name, actor = %who_acts, active, changed, receivers, verdict = "typing_presence", "typing presence");
+        // The same list, as presence in the worker's realtime room (owner,
+        // 2026-12-14: the typing indicator on the one multiplayer layer).
+        let room_members = super::rt::server_presence(&format!("worker:{name}"), "typing",
+            json!({"typing": who, "ttl_ms": TTL.as_millis() as u64}));
+        tracing::debug!(session = %name, actor = %who_acts, active, changed, receivers, room_members, verdict = "typing_presence", "typing presence");
     }
     Json(json!({
         "ok": true,

@@ -24,7 +24,10 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     await page.route('**/api/sessions/*/send', async route => {
       const worker = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]);
       sent.push({ worker, body: route.request().postDataJSON() });
-      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+      // The first send is refused (a 403 is final; the outbox retries only an
+      // outage), so the test sees the notes survive it.
+      if (sent.length === 1) await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"worker is paused"}' });
+      else await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
     });
     await page.goto('/#view=apps');
     await page.getByRole('button', { name: 'Add app' }).click();
@@ -42,11 +45,21 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     await expect(page.locator('#ann-send')).toBeDisabled();
     const layer = page.locator('#pages-frame .ann-layer');
     const box = (await layer.boundingBox())!;
-    await layer.click({ position: { x: box.width * 0.25, y: box.height * 0.1 } });
+    // Pin the headline itself: the app's page names the element under the pin.
+    const h1 = (await page.frameLocator('.pub-app-frame').locator('h1').boundingBox())!;
+    await page.mouse.click(h1.x + 10, h1.y + h1.height / 2);
     await page.locator('#ann-list textarea').nth(0).fill('Make the headline bigger');
-    await layer.click({ position: { x: box.width * 0.5, y: box.height * 0.5 } });
+    await expect(page.locator('#ann-list .ann-where').nth(0)).toContainText('h1 · "pricing page"');
+    // Drag to mark an area.
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.6, { steps: 5 });
+    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, { steps: 5 });
+    await page.mouse.up();
     await page.locator('#ann-list textarea').nth(1).fill('Add a monthly/yearly toggle here');
+    await expect(page.locator('#ann-list .ann-where').nth(1)).toContainText('area');
     await expect(page.locator('.ann-pin')).toHaveText(['1', '2']);
+    await expect(page.locator('.ann-area:not(.ann-drawing)')).toHaveCount(1);
     // The panel fits on screen with the frame: Send is reachable.
     await expect(page.locator('#ann-send')).toBeInViewport();
 
@@ -59,20 +72,39 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     await expect(page.locator('#ann-list textarea').nth(0)).toHaveValue('Make the headline bigger');
     await expect(page.locator('#ann-list textarea').nth(1)).toHaveValue('Add a monthly/yearly toggle here');
 
+    // A note for the whole page counts as one more.
+    await page.locator('#ann-page-note').fill('Use our brand blue');
     // Nobody built this app in a worker, so Send asks which worker gets it.
-    await expect(page.locator('#ann-send')).toHaveText('Send 2 notes');
+    await expect(page.locator('#ann-send')).toHaveText('Send 3 notes');
     await page.locator('#ann-send').click();
     await page.locator('#modal-prompt-input').fill('design-lane');
     await modalBtn('OK').click();
     await expect.poll(() => sent.length).toBe(1);
+    // It failed: both notes are still there, and sending again delivers them.
+    await expect(page.locator('#ann-list textarea')).toHaveCount(2);
+    await expect(page.locator('#ann-send')).toHaveText('Send 3 notes');
+    await page.locator('#ann-send').click();
+    await page.locator('#modal-prompt-input').fill('design-lane');
+    await modalBtn('OK').click();
+    await expect.poll(() => sent.length).toBe(2);
+    sent.shift();
     expect(sent[0].worker).toBe('design-lane');
     const text: string = sent[0].body.text;
     expect(text).toContain(`Notes on the app "${tag}"`);
     expect(text).toMatch(/\/i\/[0-9a-f]{32}/);
-    expect(text).toMatch(/1\. Make the headline bigger\n {3}\(page \/, 2[45](\.\d)?% across and (9|10)(\.\d)?% down a \d+x\d+ view\)/);
-    expect(text).toContain('2. Add a monthly/yearly toggle here');
-    expect(sent[0].body.msg_id).toMatch(/^triage-/);
+    expect(text).toMatch(/1\. Make the headline bigger\n {3}\(on h1 "pricing page" \(\d+×\d+\), page \/, [\d.]+% across and [\d.]+% down a \d+x\d+ view\)/);
+    expect(text).toMatch(/2\. Add a monthly\/yearly toggle here\n {3}\(.*page \/, an area (29|30|31)(\.\d)?% wide/);
+    expect(text).toContain('For the whole page: Use our brand blue');
+    expect(sent[0].body.msg_id).toMatch(/^annotate-/);
     await expect(annotate).toHaveText('Annotate');
+    await expect(page.locator('#ann-panel')).toBeHidden();
+    // Opened again: the notes are gone, and the send is on record.
+    await annotate.click();
+    await expect(page.locator('#ann-list textarea')).toHaveCount(0);
+    await expect(page.locator('#ann-page-note')).toHaveValue('');
+    await expect(page.locator('#ann-sent')).toContainText(/Sent today at .* 3 notes to design-lane · Delivered/);
+    // Esc stops annotating.
+    await page.keyboard.press('Escape');
     await expect(page.locator('#ann-panel')).toBeHidden();
   } finally {
     await cleanup('close the loopback app', () => new Promise<void>(r => app.close(() => r())));
