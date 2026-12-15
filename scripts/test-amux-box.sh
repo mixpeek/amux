@@ -4,6 +4,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BOX="$HERE/amux-box.py"
+# Nothing from the caller's box settings reaches the test: a worker started after AMUX_BOX_* were
+# set for everyone carries them in its environment (an inherited AMUX_BOX_ACCOUNT failed a case).
+for v in $(env | sed -n 's/^\(AMUX_BOX_[A-Z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/boxes"
 fail=0; n=0
