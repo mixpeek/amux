@@ -83,3 +83,79 @@ test('the owner pins two notes on an app, a reload keeps the draft, one send del
     });
   }
 });
+
+// Stage 3 (owner, 2026-12-14: "realtime collaborative ... multiple users/workers
+// collaborating"): two windows on one app share one set of notes through the
+// doc:apps.<id> Yjs room, and each sees the other's pointer while annotating.
+test('two people annotate one app together: shared notes, a live cursor, one send clears it for both', async ({ browser, baseURL }, testInfo) => {
+  const app = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<h1>team page</h1>'); });
+  await new Promise<void>(r => app.listen(0, '127.0.0.1', () => r()));
+  const port = (app.address() as AddressInfo).port;
+  const tag = `live ${testInfo.project.name} ${Date.now()}`;
+  const ctxA = await browser.newContext({ ignoreHTTPSErrors: true, baseURL });
+  const ctxB = await browser.newContext({ ignoreHTTPSErrors: true, baseURL });
+  const sent: any[] = [];
+  try {
+    const signIn = async (p: import('@playwright/test').Page) => {
+      await p.goto('/');
+      await p.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN, { timeout: 20000 });
+      const token = await p.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
+      await p.goto('/?_token=' + encodeURIComponent(token));
+      await p.waitForURL(/_fresh=1/, { timeout: 20000 });
+    };
+    const A = await ctxA.newPage(), B = await ctxB.newPage();
+    await signIn(A); await signIn(B);
+    await A.route('**/api/sessions/*/send', async route => { sent.push(route.request().postDataJSON()); await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+    await A.goto('/#view=apps');
+    await A.getByRole('button', { name: 'Add app' }).click();
+    await A.locator('#pub-new-target').fill(String(port));
+    await A.locator('#pub-new-title').fill(tag);
+    await A.locator('#modal-btns').getByRole('button', { name: 'Add' }).click();
+    for (const p of [A, B]) {
+      await p.goto('/#view=apps');
+      await p.locator('#pub-internal .pub-card', { hasText: tag }).click();
+      await expect(p.frameLocator('.pub-app-frame').locator('h1')).toHaveText('team page');
+    }
+    // Each sees the other is here.
+    for (const p of [A, B]) await expect(p.locator('#pages-here')).toHaveText('1 here');
+
+    await A.locator('#pages-annotate').click();
+    await B.locator('#pages-annotate').click();
+    const layerA = A.locator('#pages-frame .ann-layer');
+    const box = (await layerA.boundingBox())!;
+    await layerA.click({ position: { x: box.width * 0.3, y: box.height * 0.3 } });
+    await A.locator('#ann-list textarea').nth(0).fill('Logo is blurry');
+    // B sees A's note appear and its words as they are typed.
+    await expect(B.locator('#ann-list textarea')).toHaveCount(1);
+    await expect(B.locator('#ann-list textarea').nth(0)).toHaveValue('Logo is blurry');
+    await expect(B.locator('.ann-pin')).toHaveText(['1']);
+    // B adds to it; A sees B's edit.
+    await B.locator('#ann-list textarea').nth(0).fill('Logo is blurry on retina');
+    await expect(A.locator('#ann-list textarea').nth(0)).toHaveValue('Logo is blurry on retina');
+    // B's pointer over the app shows in A, named.
+    const layerB = B.locator('#pages-frame .ann-layer');
+    const bb = (await layerB.boundingBox())!;
+    await B.mouse.move(bb.x + bb.width * 0.6, bb.y + bb.height * 0.4);
+    await B.mouse.move(bb.x + bb.width * 0.62, bb.y + bb.height * 0.42);
+    await expect(A.locator('.ann-cursor b')).toHaveCount(1);
+    await expect(A.locator('#ann-to')).toContainText('shared live');
+
+    // A sends; the shared set empties for B too.
+    await A.locator('#ann-send').click();
+    await A.locator('#modal-prompt-input').fill('design-lane');
+    await A.locator('#modal-btns').getByRole('button', { name: 'OK' }).click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0].text).toContain('1. Logo is blurry on retina');
+    await expect(B.locator('#ann-list textarea')).toHaveCount(0);
+  } finally {
+    await cleanup('close the loopback app', () => new Promise<void>(r => app.close(() => r())));
+    await cleanup('remove the test app from Apps', async () => {
+      const p = ctxA.pages()[0];
+      if (!p) return;
+      const links = await p.evaluate(() => (window as any)._pubFetch('').then((d: any) => d.links));
+      for (const l of links.filter((l: any) => l.title === tag)) await p.evaluate(id => (window as any)._pubFetch('/' + id, { method: 'DELETE' }), l.id);
+    });
+    await cleanup('close window A', () => ctxA.close());
+    await cleanup('close window B', () => ctxB.close());
+  }
+});

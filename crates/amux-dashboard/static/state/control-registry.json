@@ -6,6 +6,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_annMount": {
+      "kind": "command._annMount",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_annSend": {
       "kind": "command._annSend",
       "feedback_required": true,
@@ -5654,6 +5660,12 @@
     },
     "_pubNew": {
       "kind": "command._pubNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_pubOpenInternal": {
+      "kind": "command._pubOpenInternal",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

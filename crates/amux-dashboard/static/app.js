@@ -75725,18 +75725,71 @@ async function _pubOpenInternal(id, at) {
 // localStorage per app until it is sent.
 let _ann = null;
 function _annKey(id) { return 'amux-ann:' + id; }
+// LIVE TOGETHER (stage 3, owner 2026-12-14: "make sure it's realtime
+// collaborative ... multiple users/workers collaborating"). While an app is
+// open its notes live in a shared Yjs doc, room doc:apps.<id>: one Y.Map of
+// notes keyed by id, each a Y.Map, so two people add, edit and remove notes at
+// once and the server keeps and saves the merged set. Presence carries each
+// person's pointer over the app while they annotate. With no realtime
+// connection the notes are a local draft, as before.
+function _annDoc() { return _ann && _ann.h && _ann.h.isReady() ? _ann.h.doc.getMap('notes') : null; }
+function _annNotes() {
+  const m = _annDoc();
+  if (!m) return _ann ? _ann.notes : [];
+  const out = [];
+  m.forEach((v, id) => out.push(Object.assign({ id }, v.toJSON())));
+  return out.sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
+}
+function _annAdd(n) {
+  n.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  n.at = Date.now();
+  const m = _annDoc();
+  if (!m) { _ann.notes.push(n); _annSave(); return; }
+  _ann.h.doc.transact(() => { const y = new _ann.h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }, 'local');
+}
+function _annSetText(id, text) {
+  const m = _annDoc();
+  if (!m) { const n = _ann.notes.find(x => x.id === id); if (n) n.text = text; _annSave(); return; }
+  const y = m.get(id); if (y) y.set('text', text);
+}
+function _annDelete(ids) {
+  const m = _annDoc();
+  if (!m) { _ann.notes = _ann.notes.filter(x => !ids.includes(x.id)); _annSave(); return; }
+  _ann.h.doc.transact(() => ids.forEach(id => m.delete(id)), 'local');
+}
 function _annMount(l, page) {
   const worker = _pubWorker(l);
   let notes = [];
   try { notes = JSON.parse(localStorage.getItem(_annKey(l.id)) || '[]'); } catch (e) { console.warn('annotate: draft unreadable, starting empty', e); }
-  _ann = { link: l, worker, page, notes, on: false };
-  const b = document.getElementById('pages-annotate');
-  if (b) { b.style.display = ''; b.setAttribute('aria-pressed', 'false'); b.textContent = notes.length ? 'Annotate (' + notes.length + ')' : 'Annotate'; }
+  notes.forEach((n, i) => { if (!n.id) { n.id = 'd' + i; n.at = i; } });
+  _ann = { link: l, worker, page, notes, on: false, h: null, cursors: new Map() };
+  _annButton();
+  const me = _ann;
+  if (typeof rtJoinY !== 'function') return;
+  rtJoinY('doc:apps.' + l.id, {
+    onReady(doc, h) {
+      if (_ann !== me) { h.leave(); return; }
+      // A draft made while offline joins the shared notes once, then is gone.
+      if (me.notes.length) {
+        const m = doc.getMap('notes');
+        doc.transact(() => me.notes.forEach(n => { const y = new h.Y.Map(); for (const [k, v] of Object.entries(n)) if (k !== 'id') y.set(k, v); m.set(n.id, y); }), 'local');
+        me.notes = []; _annSave();
+      }
+      _annRefresh();
+    },
+    onRemote() { if (_ann === me) _annRefresh(); },
+    onMembers() { if (_ann === me) { _annHere(); _annPruneCursors(); } },
+    onPresence(m) { if (_ann === me) _annCursor(m); },
+  }).then(h => { if (_ann === me) me.h = h; else h.leave(); })
+    .catch(e => console.warn('annotate: shared notes unavailable, keeping a local draft', e));
 }
 function _annUnmount() {
   _annToggle(false);
   const b = document.getElementById('pages-annotate');
   if (b) b.style.display = 'none';
+  const here = document.getElementById('pages-here');
+  if (here) here.hidden = true;
+  if (_ann && _ann.h) { try { _ann.h.leave(); } catch (e) { console.warn('annotate: leaving the notes room failed', e); } }
   _ann = null;
 }
 function _annSave() {
@@ -75744,62 +75797,143 @@ function _annSave() {
   try { if (_ann.notes.length) localStorage.setItem(_annKey(_ann.link.id), JSON.stringify(_ann.notes)); else localStorage.removeItem(_annKey(_ann.link.id)); }
   catch (e) { console.warn('annotate: draft not saved', e); }
 }
+function _annButton() {
+  const b = document.getElementById('pages-annotate');
+  if (!b || !_ann) return;
+  const n = _annNotes().length;
+  b.style.display = '';
+  b.setAttribute('aria-pressed', String(_ann.on));
+  b.textContent = n && !_ann.on ? 'Annotate (' + n + ')' : 'Annotate';
+}
+// Who else has this app open: people and workers, by name.
+function _annHere() {
+  const el = document.getElementById('pages-here');
+  if (!el || !_ann || !_ann.h) return;
+  const peers = _ann.h.peers();
+  el.hidden = !peers.length;
+  el.textContent = peers.length ? peers.length + ' here' : '';
+  el.title = peers.map(p => p.label || p.actor).join(', ');
+}
+function _annRefresh() { _annButton(); if (_ann && _ann.on) _annDraw(false); }
 function _annToggle(on) {
   if (!_ann) return;
   _ann.on = on === undefined ? !_ann.on : !!on;
-  const host = document.getElementById('pages-frame'), panel = document.getElementById('ann-panel'), b = document.getElementById('pages-annotate');
+  const host = document.getElementById('pages-frame'), panel = document.getElementById('ann-panel');
   host.querySelector('.ann-layer')?.remove();
-  if (b) b.setAttribute('aria-pressed', String(_ann.on));
   if (panel) panel.hidden = !_ann.on;
-  if (!_ann.on) { if (b) b.textContent = _ann.notes.length ? 'Annotate (' + _ann.notes.length + ')' : 'Annotate'; _pagesFit(); return; }
+  _annButton();
+  if (!_ann.on) { if (_ann.h) _ann.h.presence({ away: true }); _pagesFit(); return; }
   const layer = document.createElement('div');
   layer.className = 'ann-layer'; layer.setAttribute('aria-label', 'Click where something should change');
   layer.addEventListener('click', e => {
     const r = layer.getBoundingClientRect();
     const x = Math.round((e.clientX - r.left) / r.width * 1000) / 10, y = Math.round((e.clientY - r.top) / r.height * 1000) / 10;
-    _ann.notes.push({ x, y, text: '', page: _ann.page(), w: Math.round(r.width), h: Math.round(r.height) });
-    _annSave(); _annDraw(true);
+    _annAdd({ x, y, text: '', page: _ann.page(), w: Math.round(r.width), h: Math.round(r.height), by: (_rt.me && _rt.me.label) || 'you' });
+    _annDraw(true);
   });
+  let last = 0;
+  layer.addEventListener('pointermove', e => {
+    if (!_ann.h || Date.now() - last < 50) return;
+    last = Date.now();
+    const r = layer.getBoundingClientRect();
+    _ann.h.presence({ x: Math.round((e.clientX - r.left) / r.width * 1000) / 10, y: Math.round((e.clientY - r.top) / r.height * 1000) / 10, page: _ann.page() });
+  });
+  layer.addEventListener('pointerleave', () => { if (_ann.h) _ann.h.presence({ away: true }); });
   host.appendChild(layer);
   _annDraw(false);
-  _pagesFit();
+}
+// Another person's pointer, labelled with their name in their colour.
+function _annCursor(m) {
+  const layer = document.querySelector('#pages-frame .ann-layer');
+  const from = m.from || {}, d = m.data || {};
+  if (!from.cid) return;
+  let c = _ann.cursors.get(from.cid);
+  if (d.away || typeof d.x !== 'number' || d.page !== _ann.page()) { if (c) { c.remove(); _ann.cursors.delete(from.cid); } return; }
+  if (!layer) return;
+  if (!c || !c.isConnected) {
+    c = document.createElement('span'); c.className = 'ann-cursor';
+    const name = document.createElement('b'); name.textContent = from.label || from.actor || 'someone';
+    c.appendChild(name); layer.appendChild(c); _ann.cursors.set(from.cid, c);
+  }
+  c.style.setProperty('--who', from.color || 'var(--accent)');
+  c.style.left = d.x + '%'; c.style.top = d.y + '%';
+}
+function _annPruneCursors() {
+  const live = new Set((_ann.h ? _ann.h.members : []).map(x => x.cid));
+  for (const [cid, el] of _ann.cursors) if (!live.has(cid)) { el.remove(); _ann.cursors.delete(cid); }
 }
 function _annDraw(focusLast) {
   const layer = document.querySelector('#pages-frame .ann-layer'), list = document.getElementById('ann-list');
   if (!_ann || !list) return;
-  if (layer) layer.replaceChildren(..._ann.notes.map((n, i) => {
-    const pin = document.createElement('span');
-    pin.className = 'ann-pin'; pin.textContent = String(i + 1);
-    pin.style.left = n.x + '%'; pin.style.top = n.y + '%';
-    return pin;
-  }));
-  list.innerHTML = _ann.notes.map((n, i) => '<li><div class="ann-row"><textarea class="input" data-ann="' + i + '" aria-label="Note ' + (i + 1) + '" placeholder="What should change here?">'
-    + esc(n.text) + '</textarea><button class="btn" aria-label="Remove note ' + (i + 1) + '" onclick="_annRemove(' + i + ')">&times;</button></div></li>').join('');
-  list.querySelectorAll('textarea[data-ann]').forEach(t => t.addEventListener('input', () => { _ann.notes[+t.dataset.ann].text = t.value; _annSave(); _annCount(); }));
-  document.getElementById('ann-empty').hidden = _ann.notes.length > 0;
-  document.getElementById('ann-to').textContent = _ann.worker ? 'Sent to ' + _ann.worker + ', who built it' : 'No worker built this app: you pick one when you send';
+  const notes = _annNotes();
+  if (layer) {
+    layer.querySelectorAll('.ann-pin').forEach(p => p.remove());
+    notes.forEach((n, i) => {
+      const pin = document.createElement('span');
+      pin.className = 'ann-pin'; pin.textContent = String(i + 1);
+      pin.style.left = n.x + '%'; pin.style.top = n.y + '%';
+      layer.appendChild(pin);
+    });
+  }
+  // A note someone is typing in keeps its box: a remote change never yanks the caret.
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.ann : null;
+  const keep = focused ? list.querySelector('textarea[data-ann="' + CSS.escape(focused) + '"]') : null;
+  const rows = notes.map((n, i) => {
+    const li = document.createElement('li');
+    const row = document.createElement('div'); row.className = 'ann-row';
+    let t = keep && keep.dataset.ann === n.id ? keep : null;
+    if (t && t.value !== (n.text || '')) _annTakeRemote(t, n.text || '');
+    if (!t) {
+      t = document.createElement('textarea');
+      t.className = 'input'; t.dataset.ann = n.id; t.placeholder = 'What should change here?';
+      t.value = n.text || '';
+      t.addEventListener('input', () => { _annSetText(t.dataset.ann, t.value); _annCount(); });
+    }
+    t.setAttribute('aria-label', 'Note ' + (i + 1) + (n.by && n.by !== 'you' ? ', by ' + n.by : ''));
+    const x = document.createElement('button');
+    x.className = 'btn'; x.innerHTML = '&times;'; x.setAttribute('aria-label', 'Remove note ' + (i + 1));
+    x.addEventListener('click', () => { _annDelete([n.id]); _annDraw(false); });
+    row.append(t, x); li.appendChild(row);
+    return li;
+  });
+  list.replaceChildren(...rows);
+  if (keep && keep.isConnected) keep.focus({ preventScroll: true });
+  document.getElementById('ann-empty').hidden = notes.length > 0;
+  document.getElementById('ann-to').textContent = (_ann.worker ? 'Sent to ' + _ann.worker + ', who built it' : 'No worker built this app: you pick one when you send')
+    + (_annDoc() ? ' · shared live with everyone here' : '');
   _annCount();
   _pagesFit();
   if (focusLast) list.querySelector('li:last-child textarea')?.focus({ preventScroll: true });
 }
+// Another person's edit to the note this tab is typing in: take their text and
+// keep the caret where it was, shifted by what changed before it.
+function _annTakeRemote(t, nu) {
+  const old = t.value, s0 = t.selectionStart, s1 = t.selectionEnd;
+  let a = 0; while (a < old.length && a < nu.length && old[a] === nu[a]) a++;
+  const shift = nu.length - old.length;
+  const map = i => (i <= a ? i : Math.max(a, i + shift));
+  t.value = nu;
+  t.setSelectionRange(map(s0), map(s1));
+}
 function _annCount() {
   const s = document.getElementById('ann-send');
   if (!s || !_ann) return;
-  const n = _ann.notes.filter(x => x.text.trim()).length;
+  const n = _annNotes().filter(x => (x.text || '').trim()).length;
   s.disabled = !n;
   s.textContent = n ? 'Send ' + n + ' note' + (n === 1 ? '' : 's') + (_ann.worker ? ' to ' + _ann.worker : '') : 'Send';
 }
-function _annRemove(i) { if (!_ann) return; _ann.notes.splice(i, 1); _annSave(); _annDraw(false); }
 // The message a worker gets: what app, where to look, and each note in order.
 function _annText(l, notes) {
   const addr = _pubAbs(_pubAddr(l));
-  const lines = notes.map((n, i) => (i + 1) + '. ' + n.text.trim() + '\n   (page ' + n.page + ', ' + n.x + '% across and ' + n.y + '% down a ' + n.w + 'x' + n.h + ' view)');
+  // Who wrote each note, only when more than one person did.
+  const many = new Set(notes.map(n => n.by || '')).size > 1;
+  const lines = notes.map((n, i) => (i + 1) + '. ' + n.text.trim() + (many && n.by ? ' (from ' + n.by + ')' : '') + '\n   (page ' + n.page + ', ' + n.x + '% across and ' + n.y + '% down a ' + n.w + 'x' + n.h + ' view)');
   return 'Notes on the app "' + _pubName(l) + '" (' + addr + '), marked on the app itself:\n\n' + lines.join('\n\n')
     + '\n\nMake these changes, then reply with what you changed.';
 }
 async function _annSend() {
   if (!_ann) return;
-  const notes = _ann.notes.filter(n => n.text.trim());
+  const notes = _annNotes().filter(n => (n.text || '').trim());
   if (!notes.length) return;
   let worker = _ann.worker;
   if (!worker) {
@@ -75811,10 +75945,11 @@ async function _annSend() {
   const btn = document.getElementById('ann-send');
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
   const r = await _niSend(worker, text, 'annotate:' + _ann.link.id, 'send');
-  window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, measured: true, n_considered: notes.length });
+  window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, shared: !!_annDoc(), measured: true, n_considered: notes.length });
   if (!r.ok) { showToast('Not sent: ' + r.error); _annCount(); return; }
   showToast((r.queued ? 'Queued for ' : 'Sent to ') + worker + ': ' + notes.length + ' note' + (notes.length === 1 ? '' : 's'));
-  _ann.notes = []; _annSave(); _annToggle(false);
+  // Sent notes leave the shared set for everyone; an empty note stays.
+  _annDelete(notes.map(n => n.id)); _annToggle(false);
 }
 // Pages on the apps origin (static_files/app_viewer.js) tell the frame that
 // holds them which page they are on, and a page whose session is gone asks to

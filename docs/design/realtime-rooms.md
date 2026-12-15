@@ -24,7 +24,7 @@ Server: `crates/amux-server/src/api/rt.rs`. Client: the "Realtime rooms" and
 - **Rooms** are keyed by resource:
   - `file:<absolute path>`: the server resolves the path the way the file API
     does, so two spellings of one file share a room.
-  - `doc:<name>`: a Yjs document with no file behind it, such as an app's
+  - `doc:<name>`: a Yjs document with no file behind it, such as an app's (the Apps tab uses `doc:apps.<id>`, one Y.Map of notes)
     shared notes. Names are letters, digits, `.`, `_`, `-` and `:`.
   - `worker:<name>` and `card:<id>` are the intended next kinds: add a branch
     to `normalize_room` and `room_access`.

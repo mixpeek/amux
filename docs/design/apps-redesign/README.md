@@ -5,7 +5,16 @@ Keep the brand. Make it robust, give a clear way to annotate an app and send the
 worker, use progressive disclosure, give each app a unique short name, and make the
 publishing prefixes consistent: `/f/` files, `/i/` apps inside amux, `/a/` public apps.
 
-Mockups first, for the owner's review. Nothing here is built yet.
+Mockups first, for the owner's review. Built since (2026-12-15):
+
+- Stage 1: short `/i/` `/a/` `/f/` addresses, one status word per card, items waiting
+  on you first (`api/deep_links.rs`, `public_links.rs short_path`).
+- Stage 2: annotate an open app and send the notes to the worker that built it
+  (`app.js _ann*`, `e2e/apps-annotate.spec.ts`).
+- Stage 3: those notes are shared live in the `doc:apps.<id>` Yjs room, with who is
+  here and named cursors (same spec, the two-window test).
+- Still to build: versions, data and logs behind the folded tabs; Draw and the
+  typing indicator on the same layer.
 
 | Image | What it shows |
 |---|---|
