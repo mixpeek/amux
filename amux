@@ -17527,9 +17527,10 @@ cmd_remember() {
   local level="worker" name="${AMUX_WORKER:-${AMUX_SESSION:-}}" text="" from_stdin=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --group)  level="group"; name="${2:-}"; shift 2 ;;
+      --group|--worker)
+        [[ $# -ge 2 && -n "${2:-}" && "${2:0:2}" != "--" ]] || die "amux remember: $1 needs a name"
+        level="${1#--}"; name="$2"; shift 2 ;;
       --global) level="global"; name=""; shift ;;
-      --worker) level="worker"; name="${2:-}"; shift 2 ;;
       --stdin)  from_stdin=1; shift ;;
       -h|--help|help)
         echo 'Usage: amux remember "<note>" [--group NAME | --global | --worker NAME] [--stdin]'

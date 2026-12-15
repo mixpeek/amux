@@ -1244,6 +1244,10 @@ fn write_memory(
     // workers remembering things at once do not overwrite each other the way whole-text writes do.
     if let Some(add) = memory_append_of(Some(value)) {
         use std::io::Write;
+        // One append at a time in this server, so two notes cannot both read the same tail and
+        // pick the same separator (land review F1).
+        static APPEND: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = APPEND.lock().unwrap_or_else(|e| e.into_inner());
         let prior = std::fs::read_to_string(&f).unwrap_or_default();
         let sep = if prior.trim().is_empty() || prior.ends_with("\n\n") { "" } else if prior.ends_with('\n') { "\n" } else { "\n\n" };
         let mut h = std::fs::OpenOptions::new().create(true).append(true).open(&f).map_err(|e| (500, e.to_string()))?;
