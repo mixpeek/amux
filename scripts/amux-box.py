@@ -802,12 +802,15 @@ def cmd_reap(a):
         why = "idle"
     elif st.get("check_on_box") or (st.get("goal_agent") and not st.get("check")):
         relay_outbox(g, st)
-        probe = st.get("check_on_box") or f"test -s ~/{DONE_FILE}"
+        # One call checks and reads the result (review F1): a dropped connection between a passing
+        # check and a separate read must not end the box as goal_met with the result lost.
+        probe = (f"{st['check_on_box']} && {{ cat ~/{DONE_FILE} 2>/dev/null; true; }}" if st.get("check_on_box")
+                 else f"test -s ~/{DONE_FILE} && cat ~/{DONE_FILE}")
         rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(probe), timeout=300)
         st["last_check"] = {"at": now, "exit": rc, "out": (out + err).strip()[-300:], "on_box": True}
         save(st)
-        if rc == 0:
-            st["result"] = box_done_result(g, st)
+        if rc == 0 and (st.get("check_on_box") or out.strip()):
+            st["result"] = out.strip() or None
             relay_outbox(g, st)
             why = "goal_failed" if (st.get("result") or "").startswith("FAILED:") else "goal_met"
     elif st.get("check"):
@@ -2144,7 +2147,10 @@ def start_goal_worker(g, st, agent: str) -> tuple:
     done = st.get("check_on_box") and f"`{st['check_on_box']}` exits 0 on the box" or f"you have written ~/{DONE_FILE}"
     brief = GOAL_BRIEF.format(goal=st["goal"], done=done, workdir=workdir, outbox=OUTBOX_DIR, done_file=DONE_FILE)
     flags = "--yolo" + ("" if agent == "claude" else f" --provider {shlex.quote(agent)}")
-    cmd = (f"cd && amux register {GOAL_WORKER} --dir {workdir} {flags} >/dev/null 2>&1 || true; "
+    # Quoted, with a leading ~ kept expandable (review F3).
+    qdir = ('"$HOME"' + ("/" + shlex.quote(workdir[2:]) if workdir[2:] else "")) if workdir in ("~",) or workdir.startswith("~/") \
+        else shlex.quote(workdir)
+    cmd = (f"cd && amux register {GOAL_WORKER} --dir {qdir} {flags} >/dev/null 2>&1 || true; "
            f"amux start {GOAL_WORKER} --detach >/dev/null 2>&1; sleep 8; amux send {GOAL_WORKER} --stdin")
     rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(cmd), stdin=brief, timeout=300)
     st["goal_worker"] = {"agent": agent, "workdir": workdir, "started": int(time.time()), "rc": rc}
@@ -2158,19 +2164,30 @@ def relay_outbox(g, st) -> int:
     worker, then remove them. Returns how many were sent."""
     rc, out, _ = on_box(g, st, "sudo -u amux -H sh -c " + shlex.quote(
         f"cd ~/{OUTBOX_DIR} 2>/dev/null && for f in *.md; do [ -f \"$f\" ] || continue; "
-        f"echo '=== '\"$f\"; cat \"$f\"; echo; rm -f \"$f\"; done"), timeout=120)
+        f"echo '=== '\"$f\"; cat \"$f\"; echo; done"), timeout=120)
     if rc != 0 or not out.strip():
         return 0
     notes = [n.strip() for n in out.split("=== ") if n.strip()]
-    sent = 0
+    sent, done = 0, []
+    keep = box_dir() / f"{st['id']}.outbox"
     for n in notes:
         name, _, body = n.partition("\n")
-        text = f"[from box {st['id']}, worker {GOAL_WORKER}, {name.strip()}]\n{body.strip()}"
+        name = name.strip()
+        text = f"[from box {st['id']}, worker {GOAL_WORKER}, {name}]\n{body.strip()}"
         r = subprocess.run(["amux", "send", st["owner"], "--stdin"], input=text, capture_output=True, text=True)
         if r.returncode == 0:
             sent += 1
         else:
-            say(f"WARN verdict=box_outbox_unsent id={st['id']} owner={st['owner']}: {(r.stdout + r.stderr).strip()[-200:]}")
+            # Kept here, where the box ending cannot take it (review F2), and named in the WARN.
+            keep.mkdir(parents=True, exist_ok=True)
+            (keep / os.path.basename(name)).write_text(text)
+            say(f"WARN verdict=box_outbox_unsent id={st['id']} owner={st['owner']} kept={keep / os.path.basename(name)}: "
+                f"{(r.stdout + r.stderr).strip()[-200:]}")
+        done.append(name)
+    # Removed from the box only once delivered or kept here.
+    if done:
+        on_box(g, st, "sudo -u amux -H sh -c " + shlex.quote(
+            f"cd ~/{OUTBOX_DIR} && rm -f -- " + " ".join(shlex.quote(os.path.basename(x)) for x in done)), timeout=120)
     say(f"verdict=box_outbox_relayed id={st['id']} notes={len(notes)} sent={sent}")
     return sent
 
