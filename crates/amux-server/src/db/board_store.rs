@@ -434,6 +434,12 @@ pub fn needsyou_ask_required(session: Option<&str>) -> bool {
 /// the owner selects a global/group/worker policy; no worker can silently infer
 /// a budget grant from the absence of a typed question.
 pub fn approval_types(session: Option<&str>) -> Vec<String> {
+    // AMUX_NEEDS_YOU=0 (owner, 2026-12-14: "there should be no needs:you ... an amux-wide,
+    // group-wide, and worker-wide configuration"): no category is open, so every park in this
+    // scope is refused with "proceed", by the same gate that enforces AMUX_APPROVAL_TYPES.
+    if needs_you_off(session) {
+        return Vec::new();
+    }
     let configured = crate::environment::resolve(crate::environment::Scope::Lane(session.unwrap_or("")), "AMUX_APPROVAL_TYPES")
         .unwrap_or_else(|| "*".into());
     configured
@@ -442,6 +448,12 @@ pub fn approval_types(session: Option<&str>) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .collect()
 }
+/// Is needs-you switched off for `session` (AMUX_NEEDS_YOU=0 at its worker, a group or global)?
+pub fn needs_you_off(session: Option<&str>) -> bool {
+    crate::environment::resolve(crate::environment::Scope::Lane(session.unwrap_or("")), "AMUX_NEEDS_YOU")
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+}
+
 pub fn approval_type_allowed(session: Option<&str>, kind: &str) -> bool {
     let allowed = approval_types(session);
     allowed
@@ -9023,3 +9035,36 @@ mod fix_needs_test_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod needs_you_switch_tests {
+    use super::*;
+
+    /// AMUX_NEEDS_YOU=0 (owner, 2026-12-14) closes every approval category in its scope: at the
+    /// worker, at a group (via CC_TAGS) or globally, and a worker without it keeps its policy.
+    #[test]
+    fn needs_you_off_closes_every_category_at_worker_group_and_global_scope() {
+        let home = tempfile::tempdir().unwrap();
+        let _guard = crate::api::settings::test_env::set_home(home.path());
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::create_dir_all(home.path().join("env")).unwrap();
+        std::fs::write(home.path().join("sessions/solo.env"), "AMUX_NEEDS_YOU=0\n").unwrap();
+        std::fs::write(home.path().join("sessions/member.env"), "CC_TAGS=\"boxes\"\n").unwrap();
+        std::fs::write(home.path().join("sessions/other.env"), "CC_TAGS=\"gtm\"\n").unwrap();
+        std::fs::write(home.path().join("env/boxes.env"), "AMUX_NEEDS_YOU=off\n").unwrap();
+        for lane in ["solo", "member"] {
+            assert!(needs_you_off(Some(lane)), "{lane}");
+            assert!(approval_types(Some(lane)).is_empty(), "{lane}");
+            for kind in ["decision", "budget", "credential"] {
+                assert!(!approval_type_allowed(Some(lane), kind), "{lane} {kind}");
+            }
+        }
+        assert!(!needs_you_off(Some("other")), "another group keeps needs-you");
+        assert!(approval_type_allowed(Some("other"), "decision"));
+        std::fs::write(home.path().join("amux.env"), "AMUX_NEEDS_YOU=0\n").unwrap();
+        assert!(needs_you_off(Some("other")), "global turns it off for everyone");
+        std::fs::write(home.path().join("sessions/other.env"), "CC_TAGS=\"gtm\"\nAMUX_NEEDS_YOU=1\n").unwrap();
+        assert!(!needs_you_off(Some("other")), "a worker's own setting wins over global");
+    }
+}
+

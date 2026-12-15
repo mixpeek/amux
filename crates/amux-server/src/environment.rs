@@ -104,6 +104,7 @@ pub const REGISTRY: &[KeySpec] = &[
     k("AMUX_ACCOUNT_SWITCH_ACTION", PO, "answer to the account-switch prompt (continue, copy, off)"),
     k("AMUX_ALLOW_AGENT_SESSION_DELETE", PO, "let an agent caller delete a worker"),
     k("AMUX_APPROVAL_TYPES", PF, "approval types a worker may file needs-you asks for"),
+    k("AMUX_NEEDS_YOU", PF, "0 turns needs-you off: no worker in this scope parks an ask for the owner"),
     k("AMUX_AUTO_RESUME", PF, "retry a turn that ended on a transient API error"),
     k("AMUX_BACKEND", PO, "terminal backend (tmux or herdr)"),
     k("AMUX_BACKLOG_REVISIT_DAYS", PF, "default revisit days for a backlog card"),

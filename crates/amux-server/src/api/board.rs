@@ -5423,6 +5423,22 @@ async fn standing_approval_refusal(
     ))
 }
 
+/// The body of a needs-you refusal by policy, for both doors. With AMUX_NEEDS_YOU=0 in the
+/// worker's scope there is no human in the loop to wait for, and it says that plainly; otherwise
+/// the ask is outside the scope's AMUX_APPROVAL_TYPES. `code` stays the same either way, so
+/// callers that branch on it keep working.
+fn needsyou_policy_refusal(session: Option<&str>, how: &str) -> Value {
+    if bs::needs_you_off(session) {
+        tracing::info!(session = session.unwrap_or(""), measured = true, n_considered = 1, verdict = "needsyou_off_refused",
+            "a needs-you park was refused: AMUX_NEEDS_YOU=0 in this worker's scope");
+        return json!({"error": "needs-you is off for this worker (AMUX_NEEDS_YOU=0): there is no human in the loop to wait for",
+            "code": "needsyou_outside_approval_policy", "needs_you": "off", "allowed": [],
+            "how_to_fix": "Decide and proceed. If something truly cannot be done, record the blocker on the card with what you tried, and move on to the next work."});
+    }
+    json!({"error": "needsyou is reserved for the configured authorization categories", "code": "needsyou_outside_approval_policy",
+        "allowed": bs::approval_types(session), "how_to_fix": how})
+}
+
 /// The typed-ask refusal, for BOTH doors into `needsyou` (AMUX-3929).
 ///
 /// The transition gate shipped first and worked: `amux board status <id>
@@ -6174,7 +6190,7 @@ pub async fn create_item(
         );
         return err(
             StatusCode::CONFLICT,
-            json!({"error":"needsyou is reserved for the configured authorization categories","code":"needsyou_outside_approval_policy","allowed":bs::approval_types(Some(&session)),"how_to_fix":"Proceed with ordinary decisions. For a capability failure, record the concrete blocker and attempt an authorized remedy; do not invent an approval request."}),
+            needsyou_policy_refusal(Some(&session), "Proceed with ordinary decisions. For a capability failure, record the concrete blocker and attempt an authorized remedy; do not invent an approval request."),
         );
     }
     if bs::parse_status(&status_in) == Some(TaskStatus::NeedsYou) {
@@ -14537,7 +14553,7 @@ pub async fn patch_item(
 
                     if target == TaskStatus::NeedsYou && !bs::approval_type_allowed(next.session.as_deref(), next.ask_type.as_deref().unwrap_or("")) {
                         tracing::warn!(card=%next.id,verdict="approval_category_refused","needsyou is outside the standing authorization policy");
-                        return finish(&slot_w,PatchOut::Refused(StatusCode::CONFLICT,json!({"error":"needsyou is reserved for the configured authorization categories","code":"needsyou_outside_approval_policy","allowed":bs::approval_types(next.session.as_deref()),"how_to_fix":"Continue ordinary decisions; record capability failures as operational blockers with an attempted remedy."})),no_write());
+                        return finish(&slot_w,PatchOut::Refused(StatusCode::CONFLICT,needsyou_policy_refusal(next.session.as_deref(), "Continue ordinary decisions; record capability failures as operational blockers with an attempted remedy.")),no_write());
                     }
 
                     // A GATE THAT SAYS "NAME THEM" MUST COLLECT THE NAME (AF-160).
