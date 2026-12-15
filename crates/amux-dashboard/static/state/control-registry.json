@@ -6,6 +6,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_annSend": {
+      "kind": "command._annSend",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_applyEmbedView": {
       "kind": "command._applyEmbedView",
       "feedback_required": true,

@@ -75714,8 +75714,102 @@ async function _pubOpenInternal(id, at) {
     back.style.display = 'none';
     back.onclick = () => { if (trail.length > 1) { goingBack = true; history.back(); } };
   }
-  _pagesMounted = { destroy() { f.remove(); if (back) back.style.display = 'none'; } };
+  _annMount(l, () => trail[trail.length - 1] || '/');
+  _pagesMounted = { destroy() { _annUnmount(); f.remove(); if (back) back.style.display = 'none'; } };
   _pagesFit();
+}
+// ANNOTATE AND SEND (Apps redesign stage 2, owner 2026-12-14: "give users a
+// clear way to annotate and send to the worker"). Pins sit over the app at a
+// share of its width and height, each with a note; one send delivers them to
+// the worker that built the app as an owner message. A draft is kept in
+// localStorage per app until it is sent.
+let _ann = null;
+function _annKey(id) { return 'amux-ann:' + id; }
+function _annMount(l, page) {
+  const worker = _pubWorker(l);
+  let notes = [];
+  try { notes = JSON.parse(localStorage.getItem(_annKey(l.id)) || '[]'); } catch (e) { console.warn('annotate: draft unreadable, starting empty', e); }
+  _ann = { link: l, worker, page, notes, on: false };
+  const b = document.getElementById('pages-annotate');
+  if (b) { b.style.display = ''; b.setAttribute('aria-pressed', 'false'); b.textContent = notes.length ? 'Annotate (' + notes.length + ')' : 'Annotate'; }
+}
+function _annUnmount() {
+  _annToggle(false);
+  const b = document.getElementById('pages-annotate');
+  if (b) b.style.display = 'none';
+  _ann = null;
+}
+function _annSave() {
+  if (!_ann) return;
+  try { if (_ann.notes.length) localStorage.setItem(_annKey(_ann.link.id), JSON.stringify(_ann.notes)); else localStorage.removeItem(_annKey(_ann.link.id)); }
+  catch (e) { console.warn('annotate: draft not saved', e); }
+}
+function _annToggle(on) {
+  if (!_ann) return;
+  _ann.on = on === undefined ? !_ann.on : !!on;
+  const host = document.getElementById('pages-frame'), panel = document.getElementById('ann-panel'), b = document.getElementById('pages-annotate');
+  host.querySelector('.ann-layer')?.remove();
+  if (b) b.setAttribute('aria-pressed', String(_ann.on));
+  if (panel) panel.hidden = !_ann.on;
+  if (!_ann.on) { if (b) b.textContent = _ann.notes.length ? 'Annotate (' + _ann.notes.length + ')' : 'Annotate'; _pagesFit(); return; }
+  const layer = document.createElement('div');
+  layer.className = 'ann-layer'; layer.setAttribute('aria-label', 'Click where something should change');
+  layer.addEventListener('click', e => {
+    const r = layer.getBoundingClientRect();
+    const x = Math.round((e.clientX - r.left) / r.width * 1000) / 10, y = Math.round((e.clientY - r.top) / r.height * 1000) / 10;
+    _ann.notes.push({ x, y, text: '', page: _ann.page(), w: Math.round(r.width), h: Math.round(r.height) });
+    _annSave(); _annDraw(true);
+  });
+  host.appendChild(layer);
+  _annDraw(false);
+  _pagesFit();
+}
+function _annDraw(focusLast) {
+  const layer = document.querySelector('#pages-frame .ann-layer'), list = document.getElementById('ann-list');
+  if (!_ann || !list) return;
+  if (layer) layer.innerHTML = _ann.notes.map((n, i) => '<span class="ann-pin" style="left:' + n.x + '%;top:' + n.y + '%">' + (i + 1) + '</span>').join('');
+  list.innerHTML = _ann.notes.map((n, i) => '<li><div class="ann-row"><textarea class="input" data-ann="' + i + '" aria-label="Note ' + (i + 1) + '" placeholder="What should change here?">'
+    + esc(n.text) + '</textarea><button class="btn" aria-label="Remove note ' + (i + 1) + '" onclick="_annRemove(' + i + ')">&times;</button></div></li>').join('');
+  list.querySelectorAll('textarea[data-ann]').forEach(t => t.addEventListener('input', () => { _ann.notes[+t.dataset.ann].text = t.value; _annSave(); _annCount(); }));
+  document.getElementById('ann-empty').hidden = _ann.notes.length > 0;
+  document.getElementById('ann-to').textContent = _ann.worker ? 'Sent to ' + _ann.worker + ', who built it' : 'No worker built this app: you pick one when you send';
+  _annCount();
+  _pagesFit();
+  if (focusLast) list.querySelector('li:last-child textarea')?.focus({ preventScroll: true });
+}
+function _annCount() {
+  const s = document.getElementById('ann-send');
+  if (!s || !_ann) return;
+  const n = _ann.notes.filter(x => x.text.trim()).length;
+  s.disabled = !n;
+  s.textContent = n ? 'Send ' + n + ' note' + (n === 1 ? '' : 's') + (_ann.worker ? ' to ' + _ann.worker : '') : 'Send';
+}
+function _annRemove(i) { if (!_ann) return; _ann.notes.splice(i, 1); _annSave(); _annDraw(false); }
+// The message a worker gets: what app, where to look, and each note in order.
+function _annText(l, notes) {
+  const addr = _pubAbs(_pubAddr(l));
+  const lines = notes.map((n, i) => (i + 1) + '. ' + n.text.trim() + '\n   (page ' + n.page + ', ' + n.x + '% across and ' + n.y + '% down a ' + n.w + 'x' + n.h + ' view)');
+  return 'Notes on the app "' + _pubName(l) + '" (' + addr + '), marked on the app itself:\n\n' + lines.join('\n\n')
+    + '\n\nMake these changes, then reply with what you changed.';
+}
+async function _annSend() {
+  if (!_ann) return;
+  const notes = _ann.notes.filter(n => n.text.trim());
+  if (!notes.length) return;
+  let worker = _ann.worker;
+  if (!worker) {
+    worker = await showPrompt('Which worker should get these notes?', 'worker name', '');
+    worker = worker && worker.trim();
+    if (!worker) return;
+  }
+  const text = _annText(_ann.link, notes);
+  const btn = document.getElementById('ann-send');
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  const r = await _niSend(worker, text, 'annotate:' + _ann.link.id, 'send');
+  window._clientDebug && window._clientDebug('apps-annotate', { verdict: r.ok ? 'annotations_sent' : 'annotations_send_failed', notes: notes.length, measured: true, n_considered: notes.length });
+  if (!r.ok) { showToast('Not sent: ' + r.error); _annCount(); return; }
+  showToast((r.queued ? 'Queued for ' : 'Sent to ') + worker + ': ' + notes.length + ' note' + (notes.length === 1 ? '' : 's'));
+  _ann.notes = []; _annSave(); _annToggle(false);
 }
 // Pages on the apps origin (static_files/app_viewer.js) tell the frame that
 // holds them which page they are on, and a page whose session is gone asks to
@@ -75874,7 +75968,10 @@ function _pagesFit() {
   if (!el || !_pagesCur) return;
   const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
   const bottom = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  const h = Math.max(320, (bottom - el.getBoundingClientRect().top) / zoom - 12);
+  // An open notes panel below the frame (annotate) keeps its room; on a phone it is a sheet over it.
+  const ann = document.getElementById('ann-panel');
+  const below = ann && !ann.hidden && getComputedStyle(ann).position !== 'fixed' ? ann.offsetHeight + 8 : 0;
+  const h = Math.max(320, (bottom - el.getBoundingClientRect().top - below) / zoom - 12);
   el.style.height = Math.round(h) + 'px';
 }
 window.addEventListener('resize', () => { if (_pagesCur) _pagesFit(); });

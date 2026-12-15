@@ -2122,10 +2122,18 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
         <button class="btn" onclick="_pagesVersions()">Versions</button>
         <button class="btn" onclick="_pagesEditHtml()">Edit HTML</button>
         </span>
+        <button class="btn" id="pages-annotate" style="display:none;" aria-pressed="false" onclick="_annToggle()">Annotate</button>
         <a class="btn" id="pages-standalone" target="_blank" rel="noopener">Open &#x2197;</a>
       </span>
     </div>
     <div id="pages-frame" class="pages-frame"></div>
+    <div id="ann-panel" class="ann-panel" hidden>
+      <div class="ann-head"><b>Notes</b><span id="ann-to" class="ui-help"></span></div>
+      <ol id="ann-list" class="ann-list"></ol>
+      <p id="ann-empty" class="ui-help">Click the app where something should change.</p>
+      <div class="ann-actions"><button class="btn" onclick="_annToggle(false)">Done</button>
+        <button class="btn primary" id="ann-send" onclick="_annSend()" disabled>Send</button></div>
+    </div>
   </div>
 </div>
 
