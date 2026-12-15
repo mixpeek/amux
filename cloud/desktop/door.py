@@ -892,7 +892,9 @@ def credential_tag(subject):
     session and a 1-year device cookie outlived a password change). `subject` is a user or
     `kind:user[:...]` (device cookies, CSRF tokens)."""
     user = subject.split(":")[1] if ":" in subject else subject
-    cred = users().get(user) or members().get(user) or ""
+    # A joined teammate has a door password (joined()) AND a member token: either changing ends
+    # their cookies (review F1: reading the token first missed a joined user's password change).
+    cred = "|".join(x for x in (users().get(user), joined().get(user), members().get(user)) if x)
     return hashlib.sha256(cred.encode()).hexdigest()[:16] if cred else ""
 
 

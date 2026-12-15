@@ -181,6 +181,34 @@ class CookieDiesWithPassword(unittest.TestCase):
         self.assertIsNone(d.cookie_user(cookie), "a cookie from before the change must not sign in")
         self.assertEqual(d.cookie_user("%s=%s" % (d.COOKIE, d.make_cookie(OWNER))), OWNER)
 
+    def test_a_joined_teammate_changing_their_password_ends_their_cookies(self):
+        import importlib.util
+        tmp = tempfile.mkdtemp()
+        users, joined, members, sec = (os.path.join(tmp, n) for n in ("users", "joined", "members", "secret"))
+        with open(sec, "w") as f:
+            f.write("door-test-secret")
+        open(users, "w").close()
+        with open(members, "w") as f:
+            f.write("dana@example.com tok-dana-1\n")
+        def hashed(pw):
+            return subprocess.run([sys.executable, os.path.join(HERE, "door.py"), "hash", "dana@example.com"], input=pw + "\n",
+                                  capture_output=True, text=True, check=True).stdout
+        with open(joined, "w") as f:
+            f.write(hashed("dana-first-pass-1"))
+        os.environ.update(DOOR_USERS=users, DOOR_JOINED=joined, DOOR_MEMBERS=members, DOOR_SECRET=sec)
+        try:
+            spec = importlib.util.spec_from_file_location("door_joined_cookie", os.path.join(HERE, "door.py"))
+            d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
+        finally:
+            for k in ("DOOR_USERS", "DOOR_JOINED", "DOOR_MEMBERS", "DOOR_SECRET"):
+                os.environ.pop(k, None)
+        d.member_valid = lambda tok: True
+        cookie = "%s=%s" % (d.COOKIE, d.make_cookie("dana@example.com"))
+        self.assertEqual(d.cookie_user(cookie), "dana@example.com")
+        with open(joined, "w") as f:
+            f.write(hashed("dana-second-pass-2"))
+        self.assertIsNone(d.cookie_user(cookie))
+
 
 if __name__ == "__main__":
     unittest.main()
