@@ -1095,6 +1095,16 @@ fn store_accounts(home: &std::path::Path, family: &str) -> Vec<String> {
     out
 }
 
+/// Stored grants one provider row may use. A YouTube brand channel has no
+/// mailbox, calendar or drive, so only the google-youtube row sees it.
+fn grant_accounts(home: &std::path::Path, p: &Provider) -> Vec<String> {
+    let mut accounts = store_accounts(home, family_of(p));
+    if p.id != "google-youtube" {
+        accounts.retain(|a| !oauth_store::is_youtube_brand(a));
+    }
+    accounts
+}
+
 fn write_store_file(path: &std::path::Path, body: &Value) -> std::io::Result<()> {
     crate::integrations::secure_store::write(path, body.to_string().as_bytes())
 }
@@ -1153,7 +1163,9 @@ fn google_cred_source(home: &std::path::Path, category: &str) -> Option<Value> {
     if category != "Google" {
         return None;
     }
-    let grants = store_accounts(home, "google");
+    // A brand channel is not a sign-in the mail, calendar or drive rows use.
+    let mut grants = store_accounts(home, "google");
+    grants.retain(|a| !oauth_store::is_youtube_brand(a));
     if !grants.is_empty() {
         return Some(json!(format!("Google sign-in ({})", grants.join(", "))));
     }
@@ -1267,7 +1279,7 @@ async fn list(Extension(ctx): Extension<Arc<ConnectorsCtx>>) -> Response {
             // token CAN be minted right now — from the SA or from a stored user
             // grant — name the endpoint that returns one, so "connected" comes
             // with the door, not just the label.
-            let grant_accounts = store_accounts(&amux_home(), family_of(p));
+            let grant_accounts = grant_accounts(&amux_home(), p);
             // Legacy gmail-tokens serve ONLY the gmail connector: their grant
             // never covered calendar/drive, so claiming those usable off a
             // gmail token would be the "connected but useless" lie again.
@@ -1787,7 +1799,16 @@ async fn begin_auth(
         };
         return declared_oauth::begin(&ctx, &d, q.get("account").map(String::as_str)).await;
     }
-    let p = if id == "google" {
+    let account = q
+        .get("account")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    // A brand channel's grant is YouTube's alone. The family alias routes to
+    // it so the reconnect action every Google account prints still works.
+    let brand = oauth_store::is_youtube_brand(&account);
+    let p = if id == "google" && brand {
+        provider("google-youtube")
+    } else if id == "google" {
         REGISTRY.iter().find(|p| p.category == "Google")
     } else {
         provider(&id)
@@ -1799,10 +1820,31 @@ async fn begin_auth(
         )
             .into_response();
     };
-    let account = q
-        .get("account")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    if brand && p.id != "google-youtube" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "a YouTube brand channel connects through google-youtube only",
+                "how": format!("POST /api/connectors/google-youtube/auth?account={account}&login=<owner email>"),
+            })),
+        )
+            .into_response();
+    }
+    // The Google login that owns the channel. It is only ever a hint for
+    // Google's chooser, so the channel name is refused here.
+    let login = q.get("login").map(|s| s.trim()).filter(|s| !s.is_empty());
+    if brand
+        && login.is_some_and(|l| {
+            !l.contains('@') || !oauth_store::valid_account(l) || oauth_store::is_youtube_brand(l)
+        })
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "login must be the email of the Google account that owns the channel"})),
+        )
+            .into_response();
+    }
     if !account.is_empty() && !oauth_store::valid_account(&account) {
         return (
             StatusCode::BAD_REQUEST,
@@ -1947,7 +1989,29 @@ async fn begin_auth(
             let state = token_urlsafe(24);
             // AF-500: kept so the response can say what the human is approving.
             let mut granted_scope = scopes.to_string();
-            let (url, verifier) = if p.category == "Google" {
+            let (url, verifier) = if brand {
+                // A brand account has no Gmail, Calendar or Drive, and Google
+                // may refuse a consent that asks for them: YouTube's own
+                // scopes only, and no include_granted_scopes. The chooser
+                // stays, since it is where the brand account is picked.
+                let verifier = token_urlsafe(64);
+                let challenge = base64url_nopad(&Sha256::digest(verifier.as_bytes()));
+                let hint = login
+                    .map(|l| format!("&login_hint={}", urlencode(l)))
+                    .unwrap_or_default();
+                (
+                    format!(
+                        "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id={}\
+                         &redirect_uri={}&scope={}&state={state}&access_type=offline\
+                         &prompt=consent%20select_account{hint}\
+                         &code_challenge={challenge}&code_challenge_method=S256",
+                        urlencode(&client_id),
+                        urlencode(&redirect_uri),
+                        urlencode(scopes),
+                    ),
+                    Some(verifier),
+                )
+            } else if p.category == "Google" {
                 // One grant covers the whole Google family: union scopes, so
                 // Ethan approves ONCE per account (see the broker doc above).
                 // select_account beside consent: the same second-account 400
@@ -2033,7 +2097,7 @@ async fn begin_auth(
                 family,
                 redirect_uri
             );
-            Json(json!({
+            let mut out = json!({
                 "ok": true,
                 "auth": "oauth2",
                 "authorize_url": url,
@@ -2072,8 +2136,14 @@ async fn begin_auth(
                 "grant": described,
                 "scopes": granted_scope,
                 "note": "open authorize_url in a browser and approve — the callback completes the exchange and stores the grant for every worker. One approval per account. READ `grant` FIRST: it says what that approval permits.",
-            }))
-            .into_response()
+            });
+            if brand {
+                out["brand_channel"] = json!({
+                    "login_hint": login,
+                    "choose": "In Google's account chooser pick the brand account (the channel), not the personal account that owns it. Picking the personal account is refused and saves nothing.",
+                });
+            }
+            Json(out).into_response()
         }
     }
 }
@@ -2347,6 +2417,9 @@ async fn complete_exchange(
             ),
         );
     }
+    if family == "google" && oauth_store::is_youtube_brand(&hint_account) {
+        return complete_youtube_brand(ctx, &hint_account, access, &body, &client_id, &client_secret).await;
+    }
     // Resolve the ACCOUNT the grant is actually for. Google: ask userinfo (the
     // union grant carries userinfo.email), so approving with a different
     // browser profile than the login_hint cannot mis-file the token. Slack:
@@ -2481,6 +2554,125 @@ async fn complete_exchange(
             } else {
                 ""
             }
+        ),
+    )
+}
+
+const YOUTUBE_MY_CHANNEL_URL: &str =
+    "https://www.googleapis.com/youtube/v3/channels?part=id,snippet&mine=true";
+
+/// Store a YouTube brand channel's grant under its own `<label>@youtube.brand`
+/// name. A brand account is consented by signing in as the Google login that
+/// owns it and picking the channel in the chooser, and its token has no
+/// mailbox. Filed like an ordinary grant it landed on the owner's email and
+/// replaced that account's Gmail, Calendar and Drive token. So the identity
+/// here is the channel, the name never comes from userinfo, and nothing is
+/// written to gmail-tokens.
+async fn complete_youtube_brand(
+    ctx: &ConnectorsCtx,
+    account: &str,
+    access: &str,
+    body: &Value,
+    client_id: &str,
+    client_secret: &str,
+) -> Response {
+    let refused = |verdict: &str, title: &str, why: String| {
+        tracing::warn!(account, verdict, measured = true, n_considered = 1,
+            "YouTube brand grant refused; nothing was written");
+        cb_page(
+            StatusCode::BAD_REQUEST,
+            format!("<h2>{title}</h2><p>{why}</p><p>Nothing was saved. Run the connect again and pick the brand account (the channel) in Google's account chooser.</p>"),
+        )
+    };
+    let channels = match ctx.http.get(YOUTUBE_MY_CHANNEL_URL, Some(access)).await {
+        Ok((st, v)) if st < 400 => v,
+        Ok((st, _)) => {
+            return refused(
+                "youtube_brand_channel_lookup_failed",
+                "Could not read the YouTube channel",
+                format!("YouTube answered HTTP {st} when asked which channel this grant is for."),
+            );
+        }
+        Err(e) => {
+            return refused(
+                "youtube_brand_channel_lookup_failed",
+                "Could not read the YouTube channel",
+                html_escape(&e),
+            );
+        }
+    };
+    let channel = channels["items"].as_array().and_then(|items| items.first());
+    let Some(channel_id) = channel.and_then(|c| c["id"].as_str()).filter(|id| !id.is_empty()) else {
+        return refused(
+            "youtube_brand_no_channel",
+            "No YouTube channel on the account you chose",
+            format!("The account that approved <b>{}</b> has no YouTube channel.", html_escape(account)),
+        );
+    };
+    let channel_title = channel.and_then(|c| c["snippet"]["title"].as_str()).unwrap_or("");
+    // A mailbox means the personal account was picked instead of the channel.
+    // A failed lookup is the expected brand answer: there is no mailbox, and
+    // the grant carries no Gmail scope to read one with.
+    let mailbox = super::gmail_auth::granted_mailbox(ctx.http.as_ref(), access).await;
+    if let Ok(mailbox) = &mailbox {
+        return refused(
+            "youtube_brand_personal_account_chosen",
+            "That is a personal Google account, not the brand channel",
+            format!(
+                "You asked to connect the channel <b>{}</b>, but the consent came from <b>{}</b>, which has a mailbox.",
+                html_escape(account),
+                html_escape(mailbox)
+            ),
+        );
+    }
+    let path = match oauth_store::family_path(&ctx.home, "google", account) {
+        Ok(path) => path,
+        Err(_) => {
+            return cb_page(StatusCode::BAD_REQUEST, "<h2>Invalid connector account</h2>".into());
+        }
+    };
+    let _lease = match oauth_store::lock(&ctx.home, "google", account).await {
+        Ok(lease) => lease,
+        Err(error) => {
+            return cb_page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("<h2>Grant storage unavailable</h2><pre>{}</pre>", html_escape(&error.to_string())),
+            );
+        }
+    };
+    let granted_scopes = body.get("scope").and_then(Value::as_str).unwrap_or("");
+    // The ordinary grant's shape plus the channel it belongs to. Readers take
+    // the keys they know and a refresh keeps the rest (oauth_store::refreshed).
+    let store = json!({
+        "token": access,
+        "refresh_token": body.get("refresh_token").cloned().unwrap_or(Value::Null),
+        "token_uri": DEFAULT_TOKEN_URI,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "scopes": granted_scopes,
+        "expires_at": body.get("expires_in").and_then(Value::as_f64).map(|s| now_ts() + s),
+        "youtube_channel_id": channel_id,
+        "youtube_channel_title": channel_title,
+    });
+    if let Err(e) = write_store_file(&path, &store) {
+        return cb_page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("<h2>Token exchange failed</h2><pre>{}</pre>", html_escape(&e.to_string())),
+        );
+    }
+    google_grant::minted(&ctx.home, account, body, now_ts());
+    supersede_tests_after_grant(&ctx.home, "google", account);
+    invalidate_rollup(&ctx.home);
+    tracing::info!(account, channel_id, channel_title, scopes = granted_scopes,
+        mailbox_check = mailbox.as_ref().err().map(String::as_str).unwrap_or(""),
+        measured = true, n_considered = 1, verdict = "youtube_brand_connected",
+        "YouTube brand channel grant stored under its own name");
+    cb_page(
+        StatusCode::OK,
+        format!(
+            "<h2>✓ YouTube channel {} connected</h2><p>Stored as <b>{}</b>. Post to it with that account name.</p>",
+            html_escape(channel_title),
+            html_escape(account)
         ),
     )
 }
@@ -2683,7 +2875,7 @@ async fn test_connection_inner(
     let file_env = parse_env_file(&ctx.home.join("server.env"));
     if let Auth::OAuth2 { scopes, .. } = p.auth {
         let family = family_of(p);
-        let mut accounts = store_accounts(&ctx.home, family);
+        let mut accounts = grant_accounts(&ctx.home, p);
         if accounts.is_empty() && id == "google-gmail" {
             accounts = connected_accounts_in(&ctx.home);
         }
@@ -3160,7 +3352,7 @@ async fn mint_for_inner(
         )
             .into_response();
     }
-    let stored = store_accounts(&ctx.home, family);
+    let stored = grant_accounts(&ctx.home, p);
     // Route the mint. An explicit `?account=` that has a stored USER grant wins
     // (the SA cannot impersonate outside its Workspace domain — a personal
     // gmail account is only reachable through its own grant). Otherwise the SA
@@ -3337,6 +3529,7 @@ async fn mint_for_inner(
 pub(crate) fn google_calendar_accounts(home: &std::path::Path) -> Vec<(String, bool)> {
     store_accounts(home, "google")
         .into_iter()
+        .filter(|account| !oauth_store::is_youtube_brand(account))
         .map(|account| {
             let granted = crate::integrations::secure_store::read_string(store_path(home, "google", &account))
                 .ok()
@@ -3776,7 +3969,9 @@ pub(crate) async fn accounts_rollup(
                 .or_default()
                 .insert(family.into(), json!(health));
             let legs = canaries.entry(a.clone()).or_default();
-            if family == "google" {
+            if family == "google" && oauth_store::is_youtube_brand(&a) {
+                canary_youtube_brand_leg(http, &path, &health, legs).await;
+            } else if family == "google" {
                 canary_google_legs(http, &path, &health, legacy_gmail.contains(&a), legs).await;
             } else if family == "slack" && health == "ok" {
                 let committed: Value = crate::integrations::secure_store::read_json(&path).unwrap_or_default();
@@ -4071,6 +4266,29 @@ async fn canary_google_legs(
         };
         legs.insert((*svc).into(), leg);
     }
+}
+
+/// A brand channel's only service is YouTube, so its one leg is the channel
+/// read. Mailbox, calendar and drive legs would all read not_granted and make
+/// a healthy channel look broken.
+async fn canary_youtube_brand_leg(
+    http: &Arc<dyn HttpTransport>,
+    store: &std::path::Path,
+    health: &str,
+    legs: &mut Map<String, Value>,
+) {
+    if health != "ok" {
+        legs.insert("grant".into(), json!({"status": health, "checked_at": now_ts()}));
+        return;
+    }
+    let tf: Value = crate::integrations::secure_store::read_json(store).unwrap_or_default();
+    let token = tf.get("token").and_then(Value::as_str).unwrap_or("");
+    let leg = match http.get(YOUTUBE_MY_CHANNEL_URL, Some(token)).await {
+        Ok((st, _)) if st < 400 => json!({"status": "ok", "http": st, "checked_at": now_ts()}),
+        Ok((st, _)) => json!({"status": "api_error", "http": st, "checked_at": now_ts()}),
+        Err(e) => json!({"status": "unreachable", "detail": e, "checked_at": now_ts()}),
+    };
+    legs.insert("youtube".into(), leg);
 }
 
 /// Slack canary: auth.test is the cheapest authenticated call and answers
@@ -5117,6 +5335,199 @@ mod tests {
         // Second probe rendered the consent page: registered, no fix needed.
         assert_eq!(v2["redirect_uri_registered"], json!(true));
         assert_eq!(v2["fix_if_unregistered"], Value::Null);
+    }
+
+    const BRAND: &str = "mixpeek@youtube.brand";
+    const OWNER: &str = "owner@example.com";
+    const OWNER_SENTINEL: &str = r#"{"token":"OWNER_SENTINEL","scopes":"https://www.googleapis.com/auth/gmail.send"}"#;
+
+    /// The owner's real grant and its Gmail copy, as they sit before a brand
+    /// channel is connected.
+    fn seed_owner_grant(home: &std::path::Path) {
+        for dir in ["connectors/google", "gmail-tokens"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+            std::fs::write(home.join(dir).join(format!("{OWNER}.json")), OWNER_SENTINEL).unwrap();
+        }
+    }
+
+    fn owner_grant_untouched(home: &std::path::Path) -> bool {
+        ["connectors/google", "gmail-tokens"].iter().all(|dir| {
+            std::fs::read_to_string(home.join(dir).join(format!("{OWNER}.json"))).unwrap() == OWNER_SENTINEL
+        })
+    }
+
+    /// Start a brand grant and land its callback against `script`.
+    async fn brand_callback(home: &std::path::Path, script: Vec<(&str, &str, u16, Value)>) -> (StatusCode, String, Arc<MockHttp>) {
+        let mut all = vec![(
+            "FORM",
+            "oauth2.googleapis.com/token",
+            200,
+            json!({ "access_token": "PLACEHOLDER_AT", "refresh_token": "PLACEHOLDER_RT", "expires_in": 3599,
+                     "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly" }),
+        )];
+        all.extend(script);
+        let http = MockHttp::new(all);
+        let (app, _d) = app_with(http.clone(), home);
+        let (st, v) = send_json(
+            &app,
+            "POST",
+            "/api/connectors/google-youtube/auth?account=mixpeek%40youtube.brand&login=owner%40example.com",
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let state = qparam(v["authorize_url"].as_str().unwrap(), "state").unwrap().to_string();
+        let (st, page) = send(&app, "GET", &format!("/api/connectors/google/callback?code=c&state={state}")).await;
+        (st, page, http)
+    }
+
+    #[tokio::test]
+    async fn a_brand_grant_asks_for_youtube_only_and_hints_the_owner_login() {
+        let home = home_with_google_client();
+        let (app, _d) = app_with(MockHttp::new(vec![]), home.path());
+        let (st, v) = send_json(
+            &app,
+            "POST",
+            "/api/connectors/google-youtube/auth?account=mixpeek%40youtube.brand&login=owner%40example.com",
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let url = v["authorize_url"].as_str().unwrap();
+        let want_scope = urlencode(
+            "https://www.googleapis.com/auth/youtube.upload \
+             https://www.googleapis.com/auth/youtube.readonly \
+             https://www.googleapis.com/auth/yt-analytics.readonly",
+        );
+        assert_eq!(qparam(url, "scope"), Some(want_scope.as_str()), "YouTube's scopes and nothing else: {url}");
+        assert_eq!(qparam(url, "login_hint"), Some(urlencode(OWNER).as_str()));
+        assert!(!url.contains("youtube.brand"), "the channel name is not a Google login: {url}");
+        assert_eq!(qparam(url, "include_granted_scopes"), None, "{url}");
+        assert_eq!(qparam(url, "prompt"), Some("consent%20select_account"), "the chooser lists brand accounts");
+        assert_eq!(qparam(url, "access_type"), Some("offline"));
+        assert_eq!(qparam(url, "code_challenge_method"), Some("S256"));
+        assert_eq!(v["account"], json!(BRAND));
+        assert_eq!(v["scopes"].as_str().unwrap().split_whitespace().count(), 3, "{v}");
+
+        // No login: no hint at all, never the channel name.
+        let (_, v) = send_json(&app, "POST", "/api/connectors/google-youtube/auth?account=mixpeek%40youtube.brand").await;
+        let url = v["authorize_url"].as_str().unwrap();
+        assert_eq!(qparam(url, "login_hint"), None, "{url}");
+        assert!(!url.contains("youtube.brand"), "{url}");
+
+        // The family alias (what a reconnect action posts) starts the same grant.
+        let (st, v) = send_json(&app, "POST", "/api/connectors/google/auth?account=mixpeek%40youtube.brand").await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(qparam(v["authorize_url"].as_str().unwrap(), "scope"), Some(want_scope.as_str()));
+
+        // A mailbox row cannot start one, and the hint must be a real login.
+        let (st, v) = send_json(&app, "POST", "/api/connectors/google-gmail/auth?account=mixpeek%40youtube.brand").await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        let (st, v) = send_json(
+            &app,
+            "POST",
+            "/api/connectors/google-youtube/auth?account=mixpeek%40youtube.brand&login=mixpeek%40youtube.brand",
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    }
+
+    #[tokio::test]
+    async fn a_brand_callback_stores_the_channel_under_its_own_name_and_leaves_the_owner_alone() {
+        let home = home_with_google_client();
+        seed_owner_grant(home.path());
+        let (st, page, http) = brand_callback(
+            home.path(),
+            vec![
+                ("GET", "youtube/v3/channels", 200, json!({"items": [{"id": "UC_PLACEHOLDER", "snippet": {"title": "Mixpeek"}}]})),
+                // No mailbox, and no Gmail scope to read one with.
+                ("GET", "gmail/v1/users/me/profile", 403, json!({"error": {"status": "PERMISSION_DENIED"}})),
+            ],
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{page}");
+        assert!(page.contains("Mixpeek") && page.contains(BRAND), "{page}");
+
+        let stored: Value = crate::integrations::secure_store::read_json(&store_path(home.path(), "google", BRAND)).unwrap();
+        assert_eq!(stored["token"], json!("PLACEHOLDER_AT"));
+        assert_eq!(stored["refresh_token"], json!("PLACEHOLDER_RT"));
+        assert_eq!(stored["youtube_channel_id"], json!("UC_PLACEHOLDER"));
+        assert_eq!(stored["youtube_channel_title"], json!("Mixpeek"));
+        assert!(stored["expires_at"].as_f64().is_some());
+
+        assert!(owner_grant_untouched(home.path()), "the owning login's grant and Gmail copy must not change");
+        assert!(!home.path().join("gmail-tokens").join(format!("{BRAND}.json")).exists(), "a channel is never filed as a mailbox");
+        assert!(
+            !http.calls().iter().any(|c| c.1.contains("userinfo")),
+            "the name comes from the request, never from whoever userinfo says approved"
+        );
+
+        // Only the YouTube row sees the channel.
+        let youtube = grant_accounts(home.path(), provider("google-youtube").unwrap());
+        assert!(youtube.contains(&BRAND.to_string()), "{youtube:?}");
+        for id in ["google-gmail", "google-calendar", "google-drive", "google-admin"] {
+            let accounts = grant_accounts(home.path(), provider(id).unwrap());
+            assert_eq!(accounts, vec![OWNER.to_string()], "{id}");
+        }
+        assert_eq!(connected_accounts_in(home.path()), vec![OWNER.to_string()]);
+        assert!(google_calendar_accounts(home.path()).iter().all(|(a, _)| a != BRAND));
+        assert_eq!(google_cred_source(home.path(), "Google"), Some(json!(format!("Google sign-in ({OWNER})"))));
+    }
+
+    #[tokio::test]
+    async fn a_brand_callback_from_an_account_with_a_mailbox_is_refused_and_writes_nothing() {
+        let home = home_with_google_client();
+        seed_owner_grant(home.path());
+        let (st, page, _) = brand_callback(
+            home.path(),
+            vec![
+                ("GET", "youtube/v3/channels", 200, json!({"items": [{"id": "UC_PERSONAL", "snippet": {"title": "Personal"}}]})),
+                ("GET", "gmail/v1/users/me/profile", 200, json!({"emailAddress": OWNER})),
+            ],
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{page}");
+        assert!(page.contains("personal Google account") && page.contains(OWNER), "{page}");
+        assert!(!store_path(home.path(), "google", BRAND).exists());
+        assert!(!home.path().join("gmail-tokens").join(format!("{BRAND}.json")).exists());
+        assert!(owner_grant_untouched(home.path()));
+    }
+
+    #[tokio::test]
+    async fn a_brand_callback_with_no_channel_is_refused_and_writes_nothing() {
+        let home = home_with_google_client();
+        seed_owner_grant(home.path());
+        let (st, page, http) = brand_callback(home.path(), vec![("GET", "youtube/v3/channels", 200, json!({"items": []}))]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{page}");
+        assert!(page.contains("No YouTube channel on the account you chose"), "{page}");
+        assert!(!store_path(home.path(), "google", BRAND).exists());
+        assert!(owner_grant_untouched(home.path()));
+        assert!(!http.calls().iter().any(|c| c.1.contains("gmail/v1")), "refused before the mailbox is asked");
+
+        // A channel read that fails is not a channel either.
+        let home = home_with_google_client();
+        let (st, page, _) = brand_callback(home.path(), vec![("GET", "youtube/v3/channels", 403, json!({}))]).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{page}");
+        assert!(!store_path(home.path(), "google", BRAND).exists());
+    }
+
+    #[tokio::test]
+    async fn the_rollup_gives_a_brand_channel_one_youtube_leg() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("connectors").join("google");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{BRAND}.json")),
+            json!({"token": "PLACEHOLDER_AT", "refresh_token": "PLACEHOLDER_RT", "expires_at": now_ts() + 3000.0,
+                   "scopes": "https://www.googleapis.com/auth/youtube.readonly"}).to_string(),
+        )
+        .unwrap();
+        let http: Arc<dyn HttpTransport> = MockHttp::new(vec![("GET", "youtube/v3/channels", 200, json!({"items": [{"id": "UC"}]}))]);
+        let v = accounts_rollup(&http, home.path(), true).await;
+        let row = v["accounts"].as_array().unwrap().iter().find(|a| a["account"] == BRAND).expect("brand row");
+        assert_eq!(row["families"], json!({"google": "ok"}));
+        assert_eq!(row["canary"]["youtube"]["status"], json!("ok"), "{row}");
+        for leg in ["gmail", "calendar", "drive"] {
+            assert!(row["canary"].get(leg).is_none(), "a channel has no {leg} leg: {row}");
+        }
     }
 
     #[tokio::test]

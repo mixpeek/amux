@@ -115,7 +115,7 @@ fn normalize_origin(raw: &str) -> Option<String> {
 /// requires. Who clicked the consent button is a weaker fact.
 const GMAIL_PROFILE_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me/profile";
 
-async fn granted_mailbox(
+pub(crate) async fn granted_mailbox(
     http: &dyn crate::integrations::email::HttpTransport,
     access: &str,
 ) -> Result<String, String> {
@@ -413,6 +413,14 @@ pub async fn auth_url(
     }
     if !oauth_store::valid_account(&account) {
         return err(StatusCode::BAD_REQUEST, json!({"error":"invalid account"}));
+    }
+    // This flow files its token as a mailbox. A brand channel has none.
+    if oauth_store::is_youtube_brand(&account) {
+        tracing::warn!(account, verdict = "youtube_brand_refused_gmail_connect", "a YouTube brand channel was sent to the Gmail connect");
+        return err(StatusCode::BAD_REQUEST, json!({
+            "error": "a YouTube brand channel has no mailbox",
+            "connect": format!("POST /api/connectors/google-youtube/auth?account={account}&login=<owner email>"),
+        }));
     }
     let cfg = match client_config(&ctx.home) {
         Ok(c) => c,
@@ -1294,6 +1302,16 @@ mod tests {
     fn qparam<'a>(url: &'a str, key: &str) -> Option<&'a str> {
         url.split(['?', '&'])
             .find_map(|kv| kv.strip_prefix(&format!("{key}=")))
+    }
+
+    #[tokio::test]
+    async fn the_mailbox_connect_refuses_a_youtube_brand_channel() {
+        let home = home_with_client_config();
+        let (app, _d) = app_with(MockHttp::new(vec![]), home.path());
+        let (st, v) = send_json(&app, "GET", "/api/gmail/auth?account=mixpeek%40youtube.brand").await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v["connect"].as_str().unwrap().contains("/api/connectors/google-youtube/auth"), "{v}");
+        assert!(!pending_path(home.path()).exists(), "no consent state for a grant that cannot be filed");
     }
 
     #[tokio::test]

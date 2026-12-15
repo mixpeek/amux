@@ -17,6 +17,17 @@ pub(crate) fn valid_account(account: &str) -> bool {
         && !account.contains(['/', '\\', '\0', '\n', '\r'])
 }
 
+/// A YouTube brand channel's account name, `<label>@youtube.brand`. A brand
+/// account has no mailbox, so its grant is named for the channel and can never
+/// share a file with the Google login that owns it.
+pub(crate) const YOUTUBE_BRAND_SUFFIX: &str = "@youtube.brand";
+
+pub(crate) fn is_youtube_brand(account: &str) -> bool {
+    account
+        .strip_suffix(YOUTUBE_BRAND_SUFFIX)
+        .is_some_and(|label| !label.is_empty() && !label.contains('@'))
+}
+
 pub(crate) fn family_path(home: &Path, family: &str, account: &str) -> io::Result<PathBuf> {
     if !valid_account(account)
         || family.is_empty()

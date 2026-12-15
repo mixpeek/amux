@@ -274,11 +274,31 @@ pub(crate) fn x_too_long(ctx: &SocialCtx, account: &str, n: usize) -> Option<Str
 /// The account a platform posts as: the request's, else
 /// `AMUX_SOCIAL_<PLATFORM>_ACCOUNT` from server.env.
 pub(crate) fn account_for(ctx: &SocialCtx, platform: &str, requested: Option<&str>) -> Option<String> {
-    requested
+    let account = requested
         .map(str::trim)
         .filter(|a| !a.is_empty())
         .map(String::from)
-        .or_else(|| env_val(ctx, &format!("AMUX_SOCIAL_{}_ACCOUNT", platform.to_ascii_uppercase())))
+        .or_else(|| env_val(ctx, &format!("AMUX_SOCIAL_{}_ACCOUNT", platform.to_ascii_uppercase())))?;
+    Some(match (platform, &ctx.oauth_home) {
+        ("youtube", Some(home)) => youtube_brand_alias(home, account),
+        _ => account,
+    })
+}
+
+/// `mixpeek` posts as `mixpeek@youtube.brand` when that channel is connected
+/// and no Google account is stored under the bare name.
+fn youtube_brand_alias(home: &std::path::Path, account: String) -> String {
+    use crate::integrations::oauth_store;
+    let brand = format!("{account}{}", oauth_store::YOUTUBE_BRAND_SUFFIX);
+    let held = |name: &str| {
+        oauth_store::family_path(home, "google", name).is_ok_and(|p| p.exists())
+            || home.join("gmail-tokens").join(format!("{name}.json")).exists()
+    };
+    if account.contains('@') || !oauth_store::is_youtube_brand(&brand) || held(&account) || !held(&brand) {
+        return account;
+    }
+    tracing::debug!(platform = "youtube", %account, %brand, verdict = "youtube_brand_alias_resolved", "a bare channel label resolved to its brand account");
+    brand
 }
 
 /// A platform credential for an account, from the connector's env key: the
@@ -1126,5 +1146,25 @@ mod metrics_status_tests {
         assert_eq!(metrics_failure_status(none_yet), StatusCode::OK);
         assert_eq!(metrics_failure_status("HTTP 500 Internal: x"), StatusCode::BAD_GATEWAY);
         assert_eq!(metrics_failure_status("connection reset"), StatusCode::BAD_GATEWAY);
+    }
+}
+
+#[cfg(test)]
+mod youtube_brand_alias_tests {
+    use super::youtube_brand_alias;
+
+    #[test]
+    fn a_bare_label_posts_as_its_brand_channel_unless_an_account_holds_the_name() {
+        let home = tempfile::tempdir().unwrap();
+        let google = home.path().join("connectors").join("google");
+        std::fs::create_dir_all(&google).unwrap();
+        let alias = |a: &str| youtube_brand_alias(home.path(), a.to_string());
+        assert_eq!(alias("mixpeek"), "mixpeek", "no channel connected: the name is left alone");
+        std::fs::write(google.join("mixpeek@youtube.brand.json"), "{}").unwrap();
+        assert_eq!(alias("mixpeek"), "mixpeek@youtube.brand");
+        assert_eq!(alias("mixpeek@youtube.brand"), "mixpeek@youtube.brand");
+        assert_eq!(alias("hello@amux.io"), "hello@amux.io", "an email is never aliased");
+        std::fs::write(google.join("mixpeek.json"), "{}").unwrap();
+        assert_eq!(alias("mixpeek"), "mixpeek", "a stored account of that exact name wins");
     }
 }

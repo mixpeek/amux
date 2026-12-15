@@ -956,6 +956,9 @@ pub fn connected_accounts_in(home: &Path) -> Vec<String> {
                 .then(|| p.file_stem()?.to_str().map(String::from))
                 .flatten()
         })
+        // A YouTube brand channel has no mailbox; its grant must never be
+        // read, sent from or health-probed as one.
+        .filter(|a| !oauth_store::is_youtube_brand(a))
         .collect();
     out.sort();
     out
@@ -981,6 +984,9 @@ pub fn connected_accounts_by_freshness_in(home: &Path) -> Vec<String> {
                 return None;
             }
             let stem = p.file_stem()?.to_str()?.to_string();
+            if oauth_store::is_youtube_brand(&stem) {
+                return None;
+            }
             let mtime = p.metadata().ok().and_then(|m| m.modified().ok());
             Some((mtime.unwrap_or(std::time::UNIX_EPOCH), stem))
         })
@@ -4713,6 +4719,17 @@ mod tests {
             vec!["a@x.com", "b@x.com"]
         );
         assert!(connected_accounts_in(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_youtube_brand_channel_is_not_a_mailbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let tokens = dir.path().join("gmail-tokens");
+        std::fs::create_dir_all(&tokens).unwrap();
+        std::fs::write(tokens.join("a@x.com.json"), "{}").unwrap();
+        std::fs::write(tokens.join("mixpeek@youtube.brand.json"), "{}").unwrap();
+        assert_eq!(connected_accounts_in(dir.path()), vec!["a@x.com"]);
+        assert_eq!(connected_accounts_by_freshness_in(dir.path()), vec!["a@x.com"]);
     }
 }
 

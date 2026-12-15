@@ -44313,7 +44313,10 @@ function _connIsGoogle(c) { return !!c.group || String(c.id || '').indexOf('goog
 function _cxGoogleSvcState(c, a) {
   const fam = a.families || {};
   const can = a.canary || {};
-  const leg = _CONN_LEG[c.id];
+  // A YouTube brand channel (<label>@youtube.brand) has no mailbox, calendar
+  // or drive: it is an account of the YouTube service and of nothing else.
+  const brand = /@youtube\.brand$/.test(String(a.account || ''));
+  const leg = brand ? (c.id === 'google-youtube' ? 'youtube' : '') : _CONN_LEG[c.id];
   if (!leg || (!fam.google && !fam.gmail)) return null;
   // Gmail runs on its own grant when the account has one; Calendar and Drive
   // run on the connector grant. Judging each service by the grant it uses keeps
@@ -44374,13 +44377,13 @@ function _connAccountsFor(c) {
     const fam = a.families || {};
     const can = a.canary || {};
     if (c.group) {
-      const svcs = c.services.filter(sv => _CONN_LEG[sv.id]).map(sv => ({ sv, st: _cxGoogleSvcState(sv, a) })).filter(x => x.st);
+      const svcs = c.services.filter(sv => _CONN_LEG[sv.id] || sv.id === 'google-youtube').map(sv => ({ sv, st: _cxGoogleSvcState(sv, a) })).filter(x => x.st);
       if (!svcs.length) continue;
       const ok = svcs.filter(x => x.st[1] === 'ok').length;
       const st = svcs.some(x => x.st[0] === 'Expired') ? ['Expired', 'bad', 'reconnect']
         : ok === svcs.length ? ['Active', 'ok', '']
         : ok ? ['Partial', 'warn', 'grant'] : ['Error', 'bad', 'reconnect'];
-      out.push({ a, st, svcs, checked: (can.gmail || {}).checked_at, family: 'google' });
+      out.push({ a, st, svcs, checked: (can.gmail || can.youtube || {}).checked_at, family: 'google' });
     } else if (_connIsGoogle(c)) {
       const st = _cxGoogleSvcState(c, a);
       if (st) out.push({ a, st, checked: (can[_CONN_LEG[c.id]] || can.gmail || {}).checked_at, family: 'google' });
@@ -44704,7 +44707,7 @@ function _connDrawerRender() {
         const granted = s.rows.filter(r => (r.svcs || []).some(x => x.sv.id === sv.id && x.st[1] === 'ok')).map(r => r.a.account);
         h += '<div class="cx-perm">' + _connIcon(sv) + '<span class="cx-title"><span class="cx-name">' + esc(sv.label) + '</span>'
           + _connScopesHuman(sv.oauth && sv.oauth.scopes).map(x => '<code class="cx-small">' + esc(x) + '</code>').join(' ')
-          + '<span class="cx-dim cx-small">' + (_CONN_LEG[sv.id] ? (granted.length ? 'Granted: ' + esc(granted.join(', ')) : 'No account has granted this yet') : 'Service account only (no per-account grant)') + '</span></span></div>';
+          + '<span class="cx-dim cx-small">' + (_CONN_LEG[sv.id] || granted.length ? (granted.length ? 'Granted: ' + esc(granted.join(', ')) : 'No account has granted this yet') : 'Service account only (no per-account grant)') + '</span></span></div>';
       }
     }
     if (_connIsGoogle(c)) h += '<p class="cx-p">Connecting an account asks Google for one grant covering every Google connector: calendar, documents, drive, gmail.modify, gmail.send, gmail.settings.basic and userinfo.email. Workers can act on it without asking again.</p>';
