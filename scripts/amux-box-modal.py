@@ -129,6 +129,12 @@ def cmd_create():
     if req.get("gpu"):
         kw["gpu"] = req["gpu"]
     sb = modal.Sandbox.create("/opt/amux-box/box-entry.sh", **kw)
+    if req.get("tags"):
+        # Who is responsible and what it is for, visible in Modal's own console (owner, 2026-12-15).
+        try:
+            sb.set_tags({k: str(v)[:256] for k, v in req["tags"].items() if v})
+        except Exception as e:  # noqa: BLE001 - tags are labels; the box still runs
+            print(f"WARN verdict=box_modal_tags_failed: {str(e)[:160]}", file=sys.stderr)
     url = ""
     deadline = time.time() + 120
     while time.time() < deadline:

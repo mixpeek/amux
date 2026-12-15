@@ -12603,6 +12603,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-id { font-family:var(--font-mono); font-size:var(--fs-md); overflow-wrap:anywhere; }
 .box-owner { color:var(--accent); cursor:pointer; font-size:var(--fs-sm); }
 .box-goal { font-size:var(--fs-md); }
+.box-task { display:flex; align-items:center; gap:var(--space-1); flex-wrap:wrap; }
 .box-connect { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
 .box-connect code { overflow-x:auto; white-space:nowrap; min-width:0; font-size:var(--fs-sm); }
 .box-btns { display:flex; gap:var(--space-1); flex-wrap:wrap; }

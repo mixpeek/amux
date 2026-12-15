@@ -471,6 +471,55 @@ def amux_api(method, path, body=None):
     return (int(code) if code.strip().isdigit() else 0), text
 
 
+def box_task(st, task_id=""):
+    """Every box names its responsible worker (st["owner"]) and a task (owner, 2026-12-15: "Every box
+    should have a worker tagged so I know who is responsible as well as a task / goal"). The task is
+    a card on that worker's board: the one `--task` names, else one filed now as `doing`. A worker
+    with no board (isolated, or its board switched off) gets the reason recorded, and the goal
+    stands as the task; nothing pretends a card exists."""
+    if task_id:
+        code, body = amux_api("GET", f"/api/board/{urllib.parse.quote(task_id)}")
+        if code == 200:
+            st["task"] = {"id": task_id, "linked": True}
+        else:
+            st["task"] = {"id": "", "error": f"--task {task_id}: the board answered {code}: {body.strip()[:160]}"}
+    else:
+        desc = (f"amux box {st['id']} ({st.get('provider') or 'gcp'}), responsible worker {st['owner']}.\n\n"
+                f"Goal: {st['goal']}\n\nIt ends at {dt.datetime.fromtimestamp(st['expires']).strftime('%Y-%m-%d %H:%M')} "
+                f"at the latest; its receipt is appended here when it ends.")
+        code, body = amux_api("POST", "/api/board", {"title": f"Box {st['id']}: {st['goal']}"[:200], "status": "doing",
+                                                      "desc": desc, "session": st["owner"]})
+        try:
+            card = json.loads(body).get("id", "") if code in (200, 201) else ""
+        except ValueError:
+            card = ""
+        st["task"] = ({"id": card, "filed": code == 201} if card
+                      else {"id": "", "error": f"no card filed: the board answered {code}: {body.strip()[:160]}"})
+    t = st["task"]
+    if t.get("id"):
+        say(f"verdict=box_task id={st['id']} owner={st['owner']} task={t['id']}"
+            + (" (filed)" if t.get("filed") else " (linked)" if t.get("linked") else " (an existing card)"))
+    else:
+        say(f"WARN verdict=box_task_missing id={st['id']} owner={st['owner']}: {t.get('error')}; the goal stands as its task")
+    return t
+
+
+def box_task_close(st, line, why):
+    """The receipt goes onto the box's task card; a met goal moves it to done."""
+    t = st.get("task") or {}
+    if not t.get("id"):
+        return
+    body = {"desc_append": f"\n\n{line}"}
+    if why == "goal_met":
+        body.update({"status": "done", "evidence": line[:900]})
+    code, out = amux_api("PATCH", f"/api/board/{urllib.parse.quote(t['id'])}", body)
+    if code not in (200, 201) and "status" in body:
+        # A done the board refuses (a gate on the card) still leaves the receipt on it.
+        body.pop("status"); body.pop("evidence", None)
+        code, out = amux_api("PATCH", f"/api/board/{urllib.parse.quote(t['id'])}", body)
+    say(f"verdict=box_task_{'updated' if code in (200, 201) else 'update_failed'} id={st['id']} task={t['id']} code={code}")
+
+
 def cmd_quote(a):
     g = Gcloud()
     if not g.project:
@@ -552,6 +601,9 @@ def cmd_up(a):
           "goal_agent": "" if (a.no_worker or a.bare) else (a.agent or env("AMUX_BOX_AGENT", "codex")),
           "check_on_box": a.check_on_box or "", "goal_workdir": a.workdir or ""}
     if not a.dry_run:
+        box_task(st, getattr(a, "task", "") or "")
+        if st["task"].get("id"):
+            labels["task"] = slug(st["task"]["id"], 63)
         save(st)
     try:
         if not fixed:
@@ -750,13 +802,16 @@ def cmd_up_modal(a):
     if a.dry_run:
         say(f"dry-run: a Modal sandbox ({st['machine']}) for {ttl // 3600} h, idle stop {idle_s // 60} min")
         return 0
+    box_task(st, getattr(a, "task", "") or "")
     save(st)
     login = write_login(box_id)
     st["owner_login"] = {"email": login["email"], "file": str(login_path(box_id))}
     try:
         v = modal_call(["create"], stdin=json.dumps({"id": box_id, "ttl_s": ttl, "idle_s": idle_s, "cpu": cpu, "memory_mb": mem,
                                                      "gpu": gpu, "owner_email": login["email"],
-                                                     "owner_hash": scrypt_hash(login["password"])}), timeout=1200)
+                                                     "owner_hash": scrypt_hash(login["password"]),
+                                                     "tags": {"amux-box": box_id, "owner": st["owner"], "task": st["task"].get("id", ""),
+                                                              "goal": st["goal"][:200]}}), timeout=1200)
     except RuntimeError as e:
         say(f"WARN verdict=box_create_failed id={box_id} error={e}")
         st["state"], st["error"] = "failed", str(e)[:2000]
@@ -924,6 +979,7 @@ def teardown(st, why, inst=None) -> bool:
     line = f"amux box receipt: {st['id']} ended ({why}) after {hours:.2f} h, {money}, {st['machine']} {'spot' if st['spot'] else 'standard'}."
     if st.get("result"):
         line += " Result: " + st["result"][:600]
+    box_task_close(st, line, why)
     if errors:
         line += f" Cleanup left {len(errors)} item(s): " + "; ".join(errors)[:400]
     if receipt["host"] != "bare" and receipt["host"]["failed_steps"]:
@@ -2636,6 +2692,7 @@ def main(argv=None):
     up.add_argument("--agent", default="", choices=["", "codex", "claude", "gemini"],
                     help="the worker the box starts on its goal (default AMUX_BOX_AGENT, else codex)")
     up.add_argument("--no-worker", action="store_true", help="start no worker on the goal; you drive the box")
+    up.add_argument("--task", default="", help="the board card this box works (default: a card filed on the owner's board)")
     up.add_argument("--check-on-box", default="", help="a done check run ON the box (default: the goal worker's result file)")
     up.add_argument("--workdir", default="", help="where the goal worker starts, under the box's home (e.g. ~/labeler)")
     up.add_argument("--dir", action="append", default=[], help="send a local folder: PATH[:DEST under the box's home]")

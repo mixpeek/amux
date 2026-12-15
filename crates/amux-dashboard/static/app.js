@@ -91165,6 +91165,11 @@ function _boxCard(b) {
     + '<span class="box-owner" onclick="openPeek(' + esc(JSON.stringify(b.owner)) + ')" title="Open ' + esc(b.owner) + '">' + esc(b.owner) + '</span>'
     + (groups ? '<span class="box-dim">· ' + esc(groups) + '</span>' : '') + '</div>'
     + '<div class="box-goal">' + esc(b.goal || '') + '</div>'
+    // Who is responsible (the owner, above) and the task it works (owner, 2026-12-15): the card on
+    // that worker's board, or why there is none.
+    + '<div class="box-task">' + (b.task && b.task.id
+      ? '<span class="box-dim">task</span> <button class="btn pol-mini" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')">' + esc(b.task.id) + '</button>'
+      : '<span class="box-dim" title="' + esc((b.task && b.task.error) || 'started before boxes filed a task card') + '">no task card</span>') + '</div>'
     + '<div class="box-line"><span class="box-dim">' + esc([b.machine, b.spot ? 'spot' : 'on-demand', b.zone, b.transport === 'tailscale' ? 'Tailscale' : 'IAP'].filter(Boolean).join(' · ')) + '</span>'
     + '<span class="box-money">' + esc(money) + '</span></div>'
     + (live ? _boxTimeBar(b) : '')

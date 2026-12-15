@@ -105,7 +105,13 @@ case "$1" in
           echo "imported 12 rows" ;;
   box) [[ "$2" == _api ]] || exit 9
        echo "api $3 $4 $(cat)" >> "$FAKE_LOG"
-       if [[ "$3" == POST ]]; then printf '{"id":"SCHED-9"}\n201'
+       if [[ "$3" == POST && "$4" == /api/board ]]; then
+         [[ -n "${FAKE_NO_BOARD:-}" ]] && { printf '{"error":"isolated_no_board"}\n403'; exit 0; }
+         printf '{"id":"AMUX-77","card_created":true}\n201'
+       elif [[ "$3" == GET && "$4" == /api/board/* ]]; then
+         [[ "$4" == /api/board/AMUX-404 ]] && { printf '{"error":"not found"}\n404'; exit 0; }; printf '{"id":"x"}\n200'
+       elif [[ "$3" == PATCH && "$4" == /api/board/* ]]; then printf '{"ok":true}\n200'
+       elif [[ "$3" == POST ]]; then printf '{"id":"SCHED-9"}\n201'
        elif [[ "$4" == /api/prefs ]]; then printf '{"helper_model":"sonnet","commit_nudge:w1:7":"state"}\n200'
        else printf '{}\n200'; fi ;;
 esac
@@ -558,6 +564,18 @@ print("helper", h, "same_as_main", open(h, "rb").read() == want,
       "entry", os.path.exists(os.path.join(root, "cloud/modal/box-entry.sh")), "door", os.path.exists(os.path.join(root, "cloud/desktop/door.py")))
 PY
 ok "an installed amux-box.py runs the committed Modal helper with box-entry.sh and door.py beside it" '[[ $rc == 0 ]] && grep -q "same_as_main True entry True door True" "$T/out"'
+
+# 21. Every box names its responsible worker and a task (owner, 2026-12-15).
+up_host --no-accounts --no-worker --check "exit 1"; TID=$(box_id)
+ok "a box files a doing card on its owner's board and records it" 'grep -q "verdict=box_task id=$TID owner=bench-lane task=AMUX-77 (filed)" "$T/out" && grep -aq "api POST /api/board .*\"status\": \"doing\".*\"session\": \"bench-lane\"" "$T/log" && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"task\"][\"id\"]==\"AMUX-77\" and d[\"labels\"][\"task\"]==\"amux-77\"" "$T/boxes/$TID.json"'
+: > "$T/log"; python3 "$BOX" down "$TID" > "$T/out" 2>&1 || true
+ok "its receipt is appended to that card when it ends" 'grep -aq "api PATCH /api/board/AMUX-77 .*desc_append.*ended" "$T/log" && grep -q "verdict=box_task_updated id=$TID task=AMUX-77" "$T/out"'
+FAKE_NO_BOARD=1 up_host --no-accounts --no-worker --check "exit 1"; NB=$(box_id)
+ok "a worker with no board gets the reason recorded and the box still starts" 'grep -q "box_task_missing id=$NB owner=bench-lane: no card filed: the board answered 403" "$T/out" && [[ $(cat "$T/rc") == 0 ]]'
+python3 "$BOX" down "$NB" >/dev/null 2>&1 || true
+up_host --no-accounts --no-worker --check "exit 1" --task AMUX-404; NT=$(box_id)
+ok "--task naming a card that does not exist says so" 'grep -q "box_task_missing id=$NT.*--task AMUX-404: the board answered 404" "$T/out"'
+python3 "$BOX" down "$NT" >/dev/null 2>&1 || true
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail
