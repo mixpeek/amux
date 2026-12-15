@@ -104,6 +104,7 @@
 <li><a href="#mobile">Mobile &amp; PWA</a></li>
 <li><a href="#auth">Authentication</a></li>
 <li><a href="#tls">TLS &amp; HTTPS</a></li>
+<li><a href="#boxes">Boxes</a></li>
 <li><a href="#config">Configuration</a></li>
 <li><a href="#architecture">Architecture</a></li>
 </ul>
@@ -696,6 +697,78 @@ curl -H "Authorization: Bearer &lt;token&gt;" https://&lt;host&gt;:8824/api/sess
 <p>With <strong>Tailscale</strong>, run <code>tailscale cert</code> into <code>~/.amux/tls/</code> and restart amux: it then serves the browser-trusted certificate for your ts.net name, so devices on your tailnet see no certificate warning. Steps are in the <a href="/guides/remote-access-tailscale/">Tailscale guide</a>.</p>
 
 <p>To disable TLS: <code>amux serve --no-tls</code></p>
+
+<h2 id="boxes">Boxes</h2>
+
+<p>A box is a private amux in your own Google Cloud project for one goal. It is built the same way as an amux Cloud server (the door, the sign-in, self-updates), gets your settings but none of your workers or secrets, and ends itself. <a href="/demos/boxes/">Watch the demo</a>.</p>
+
+<h3 id="boxes-setup">One-time setup</h3>
+
+<ol>
+<li><strong>A project.</strong> Pick the Google Cloud project boxes run in and set <code>AMUX_BOX_PROJECT</code> for everyone (Scope tab, global) or for one group or worker.</li>
+<li><strong>An account that makes boxes.</strong> Either a gcloud login (<code>AMUX_BOX_ACCOUNT</code>), or, better, a dedicated service account that a credential which never expires acts as (<code>AMUX_BOX_IMPERSONATE</code>). It needs Compute Instance Admin, Service Account Admin and User, IAP-secured Tunnel User, Compute OS Admin Login, Storage Admin and Compute Network Viewer. To let boxes take project roles, give it Project IAM Admin with a condition that limits it to the box role allowlist.</li>
+<li><strong>A private network.</strong> A VPC whose only inbound rule allows TCP 22 from Google's IAP range (35.235.240.0/20) to the tag <code>amux-box</code>, and a Cloud NAT for outbound. Set <code>AMUX_BOX_NETWORK</code> and <code>AMUX_BOX_SUBNET</code>.</li>
+<li><strong>A spend cap.</strong> Set <code>AMUX_BOX_CAP_CHECK</code> to a command that exits non-zero when a new box would pass your limit. It runs before anything is created, with <code>AMUX_BOX_OWNER</code> and <code>AMUX_BOX_USD_DAY</code> set.</li>
+</ol>
+
+<pre><code># Scope tab, global (or ~/.amux/amux.env)
+AMUX_BOX_PROJECT=my-project
+AMUX_BOX_IMPERSONATE=amux-box-provisioner@my-project.iam.gserviceaccount.com
+AMUX_BOX_NETWORK=amux-boxes
+AMUX_BOX_SUBNET=amux-boxes-us-east1
+AMUX_BOX_CAP_CHECK=~/.amux/boxes/cap-check.sh
+AMUX_BOX_FLEET_USD_DAY_MAX=50</code></pre>
+
+<p>Settings resolve like every scoped setting: the process environment, then the worker, its groups, then global. A worker that is already running picks up a change on its next <code>amux box</code> call.</p>
+
+<h3 id="boxes-use">Start one</h3>
+
+<pre><code>amux box quote --size m --ttl 4h          # price first
+amux box up --goal "Label 20,000 articles and push the labels" \
+  --check "test -f ~/labeler/out/labels.parquet" --ttl 4h --size m \
+  --dir ~/data --repo mixpeek/labeler --grant github:mixpeek/labeler:push</code></pre>
+
+<table>
+<thead><tr><th>Flag</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>--goal</code></td><td>What the box is for. Shown on its card and in its receipt.</td></tr>
+<tr><td><code>--check</code></td><td>A shell command run every 5 minutes; exit 0 ends the box. Defaults to <code>AMUX_GOAL_CHECK</code>.</td></tr>
+<tr><td><code>--ttl</code></td><td>The longest it may run (10m to 7d), enforced by Google Cloud, which deletes the machine.</td></tr>
+<tr><td><code>--size</code></td><td><code>xs</code>, <code>s</code>, <code>m</code>, <code>hm</code>, <code>l</code>, a GPU size, or any machine type.</td></tr>
+<tr><td><code>--standard</code></td><td>On-demand instead of spot.</td></tr>
+<tr><td><code>--dir PATH[:DEST]</code></td><td>Send a local folder to <code>~/DEST</code>: git's view of a repository, never a credential-shaped file. Up to 1 GB over the SSH session, larger through a bucket only the box can read, deleted afterwards.</td></tr>
+<tr><td><code>--repo OWNER/NAME[:DEST]</code></td><td>Clone a repository with a read-only token for it.</td></tr>
+<tr><td><code>--grant</code></td><td><code>bucket:NAME:read|write</code>, <code>registry:LOCATION/REPO:read|push</code>, <code>secret:NAME[@PROJECT]</code>, <code>github:OWNER/REPO:read|push</code>, or <code>role:ROLE</code> from the allowlist. Each is removed when the box ends.</td></tr>
+<tr><td><code>--include-key KEY</code></td><td>Copy one setting the allowlist keeps on this machine.</td></tr>
+<tr><td><code>--with-data</code></td><td>Also move CRM, calendar and journal rows. Default: settings only.</td></tr>
+<tr><td><code>--bare</code></td><td>An empty machine with no amux on it.</td></tr>
+</tbody>
+</table>
+
+<h3 id="boxes-manage">Watch and manage</h3>
+
+<pre><code>amux box ls                       # running boxes, time left, cost
+amux box verify &lt;id&gt;              # every security and provider check, pass or fail
+amux box ssh &lt;id&gt; -- 'cd ~/labeler &amp;&amp; git log -1'
+amux box pull &lt;id&gt; labeler/out    # bring results back here
+amux box provision &lt;id&gt; --only files --dir ~/more
+amux box down &lt;id&gt;                # end it now
+amux box receipts                 # hours and cost of every box that ended</code></pre>
+
+<p>The <strong>Box tab</strong> shows each box with its cost, time left and health, and <strong>Open</strong> shows the box's own amux in the tab or its own window. Only the owner can open a box.</p>
+
+<h3 id="boxes-security">What a box gets, and never gets</h3>
+
+<ul>
+<li>No public address. It is reached only through IAP over SSH with OS Login, and amux on it listens on loopback.</li>
+<li>Your model keys and non-secret settings, from an allowlist. Never this machine's other tokens, your workers, their history, schedules, mail or calendar logins.</li>
+<li>Its own service account, holding only the grants you named, deleted with the box.</li>
+<li>Secrets travel over the SSH session, never on a command line or in instance metadata.</li>
+</ul>
+
+<h3 id="boxes-ending">How a box ends</h3>
+
+<p>When its <code>--check</code> passes, when its time limit is reached (Google Cloud deletes it even if amux is down), or after 30 idle minutes. Teardown deletes the machine, its account, every grant and any transfer bucket, and sends the receipt to the worker that started it.</p>
 
 <h2 id="config">Configuration</h2>
 

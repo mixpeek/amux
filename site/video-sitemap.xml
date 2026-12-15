@@ -189,6 +189,17 @@
     </video:video>
   </url>
   <url>
+    <loc>https://amux.io/demos/boxes/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://amux.io/demos/boxes/poster.jpg?v=b4440ba0</video:thumbnail_loc>
+      <video:title>Boxes | amux demo</video:title>
+      <video:description>One command starts a private amux in your own Google Cloud project for one goal. It gets your settings but none of your workers or secrets, the folders and repos you name, and exactly the access you grant. Open it from the Box tab as a full amux. When its done check passes, or its time runs out, it deletes itself and sends you a receipt.</video:description>
+      <video:content_loc>https://amux.io/demos/boxes/demo.mp4?v=b4440ba0</video:content_loc>
+      <video:publication_date>2026-12-14</video:publication_date>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+  <url>
     <loc>https://amux.io/demos/dictation/</loc>
     <video:video>
       <video:thumbnail_loc>https://amux.io/demos/dictation/poster.jpg?v=d1c7a7e1</video:thumbnail_loc>
