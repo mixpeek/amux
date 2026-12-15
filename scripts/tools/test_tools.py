@@ -66,7 +66,9 @@ class Plan(unittest.TestCase):
         for tid, t in self.tools.items():
             self.assertEqual(t["cli_bin"], tid + "-cli")
             self.assertTrue(t["native"] and all(e.startswith(".") for e in t["native"] + t["also"]), tid)
-            self.assertIn("{read}", t["mcp"])
+            # Folder-confined unless the registry says otherwise (an app whose CLI
+            # takes no folder options must not be handed them).
+            self.assertEqual("{read}" in t["mcp"], t["confined"], tid)
 
     def test_newest_release_wins_nightly_included_drafts_skipped(self):
         up = self.at.resolve(self.tools["figcraft"], self.fake_get)

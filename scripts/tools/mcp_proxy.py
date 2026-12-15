@@ -94,6 +94,11 @@ class App:
                 argv.append(rs[0])
             else:
                 argv.append(a)
+        # An app whose CLI takes no folder options (registry "confined": false)
+        # gets its own arguments and nothing more: passing the flags makes it
+        # refuse to start (12-14: FilmCraft, LightCraft, LoopCraft).
+        if "{read}" not in registry_args(self.tid):
+            return argv
         # Every extra root is readable and writable, as the worker's own folder is.
         for extra in rs[1:]:
             argv += ["--automation-read-root", extra, "--automation-write-root", extra]

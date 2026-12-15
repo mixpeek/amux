@@ -42,6 +42,9 @@ def load_registry(path=None):
             "cli_bin": t.get("cli_bin", name + "-cli"),
             "web": t.get("web", d.get("web")),
             "mcp": t.get("mcp", d.get("mcp", [])),
+            # False for an app whose CLI takes no folder options (FilmCraft,
+            # LightCraft, LoopCraft): its own `mcp` arguments, and no folder flags.
+            "confined": t.get("confined", True),
             "bridge": t.get("bridge", d.get("bridge")),
             "native": [e.lower() for e in t.get("native", [])],
             "also": [e.lower() for e in t.get("also", [])],
