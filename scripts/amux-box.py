@@ -12,6 +12,9 @@
     amux box down <id> [--why <text>]
     amux box reap <id>          (run by the box's reaper schedule)
     amux box quote [--size m] [--ttl 4h] [--standard]
+    amux box quote --all [--ttl 4h] [--standard]          (every named size, priced)
+    amux box quote --cpus 8 --ram-gb 32 [--gpu l4] [--ttl 4h] [--standard]
+                                (the machine types that fit, cheapest first, and the one to use)
     amux box receipts
 
 A box ends on whichever comes first:
@@ -118,7 +121,12 @@ def is_gpu(machine: str) -> bool:
 def disk_type(machine: str) -> str:
     return env("AMUX_BOX_DISK_TYPE") or ("hyperdisk-balanced" if family(machine) in HYPERDISK_FAMILIES else "pd-balanced")
 # Catalog name of each machine family's per-vCPU and per-GiB SKUs.
-FAMILY_SKU = {"e2": "E2", "n2": "N2", "n2d": "N2D AMD", "c2d": "C2D AMD", "c3": "C3", "t2d": "T2D AMD", "g4": "G4", "g2": "G2"}
+FAMILY_SKU = {"e2": "E2", "n2": "N2", "n2d": "N2D AMD", "c2d": "C2D AMD", "c3": "C3", "t2d": "T2D AMD", "g4": "G4", "g2": "G2", "a2": "A2", "a3": "A3"}
+# Families whose GPU is billed inside the instance core/ram rates.
+GPU_IN_RATES = {"g4"}
+# machine-types describe's accelerator type -> the catalog's name for it ("Nvidia <name> GPU running in ...").
+GPU_SKU = {"nvidia-l4": "L4", "nvidia-tesla-a100": "Tesla A100", "nvidia-a100-80gb": "Tesla A100 80GB",
+           "nvidia-h100-80gb": "H100 80GB", "nvidia-h100-mega-80gb": "H100 Mega 80GB"}
 COMPUTE_SERVICE = "6F81-5844-456A"
 PRICE_TTL_S = 86400
 HOURS_PER_MONTH = 730
@@ -229,6 +237,9 @@ class Gcloud:
         self.project = env("AMUX_BOX_PROJECT")
         self.zone = env("AMUX_BOX_ZONE", "us-east1-b")
         self.account = env("AMUX_BOX_ACCOUNT")
+        # The last refusal of a read run with check=False. A caller that gets None names this,
+        # never a guess: an impersonation refusal read as "machine type not found" (mxp-presales, 12-15).
+        self.last_error = ""
 
     def base(self):
         out = ["gcloud", "--quiet", f"--project={self.project}"]
@@ -247,6 +258,8 @@ class Gcloud:
             say("dry-run: " + shlex.join(cmd))
             return ""
         r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            self.last_error = " ".join(r.stderr.strip().split())[:900]
         if check and r.returncode != 0:
             # Keep the head and the tail: a multi-zone refusal puts its reason first, and a 600-character
             # tail showed mxp-presales only "... failed: t in another" (2026-12-14).
@@ -260,13 +273,6 @@ class Gcloud:
 
     def token(self):
         return (self.run(["auth", "print-access-token"], mutate=False) or "").strip()
-
-
-def machine_shape(g: Gcloud, machine: str):
-    d = g.json(["compute", "machine-types", "describe", machine, f"--zone={g.zone}"])
-    if not d:
-        return None
-    return d["guestCpus"], d["memoryMb"] / 1024
 
 
 def price_table(g: Gcloud, region: str) -> dict:
@@ -298,9 +304,14 @@ def quote(g: Gcloud, machine: str, spot: bool, disk_gb: int) -> dict:
     """USD an hour from the live catalog, or measured=false with the reason."""
     region = g.zone.rsplit("-", 1)[0]
     fam = machine.split("-", 1)[0]
-    shape = machine_shape(g, machine)
-    if not shape:
+    g.last_error = ""
+    d = g.json(["compute", "machine-types", "describe", machine, f"--zone={g.zone}"])
+    if not d:
+        if g.last_error:
+            print(f"WARN verdict=box_quote_gcloud_refused machine={machine}: {g.last_error}", file=sys.stderr)
+            return {"measured": False, "why_unmeasured": f"gcloud could not describe {machine} in {g.zone}: {g.last_error}"}
         return {"measured": False, "why_unmeasured": f"machine type {machine} not found in {g.zone}"}
+    shape = (d["guestCpus"], d["memoryMb"] / 1024)
     if fam not in FAMILY_SKU:
         return {"measured": False, "why_unmeasured": f"no catalog mapping for machine family {fam}", "vcpus": shape[0], "ram_gb": shape[1]}
     try:
@@ -322,8 +333,24 @@ def quote(g: Gcloud, machine: str, spot: bool, disk_gb: int) -> dict:
         return {"measured": False, "why_unmeasured": f"catalog has no {pre}{name} core/ram or disk SKU in {region}"}
     vcpus, ram_gb = shape
     usd_h = vcpus * core + ram_gb * ram + disk_gb * disk / HOURS_PER_MONTH
-    return {"measured": True, "usd_hour": round(usd_h, 4), "vcpus": vcpus, "ram_gb": ram_gb,
-            "source": f"Cloud Billing catalog, {region}, {'spot' if spot else 'on-demand'}"}
+    # Attached GPUs bill on their own SKU (g2's L4, a2's A100, a3's H100): leaving them out quoted a
+    # g2-standard-8 at 0.32 USD/h against a true 0.88 (mxp-presales, 12-15). G4's rates include its GPU.
+    gpus = []
+    for acc in ([] if fam in GPU_IN_RATES else d.get("accelerators") or []):
+        kind, n = acc.get("guestAcceleratorType", ""), int(acc.get("guestAcceleratorCount") or 0)
+        label = GPU_SKU.get(kind)
+        each = label and (sku(f"Nvidia {label} GPU attached to Spot Preemptible VMs running in ") if spot
+                          else sku(f"Nvidia {label} GPU running in "))
+        if not each:
+            return {"measured": False, "why_unmeasured": f"catalog has no {'spot ' if spot else ''}SKU for {n} x {kind or 'unknown GPU'} on {machine} in {region}",
+                    "vcpus": vcpus, "ram_gb": ram_gb}
+        usd_h += n * each
+        gpus.append(f"{n} x {kind} at {each} USD/h")
+    out = {"measured": True, "usd_hour": round(usd_h, 4), "vcpus": vcpus, "ram_gb": ram_gb,
+           "source": f"Cloud Billing catalog, {region}, {'spot' if spot else 'on-demand'}"}
+    if gpus:
+        out["gpus"] = gpus
+    return out
 
 
 def box_records() -> list:
@@ -589,15 +616,61 @@ def cmd_ui_relay(a):
         threading.Thread(target=pipe, args=(conn,), daemon=True).start()
 
 
+# Machine types `quote --cpus/--ram-gb/--gpu` considers beside the named sizes. Each GPU entry names
+# the GPU it carries, the key --gpu matches.
+SIZE_CANDIDATES = [
+    ("e2-standard-8", ""), ("e2-standard-16", ""), ("n2-standard-4", ""), ("n2-standard-32", ""),
+    ("n2-highmem-4", ""), ("n2-highmem-16", ""), ("n2-highmem-32", ""),
+    ("g2-standard-4", "l4"), ("g2-standard-8", "l4"), ("g2-standard-16", "l4"), ("g2-standard-32", "l4"),
+    ("a2-highgpu-1g", "a100"), ("a2-ultragpu-1g", "a100-80gb"), ("a3-highgpu-1g", "h100"),
+]
+GPU_OF_FAMILY = {"g4": "rtx6000"}
+
+
+def _quote_ttl(q: dict, ttl: str) -> dict:
+    if q.get("measured"):
+        q["usd_for_ttl"] = round(q["usd_hour"] * parse_ttl(ttl) / 3600, 2)
+    return q
+
+
 def cmd_quote(a):
     g = Gcloud()
     if not g.project:
         raise SystemExit("amux box: set AMUX_BOX_PROJECT")
-    machine = SIZES.get(a.size, a.size)
-    q = quote(g, machine, not a.standard, int(env("AMUX_BOX_DISK_GB", "50")))
-    if q.get("measured"):
-        q["usd_for_ttl"] = round(q["usd_hour"] * parse_ttl(a.ttl) / 3600, 2)
-    say(json.dumps({"machine": machine, **q}))
+    spot, disk = not a.standard, int(env("AMUX_BOX_DISK_GB", "50"))
+    sizing = a.cpus or a.ram_gb or a.gpu
+    if not (a.all or sizing):
+        machine = SIZES.get(a.size, a.size)
+        say(json.dumps({"machine": machine, **_quote_ttl(quote(g, machine, spot, disk), a.ttl)}))
+        return
+    named = {m: n for n, m in SIZES.items()}
+    pool = [(m, GPU_OF_FAMILY.get(family(m), "")) for m in SIZES.values()]
+    if sizing:
+        pool += [c for c in SIZE_CANDIDATES if c[0] not in named]
+    want_gpu = (a.gpu or "").lower()
+    rows, skipped = [], []
+    for machine, gpu in pool:
+        if sizing and want_gpu and gpu != want_gpu:
+            continue
+        if sizing and not want_gpu and gpu:
+            continue  # a CPU job is never sized onto a GPU machine
+        q = _quote_ttl(quote(g, machine, spot, disk), a.ttl)
+        row = {"machine": machine, "size": named.get(machine, ""), "gpu": gpu, **q}
+        if sizing and q.get("vcpus") is not None and (q["vcpus"] < (a.cpus or 0) or q["ram_gb"] < (a.ram_gb or 0)):
+            continue
+        (rows if q.get("measured") else skipped).append(row)
+    rows.sort(key=lambda r: r["usd_hour"])
+    out = {"spot": spot, "ttl": a.ttl, "quotes": rows, "unmeasured": skipped}
+    if sizing:
+        out["need"] = {"cpus": a.cpus, "ram_gb": a.ram_gb, "gpu": want_gpu}
+        pick = rows[0] if rows else None
+        out["recommended"] = pick and {"machine": pick["machine"], "size": pick["size"] or pick["machine"],
+                                       "usd_hour": pick["usd_hour"], "usd_for_ttl": pick.get("usd_for_ttl")}
+        # A sizing that finds nothing says why: no fit at all, or fits whose price could not be read.
+        verdict = "box_quote_sized" if pick else ("box_quote_unpriced" if skipped else "box_quote_no_fit")
+        print(f"verdict={verdict} need=cpus:{a.cpus or 0},ram_gb:{a.ram_gb or 0},gpu:{want_gpu or '-'} "
+              f"priced={len(rows)} unmeasured={len(skipped)} pick={pick['machine'] if pick else '-'}", file=sys.stderr)
+    say(json.dumps(out))
 
 
 def cmd_up(a):
@@ -2782,6 +2855,10 @@ def main(argv=None):
     qp.add_argument("--size", default="m")
     qp.add_argument("--ttl", default="4h")
     qp.add_argument("--standard", action="store_true")
+    qp.add_argument("--all", action="store_true", help="quote every named size")
+    qp.add_argument("--cpus", type=int, default=0, help="size a box: at least this many vCPUs")
+    qp.add_argument("--ram-gb", type=float, default=0, help="size a box: at least this much memory")
+    qp.add_argument("--gpu", default="", help="size a box: l4, a100, a100-80gb, h100 or rtx6000")
     for name in ("reap", "down"):
         sp = sub.add_parser(name)
         sp.add_argument("id")

@@ -16,7 +16,16 @@ cat > "$T/bin/gcloud" <<'EOF'
 #!/usr/bin/env bash
 echo "gcloud $*" >> "$FAKE_LOG"
 case "$*" in
-  *"machine-types describe"*) echo '{"guestCpus": 8, "memoryMb": 32768}' ;;
+  *"machine-types describe"*)
+    [[ -n "${FAKE_MT_REFUSE:-}" ]] && { echo "ERROR: (gcloud.compute.machine-types.describe) PERMISSION_DENIED: Failed to impersonate [amux-box-provisioner@p1]" >&2; exit 1; }
+    if [[ -n "${FAKE_MT_JSON:-}" ]]; then echo "$FAKE_MT_JSON"
+    elif [[ -n "${FAKE_MT_BY_NAME:-}" ]]; then python3 -c 'import json, re, sys
+m = next(a for a in sys.argv[1:] if re.match(r"^[a-z][a-z0-9]*-[a-z]+-", a))
+n = int(re.findall(r"\d+", m.split("-")[-1])[0]); fam = m.split("-")[0]
+d = {"guestCpus": n * (12 if fam == "a2" else 1) if fam != "a2" else 12, "memoryMb": n * (8 if "highmem" in m else 4) * 1024}
+if fam == "g2": d["accelerators"] = [{"guestAcceleratorCount": 1, "guestAcceleratorType": "nvidia-l4"}]
+print(json.dumps(d))' $*
+    else echo '{"guestCpus": 8, "memoryMb": 32768}'; fi ;;
   *"auth print-access-token"*) echo tok ;;
   *"instances describe"*)
     st=$(cat "$FAKE_STATE" 2>/dev/null)
@@ -176,7 +185,13 @@ json.dump({"Spot Preemptible N2 Instance Core running in Americas": 0.02, "Spot 
            "N2 Instance Core running in Americas": 0.0316, "N2 Instance Ram running in Americas": 0.0042, "Balanced PD Capacity": 0.1,
            # G4 is named by region, not "Americas" (catalog, 12-14).
            "Spot Preemptible G4 Instance Core running in South Carolina": 0.01396, "Spot Preemptible G4 Instance Ram running in South Carolina": 0.001677,
-           "Hyperdisk Balanced Capacity in South Carolina": 0.09}, open(sys.argv[1], "w"))
+           "Hyperdisk Balanced Capacity in South Carolina": 0.09,
+           # G2 bills its L4 on a separate SKU (catalog, 12-15).
+           "G2 Instance Core running in Americas": 0.02499, "G2 Instance Ram running in Americas": 0.00293,
+           "Spot Preemptible G2 Instance Core running in Americas": 0.01, "Spot Preemptible G2 Instance Ram running in Americas": 0.001,
+           "Nvidia L4 GPU running in Americas": 0.56, "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas": 0.3352,
+           "Commitment v1: Nvidia L4 GPU running in Americas for 3 Years": 0.252,
+           "Spot Preemptible A2 Instance Core running in Americas": 0.019, "Spot Preemptible A2 Instance Ram running in Americas": 0.0025}, open(sys.argv[1], "w"))
 EOF
 # Sections 1 to 10 exercise the cloud side, so their boxes are bare; the host cases come after.
 up_host() { : > "$T/log"; : > "$FAKE_STDIN"; : > "$FAKE_ACCT"; : > "$FAKE_MOVE"; python3 "$BOX" up --goal "run the bench, then stop" --ttl 4h --size m --grant bucket:b1:read --grant registry:us-east1/r1:push --owner bench-lane "$@" > "$T/out" 2>&1 && echo 0 > "$T/rc" || echo $? > "$T/rc"; }
@@ -197,6 +212,35 @@ create=$(grep "instances create" "$T/log")
 ok "a cpu box keeps pd-balanced, live migration and Debian" \
   '[[ "$create" == *"--boot-disk-type=pd-balanced"* && "$create" != *"maintenance-policy"* && "$create" == *"debian-12"* ]]'
 ok "the startup script reports whether the GPU driver loaded" 'grep -q "verdict=box_gpu_ready" "$BOX" && grep -q "verdict=box_gpu_missing" "$BOX"'
+
+# Quote (mxp-presales, 12-15): a refused describe says what gcloud said, never "not found",
+# and an attached GPU is priced on its own SKU.
+FAKE_MT_REFUSE=1 python3 "$BOX" quote --size m > "$T/q" 2>&1 || true
+ok "a refused describe names gcloud's error, not a missing machine type" \
+  'grep -q "PERMISSION_DENIED: Failed to impersonate" "$T/q" && ! grep -q "not found in" "$T/q" && grep -q "verdict=box_quote_gcloud_refused" "$T/q"'
+L4='{"guestCpus": 8, "memoryMb": 32768, "accelerators": [{"guestAcceleratorCount": 1, "guestAcceleratorType": "nvidia-l4"}]}'
+FAKE_MT_JSON="$L4" python3 "$BOX" quote --size g2-standard-8 --standard > "$T/q" 2>&1 || true
+ok "an on-demand g2-standard-8 includes its L4 (0.56 USD/h)" \
+  'python3 -c "import json,sys; q=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]); assert q[\"measured\"] and abs(q[\"usd_hour\"]-(8*0.02499+32*0.00293+0.56+50*0.1/730))<1e-3, q; assert \"1 x nvidia-l4\" in q[\"gpus\"][0]" "$T/q"'
+FAKE_MT_JSON="$L4" python3 "$BOX" quote --size g2-standard-8 > "$T/q" 2>&1 || true
+ok "a spot g2-standard-8 adds the spot L4 SKU, not a commitment price" \
+  'python3 -c "import json,sys; q=json.loads(open(sys.argv[1]).read().strip().splitlines()[-1]); assert q[\"measured\"] and abs(q[\"usd_hour\"]-(8*0.01+32*0.001+0.3352+50*0.1/730))<1e-3, q" "$T/q"'
+FAKE_MT_JSON='{"guestCpus": 12, "memoryMb": 87040, "accelerators": [{"guestAcceleratorCount": 1, "guestAcceleratorType": "nvidia-tesla-a100"}]}' \
+  python3 "$BOX" quote --size a2-highgpu-1g > "$T/q" 2>&1 || true
+ok "a GPU with no SKU in the catalog is unmeasured, never quoted without it" \
+  'grep -q "\"measured\": false" "$T/q" && grep -q "nvidia-tesla-a100" "$T/q"'
+FAKE_MT_BY_NAME=1 python3 "$BOX" quote --cpus 8 --ram-gb 32 --standard --ttl 10h > "$T/q" 2>&1 || true
+ok "sizing a CPU job picks the cheapest priced fit, never a GPU machine" \
+  'python3 -c "import json,sys; q=json.loads([l for l in open(sys.argv[1]) if l.startswith(\"{\")][-1]); r=q[\"recommended\"]; assert r[\"machine\"]==\"n2-standard-8\" and r[\"size\"]==\"m\", q; assert not any(x[\"gpu\"] for x in q[\"quotes\"]); assert all(x[\"vcpus\"]>=8 and x[\"ram_gb\"]>=32 for x in q[\"quotes\"]); assert r[\"usd_for_ttl\"]==round(r[\"usd_hour\"]*10,2)" "$T/q" && grep -q "verdict=box_quote_sized" "$T/q"'
+FAKE_MT_BY_NAME=1 python3 "$BOX" quote --gpu l4 --cpus 8 --standard > "$T/q" 2>&1 || true
+ok "sizing an L4 job picks the smallest g2 that fits, its GPU priced in" \
+  'python3 -c "import json,sys; q=json.loads([l for l in open(sys.argv[1]) if l.startswith(\"{\")][-1]); r=q[\"recommended\"]; assert r[\"machine\"]==\"g2-standard-8\", q; assert r[\"usd_hour\"]>0.56" "$T/q"'
+FAKE_MT_BY_NAME=1 python3 "$BOX" quote --gpu h100 > "$T/q" 2>&1 || true
+ok "sizing that finds no priced fit says so and recommends nothing" \
+  'grep -qE "verdict=box_quote_(unpriced|no_fit)" "$T/q" && grep -q "\"recommended\": null" "$T/q"'
+FAKE_MT_BY_NAME=1 python3 "$BOX" quote --all > "$T/q" 2>&1 || true
+ok "quote --all prices every named size or names why not" \
+  'python3 -c "import json,sys; q=json.loads([l for l in open(sys.argv[1]) if l.startswith(\"{\")][-1]); n=len(q[\"quotes\"])+len(q[\"unmeasured\"]); assert n==9, n; assert any(x[\"size\"]==\"m\" for x in q[\"quotes\"])" "$T/q"'
 
 
 # 1. Over its cap: refused before anything exists.
