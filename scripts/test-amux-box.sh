@@ -549,7 +549,7 @@ os.environ["AMUX_BOX_REPO"] = sys.argv[2]
 spec = importlib.util.spec_from_file_location("installed_box", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 h = m.modal_helper()
 root = os.path.dirname(os.path.dirname(h))
-want = subprocess.run(["git", "-C", sys.argv[2], "show", "origin/main:scripts/amux-box-modal.py"], capture_output=True).stdout
+want = m.repo_bytes("scripts/amux-box-modal.py")   # origin/main when the checkout has it, else the file
 print("helper", h, "same_as_main", open(h, "rb").read() == want,
       "entry", os.path.exists(os.path.join(root, "cloud/modal/box-entry.sh")), "door", os.path.exists(os.path.join(root, "cloud/desktop/door.py")))
 PY
