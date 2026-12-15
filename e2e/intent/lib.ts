@@ -26,7 +26,7 @@ export async function deliveredSends(request: APIRequestContext): Promise<number
 }
 
 /** A new person lands in Chat, a tab in the normal tab bar, with only Chat
- * and "Everything else" showing. Ideas and what is coming up are sections of Chat. */
+ * and More showing. Ideas and what is coming up are sections of Chat. */
 export async function openHome(page: Page) {
   await page.goto('/');
   await expect(page.locator('#home-view')).toBeVisible({ timeout: 20_000 });
@@ -38,7 +38,7 @@ export async function openHome(page: Page) {
   await expect(page.locator('#tab-sessions'), 'the worker tabs are hidden for a new person').toBeHidden();
   await expect(page.locator('#tab-board')).toBeHidden();
   await expect(page.locator('.tab-customize-wrap'), 'the tab list names every worker tab').toBeHidden();
-  // "Everything else" ends the bar: the way out comes after Chat.
+  // More ends the bar: the way to the rest comes after Chat.
   const visible = await page.locator('.tab-bar > button').evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.id));
   expect(visible.at(-1), `tab order: ${visible.join(', ')}`).toBe('tab-everything');
   // The list (owner's mockup, 2026-11-15): a greeting, the ask box, then the sections.

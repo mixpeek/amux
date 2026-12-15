@@ -3348,6 +3348,12 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_homeBootChoice": {
+      "kind": "command._homeBootChoice",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_homeCardOutcomes": {
       "kind": "command._homeCardOutcomes",
       "feedback_required": true,
@@ -3374,12 +3380,6 @@
     },
     "_homeSetPane": {
       "kind": "command._homeSetPane",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_homeShowEverything": {
-      "kind": "command._homeShowEverything",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -4358,6 +4358,12 @@
     },
     "_mlSignedIn": {
       "kind": "command._mlSignedIn",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_moreChoose": {
+      "kind": "command._moreChoose",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7016,6 +7022,24 @@
     },
     "_tabsDisplaySet": {
       "kind": "command._tabsDisplaySet",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tabsShowAdd": {
+      "kind": "command._tabsShowAdd",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tabsShowAll": {
+      "kind": "command._tabsShowAll",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_tabsShownSave": {
+      "kind": "command._tabsShownSave",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

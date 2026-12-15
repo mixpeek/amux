@@ -12144,7 +12144,7 @@ html.boot-peek-pending #session-view, html.boot-peek-pending .tab-bar-outer, htm
    its conversation instead (_homeHeldDraftHtml). */
 body.intent-simple .header-row, body.intent-simple #no-apikey-banner, body.intent-simple #chrome-tabs-bar,
 body.intent-simple #email-approvals-banner { display: none !important; }
-body.intent-simple .tab-bar > button:not(#tab-home):not(#tab-everything) { display: none !important; }
+body.intent-simple .tab-bar > button:not(#tab-home):not(#tab-everything):not(.tab-shown) { display: none !important; }
 body:not(.intent-simple) #tab-everything { display: none; }
 body.intent-simple .tab-customize-wrap { display: none !important; }
 body.intent-simple .tab-bar-outer { padding-top: env(safe-area-inset-top); }
@@ -12875,3 +12875,14 @@ body.view-outbound #email-approvals-banner { display: none !important; }
   .sc-term { min-height:200px; }
 }
 
+
+/* More: the tabs a person can add to the bar in simple mode (_moreOpen). */
+.more-dialog { max-width: 520px; }
+.more-list { display: flex; flex-direction: column; gap: var(--space-1); }
+.more-group { margin: var(--space-3) 0 var(--space-1); font-size: var(--fs-sm); color: var(--dim); font-weight: 600; }
+.more-group:first-child { margin-top: 0; }
+.more-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--text); text-align: left; cursor: pointer; }
+.more-row:hover, .more-row:focus-visible { border-color: var(--accent); }
+.more-name { font-weight: 600; }
+.more-row, .more-row .ui-help { height: auto; white-space: normal; overflow: visible; }

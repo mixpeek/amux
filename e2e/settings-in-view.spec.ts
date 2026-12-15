@@ -19,8 +19,8 @@ async function open(page: Page, n: number) {
   await page.route(/\/api\/email\/approvals(?:\?.*)?$/, r => r.fulfill({ json: { pending: Array.from({ length: n }, (_, i) => held(i)) } }));
   await page.route(/\/api\/grants(?:\?.*)?$/, r => r.fulfill({ json: { pending: [] } }));
   await page.goto('/');
-  await page.waitForFunction(() => typeof (window as any)._approvalsRefresh === 'function' && typeof (window as any)._homeShowEverything === 'function');
-  await page.evaluate(() => (window as any)._homeShowEverything());
+  await page.waitForFunction(() => typeof (window as any)._approvalsRefresh === 'function' && typeof (window as any)._homeSimple === 'function');
+  await page.evaluate(() => { (window as any)._homeSimple(false); (window as any).switchView('sessions'); });   // the full workspace for this visit
   await page.evaluate(() => (window as any)._approvalsRefresh());
   await expect(page.locator('#email-approvals-banner')).toBeVisible();
 }

@@ -14569,7 +14569,123 @@ window.addEventListener('resize', () => { if (activeView === 'home') _homeFit();
 // Simple mode (a new person): only Chat in the tab bar.
 // "Everything else" shows every tab for this visit.
 function _homeSimple(on) { document.body.classList.toggle('intent-simple', !!on); }
-function _homeShowEverything() { _homeSimple(false); switchView('sessions'); }
+// PROGRESSIVE TABS (owner, 2026-12-15: "progressive disclosure so don't show
+// all tabs at once, make it so it's not overwhelming"). A new person starts
+// with Chat alone. A tab joins the bar when it is used (opened from More, a
+// link, a notification) or when the person has something in it (a worker of
+// their own), and stays. More lists the rest, one line each, with a way to
+// show every tab. Kept on the server (pref tabs_shown) so it follows the
+// person across devices; "Show every tab" leaves simple mode for good
+// (pref home=fleet), where Settings > Tabs hides any of them.
+let _tabsShown = new Set((() => { try { return JSON.parse(localStorage.getItem('amux_tabs_shown') || '[]'); } catch (e) { return []; } })());
+const _TAB_ABOUT = {
+  sessions: 'Your workers: each one is an AI agent with its own folder and memory',
+  messages: 'Talk with workers and people, in channels and direct messages',
+  files: 'Browse, open and edit the files on this machine',
+  calendar: 'Events, reminders and what is coming up',
+  board: 'Tasks and their progress, as cards',
+  tasks: 'Your own to-dos',
+  scheduler: 'Run a worker or a command on a schedule',
+  scratchpad: 'A quick note that syncs everywhere',
+  craft: 'Design, video, document and audio apps that workers can use too',
+  draw: 'Sketch and diagram',
+  record: 'Record a meeting or a screen and get notes',
+  dictation: 'Speak instead of typing',
+  photos: 'Your photos and images',
+  pages: 'Apps and pages you have published or shared',
+  email: 'Your inbox, and messages waiting for your approval',
+  calls: 'Phone calls made for you',
+  crm: 'People and companies you work with',
+  outbound: 'Outreach waiting for your approval before it goes out',
+  social: 'Posts for your social accounts',
+  connectors: 'Connect your accounts: Gmail, Slack, GitHub and more',
+  groups: 'Group workers so they share settings and can talk',
+  skills: 'Reusable instructions workers can follow',
+  usage: 'What your workers cost and how much they use',
+  cost: 'Spend by worker and by day',
+  logs: 'What happened, and errors to look at',
+};
+const _TAB_GROUPS = [
+  ['Start here', ['sessions', 'messages', 'files', 'calendar']],
+  ['Plan and track', ['board', 'tasks', 'scheduler', 'scratchpad']],
+  ['Make things', ['craft', 'draw', 'record', 'dictation', 'photos', 'pages']],
+  ['Reach people', ['email', 'calls', 'crm', 'outbound', 'social']],
+  ['Set up', ['connectors', 'groups', 'skills']],
+  ['Watch and measure', ['usage', 'cost', 'logs']],
+];
+function _tabsShownApply() {
+  document.querySelectorAll('.tab-bar > button[id^="tab-"]').forEach(b => b.classList.toggle('tab-shown', _tabsShown.has(b.id.slice(4))));
+}
+function _tabsShownSave() {
+  const json = JSON.stringify([..._tabsShown]);
+  try { localStorage.setItem('amux_tabs_shown', json); } catch (e) { console.warn('[tabs] storage unwritable', e); }
+  fetch(API + '/api/prefs', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: 'tabs_shown', value: json }) })
+    .catch(e => console.warn('[tabs] shown tabs not saved', e));
+}
+// The server's list wins over this device's (another device may have added one).
+async function _tabsShownLoad() {
+  try {
+    const d = await (await fetch(API + '/api/prefs?key=tabs_shown', { headers: _authHeaders() })).json();
+    if (d && typeof d.value === 'string' && d.value) {
+      _tabsShown = new Set(JSON.parse(d.value));
+      try { localStorage.setItem('amux_tabs_shown', d.value); } catch (e) { console.warn('[tabs] storage unwritable', e); }
+    }
+  } catch (e) { console.warn('[tabs] shown tabs not loaded', e); }
+  _tabsShownApply();
+}
+// A tab the person reaches joins the bar (simple mode only; home and More are always there).
+function _tabsShowAdd(id) {
+  if (!id || id === 'home' || id === 'everything' || _tabsShown.has(id) || !document.getElementById('tab-' + id)) return;
+  _tabsShown.add(id);
+  _tabsShownApply();
+  _tabsShownSave();
+  try { amuxTrack('tab_revealed', { tab: id, n: _tabsShown.size }); } catch (e) { console.warn('[tabs] beacon not sent', e); }
+}
+function _tabVisible(id) {
+  if (!document.body.classList.contains('intent-simple')) return true;
+  return id === 'home' || _tabsShown.has(id);
+}
+function _homeShowEverything() { _moreOpen(); }
+function _moreOpen() {
+  if (document.getElementById('more-dialog')) return;
+  const label = id => { const b = document.querySelector('#tab-' + id + ' .tab-lbl'); return b ? b.textContent.trim() : id; };
+  const listed = new Set();
+  let rows = '';
+  for (const [title, ids] of _TAB_GROUPS) {
+    const here = ids.filter(id => document.getElementById('tab-' + id) && !_tabsShown.has(id));
+    here.forEach(id => listed.add(id));
+    if (!here.length) continue;
+    rows += '<h4 class="more-group">' + esc(title) + '</h4>' + here.map(id =>
+      '<button type="button" class="more-row" data-tab="' + esc(id) + '" onclick="_moreChoose(\'' + esc(id) + '\')">'
+      + '<span class="more-name">' + esc(label(id)) + '</span><span class="ui-help">' + esc(_TAB_ABOUT[id] || '') + '</span></button>').join('');
+  }
+  const rest = [...document.querySelectorAll('.tab-bar > button[id^="tab-"]')].map(b => b.id.slice(4))
+    .filter(id => id !== 'home' && id !== 'everything' && !listed.has(id) && !_tabsShown.has(id));
+  const overlay = document.createElement('div');
+  overlay.id = 'more-dialog'; overlay.className = 'modal-overlay active';
+  overlay.innerHTML = '<section class="modal more-dialog" role="dialog" aria-modal="true" aria-labelledby="more-title">'
+    + '<header class="modal-header"><div><h3 id="more-title">Add to your bar</h3><p class="ui-help">Pick what you need. It stays in your bar; nothing else changes.</p></div>'
+    + '<button class="modal-close" aria-label="Close" onclick="_moreClose()">×</button></header>'
+    + '<div class="modal-body more-list">' + (rows || '<p class="ui-help">Everything in this list is already in your bar.</p>') + '</div>'
+    + '<footer class="modal-footer"><span class="ui-help">' + (rest.length ? rest.length + ' more for advanced use.' : '') + '</span>'
+    + '<button class="btn" onclick="_tabsShowAll()">Show every tab</button></footer></section>';
+  overlay.addEventListener('click', e => { if (e.target === overlay) _moreClose(); });
+  overlay.addEventListener('keydown', e => { if (e.key === 'Escape') _moreClose(); });
+  document.body.appendChild(overlay);
+  overlay.querySelector('.modal-close').focus();
+}
+function _moreClose() { document.getElementById('more-dialog')?.remove(); }
+function _moreChoose(id) { _moreClose(); _tabsShowAdd(id); switchView(id); }
+// Leaves simple mode for good: every tab, the header, Settings > Tabs to hide any.
+function _tabsShowAll() {
+  _moreClose();
+  try { localStorage.setItem('amux_home_choice', 'fleet'); } catch (e) { console.warn('[tabs] storage unwritable', e); }
+  fetch(API + '/api/prefs', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: 'home', value: 'fleet' }) })
+    .catch(e => console.warn('[tabs] home choice not saved', e));
+  _homeSimple(false);
+  switchView('sessions');
+  showToast('Every tab is in your bar. Settings, Tabs hides any of them.');
+}
 // Every 2s while an open request is still being worked on, else every 4s.
 function _homeEnsureTimer() {
   if (_home.timer) return;
@@ -15269,6 +15385,18 @@ async function _homeBootChoice() {
   for (let i = 0; i < 6 && !r.ok; i++) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); r = await _homeJson('/api/intent/home'); }
   if (r.ok && r.v.home) { choice = r.v.home; try { localStorage.setItem('amux_home_choice', choice); } catch (e) { console.warn('[home] storage unwritable', e); } }
   _homeSimple(choice === 'intent');
+  if (choice === 'intent') {
+    await _tabsShownLoad();
+    // A worker of their own: Workers joins the bar.
+    if (r.ok && (r.v.workers_counted || 0) > 0) _tabsShowAdd('sessions');
+    // A restored screen whose tab is not in the bar would leave them on a
+    // page they cannot see the way back to: Chat instead.
+    if (typeof activeView !== 'undefined' && !_tabVisible(activeView) && !peekSession) {
+      // A link they followed names what they asked for: its tab joins the bar.
+      if (window._amuxBootDeeplink) _tabsShowAdd(activeView);
+      else { try { switchView('home'); } catch (e) { console.warn('[home] could not open Home', e); } }
+    }
+  }
   document.documentElement.classList.remove('boot-home-pending');
   // Settled after the caller's switch (a microtask later): the first-run tour
   // waits on this, so it never opens over a Home about to appear.
@@ -51253,6 +51381,10 @@ function switchView(view) {
   // The Projects tab is removed; a saved #view=projects lands on the Board,
   // where new work starts, instead of a blank screen.
   if (view === 'projects') view = 'board';
+  // Simple mode: a tab the person reaches (a link, a notification, More)
+  // joins their bar and stays. Only once the boot has settled, so restoring a
+  // saved screen never adds a tab by itself (see _homeBootChoice).
+  if (window._homeChoiceSettled && document.body.classList.contains('intent-simple')) _tabsShowAdd(view);
   _navVisit('view', view, ((document.querySelector('[id^="tab-"][onclick*="switchView(\'' + view + '\')"]') || {}).textContent || view)
     .replace(/[^\p{L}\p{N} &'-]/gu, ' ').replace(/\s+/g, ' ').trim());
   // Explicit navigation supersedes a pending restore of an older worker.
@@ -70213,6 +70345,7 @@ function _restoreScreen(bootHash) {
   const _bootHash = typeof bootHash === 'string' ? bootHash : location.hash;
   const _hasDeeplink = _DEEPLINK_HASH_RE.test(_bootHash)
                      || /[?&]view=/.test(location.search);
+  window._amuxBootDeeplink = _hasDeeplink;   // _homeBootChoice: a link adds its tab, a restore does not
   // A link names the screen: Home is not being decided.
   if (_hasDeeplink) window._homeChoiceSettled = true;
   // Simple mode is who she is, not which screen opens: applied on every load,

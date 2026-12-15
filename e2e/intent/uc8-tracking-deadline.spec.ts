@@ -37,6 +37,10 @@ test('a to-do is a card on her board, listed in Goals, and Done closes it', asyn
   expect(card.owner_type, 'hers, so nothing dispatches it').toBe('human');
   // Goals was its own tab; an old link to it lands in Chat, where it lives now.
   await page.locator('#tab-everything').click();
+  await page.locator('#more-dialog .more-row[data-tab="sessions"]').click();   // More: add Workers to the bar
+  // The shown tabs are this server's, shared with the other intent specs: put it back.
+  await page.evaluate(() => fetch('/api/prefs', { method: 'POST', headers: (window as any)._authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: 'tabs_shown', value: '[]' }) }));
+  await page.evaluate(() => localStorage.removeItem('amux_tabs_shown'));
   await expect(page.locator('#home-view')).toBeHidden();
   await page.goto('/#view=goals');
   await expect(page.locator('#home-view'), 'a saved Goals link opens Chat').toBeVisible({ timeout: 20_000 });
