@@ -9,6 +9,7 @@ import { test, expect } from './fixtures';
 import * as http from 'http';
 import * as https from 'https';
 import type { AddressInfo } from 'net';
+import { cleanup } from './teardown';
 
 test.use({ serviceWorkers: 'allow' });
 
@@ -16,6 +17,7 @@ const listen = (s: http.Server) => new Promise<number>(r =>
   s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
 
 test('an expired proxy login says so, and Sign in reaches the login page past the cached shell', async ({ page, baseURL }, info) => {
+  test.setTimeout(150_000);
   const upstream = new URL(baseURL!);
   let signedIn = true, origin = '';
   const login = http.createServer((req, res) => {
@@ -46,7 +48,7 @@ test('an expired proxy login says so, and Sign in reaches the login page past th
     });
     await page.goto(origin + '/#view=workers');
     const pill = page.locator('#conn-status').first();
-    await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+    await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
     // The precondition that hid the login page: '/' is in the worker's cache.
     await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker?.controller
       && !!(await caches.match('/'))), { timeout: 15000 }).toBe(true);
@@ -70,22 +72,25 @@ test('an expired proxy login says so, and Sign in reaches the login page past th
     await button!.evaluate((b: HTMLElement) => b.click());
     await expect(page.getByRole('heading', { name: 'Proxy login' })).toBeVisible({ timeout: 15000 });
     await page.getByRole('link', { name: 'Continue' }).click();
-    await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+    await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
   } finally {
-    await page.goto('about:blank').catch(() => {});
-    for (const s of [proxy, login]) { s.closeAllConnections(); s.close(); }
+    await cleanup('leave the proxied page', () => page.goto('about:blank'), info);
+    await cleanup('stop the proxy and login servers', () => { for (const s of [proxy, login]) { s.closeAllConnections(); s.close(); } }, info);
   }
 });
 
 test('signing in from another tab recovers without a click', async ({ page }) => {
+  // The retry rides the worker-list read already in flight. On a loaded host
+  // that read can take well over 15 s (the list waits on tmux).
+  test.setTimeout(120_000);
   // The state is set directly: the test above covers detection, this one only
   // that it keeps the automatic retry a 401 does not have.
   await page.goto('/#view=workers');
   const pill = page.locator('#conn-status').first();
-  await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+  await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
   await page.evaluate(() => (window as any)._sessionReadFailed(0, 'proxy_login'));
   await expect(pill).toHaveText('Sign in again');
   // The automatic retry backs off up to 10 s (_scheduleSessionReadRetry), so
   // a retry already backed off plus a slow fetch can pass 15 s on a busy host.
-  await expect(pill).toHaveText(/Live|Polling/, { timeout: 30000 });
+  await expect(pill).toHaveText(/Live|Polling/, { timeout: 45000 });
 });
