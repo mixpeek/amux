@@ -987,6 +987,15 @@ pub(crate) fn resolve_rel_candidates(
             break;
         }
     }
+    // NOTHING EXISTS YET: most often a file the worker says it is about to write
+    // ("When the results are in, I'll write research/mvs/community-stack/RESULTS-ROUND2.md",
+    // printed from /Users/ethan/Dev/mixpeek/research). The blind cwd join doubled `research` into
+    // a folder that does not exist, and the viewer showed that path. The file will land in a folder
+    // that exists, so the first candidate whose parent exists is the honest guess (owner, 2026-12-15:
+    // "Often gets these paths wrong").
+    if let Some(guess) = tried.iter().find(|t| Path::new(t.as_str()).parent().is_some_and(exists)) {
+        return (guess.clone(), false, tried);
+    }
     (tried[0].clone(), false, tried)
 }
 
@@ -3522,6 +3531,23 @@ mod tests {
         assert_eq!(normalize_printed_rel("\u{2026}/parity/x.py", None), "parity/x.py");
         assert_eq!(normalize_printed_rel("../x.md", None), "../x.md");
         assert_eq!(normalize_printed_rel("a/b.md", None), "a/b.md");
+    }
+
+    #[test]
+    fn a_not_yet_written_file_resolves_into_the_folder_that_exists_not_a_doubled_one() {
+        // Printed from <repo>/research as a repo-relative path to a file not written yet.
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        std::fs::create_dir_all(repo.join("research/mvs/community-stack")).unwrap();
+        let cwd = repo.join("research");
+        let exists = |p: &Path| p.exists();
+        let (resolved, found, tried) =
+            resolve_rel_candidates(&cwd.display().to_string(), "research/mvs/community-stack/RESULTS-ROUND2.md", &exists);
+        assert!(!found);
+        assert_eq!(resolved, repo.join("research/mvs/community-stack/RESULTS-ROUND2.md").display().to_string(), "{tried:?}");
+        // CONTROL: with no existing folder anywhere, the cwd join stays the answer.
+        let (blind, _, _) = resolve_rel_candidates(&cwd.display().to_string(), "nowhere/at/all.md", &exists);
+        assert_eq!(blind, cwd.join("nowhere/at/all.md").display().to_string());
     }
 
     #[test]
