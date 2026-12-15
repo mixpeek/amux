@@ -28286,7 +28286,14 @@ async fn dispatch_named(
     // env file back if it cannot — so promoting no longer ships a route that
     // mints sessions `/api/workers` cannot see. Reversing this order re-opens
     // the defect; the doc records the same ordering.
-    const NATIVE_ONLY_HERE: [&str; 3] = ["peek", "send", "duplicate"];
+    //
+    // `steer` joins on the same rule as `send`: `/api/workers/{id}/steer`
+    // resolves its target and calls the same `steer_history_verb` and
+    // `steer_mutate` this dispatcher does, and the SPA steers from five call
+    // sites, all `/api/sessions/<name>/steer`. Without it a store-managed
+    // worker answered 501 to the dashboard's steer and to Converse's
+    // tell_worker(via steer) and the MCP ask tool (land review, 12-15).
+    const NATIVE_ONLY_HERE: [&str; 4] = ["peek", "send", "duplicate", "steer"];
     if !NATIVE_ONLY_HERE.contains(&action.as_str()) {
         let worker_name = name.clone();
         let is_rust_worker = match state
@@ -50282,6 +50289,50 @@ Enter to select \u{00b7} \u{2191}/\u{2193} to navigate \u{00b7} Esc to cancel\n\
             assert_eq!(st, StatusCode::NOT_IMPLEMENTED, "{path} -> {v}");
             assert_eq!(v["hint"], json!("/api/workers/hw"), "{path}");
         }
+    }
+
+    /// The dashboard, Converse and the MCP ask tool all steer through this spelling.
+    #[tokio::test]
+    async fn a_store_managed_worker_is_steered_through_the_sessions_spelling() {
+        use crate::db::queries::WorkerRow;
+        use crate::db::WriteOutcome;
+        use amux_core::provider::ProviderId;
+        use amux_core::session::BackendId;
+        use amux_core::worker::WorkerConfig;
+
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("sessions")).unwrap();
+        std::fs::write(home.path().join("sessions/managed.env"), "CC_DIR=\"/tmp\"\n").unwrap();
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let (state, _dir) = state();
+        let config = WorkerConfig {
+            worker_type: Default::default(),
+            display_name: "managed".into(),
+            name_aliases: vec![],
+            cwd: "/tmp".into(),
+            provider: ProviderId::new("claude"),
+            model: Some("sonnet".into()),
+            backend: BackendId::from("tmux"),
+            environment: Default::default(),
+            permissions: Vec::new(),
+            group: None,
+        };
+        let row = WorkerRow::new(&WorkerId::from_ulid(ulid::Ulid::new()), &config, &chrono::Utc::now().to_rfc3339());
+        state.store.write(move |conn| {
+            crate::db::queries::insert_worker(conn, &row)?;
+            Ok(WriteOutcome { applied: true, events: vec![] })
+        }).expect("seed the managed worker");
+        let app: Router = routes().with_state(state.clone());
+
+        let (st, v) = call(&app, "POST", "/api/sessions/managed/steer", Some(json!({"text": "next turn, check the land"}))).await;
+        assert_ne!(st, StatusCode::NOT_IMPLEMENTED, "a store-managed worker's steer is queued, not pointed elsewhere: {v}");
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let (st, v) = call(&app, "GET", "/api/sessions/managed/steer", None).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v[0]["text"], json!("next turn, check the land"), "{v}");
+        // A verb with no modern home still gets the pointer.
+        let (st, _) = call(&app, "GET", "/api/sessions/managed/env-explain", None).await;
+        assert_ne!(st, StatusCode::OK);
     }
 
     /// AF-236 / #137: `duplicate` must not mint a session the store cannot see.
