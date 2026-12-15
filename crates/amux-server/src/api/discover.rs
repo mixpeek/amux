@@ -15,6 +15,7 @@
 //!   GET  /api/discover                 the guide, every family with a summary and its route count, coverage
 //!   GET  /api/discover/{family}        one family: its routes and methods, and the docs of the modules that serve them
 //!   GET  /api/discover/search?q=       families and modules whose docs or paths match the words
+//!   GET  /api/openapi.json             every route as an OpenAPI 3.1 document, for codegen and importers
 //!   POST /api/mcp-server               the same as an MCP server (JSON-RPC over HTTP): tools discover,
 //!                                      search, call, troubleshoot, session, ask, events; resources amux://guide and
 //!                                      amux://family/<name>
@@ -46,6 +47,7 @@ pub const GUIDE: &str = include_str!("../../../../docs/agents.md");
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/discover", get(index_route))
+        .route("/api/openapi.json", get(openapi_route))
         .route("/api/discover/search", get(search_route))
         .route("/api/discover/{family}", get(family_route))
         .route("/api/mcp-server", post(mcp_route))
@@ -349,6 +351,7 @@ pub(crate) fn search(q: &str, limit: usize) -> Value {
 /// The guide and the family index as markdown: what an agent reads first.
 pub(crate) fn llms_txt() -> String {
     let mut s = String::from(GUIDE);
+    s.push_str("\n## Machine-readable\n\n- MCP server: `POST /api/mcp-server` (JSON-RPC 2.0 over HTTP), tools discover, search, call, troubleshoot, session, ask, events. Use it when you work in turns.\n- OpenAPI 3.1: `GET /api/openapi.json`, every route, for codegen and importers.\n");
     s.push_str("\n## Every family\n\nEach links to its routes and the docs of the code that serves it (`GET /api/discover/<family>`).\n\n");
     for (fam, routes) in families() {
         let (summary, _) = family_summary(&routes);
@@ -375,6 +378,113 @@ async fn family_route(Path(name): Path<String>) -> Response {
 async fn search_route(Query(q): Query<HashMap<String, String>>) -> Response {
     let limit = search_limit(q.get("limit").map(|l| Value::String(l.clone())).as_ref());
     Json(search(q.get("q").map(String::as_str).unwrap_or(""), limit)).into_response()
+}
+
+// ---- OpenAPI ------------------------------------------------------------------
+//
+// THE HTTP CONTRACT, IN THE STANDARD FORM (owner, 2026-12-15: discovery across
+// MCP and OpenAPI, whichever is best practice). They answer different callers:
+// an agent that works in turns uses the MCP server (progressive discovery:
+// discover, search, then call), and anything that reads a machine contract
+// (codegen, an OpenAPI importer, GPT Actions, another agent framework) reads
+// this. It is generated from the same route table and module docs as
+// /api/discover, so it cannot drift from what the server mounts. Request and
+// response bodies are mostly untyped JSON in the handlers, so it does not
+// invent schemas: each operation names the family docs that describe its body.
+
+fn openapi_path(path: &str) -> String {
+    path.replace("{*", "{")
+}
+
+fn path_params(path: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut rest = path;
+    while let Some(i) = rest.find('{') {
+        let Some(j) = rest[i..].find('}') else { break };
+        let name = rest[i + 1..i + j].trim_start_matches('*');
+        out.push(json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }));
+        rest = &rest[i + j + 1..];
+    }
+    out
+}
+
+fn operation_id(method: &str, path: &str) -> String {
+    let mut id = method.to_ascii_lowercase();
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        let seg = seg.trim_start_matches('{').trim_end_matches('}').trim_start_matches('*');
+        id.push('_');
+        id.extend(seg.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }));
+    }
+    id
+}
+
+/// The OpenAPI 3.1 document for every routed path.
+pub(crate) fn openapi() -> Value {
+    let mut paths = serde_json::Map::new();
+    let mut tags = Vec::new();
+    let mut operations = 0usize;
+    for (fam, routes) in families() {
+        let (summary, _) = family_summary(&routes);
+        tags.push(json!({ "name": fam, "description": summary,
+            "externalDocs": { "description": "this family's routes and the docs of the code that serves them",
+                              "url": format!("/api/discover/{fam}") } }));
+        for r in routes {
+            let p = openapi_path(r.path);
+            let item = paths.entry(p.clone()).or_insert_with(|| json!({})).as_object_mut().cloned().unwrap_or_default();
+            let mut item = item;
+            // "*" is a route mounted for any method: document the usual two.
+            let methods: Vec<&str> = if r.methods.contains(&"*") { vec!["GET", "POST"] } else { r.methods.clone() };
+            for m in methods {
+                let mut op = json!({
+                    "operationId": operation_id(m, r.path),
+                    "tags": [fam],
+                    "summary": format!("{m} {}", r.path),
+                    "description": format!("Served by {}. Request fields, refusal codes and examples: GET /api/discover/{fam}.",
+                                           if r.modules.is_empty() { "(no documented module)".to_string() } else { r.modules.join(", ") }),
+                    "parameters": path_params(r.path),
+                    "responses": { "default": { "description": "JSON. A refusal names its code and why; see the family docs.",
+                                                "content": { "application/json": { "schema": {} } } } },
+                });
+                if matches!(m, "POST" | "PUT" | "PATCH") {
+                    op["requestBody"] = json!({ "required": false, "description": format!("JSON fields per GET /api/discover/{fam}."),
+                        "content": { "application/json": { "schema": { "type": "object" } } } });
+                }
+                if r.methods.contains(&"*") {
+                    op["x-amux-any-method"] = json!(true);
+                }
+                item.insert(m.to_ascii_lowercase(), op);
+                operations += 1;
+            }
+            paths.insert(p, Value::Object(item));
+        }
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "amux",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Every route this amux server mounts, generated from its route table and module docs. Agents that work in turns should use the MCP server instead (x-amux-mcp): discover, search, then call.",
+        },
+        "servers": [{ "url": "/" }],
+        "security": [{ "owner": [] }, { "worker": [], "workerToken": [] }],
+        "components": { "securitySchemes": {
+            "owner": { "type": "http", "scheme": "bearer", "description": "The owner's token (~/.amux/auth_token); the dashboard sends it." },
+            "worker": { "type": "apiKey", "in": "header", "name": "X-Amux-Session", "description": "The calling worker's name." },
+            "workerToken": { "type": "apiKey", "in": "header", "name": "X-Amux-Worker-Token", "description": "That worker's minted token (AMUX_WORKER_TOKEN); the amux CLI sends it." },
+        } },
+        "tags": tags,
+        "paths": paths,
+        "x-amux-mcp": { "endpoint": "/api/mcp-server", "transport": "JSON-RPC 2.0 over HTTP POST",
+                        "tools": tool_defs().as_array().map(|a| a.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default() },
+        "x-amux-operations": operations,
+    })
+}
+
+async fn openapi_route() -> Response {
+    let doc = openapi();
+    tracing::debug!(measured = true, n_considered = doc["x-amux-operations"].as_u64().unwrap_or(0),
+        verdict = "openapi_served", "discover: the OpenAPI document was served");
+    Json(doc).into_response()
 }
 
 async fn llms_route() -> Response {
@@ -1024,6 +1134,30 @@ async fn mcp_route(State(_state): State<AppState>, headers: HeaderMap, body: Byt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The OpenAPI document is the route table in standard form: every mounted
+    /// path is in it with its methods, and a path parameter is declared.
+    #[test]
+    fn the_openapi_document_covers_every_mounted_route() {
+        let doc = openapi();
+        assert_eq!(doc["openapi"], "3.1.0");
+        let paths = doc["paths"].as_object().expect("paths");
+        for r in super::super::request_log::ROUTE_TABLE {
+            let item = paths.get(&openapi_path(r.path)).unwrap_or_else(|| panic!("{} is mounted but not in the document", r.path));
+            for m in r.methods.iter().filter(|m| **m != "*") {
+                assert!(item.get(m.to_ascii_lowercase()).is_some(), "{m} {} is missing", r.path);
+            }
+        }
+        let op = &paths["/api/discover/{family}"]["get"];
+        assert_eq!(op["parameters"][0]["name"], "family");
+        assert_eq!(op["parameters"][0]["in"], "path");
+        let rest = paths.iter().find(|(p, _)| p.contains("{rest}")).map(|(p, _)| p.clone());
+        if let Some(p) = rest {
+            assert!(!p.contains("{*"), "a wildcard is written the OpenAPI way: {p}");
+        }
+        assert_eq!(doc["x-amux-mcp"]["endpoint"], "/api/mcp-server");
+        assert!(doc["x-amux-operations"].as_u64().unwrap() >= super::super::request_log::ROUTE_TABLE.len() as u64);
+    }
 
     #[test]
     fn the_events_tool_lists_types_without_examples_and_shows_one_in_full() {

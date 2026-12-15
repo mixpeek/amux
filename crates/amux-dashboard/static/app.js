@@ -85662,9 +85662,12 @@ async function _vxRtServerTool(callId, name, args) {
   const worker = _vx.worker, id = _vx.id;
   _vx.usage.tool_calls += 1;
   let label = name;
-  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = 'tell ' + worker + ': ' + (a.text || ''); else if (name === 'worker_board') label = 'board ' + (a.action || '') + (a.id ? ' ' + a.id : '') + (a.title ? ': ' + a.title : ''); else if (name === 'read_terminal') label = 'read ' + worker + "'s terminal"; else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
+  try { const a = JSON.parse(args || '{}'); if (name === 'amux_call') label = (a.method || 'GET') + ' ' + (a.path || ''); else if (name === 'tell_worker') label = (a.via === 'steer' ? 'steer ' + worker + ' (next turn): ' : 'tell ' + worker + ': ') + (a.text || ''); else if (name === 'worker_board') label = 'board ' + (a.action || '') + (a.id ? ' ' + a.id : '') + (a.title ? ': ' + a.title : ''); else if (name === 'read_terminal') label = 'read ' + worker + "'s terminal"; else if (a.q) label = name + ' ' + a.q; } catch (e) { label = name + ' (arguments were not JSON)'; }
   const row = _vxRtCallRow(callId, name === 'tell_worker' ? 'send' : 'tool', (name === 'tell_worker' ? label : name + ': ' + label), { tool: name, call_id: callId, detail: String(args || '{}').slice(0, 2000), pending: true });
-  _vxSetState(name === 'tell_worker' ? 'Telling ' + worker + '...' : 'Working...');
+  // A steer is labelled as one (owner, 2026-12-15: a steer read as terminal input).
+  let steer = false;
+  try { steer = name === 'tell_worker' && JSON.parse(args || '{}').via === 'steer'; } catch (e) { console.warn('converse: tool arguments were not JSON', e); }
+  _vxSetState(name === 'tell_worker' ? (steer ? 'Steering ' : 'Telling ') + worker + '...' : 'Working...');
   _vxPaintLive();
   let d = {};
   try {

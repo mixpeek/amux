@@ -78,6 +78,7 @@ const MAX_EVENT_TEXT: usize = 4_000;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/converse/config", get(config))
+        .route("/api/converse/tools", get(super::converse_tools::manifest_route))
         .route("/api/converse/sweep", post(sweep_now))
         .route("/api/converse/{worker}/realtime-session", post(realtime_session_route))
         .route("/api/converse/{worker}/tool", post(super::converse_tools::tool_route))
@@ -467,8 +468,10 @@ pub(crate) fn instructions_with(worker: &str, context: &str, personality: &str) 
          - worker_board: list, add, note or move {worker}'s own cards. Adding or moving a card is a write. \
            Tasks the owner gives you go on this board, the one shared record; if {worker} has no board, \
            say so and offer enable (records only), never a private list.\n\
-         - tell_worker: types into {worker}'s own terminal. Only when the owner explicitly says to tell, \
-           send or have the worker do something. Say what you will send, in a sentence, then send it.\n\
+         - tell_worker: a message to {worker}. Only when the owner explicitly says to tell, send, steer or \
+           have the worker do something. via send (the default) types it into the terminal now; via steer, \
+           when the owner says steer or for after the current task, queues it for the worker's next turn and \
+           records it as a steer. Say what you will send and how, in a sentence, then send it.\n\
          - amux_ tools: the amux API as {worker} (schedules, messages, memories, sessions, the workers in \
            its reach). amux_search finds a route, amux_discover lists a family, amux_call calls one, \
            amux_session says whether a worker is working or waiting, amux_ask asks a worker in reach and \

@@ -58,6 +58,8 @@ use std::time::{Duration, Instant};
 pub(crate) const VOICE_OUTPUT_CHARS: usize = 2000;
 /// A tool description the model reads every turn: one or two sentences.
 const DESC_MAX_CHARS: usize = 220;
+/// A whole function description, effect label included.
+const VOICE_DESC_MAX: usize = 240;
 /// How long a server-side `ask_worker` waits for the chat companion.
 const ASK_WAIT: Duration = Duration::from_secs(150);
 /// How much of the voice conversation an `ask_worker` request carries.
@@ -124,10 +126,13 @@ pub(crate) fn voice_tools() -> Vec<Value> {
         json!({
             "type": "function",
             "name": "tell_worker",
-            "description": "Type a message into the worker's own terminal (queued if it is busy). Only when the owner explicitly says to tell, send or have the worker do something.",
+            "description": "Message the worker, only when the owner says to. via send (default): typed into its terminal now, queued if busy. via steer: when the owner says steer, queued for its next turn and recorded as a steer.",
             "parameters": {
                 "type": "object",
-                "properties": {"text": {"type": "string", "description": "The message, in the owner's words."}},
+                "properties": {
+                    "text": {"type": "string", "description": "The message, in the owner's words."},
+                    "via": {"type": "string", "enum": ["send", "steer"], "description": "send (default) or steer."},
+                },
                 "required": ["text"],
             },
         }),
@@ -165,15 +170,85 @@ pub(crate) fn voice_tools() -> Vec<Value> {
             if name == "call" {
                 desc = "Call an amux API route as this worker (method, path such as /api/board?session=me, optional body). Find the route with amux_search or amux_discover first.".into();
             }
+            // THE EFFECT, IN THE WORDS THE MODEL READS (owner, 2026-12-15). A
+            // Realtime function has no annotations field, so the MCP tool's
+            // readOnlyHint / destructiveHint went nowhere and amux_session read
+            // like amux_call. The label leads, so a compacted description keeps it.
             out.push(json!({
                 "type": "function",
                 "name": format!("amux_{name}"),
-                "description": desc,
+                "description": labelled(effect_label(effect_of_annotations(&d["annotations"])), &desc),
                 "parameters": d["inputSchema"].clone(),
             }));
         }
     }
     out
+}
+
+/// What a tool does to the world, from its MCP annotations.
+fn effect_of_annotations(a: &Value) -> &'static str {
+    if a["readOnlyHint"] == true {
+        "read_only"
+    } else if a["destructiveHint"] == true {
+        "may_change_or_delete"
+    } else {
+        "changes_state"
+    }
+}
+
+fn effect_label(effect: &str) -> &'static str {
+    match effect {
+        "read_only" => "Read only.",
+        "may_change_or_delete" => "May write or delete (a GET only reads); confirm first.",
+        _ => "Writes; confirm first.",
+    }
+}
+
+/// A label and a description in the model's per-tool budget: the label is
+/// kept whole and the description gives way.
+fn labelled(label: &str, desc: &str) -> String {
+    let room = VOICE_DESC_MAX.saturating_sub(label.chars().count() + 1);
+    let d = if desc.chars().count() > room { format!("{}...", desc.chars().take(room.saturating_sub(3)).collect::<String>()) } else { desc.to_string() };
+    format!("{label} {d}")
+}
+
+/// `GET /api/converse/tools`: the manifest, for the owner and the clients.
+pub(crate) async fn manifest_route() -> Response {
+    let tools = tool_manifest();
+    tracing::debug!(measured = true, n_considered = tools.len(), verdict = "converse_tool_manifest",
+        "converse: the voice tool manifest was read");
+    Json(json!({ "measured": true, "n_considered": tools.len(), "tools": tools,
+                 "discovery": { "mcp": "/api/mcp-server", "openapi": "/api/openapi.json", "guide": "/llms.txt" } })).into_response()
+}
+
+/// Every voice tool with what it does and how it travels (owner, 2026-12-15:
+/// "proper labeling of transports"). Built from the same list the Realtime
+/// session gets, so a tool cannot be offered and missing here. Every call
+/// takes one path into amux: the Realtime model emits a function call, the
+/// client (browser over WebRTC, the iOS app over WebSocket) forwards it to
+/// `POST /api/converse/{worker}/tool`, and the result goes back to the model.
+/// The Realtime API's own remote-MCP tool is not used: it would need the
+/// model provider's servers to reach this amux and hold a credential for it.
+pub(crate) fn tool_manifest() -> Vec<Value> {
+    let mcp = super::discover::tool_defs();
+    let mcp_annotations = |n: &str| {
+        mcp.as_array().and_then(|a| a.iter().find(|t| t["name"] == n)).map(|t| t["annotations"].clone()).unwrap_or(Value::Null)
+    };
+    voice_tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).map(|name| {
+        let (effect, target, runs_as) = match name.as_str() {
+            "ask_worker" => ("asks_an_agent", "Converse's sidecar agent for this worker (<worker>@converse); the browser may read its answer from the Chat stream", "owner"),
+            "ask_chat" => ("asks_an_agent", "the worker's Chat tab (<worker>@chat), where the owner reads it", "owner"),
+            "worker_status" => ("read_only", "amux's view of the worker: status, cards, recent messages", "owner"),
+            "read_terminal" => ("read_only", "the worker's terminal, read", "owner"),
+            "tell_worker" => ("changes_state", "the worker: via send, its terminal through POST /api/sessions/{worker}/send (queued if busy); via steer, its steering queue through POST /api/sessions/{worker}/steer, delivered at the next turn boundary", "owner"),
+            "worker_board" => ("changes_state", "the worker's own board (/api/board); list reads, add/note/move write", "worker"),
+            n if n.starts_with("amux_") => (effect_of_annotations(&mcp_annotations(&n[5..])),
+                "the amux MCP server (POST /api/mcp-server, JSON-RPC 2.0 over HTTP), on loopback with the worker's identity and a run token", "worker"),
+            _ => ("unknown", "unlabelled", "unknown"),
+        };
+        json!({ "name": name, "effect": effect, "runs_as": runs_as, "target": target,
+                "path": "Realtime function call -> client -> POST /api/converse/{worker}/tool -> target" })
+    }).collect()
 }
 
 // ---- planning (pure) ----------------------------------------------------------
@@ -185,8 +260,10 @@ pub(crate) enum Plan {
     Mcp { tool: String, args: Value },
     /// The Converse sidecar (`chat` false) or the Chat tab (`chat` true), as the owner.
     Ask { request: String, chat: bool },
-    /// The worker's terminal, as the owner.
-    Tell { text: String },
+    /// The worker, as the owner: `send` types into its terminal now (or
+    /// queues behind a busy turn); `steer` goes on its steering queue for the
+    /// next turn boundary and is recorded as a steer.
+    Tell { text: String, via: &'static str },
     /// The worker's terminal, read only.
     Peek { lines: u32 },
     /// The worker's live state, computed from amux's records.
@@ -355,7 +432,18 @@ pub(crate) fn plan_with(registry: &[toml::Table], worker: &str, name: &str, raw_
         }
         "tell_worker" => {
             let t = s("text");
-            if t.is_empty() { Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker needs the text to send".into() } } else { Plan::Tell { text: t } }
+            // Owner, 2026-12-15: asked to steer, Converse could only type into
+            // the terminal, so a steer arrived and was recorded as terminal input.
+            let via = match s("via").as_str() {
+                "" | "send" => Some("send"),
+                "steer" => Some("steer"),
+                _ => None,
+            };
+            match (t.is_empty(), via) {
+                (true, _) => Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker needs the text to send".into() },
+                (_, None) => Plan::Refuse { code: "converse_tool_bad_args", why: "tell_worker via is send (the default) or steer".into() },
+                (false, Some(via)) => Plan::Tell { text: t, via },
+            }
         }
         "worker_status" => Plan::Status,
         "read_terminal" => {
@@ -685,12 +773,15 @@ pub(crate) async fn tool_route(
             drop(token);
             out
         }
-        Plan::Tell { text } => {
+        Plan::Tell { text, via } => {
             let ident = caller_ident(&state, &headers, &uri, &worker);
-            let (status, r) = super::discover::local(&ident, "POST", &format!("/api/sessions/{worker}/send"), Some(json!({"text": text}))).await;
+            let route = format!("/api/sessions/{worker}/{via}");
+            let (status, r) = super::discover::local(&ident, "POST", &route, Some(json!({"text": text}))).await;
             let ok = (200..300).contains(&status);
             let code = r["code"].as_str().unwrap_or("").to_string();
-            (ok, false, code, status, json!({"status": status, "sent": ok, "body": r}))
+            tracing::info!(worker = %worker, via, status, ok, measured = true, n_considered = 1, verdict = "converse_tell_delivered",
+                "[converse] a message to the worker went by the route its via names");
+            (ok, false, code, status, json!({"status": status, "sent": ok, "via": via, "route": route, "body": r}))
         }
     };
     let ms = started.elapsed().as_millis() as u64;
@@ -742,6 +833,30 @@ mod tests {
         for t in &tools {
             assert!(t["description"].as_str().unwrap().chars().count() <= 240, "{t}");
         }
+    }
+
+    /// Owner, 2026-12-15: the voice model reads each tool's effect, and the
+    /// manifest says how every tool travels and as whom.
+    #[test]
+    fn every_amux_tool_states_its_effect_and_every_voice_tool_is_in_the_manifest() {
+        let tools = voice_tools();
+        let desc = |n: &str| tools.iter().find(|t| t["name"] == n).and_then(|t| t["description"].as_str()).unwrap().to_string();
+        assert!(desc("amux_session").starts_with("Read only."), "{}", desc("amux_session"));
+        assert!(desc("amux_discover").starts_with("Read only."));
+        assert!(desc("amux_call").starts_with("May write or delete"), "{}", desc("amux_call"));
+        assert!(desc("amux_ask").starts_with("Writes; confirm first."), "{}", desc("amux_ask"));
+        let manifest = tool_manifest();
+        assert_eq!(manifest.len(), tools.len(), "one manifest row per voice tool");
+        for row in &manifest {
+            assert_ne!(row["effect"], "unknown", "{row}");
+            assert_ne!(row["runs_as"], "unknown", "{row}");
+        }
+        let row = |n: &str| manifest.iter().find(|r| r["name"] == n).unwrap().clone();
+        assert_eq!(row("amux_call")["runs_as"], "worker");
+        assert!(row("amux_call")["target"].as_str().unwrap().contains("/api/mcp-server"));
+        assert_eq!(row("amux_session")["effect"], "read_only");
+        assert_eq!(row("tell_worker")["runs_as"], "owner");
+        assert_eq!(row("tell_worker")["effect"], "changes_state");
     }
 
     #[test]
@@ -823,7 +938,10 @@ mod tests {
         assert!(matches!(plan(&registry(), "w", "ask_worker", &json!("not json")), Plan::Refuse { code: "converse_tool_bad_args", .. }));
         assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/mcp-server"})), Plan::Refuse { code: "mcp_call_refused", .. }));
         assert!(matches!(plan(&registry(), "w", "amux_call", &json!({"method": "GET", "path": "/api/../oauth/token"})), Plan::Refuse { code: "mcp_call_refused", .. }));
-        assert_eq!(plan(&registry(), "w", "tell_worker", &json!({"text": "run the tests"})), Plan::Tell { text: "run the tests".into() });
+        assert_eq!(plan(&registry(), "w", "tell_worker", &json!({"text": "run the tests"})), Plan::Tell { text: "run the tests".into(), via: "send" });
+        assert_eq!(plan(&registry(), "w", "tell_worker", &json!({"text": "after this, rebase", "via": "steer"})),
+            Plan::Tell { text: "after this, rebase".into(), via: "steer" }, "a steer is planned as a steer, not a terminal send");
+        assert!(matches!(plan(&registry(), "w", "tell_worker", &json!({"text": "x", "via": "terminal"})), Plan::Refuse { .. }));
         assert_eq!(plan(&registry(), "w", "ask_worker", &json!(r#"{"request":"status?"}"#)), Plan::Ask { request: "status?".into(), chat: false });
     }
 
