@@ -1056,11 +1056,21 @@ spec = importlib.util.spec_from_loader("amux_pre_push", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
 refs = [(composed, main, files)]
-out = {}
+out, errs = {}, {}
 for n in names:
     f = getattr(m, n, None)
-    out[n] = "missing" if f is None else ("fail" if f(refs) else "pass")
+    if f is None:
+        out[n] = "missing"
+        continue
+    try:
+        out[n] = "fail" if f(refs) else "pass"
+    except BaseException as e:  # SystemExit too: one check must not swallow the others' results
+        import traceback
+        out[n] = "error"
+        errs[n] = (type(e).__name__ + ": " + str(e))[:300] + " | " + traceback.format_exc()[-900:]
 print("PUSH_HOOKS " + json.dumps(out))
+if errs:
+    print("PUSH_HOOKS_ERRORS " + json.dumps(errs))
 """
 
 
@@ -1080,19 +1090,30 @@ def push_hooks_leg(repo, tree, composed, main, files):
     if not env.get("AMUX_SPA_GATE_NODE_MODULES") and os.path.isdir(nm):
         env["AMUX_SPA_GATE_NODE_MODULES"] = nm
     t0 = time.time()
-    try:
-        r = subprocess.run([sys.executable, "-c", _PUSH_HOOKS_RUNNER, hook, composed, main, json.dumps(files)]
-                           + list(PUSH_HOOK_GATES), cwd=tree, env=env, capture_output=True, text=True,
-                           timeout=PUSH_HOOKS_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return {"verdict": "push_hooks_unmeasured", "measured": False,
-                "why_unmeasured": "timed out after %ds" % PUSH_HOOKS_TIMEOUT_S}
-    line = next((l for l in r.stdout.splitlines() if l.startswith("PUSH_HOOKS ")), None)
+    # One retry when a run measured nothing or a check errored: an unmeasured leg blocks every
+    # lane's land, so a transient crash (load, a peer rewriting node_modules) must not (2026-12-15).
+    for attempt in (1, 2):
+        try:
+            r = subprocess.run([sys.executable, "-c", _PUSH_HOOKS_RUNNER, hook, composed, main, json.dumps(files)]
+                               + list(PUSH_HOOK_GATES), cwd=tree, env=env, capture_output=True, text=True,
+                               timeout=PUSH_HOOKS_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return {"verdict": "push_hooks_unmeasured", "measured": False,
+                    "why_unmeasured": "timed out after %ds" % PUSH_HOOKS_TIMEOUT_S}
+        line = next((l for l in r.stdout.splitlines() if l.startswith("PUSH_HOOKS ")), None)
+        errs = next((json.loads(l[len("PUSH_HOOKS_ERRORS "):]) for l in r.stdout.splitlines()
+                     if l.startswith("PUSH_HOOKS_ERRORS ")), {})
+        if line is not None and not errs:
+            break
+        log("verdict=push_hooks_retry attempt=%d exit=%d errors=%s" % (attempt, r.returncode, ",".join(errs) or "no result line"))
     if line is None:
         return {"verdict": "push_hooks_unmeasured", "measured": False,
                 "why_unmeasured": "the hook's checks printed no result (exit %d): %s"
                 % (r.returncode, ((r.stderr or "") + (r.stdout or "")).strip()[-600:])}
     ran = json.loads(line[len("PUSH_HOOKS "):])
+    if errs:
+        return {"verdict": "push_hooks_unmeasured", "measured": False, "ran": ran, "errors": errs,
+                "why_unmeasured": "check(s) raised twice: " + "; ".join("%s: %s" % kv for kv in errs.items())[:900]}
     failing = [n for n, v in ran.items() if v == "fail"]
     missing = [n for n, v in ran.items() if v == "missing"]
     verdict = "push_hooks_fail" if failing else "push_hooks_pass"

@@ -68,6 +68,34 @@ check(r["verdict"] == "push_hooks_fail" and r["failing"] == ["_script_tests_gate
       "the changed files reach the hook's checks: %s" % r.get("failing"))
 shutil.rmtree(t)
 
+# A check that raises once (a transient crash) is retried, and the others' results are kept.
+FLAKY = """import os, sys
+def _spa_gates(refs):
+    flag = os.path.join(os.path.dirname(os.path.abspath(__file__)), "raised-once")
+    if not os.path.exists(flag):
+        open(flag, "w").close()
+        sys.exit(1)
+    return 0
+def _harness_guard_gate(refs):
+    return 0
+def _script_tests_gate(refs):
+    return 0
+"""
+t = tree_with_hook(FLAKY)
+r = g.push_hooks_leg(t, t, "c0ffee", "base1", [])
+check(r["verdict"] == "push_hooks_pass", "a check that raised once passes on the retry: %s" % r.get("verdict"))
+shutil.rmtree(t)
+
+# A check that raises every time is unmeasured, and the leg names the check and why.
+BROKEN = FLAKY.replace("    if not os.path.exists(flag):\n        open(flag, \"w\").close()\n        sys.exit(1)\n",
+                       "    raise RuntimeError(\"node_modules vanished\")\n")
+t = tree_with_hook(BROKEN)
+r = g.push_hooks_leg(t, t, "c0ffee", "base1", [])
+check(r["verdict"] == "push_hooks_unmeasured" and "_spa_gates" in r.get("errors", {})
+      and "node_modules vanished" in r.get("why_unmeasured", "") and r.get("ran", {}).get("_harness_guard_gate") == "pass",
+      "a check that raises twice is unmeasured, named with its error, the others still reported: %s" % r.get("why_unmeasured"))
+shutil.rmtree(t)
+
 t = tree_with_hook(None)
 r = g.push_hooks_leg(t, t, "c0ffee", "base1", [])
 check(r["verdict"] == "push_hooks_unmeasured" and r["measured"] is False, "no hook in the tree is unmeasured")
