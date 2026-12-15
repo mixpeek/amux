@@ -37,6 +37,18 @@ def row(email, five, week, resets="2026-10-20T00:00:00-04:00"):
 
 
 old = {"switched_at": 0}
+# 12-15, owner: a pinned account does not rotate. On it, stay even when spent;
+# off it, go back to it; with its login unreachable, wait rather than pick another.
+_spent = dict(row("a", 99, 100), observed_at=rot.now().isoformat())
+expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned="a") == (None, "pinned"), "a pinned, spent account is kept")
+expect(rot.decide("b", [_spent, row("b", 0, 20)], old, pinned="a") == ("a", "pinned_account"), "off the pinned account: back to it")
+expect(rot.decide("b", [_spent, row("b", 0, 20)], old, unreachable={"a"}, pinned="a") == (None, "pinned_unreachable"),
+       "a pinned account that cannot be reached is waited for, not replaced")
+expect(rot.decide("a", [_spent, row("b", 0, 20)], old, pinned=None)[0] == "b", "unpinned, a spent account still rotates")
+# pin / unpin write and clear the one file the server reads too.
+rot.cli_email = lambda: "b"
+expect(rot.main(["x", "pin", "A@Example.com"]) == 0 and rot.pinned_account() == "a@example.com", "pin stores the email, lowercased")
+expect(rot.main(["x", "unpin"]) == 0 and rot.pinned_account() is None, "unpin clears it")
 # 12-10: a 3-day-old 98% reading of the current account is not "spent": wait for a fresh one.
 import datetime as _dt
 _stale = dict(row("a", 22, 98.1), observed_at=(rot.now() - _dt.timedelta(days=3)).isoformat())

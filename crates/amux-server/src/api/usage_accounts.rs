@@ -409,6 +409,71 @@ pub async fn get_accounts(State(state): State<AppState>, Query(p): Query<Summary
     }
 }
 
+// ---- pin (owner, 2026-12-15: "Provide a way to pin an account so it doesnt auto rotate") ----
+//
+// The rotator reads one email from `<claude-usage>/pinned` on every tick:
+// while it names an account, the login moves to it and never away from it
+// (scripts/claude-rotate.py decide). Its own file, written by rename, so this
+// write never races the rotator's accounts.json lock. Owner only: a pin decides
+// which login every worker runs on.
+
+/// The rotator's state folder: `CLAUDE_ROTATE_DIR`, else `<AMUX_HOME>/claude-usage`.
+fn rotate_dir() -> std::path::PathBuf {
+    std::env::var("CLAUDE_ROTATE_DIR").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| crate::config::amux_home().join("claude-usage"))
+}
+
+pub fn pinned_account() -> Option<String> {
+    std::fs::read_to_string(rotate_dir().join("pinned")).ok()
+        .map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
+}
+
+pub async fn get_pin() -> Response {
+    Json(json!({"pinned": pinned_account(), "measured": true, "n_considered": 1})).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct PinBody {
+    /// The account to keep; null or "" lets it rotate again.
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+pub async fn post_pin(State(state): State<AppState>, headers: axum::http::HeaderMap, uri: axum::http::Uri, Json(body): Json<PinBody>) -> Response {
+    let worker = super::groups::hdr_worker(&headers);
+    let owner = super::org::local_member_actor(&headers).is_some()
+        || (worker.is_empty() && (state.auth_token.is_none() || super::auth::has_owner_token(&state, &headers, &uri)));
+    if !owner {
+        tracing::warn!(target: "amux::usage_accounts", worker = %worker, measured = true, n_considered = 1,
+            verdict = "account_pin_refused", "only the owner pins the Claude account every worker runs on");
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "only the owner pins the Claude account", "code": "owner_only"}))).into_response();
+    }
+    let email = body.email.unwrap_or_default().trim().to_lowercase();
+    if !email.is_empty() && (!email.contains('@') || email.len() > 254 || email.contains(char::is_whitespace)) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "give the account's email", "code": "bad_email"}))).into_response();
+    }
+    let dir = rotate_dir();
+    let path = dir.join("pinned");
+    let written = if email.is_empty() {
+        match std::fs::remove_file(&path) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
+    } else {
+        let tmp = dir.join("pinned.tmp");
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&tmp, format!("{email}\n"))).and_then(|_| std::fs::rename(&tmp, &path))
+    };
+    if let Err(e) = written {
+        tracing::warn!(target: "amux::usage_accounts", error = %e, measured = true, n_considered = 1,
+            verdict = "account_pin_unwritten", "the account pin could not be written");
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response();
+    }
+    let pinned = (!email.is_empty()).then_some(email);
+    tracing::info!(target: "amux::usage_accounts", pinned = ?pinned, measured = true, n_considered = 1,
+        verdict = if pinned.is_some() { "account_pinned" } else { "account_unpinned" },
+        "the Claude account rotator's pin changed; its next tick applies it");
+    Json(json!({"ok": true, "pinned": pinned, "note": if pinned.is_some() {
+        "pinned: the rotator keeps this login, switching to it on its next tick if needed"
+    } else { "unpinned: the rotator picks the account again" }})).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

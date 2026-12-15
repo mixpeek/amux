@@ -68450,7 +68450,13 @@ function usageProviderMeta(provider) {
     if (typeof used === 'number' && typeof exponent === 'number') {
       bits.push((currency || '') + ' ' + (used / Math.pow(10, exponent)).toFixed(exponent));
     }
-    if (spend.cap !== null && spend.cap !== undefined) bits.push('spend cap ' + spend.cap);
+    // The cap is {money, credits}, each {amount_minor, exponent}; printed raw it
+    // read "spend cap [object Object]" (owner screenshot, 2026-12-15).
+    const cap = spend.cap, amt = m => m && typeof m.amount_minor === 'number' && typeof m.exponent === 'number' ? (m.amount_minor / Math.pow(10, m.exponent)).toFixed(m.exponent) : null;
+    if (cap && typeof cap === 'object') {
+      if (amt(cap.money) !== null) bits.push('spend cap ' + (cap.money.currency || currency || '') + ' ' + amt(cap.money));
+      else if (amt(cap.credits) !== null) bits.push('spend cap ' + amt(cap.credits) + ' credits');
+    } else if (typeof cap === 'number' || typeof cap === 'string') bits.push('spend cap ' + cap);
   }
   if (provider.credits !== null && provider.credits !== undefined) {
     if (typeof provider.credits === 'number' || typeof provider.credits === 'string') {
@@ -68495,6 +68501,35 @@ function usageRecoveryNote(provider) {
   return '<div class="usage-reset usage-recovery" role="status">'
     + esc([checked, provider.stale || !provider.available ? retry : ''].filter(Boolean).join(' · ')) + '</div>';
 }
+// PIN THE CLAUDE ACCOUNT (owner, 2026-12-15: "Provide a way to pin an account
+// so it doesnt auto rotate"). The rotator keeps a pinned login and never moves
+// off it (scripts/claude-rotate.py, POST /api/usage/accounts/pin). undefined:
+// the pin could not be read, so no button rather than a wrong one.
+let _usagePinned;
+function _usagePinButton(provider, signedIn) {
+  const email = String(provider.account || '').includes('@') ? String(provider.account).toLowerCase() : '';
+  if (provider.id !== 'claude' || !signedIn || !email || _usagePinned === undefined) return '';
+  const on = _usagePinned === email;
+  return ' <button type="button" class="btn usage-pin" data-email="' + esc(email) + '" aria-pressed="' + on + '"'
+    + ' title="' + (on ? 'Let the account rotator switch accounts again' : 'Keep this account: the rotator stops switching away from it') + '"'
+    + ' onclick="event.stopPropagation();_usagePinToggle(this)">' + (on ? 'Kept · let it rotate' : 'Keep this account') + '</button>'
+    + (_usagePinned && !on ? '<div class="usage-reset">Kept on ' + esc(_usagePinned) + ': the rotator does not switch.</div>' : '');
+}
+async function _usagePinToggle(btn) {
+  const email = btn.dataset.email, on = btn.getAttribute('aria-pressed') === 'true';
+  btn.disabled = true;
+  try {
+    const r = await fetch(API + '/api/usage/accounts/pin', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ email: on ? null : email }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    _usagePinned = d.pinned || null;
+    showToast(on ? 'Unpinned: the rotator picks the account again' : 'Kept on ' + email + ': the rotator will not switch away');
+    loadUsage();
+  } catch (e) {
+    showToast('Could not change the pin: ' + (e.message || e));
+    btn.disabled = false;
+  }
+}
 async function loadUsage() {
   const el = document.getElementById('settings-usage-body');
   if (!el || _usageLoading) return;
@@ -68503,9 +68538,13 @@ async function loadUsage() {
   const openProviders = [...el.querySelectorAll('.usage-provider[open]')].map(p => p.dataset.provider);
   if (!el.querySelector('.usage-provider')) el.textContent = 'Checking usage…';
   try {
-    const r = await fetch(API + '/api/usage', {signal:AbortSignal.timeout(30000)});
+    const [r, pin] = await Promise.all([
+      fetch(API + '/api/usage', {signal:AbortSignal.timeout(30000)}),
+      fetch(API + '/api/usage/accounts/pin', {headers:_authHeaders(), signal:AbortSignal.timeout(10000)}).then(x => x.ok ? x.json() : null).catch(e => { console.warn('[usage] account pin not read', e); return null; }),
+    ]);
     if (!r.ok) throw new Error('Usage refresh failed');
     const d = await r.json();
+    _usagePinned = pin ? (pin.pinned || null) : undefined;
     // Old servers remain usable during a rolling deploy: synthesize their
     // Claude-only body into the provider collection the new renderer expects.
     let providers = Array.isArray(d.providers) ? d.providers : [{
@@ -68549,6 +68588,7 @@ async function loadUsage() {
       const connect = login && !pending
         ? '<button type="button" class="btn' + (signedIn ? '' : ' primary') + ' usage-connect" data-provider="' + esc(provider.id) + '" onclick="event.stopPropagation();usageConnect(this.dataset.provider)">'
           + (signedIn ? 'Switch ' + esc(login.label) + ' account' : 'Sign in with ' + esc(login.label)) + '</button>'
+          + _usagePinButton(provider, signedIn)
         : provider.metered === false || login ? ''
         : '<div class="usage-reset usage-no-login">No dashboard sign-in for ' + esc(provider.label || provider.id) + ' yet: sign in with its own CLI on this server.</div>';
       const detail = (!provider.available

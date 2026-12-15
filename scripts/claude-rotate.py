@@ -24,6 +24,8 @@ Subcommands:
   history [H]    Per-account usage history from the amux DB over the last H
                  hours (default 168): latest reading, burn rate, hours to full.
   on | off       Opt this machine in to (or out of) automatic switching.
+  pin EMAIL      Keep the login on EMAIL: tick switches to it and never away
+                 from it, even spent. `unpin` lets it rotate again.
   usage          Read every account's usage from the usage API now.
   resets [EMAIL...]   Each account's free limit-reset grants, read in its
                  claude.ai browser profile (accounts.json browser_profile).
@@ -76,6 +78,21 @@ import urllib.parse
 HOME = os.path.expanduser("~")
 DIR = os.environ.get("CLAUDE_ROTATE_DIR", os.path.join(HOME, ".amux", "claude-usage"))
 ACCOUNTS = os.path.join(DIR, "accounts.json")
+# PINNED (owner, 2026-12-15: "Provide a way to pin an account so it doesnt
+# auto rotate"): one email in its own file, so the amux server (POST
+# /api/usage/accounts/pin) and `pin`/`unpin` write it without racing the
+# accounts.json lock. While it names an account, tick moves the login to it
+# and never away from it, spent or not (its extra usage pays for the rest).
+PINNED_FILE = os.path.join(DIR, "pinned")
+
+
+def pinned_account():
+    try:
+        with open(PINNED_FILE) as f:
+            email = f.read().strip().lower()
+        return email or None
+    except FileNotFoundError:
+        return None
 STATE = os.path.join(DIR, "state.json")
 LOCK = os.path.join(DIR, "switch.lock")
 LOG = os.environ.get("CLAUDE_ROTATE_LOG", os.path.join(HOME, ".amux", "logs", "claude-rotate.log"))
@@ -677,9 +694,17 @@ def reading_age_s(r, at=None):
         return None
 
 
-def decide(current, rows, state, at=None, unreachable=()):
-    """Return (target or None, reason). `unreachable` accounts are never targets."""
+def decide(current, rows, state, at=None, unreachable=(), pinned=None):
+    """Return (target or None, reason). `unreachable` accounts are never targets.
+    A `pinned` account wins over every rule below: on it, stay; off it, go
+    back; when its login cannot be reached, wait rather than pick another."""
     at = at or now()
+    if pinned:
+        if current == pinned:
+            return None, "pinned"
+        if pinned in {e.lower() for e in unreachable}:
+            return None, "pinned_unreachable"
+        return pinned, "pinned_account"
     cur0 = next((r for r in rows if r["email"] == current), None)
     age = reading_age_s(cur0, at)
     if cur0 is not None and not cur0["usable"] and age is not None and age > STALE_DECIDE_S:
@@ -1466,7 +1491,8 @@ def cmd_tick():
             why="no unexpired stored login, and its browser sign-in is backed off on this machine",
             fix="capture a fresh login for it on a machine that can sign in, then copy it here")
     dead = set(dead) | no_route
-    target, reason = decide(current, rows, state, unreachable=dead)
+    pin = pinned_account()
+    target, reason = decide(current, rows, state, unreachable=dead, pinned=pin)
     skipped = sorted((backed_off(state) | dead) - {current})
     if not target:
         print(log("claude_rotate_hold", measured=True, n_considered=len(rows), current=current, reason=reason,
@@ -1486,7 +1512,7 @@ def cmd_tick():
     # The current account is spent and that target failed: try the next one now
     # rather than leaving the fleet stopped until the next tick.
     rows = [dict(r, usable=False) if r["email"] == target else r for r in rows]
-    target2, reason2 = decide(current, rows, load(STATE, {}), unreachable=set(dead) | {target})
+    target2, reason2 = decide(current, rows, load(STATE, {}), unreachable=set(dead) | {target}, pinned=pin)
     if not target2 or target2 == target:
         return rc
     print(log("claude_rotate_switch_planned", measured=True, n_considered=len(rows), current=current,
@@ -2592,6 +2618,26 @@ def main(argv):
             os.remove(ENABLED_FILE)
         print(log("claude_rotate_" + ("enabled" if cmd == "on" else "disabled"), measured=True, n_considered=1, file=ENABLED_FILE))
         return 0
+    if cmd == "pin" and len(argv) == 3:
+        # pin <email>: keep the login on it; tick switches to it if needed.
+        email = argv[2].strip().lower()
+        if "@" not in email:
+            print("pin: give the account's email", file=sys.stderr)
+            return 2
+        tmp = PINNED_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(email + "\n")
+        os.replace(tmp, PINNED_FILE)
+        print(log("claude_rotate_pinned", measured=True, n_considered=1, account=email, current=cli_email()))
+        return 0
+    if cmd == "unpin" and len(argv) == 2:
+        was = pinned_account()
+        try:
+            os.remove(PINNED_FILE)
+        except FileNotFoundError:
+            pass
+        print(log("claude_rotate_unpinned", measured=True, n_considered=1, account=was))
+        return 0
     if cmd == "hold" and len(argv) in (4, 5):
         # hold <email> <until ISO-8601> [why]   ("now" as <until> lifts it)
         email, until = argv[2].lower(), argv[3]
@@ -2660,7 +2706,7 @@ def main(argv):
         state = load(STATE, {})
         email = current_email()
         cur = load(ACCOUNTS, {"accounts": {}})["accounts"].get(email, {})
-        print(json.dumps({"current": email, "reading": cur, "last_switch": state,
+        print(json.dumps({"current": email, "pinned": pinned_account(), "reading": cur, "last_switch": state,
                           "reporters_last_10m": reporters()}, indent=2))
         return 0
     print(__doc__)

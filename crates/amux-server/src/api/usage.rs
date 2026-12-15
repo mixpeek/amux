@@ -392,6 +392,10 @@ fn routes_with_probes(probes: UsageProbes) -> Router<AppState> {
             "/accounts/readings",
             axum::routing::post(super::usage_accounts::post_reading),
         )
+        .route(
+            "/accounts/pin",
+            axum::routing::get(super::usage_accounts::get_pin).post(super::usage_accounts::post_pin),
+        )
         .layer(Extension(probes))
         .layer(Extension(Arc::new(tokio::sync::Mutex::new(
             UsageCache::default(),
