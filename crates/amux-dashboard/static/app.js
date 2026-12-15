@@ -35636,6 +35636,25 @@ async function _fileMakePublic(path) {
     + ' Turn it off in Apps \u2192 Public files.';
   if (await showConfirm(msg, 'Show in Apps')) { closeFilePreview(); switchView('pages'); }
 }
+// Share sends the file itself through the device's share sheet (Messages,
+// Mail, AirDrop); Make public below makes a link. Both stay offered.
+async function _fileShare() {
+  const path = _fvNeedPath(); if (!path) return;
+  const name = path.split('/').pop();
+  try {
+    const r = await fetch(API + '/api/file/raw?path=' + encodeURIComponent(path), { headers: _authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob();
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); _fvBeacon('share', 'shared'); return; }
+    _copyFileDeeplink(path);
+    _fvBeacon('share', 'link_copied');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    showToast('Could not share ' + name);
+    _fvBeacon('share', 'failed', { error: String(e.message || e) });
+  }
+}
 // Download is offered for every saved file. A file the viewer already set a
 // download for (a binary, a capped PDF or large text) keeps its own URL.
 function _fileMenuSync() {
@@ -35645,6 +35664,8 @@ function _fileMenuSync() {
     dl.dataset.filename = path.split('/').pop();
     dl.style.display = '';
   }
+  const share = document.getElementById('file-tab-share');
+  if (share) share.style.display = navigator.share ? '' : 'none';
   const ask = document.getElementById('file-tab-askall'), mb = _mdAskBody();
   if (ask) ask.hidden = !(mb && mb.querySelector('.md-worker-link'));
 }

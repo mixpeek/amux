@@ -1,5 +1,5 @@
-// "Make public" in a file's menus (owner, 2026-12-01): where the ⋯ menu had
-// Share, it makes the file's public link, the one Apps → Public files lists and
+// "Make public" in a file's menus (owner, 2026-12-01): beside Share in the ⋯
+// menu (Share stays: it sends the file itself), it makes the file's public link, the one Apps → Public files lists and
 // turns off, copies it and shows it. From the right-click menu too. A second
 // Make public on the same file gives the same link, never a second row.
 // The page is a plain load (the bearer, no owner cookie), as the owner's own
@@ -43,11 +43,10 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
     await page.waitForFunction(() => typeof (window as any).openFilePreview === 'function' && !!(window as any)._AMUX_AUTH_TOKEN, { timeout: 20000 });
     const base = new URL(page.url()).origin;
 
-    // 1. The viewer's ⋯ menu: Make public where Share was.
+    // 1. The viewer's ⋯ menu: Make public, beside Share where the device can share.
     await page.evaluate(p => (window as any).openFilePreview(p), file);
     await expect(page.locator('#file-overlay')).toHaveClass(/active/);
     await page.locator('#file-menu-btn').click();
-    await expect(page.locator('#file-actions button:visible', { hasText: /^\s*\S*\s*Share/ })).toHaveCount(0);
     await page.locator('#file-actions button', { hasText: 'Make public' }).click();
     await expect(modalMsg).toContainText('is now public', { timeout: 15000 });
     const text = (await modalMsg.textContent()) || '';
