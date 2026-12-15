@@ -12606,8 +12606,10 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-dot.ok { background:var(--green); }
 .box-dot.bad { background:var(--red); }
 .box-time { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; font-size:var(--fs-sm); }
-.box-bar { flex:1 1 8rem; min-width:6rem; height:6px; border-radius:var(--radius-pill); background:color-mix(in srgb, var(--dim) 20%, transparent); overflow:hidden; }
-.box-bar > span { display:block; height:100%; background:var(--accent); }
+.box-bar { flex:1 1 8rem; min-width:6rem; height:6px; border:0; border-radius:var(--radius-pill); background:color-mix(in srgb, var(--dim) 20%, transparent); overflow:hidden; appearance:none; -webkit-appearance:none; }
+.box-bar::-webkit-progress-bar { background:color-mix(in srgb, var(--dim) 20%, transparent); border-radius:var(--radius-pill); }
+.box-bar::-webkit-progress-value { background:var(--accent); border-radius:var(--radius-pill); }
+.box-bar::-moz-progress-bar { background:var(--accent); border-radius:var(--radius-pill); }
 .box-idle { cursor:help; }
 .box-chips { display:flex; align-items:center; gap:var(--space-1); flex-wrap:wrap; }
 .box-chip { display:inline-flex; align-items:center; gap:var(--space-0-5); text-transform:none; font-size:var(--fs-xs); }

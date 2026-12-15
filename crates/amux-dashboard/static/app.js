@@ -90829,7 +90829,7 @@ function _boxTimeBar(b) {
   const idle = (_box.data && _box.data.idle_min) || 30;
   const off = b.last_seen && /TERMINATED|STOPPED|SUSPENDED/.test(b.last_seen.status || '');
   const def = 'Idle stop: after ' + idle + ' min with no login session and load under 0.3, the box powers itself off and the reaper deletes it.';
-  return '<div class="box-time"><div class="box-bar" role="progressbar" aria-label="Time left" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><span style="width:' + pct + '%"></span></div>'
+  return '<div class="box-time"><progress class="box-bar" aria-label="Time left" max="100" value="' + pct + '"></progress>'
     + '<span>' + esc(_boxLeft(b.left_s)) + '</span>'
     + '<span class="box-dim box-idle" title="' + esc(def) + '">' + (off ? 'stopped (idle stop)' : 'idle stop after ' + idle + ' min idle') + '</span></div>';
 }
@@ -90981,7 +90981,7 @@ function _boxUiMsg(html) {
 async function _boxUiHandoff(id) {
   const r = await fetch(API + '/api/boxes/' + encodeURIComponent(id) + '/ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   let d = {};
-  try { d = await r.json(); } catch (_) {}
+  try { d = await r.json(); } catch (e) { console.warn('[boxes] the box UI answer was not JSON', e); }
   if (!r.ok || !d.url) throw new Error(d.error || ('HTTP ' + r.status));
   return d;
 }
@@ -91029,7 +91029,7 @@ async function _boxUiOpen(id, view) {
   status.textContent = d.verdict === 'box_ui_reused' ? 'Connected (tunnel reused)' : 'Connected';
   status.dataset.ok = '1';
   for (const b of ['box-ui-window', 'box-ui-files']) document.getElementById(b).disabled = false;
-  try { _boxUi.origin = new URL(d.url).origin; } catch (_) {}
+  try { _boxUi.origin = new URL(d.url).origin; } catch (e) { console.warn('[boxes] the box UI URL did not parse', e); }
   const f = document.createElement('iframe');
   f.className = 'box-ui-frame';
   f.title = id + ' amux';
@@ -91153,7 +91153,7 @@ function _boxFormVals() {
 }
 function _boxFormChanged() {
   const custom = document.getElementById('box-f-custom');
-  if (custom) custom.style.display = (document.querySelector('input[name="box-f-size"]:checked') || {}).value === 'custom' ? '' : 'none';
+  if (custom) custom.hidden = (document.querySelector('input[name="box-f-size"]:checked') || {}).value !== 'custom';
   clearTimeout(_boxForm.quoteTimer);
   _boxForm.quoteTimer = setTimeout(_boxQuote, 350);
 }
@@ -91190,7 +91190,7 @@ async function _boxNew() {
     + _polField('box-f-check', 'Done when (exits 0; optional)', '', 'e.g. test -f ~/out/labels.parquet')
     + '<div class="pol-field"><span>Size</span><div class="box-opts" role="radiogroup" aria-label="Size">'
     + _BOX_SIZES.map(([v, l, h]) => _boxOpt('box-f-size', v, l, h, v === 'm', v === 'gpu')).join('') + '</div>'
-    + '<input class="input" id="box-f-custom" placeholder="GCP machine type, e.g. n2-highmem-16" style="display:none" oninput="_boxFormChanged()"></div>'
+    + '<input class="input" id="box-f-custom" placeholder="GCP machine type, e.g. n2-highmem-16" hidden oninput="_boxFormChanged()"></div>'
     + '<div class="pol-field"><span>Capacity</span><div class="box-opts" role="radiogroup" aria-label="Capacity">'
     + _boxOpt('box-f-cap', 'spot', 'Spot', 'Cheapest; the cloud may reclaim it', true) + _boxOpt('box-f-cap', 'standard', 'On-demand', 'Not reclaimed', false) + '</div></div>'
     + '<label class="pol-field"><span>Ends after (and when "done when" passes)</span><input class="input" id="box-f-ttl" value="4h" oninput="_boxFormChanged()"></label>'
