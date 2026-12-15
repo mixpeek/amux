@@ -1253,7 +1253,13 @@ fn codex_model_bar(line: &str) -> bool {
 /// view`. Anchored at the start of the row so prose that merely mentions
 /// shortcuts does not qualify.
 fn codex_footer_hint_row(line: &str) -> bool {
-    let low = line.trim().to_ascii_lowercase();
+    let mut low = line.trim().to_ascii_lowercase();
+    // Codex 0.177 puts `← for agents ·` before it (live box frame, 2026-12-15): unrecognised, the
+    // whole pane stopped reading as Codex, its braille logo read as a spinner, and a new worker's
+    // first message waited for a boundary that never came.
+    if let Some(rest) = low.strip_prefix("\u{2190} for agents") {
+        low = rest.trim_start().trim_start_matches('\u{b7}').trim_start().to_string();
+    }
     if !low.starts_with("? for shortcuts") {
         return false;
     }
