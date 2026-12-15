@@ -129,9 +129,11 @@ jobs:
         if: matrix.kind == 'web'
         run: |
           set -euo pipefail
-          url=https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          # 0.22.2 or newer: MaterialCraft and TextureCraft refuse an older
+          # Trunk ("missing Trunk gzip loader", 12-14).
+          url=https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz
           curl --proto '=https' -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" "$url"
-          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          echo "26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
           tar -xz -C "$HOME/.cargo/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
           trunk --version
       - name: Build the browser version
@@ -139,6 +141,9 @@ jobs:
         working-directory: src
         env:
           DIST: ${{ runner.temp }}/dist
+          # FigCraft's 25 MiB cap is Cloudflare's per-file upload limit; amux
+          # serves the build from this machine, so it is raised (12-14: 26.6 MiB).
+          FIGCRAFT_WASM_MAX_BYTES: "67108864"
         run: |
           set -euo pipefail
           bash "${{ matrix.web }}"
