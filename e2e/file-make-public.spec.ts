@@ -10,7 +10,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const pubId = (url: string) => (url.match(/\/pub\/([0-9a-z-]+)\//) || [])[1] || '';
+// The short address, /f/<name> for a file (Apps redesign, 2026-12-14).
+const pubId = (url: string) => (url.match(/\/f\/([0-9a-z-]+)/) || [])[1] || '';
 
 async function rightClickPath(page: Page, p: string) {
   await page.evaluate(() => (window as any).openPeek('e2e-probe'));
@@ -50,9 +51,9 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
     await page.locator('#file-actions button', { hasText: 'Make public' }).click();
     await expect(modalMsg).toContainText('is now public', { timeout: 15000 });
     const text = (await modalMsg.textContent()) || '';
-    const url = (text.match(/https?:\/\/\S+\/pub\/\S+\//) || [])[0] || '';
+    const url = (text.match(/https?:\/\/\S+\/f\/[0-9a-z-]+/) || [])[0] || '';
     id = pubId(url);
-    expect(id, 'the dialog shows the /pub/ link: ' + text).not.toBe('');
+    expect(id, 'the dialog shows the /f/ link: ' + text).not.toBe('');
     if (browserName === 'chromium') {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
       await expect(modalMsg).toContainText('on your clipboard');
@@ -60,7 +61,8 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
     await page.screenshot({ path: info.outputPath('make-public-dialog.png') });
 
     // Anyone with the link opens the file itself, signed out.
-    const opened = await anon.get(new URL('/pub/' + id + '/', base).toString());
+    // The /f/ link itself opens it for anyone, signed out (it forwards to /pub/<name>/).
+    const opened = await anon.get(new URL('/f/' + id, base).toString());
     expect(opened.status()).toBe(200);
     expect(await opened.text()).toContain('<h1>made public</h1>');
 
@@ -69,7 +71,7 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
     const rows = page.locator('#pub-files .pub-file', { hasText: path.basename(file) });
     await expect(rows).toHaveCount(1, { timeout: 15000 });
     await expect(rows).not.toContainText('Waiting for your approval');
-    await expect(rows.locator('.pub-url')).toHaveAttribute('href', new RegExp('/pub/' + id + '/$'));
+    await expect(rows.locator('.pub-url')).toHaveAttribute('href', new RegExp('/f/' + id + '$'));
     await page.screenshot({ path: info.outputPath('make-public-apps.png') });
     const vw = page.viewportSize()!.width;
     expect((await rows.boundingBox())!.width).toBeLessThanOrEqual(vw);
@@ -80,7 +82,7 @@ test('Make public: a file\'s menus make its public link, copy it, and list it in
     expect(labels).toContain('Make public');
     await page.locator('#file-ctx-menu .card-menu-item', { hasText: 'Make public' }).click();
     await expect(modalMsg).toContainText('was already public', { timeout: 15000 });
-    await expect(modalMsg).toContainText('/pub/' + id + '/');
+    await expect(modalMsg).toContainText('/f/' + id);
     await modalBtn('Cancel').or(modalBtn('Close')).first().click();
     const links = await page.evaluate(async () => ((await (window as any)._pubFetch('')).links || []));
     const mine = links.filter((l: any) => l.kind === 'file' && String(l.file).endsWith(path.basename(file)));

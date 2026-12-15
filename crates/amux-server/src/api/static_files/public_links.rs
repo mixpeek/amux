@@ -435,7 +435,9 @@ fn link_json(home: &Path, l: &Link) -> Value {
 pub(crate) fn short_path(l: &Link) -> String {
     match l.kind.as_str() {
         "internal" => format!("/i/{}", l.id),
-        "file" if Path::new(&l.path).is_dir() => format!("/f/{}/", l.id),
+        // A folder, or an upload's ~/Shared/<name> folder that its first file
+        // has not created yet: a path under it must resolve inside it.
+        "file" if Path::new(&l.path).is_dir() || !Path::new(&l.path).exists() => format!("/f/{}/", l.id),
         "file" => format!("/f/{}", l.id),
         _ => format!("/a/{}/", l.id),
     }
@@ -1199,6 +1201,22 @@ async fn serve_inner(method: Method, headers: &HeaderMap, uri: &Uri, body: Body)
 
 #[cfg(test)]
 mod tests {
+
+    /// A shared file's short address: /f/<name> for a file, /f/<name>/ for a
+    /// folder, and for an upload's folder before its first file creates it,
+    /// so `<address><file>` resolves inside it (public-links.spec.ts step 4).
+    #[test]
+    fn short_path_gives_folders_and_unmade_upload_folders_a_slash() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "x").unwrap();
+        let link = |kind: &str, path: &std::path::Path| super::Link { id: "n1".into(), kind: kind.into(), path: path.to_string_lossy().into(), ..Default::default() };
+        assert_eq!(super::short_path(&link("file", &f)), "/f/n1");
+        assert_eq!(super::short_path(&link("file", dir.path())), "/f/n1/");
+        assert_eq!(super::short_path(&link("file", &dir.path().join("upload-not-yet"))), "/f/n1/");
+        assert_eq!(super::short_path(&link("internal", dir.path())), "/i/n1");
+        assert_eq!(super::short_path(&link("app", dir.path())), "/a/n1/");
+    }
     use super::*;
 
     // Owner, 2026-10-29: workers handed him <address>/f/<path> web links for

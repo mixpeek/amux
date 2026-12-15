@@ -85,5 +85,7 @@ test('signing in from another tab recovers without a click', async ({ page }) =>
   await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
   await page.evaluate(() => (window as any)._sessionReadFailed(0, 'proxy_login'));
   await expect(pill).toHaveText('Sign in again');
-  await expect(pill).toHaveText(/Live|Polling/, { timeout: 15000 });
+  // The automatic retry backs off up to 10 s (_scheduleSessionReadRetry), so
+  // a retry already backed off plus a slow fetch can pass 15 s on a busy host.
+  await expect(pill).toHaveText(/Live|Polling/, { timeout: 30000 });
 });

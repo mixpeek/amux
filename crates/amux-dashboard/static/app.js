@@ -8089,6 +8089,12 @@ async function _fetchSessionsOnce() {
       return;
     }
     if (snapshotEpoch !== _sessionsSnapshotEpoch) {
+      // The read itself worked, so access is fine: clear a pinned read error
+      // ("Sign in again", "Sync error") even though this older list is
+      // dropped. It returned first, so a busy fleet's stream snapshots could
+      // hold the banner up with no retry left to clear it (found merging
+      // PR #553, 2026-12-15).
+      _sessionReadRecovered();
       console.info('sessions poll completed behind a newer stream snapshot; discarded');
       return;
     }
@@ -35625,7 +35631,8 @@ async function _filePublicLink(path) {
   // waits for approval. This click is the owner's own ask: approve it the
   // way Apps' Approve button does, signing in with the page's token once.
   if (l.pending) l = await _pubAsPerson('approve', () => _pubFetch('/' + encodeURIComponent(l.id) + '/approve', { method: 'POST' }));
-  return { url: new URL(l.url || l.path, location.origin).href, reused: !!(have && !have.pending) };
+  // The short address, /f/<name> (owner, 2026-12-14: "/f/ = files"); it forwards to /pub/<name>/.
+  return { url: new URL(l.short_url || l.short_path || l.url || l.path, location.origin).href, reused: !!(have && !have.pending) };
 }
 async function _fileMakePublic(path) {
   if (!path) return;
