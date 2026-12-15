@@ -16841,6 +16841,23 @@ fn shell_start_failed(name: &str, error: &str) -> (bool, String) {
     (false, error.into())
 }
 
+/// The first line after the pane's last typed command that names why the
+/// provider died (a missing binary, a crash), cut to 200 chars. Only output
+/// of the last command counts, so an older attempt's error is never quoted.
+/// None when nothing there looks like an error; the caller keeps its generic
+/// sentence.
+fn launch_error_excerpt(clean_tail: &str) -> Option<String> {
+    let typed = cached_re!(r"^\S+[$%]\s+\S");
+    let error = cached_re!(r"(?i)\b(error|enoent|eacces|command not found|no such file or directory|permission denied|panicked|segmentation fault|killed)\b");
+    let lines: Vec<&str> = clean_tail.lines().collect();
+    let start = lines.iter().rposition(|l| typed.is_match(l)).map_or(0, |i| i + 1);
+    lines[start..]
+        .iter()
+        .map(|l| l.trim())
+        .find(|l| error.is_match(l))
+        .map(|l| l.chars().take(200).collect())
+}
+
 fn provider_start_confirmed(ui_visible: bool, live_child: Option<bool>) -> bool {
     // A healthy slow provider need not have painted a recognizable UI yet.
     // Conversely a stale UI frame cannot make a positively stopped pane live.
@@ -19264,10 +19281,15 @@ pub(crate) async fn start_session(
         }
     }
     if !provider_start_confirmed(launched, pane_has_live_child(name).await) {
-        return shell_start_failed(
-            name,
-            "provider launch ended without a live process or confirmed UI",
-        );
+        // Quote what the provider printed as it died. Without it the owner saw
+        // only this sentence and retried a resume 8 times while every launch
+        // hit `spawn .../codex ENOENT` (short-form-videos, 2026-12-15).
+        let tail = strip_ansi(&tmux_capture(name, 40).await);
+        let error = match launch_error_excerpt(&tail) {
+            Some(why) => format!("provider launch ended without a live process or confirmed UI: {why}"),
+            None => "provider launch ended without a live process or confirmed UI".to_string(),
+        };
+        return shell_start_failed(name, &error);
     }
     // Stream output to the session log (py:24800).
     let _ = std::fs::create_dir_all(logs_dir());
@@ -40724,6 +40746,33 @@ mod tests {
             !super::provider_start_confirmed(false, None),
             "unknown is not confirmed startup"
         );
+    }
+
+    /// short-form-videos, 2026-12-15: the npm codex lost its native binary and
+    /// every resume failed with only "provider launch ended without a live
+    /// process". The pane said why; the failure must quote it, and only from
+    /// the last launch.
+    #[test]
+    fn launch_error_excerpt_quotes_the_last_launch_failure() {
+        let pane = "short-form-videos$ . /tmp/amux-shell-A/command\n\
+            Error: spawn /old/codex EACCES\n    at onErrorNT (node:internal)\n\
+            short-form-videos$ \n\
+            short-form-videos$ . /tmp/amux-shell-B/command\n\
+            Error: spawn /usr/local/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex ENOENT\n\
+            \x20   at ChildProcess._handle.onexit (node:internal/child_process:285:19)\n\
+            \x20 code: 'ENOENT',\n\
+            short-form-videos$ ";
+        assert_eq!(
+            super::launch_error_excerpt(pane).as_deref(),
+            Some("Error: spawn /usr/local/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex ENOENT")
+        );
+        assert_eq!(
+            super::launch_error_excerpt("w$ . /tmp/c\nzsh: command not found: codex\nw$ ").as_deref(),
+            Some("zsh: command not found: codex")
+        );
+        assert_eq!(super::launch_error_excerpt("w$ . /tmp/c\nloading...\nw$ "), None);
+        let long = format!("w$ x\nError: {}", "a".repeat(500));
+        assert_eq!(super::launch_error_excerpt(&long).map(|s| s.chars().count()), Some(200));
     }
 
     /// ATE-75: the suggestion probe ran successfully but found nothing to
