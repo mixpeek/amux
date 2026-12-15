@@ -136,11 +136,28 @@ class DoorJoin(unittest.TestCase):
         self.assertEqual(self.check(cookie=cookie)[0], 401)
         self.assertEqual(self.check(basic="dana@example.com:dana-password-1")[0], 401)
 
+    def test_2b_an_invite_cannot_take_over_a_token_member(self):
+        # Security review 2026-12-14 #9: someone who joined by token (members file, no door password)
+        # is refused at /_door/join, so another invite cannot set a password on their email.
+        with open(self.members, "a") as f:
+            f.write("erin@example.com tok-erin-123\n")
+        # The refusal comes before the invite is read, so any invite value shows it.
+        code, _, page = self.door("POST", "/_door/join", form={"username": "erin@example.com", "password": "takeover-pass-1",
+                                                                "password2": "takeover-pass-1", "invite": "any-invite"})
+        self.assertEqual(code, 400)
+        self.assertIn(b"already has an account", page)
+        with open(self.joined) as f:
+            self.assertNotIn("erin@example.com", f.read())
+
     def test_3_status_page_reports_dashboard_and_commit(self):
         code, _, body = self.door("GET", "/_door/status")
         st = json.loads(body)
         self.assertEqual(code, 200)
         self.assertTrue(st["live_commit"]); self.assertIs(st["dashboard"], True); self.assertEqual(st["verdict"], "unknown")
+        # Signed out, it says the server is up without naming what it runs (security review #10).
+        self.assertEqual(st["live_commit"], "running")
+        self.assertTrue(st.get("redacted"))
+        self.assertFalse({"commit", "checkout", "digest"} & set(st))
 
 
     def entry(self, sub, aud="acme", exp=None, secret=None):

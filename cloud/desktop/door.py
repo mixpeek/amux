@@ -50,8 +50,10 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -281,7 +283,21 @@ def verify_entry_token(token, now=None):
         raise ValueError("not a sign-in token")   # a report token must never sign anyone in
     if not claims.get("sub") or "@" not in claims["sub"]:
         raise ValueError("no person in token")
+    # One use per link (security review 2026-12-14 #10: a token was good for its whole 120 s, and the
+    # proxy's access log keeps the query string it rides in). Remembered until it would expire anyway.
+    t = now or time.time()
+    key = hashlib.sha256(token.encode()).hexdigest()
+    with _entry_used_lock:
+        for k in [k for k, exp in _entry_used.items() if exp < t]:
+            _entry_used.pop(k, None)
+        if key in _entry_used:
+            log(event="enter", user=claims["sub"], verdict="door_entry_token_replayed")
+            raise ValueError("this sign-in link was already used")
+        _entry_used[key] = float(claims.get("exp") or t + 300)
     return claims
+
+
+_entry_used, _entry_used_lock = {}, threading.Lock()
 
 
 def verify_report_token(token, now=None):
@@ -455,27 +471,66 @@ def client_ip(headers, peer):
     return (headers.get("X-Forwarded-For") or "").split(",")[0].strip() or peer
 
 
-def throttled(ip, now=None):
-    """Seconds until `ip` may try a password again, or 0."""
+# Three buckets (security review, 2026-12-14): the address, where an IPv6 address counts as its
+# /64 (a host rotating inside its own prefix guessed without limit); the account, so many addresses
+# cannot share one account's guesses; and the whole door, which caps the scrypt work a flood can
+# cost. An address that has signed in before (on the allowlist) is not held by the account or door
+# buckets, so failing on purpose cannot lock the owner out.
+ACCOUNT_FAIL_LIMIT = int(os.environ.get("DOOR_ACCOUNT_FAIL_LIMIT", str(FAIL_LIMIT * 3)))
+DOOR_FAIL_LIMIT = int(os.environ.get("DOOR_GLOBAL_FAIL_LIMIT", "300"))
+
+
+def throttle_key(ip):
+    try:
+        a = ipaddress.ip_address((ip or "").split("%")[0])
+    except ValueError:
+        return ip or "?"
+    if a.version == 6:
+        if a.ipv4_mapped:
+            return str(a.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{a}/64", strict=False))
+    return str(a)
+
+
+def _buckets(ip, user):
+    out = [("addr:" + throttle_key(ip), FAIL_LIMIT)]
+    try:
+        known = bool(ip) and ip_listed(ip, allowlist())
+    except Exception:  # noqa: BLE001 - an unreadable list never widens the limits
+        known = False
+    if not known:
+        if user:
+            out.append(("acct:" + user.strip().lower(), ACCOUNT_FAIL_LIMIT))
+        out.append(("door", DOOR_FAIL_LIMIT))
+    return out
+
+
+def throttled(ip, now=None, user=""):
+    """Seconds until `ip` (and `user`) may try a password again, or 0."""
     now = now or time.time()
+    wait = 0
     with _fails_lock:
-        recent = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW_S]
-        _fails[ip] = recent
-        if len(recent) < FAIL_LIMIT:
-            return 0
-        return int(recent[0] + FAIL_WINDOW_S - now) + 1
+        for key, limit in _buckets(ip, user):
+            recent = [t for t in _fails.get(key, []) if now - t < FAIL_WINDOW_S]
+            _fails[key] = recent
+            if len(recent) >= limit:
+                wait = max(wait, int(recent[-limit] + FAIL_WINDOW_S - now) + 1)
+    return wait
 
 
-def note_failure(ip, now=None):
+def note_failure(ip, now=None, user=""):
     now = now or time.time()
+    hit = []
     with _fails_lock:
         if len(_fails) > 10000:   # bounded: forget the quietest addresses first
             for k in sorted(_fails, key=lambda k: _fails[k][-1] if _fails[k] else 0)[:5000]:
                 _fails.pop(k, None)
-        _fails.setdefault(ip, []).append(now)
-        n = len(_fails[ip])
-    if n == FAIL_LIMIT:
-        log(event="throttle", ip=ip, failures=n, window_s=FAIL_WINDOW_S, verdict="door_signin_throttled")
+        for key, limit in _buckets(ip, user):
+            _fails.setdefault(key, []).append(now)
+            if len(_fails[key]) == limit:
+                hit.append(key.split(":", 1)[0])
+    for bucket in hit:
+        log(event="throttle", ip=ip, user=user, bucket=bucket, window_s=FAIL_WINDOW_S, verdict="door_signin_throttled")
 
 
 # ── Address allowlist (Ethan, 2026-10-31: "whitelist only the ips that have previously connected so
@@ -831,8 +886,18 @@ def secret():
         return f.read().strip()
 
 
+def credential_tag(subject):
+    """A short digest of the subject's current credential (password hash, else member token), so a
+    cookie or form token dies when the password changes (security review 2026-12-14 #10: a 30-day
+    session and a 1-year device cookie outlived a password change). `subject` is a user or
+    `kind:user[:...]` (device cookies, CSRF tokens)."""
+    user = subject.split(":")[1] if ":" in subject else subject
+    cred = users().get(user) or members().get(user) or ""
+    return hashlib.sha256(cred.encode()).hexdigest()[:16] if cred else ""
+
+
 def sign(user, expiry):
-    msg = ("%s.%d" % (user, expiry)).encode()
+    msg = ("%s.%d.%s" % (user, expiry, credential_tag(user))).encode()
     return hmac.new(secret(), msg, hashlib.sha256).hexdigest()
 
 
@@ -940,7 +1005,7 @@ def basic_user(header, ip=None):
         user, _, pw = base64.b64decode(header[6:]).decode().partition(":")
     except Exception:
         return None
-    if ip and throttled(ip):
+    if ip and throttled(ip, user=user):
         return None
     code = ""
     if DOOR_MFA != "off" and ":" in pw and user in totp_load():
@@ -950,11 +1015,11 @@ def basic_user(header, ip=None):
         if ok:
             return user
         if ip:
-            note_failure(ip)
+            note_failure(ip, user=user)
         log(event="basic", user=user, ip=ip, reason=why, verdict="door_basic_second_factor_refused")
         return None
     if ip:
-        note_failure(ip)
+        note_failure(ip, user=user)
         log(event="basic", user=user, ip=ip, verdict="door_basic_refused")
     return None
 
@@ -1024,9 +1089,12 @@ def has_cookie(header, name):
 
 
 def safe_next(n):
-    # Only a same-host path: never an open redirect.
+    # Only a same-host path: never an open redirect. Browsers read a backslash as a slash, so
+    # "/\\evil.com" is "//evil.com" (security review, 2026-12-14); control characters never belong.
     n = n or "/"
-    return n if n.startswith("/") and not n.startswith("//") else "/"
+    if not n.startswith("/") or n.startswith("//") or "\\" in n or any(ord(c) < 32 for c in n):
+        return "/"
+    return n
 
 
 # Where a signed-out person was going (a copied /f/<file> or /w/<worker> link), kept
@@ -1301,6 +1369,15 @@ class Door(BaseHTTPRequestHandler):
                 st["dashboard"] = False
             st["tls_days_left"] = tls_days_left(self.headers.get("Host", ""))
             st["measured"] = True
+            # Anyone may ask whether the server is up; only someone signed in learns exactly what it
+            # runs (security review 2026-12-14 #10: the public page named the commit, checkout and
+            # image digest, which tells an attacker which known bug to try). The monitor and
+            # `amux box` read only presence and the verdict.
+            if not cookie_user(self.headers.get("Cookie", "")):
+                st = {k: st[k] for k in ("verdict", "detail", "checked_at", "updated_at", "last_failure_at",
+                                         "dashboard", "tls_days_left", "measured") if k in st} | {
+                    "live_commit": "running" if st.get("live_commit") else "", "redacted": True}
+                st["detail"] = re.sub(r"\b[0-9a-f]{7,64}\b", "…", str(st.get("detail") or ""))
             return self.send(200, json.dumps(st).encode(), [("Content-Type", "application/json"),
                                                              ("Cache-Control", "no-store")])
         if path.path == "/_door/report":
@@ -1350,7 +1427,7 @@ class Door(BaseHTTPRequestHandler):
         code = (form.get("code") or [""])[0]
         nxt = safe_next((form.get("next") or ["/"])[0])
         ip = client_ip(self.headers, self.client_address[0])
-        wait = throttled(ip)
+        wait = throttled(ip, user=user)
         if wait:
             log(event="signin", user=user, ip=ip, verdict="door_signin_throttled_refused")
             return self.page(nxt, user, "Too many wrong passwords from this address. Try again in %d minutes." % (wait // 60 + 1))
@@ -1369,7 +1446,7 @@ class Door(BaseHTTPRequestHandler):
             if not (ok and first_signin_add(user, ip)):
                 # Same cost whatever the password: a right one must not come back faster, and it
                 # counts toward the throttle too, so this cannot be used to test passwords.
-                note_failure(ip)
+                note_failure(ip, user=user)
                 time.sleep(1.0)
                 log(event="signin", user=user, ip=ip, verdict="door_signin_allowlist_refused")
                 note_signin(False)
@@ -1388,7 +1465,7 @@ class Door(BaseHTTPRequestHandler):
                 why = fa_why
                 log(event="signin", user=user, ip=ip, reason=why, verdict="door_signin_second_factor_refused")
                 note_signin(False)
-                note_failure(ip)
+                note_failure(ip, user=user)
                 time.sleep(1.0)
                 return self.page(nxt, user, "This server requires a second factor for every account; ask the owner to "
                                             "set one up for you." if why == "no_factor" else
@@ -1398,7 +1475,7 @@ class Door(BaseHTTPRequestHandler):
             return self.send(303, headers=[("Location", nxt), ("Cache-Control", "no-store")] + session_cookies(user))
         log(event="signin", user=user, ip=ip, verdict="door_signin_refused")
         note_signin(False)
-        note_failure(ip)
+        note_failure(ip, user=user)
         time.sleep(1.0)  # slows guessing without a lockout a person could trip
         return self.page(nxt, user, "Wrong username or password.")
 
@@ -1563,7 +1640,11 @@ class Door(BaseHTTPRequestHandler):
             return self.join_page(invite, email, "Use at least 10 characters.")
         if pw != pw2:
             return self.join_page(invite, email, "The two passwords differ.")
-        if email in users() or email in joined():
+        # members() too (security review 2026-12-14 #9): a person who joined by token (no door
+        # password) is still that person. An invite not bound to an email updates the existing member
+        # row, so a teammate could join as someone else's email and set their own password on it.
+        if email in users() or email in joined() or email in members():
+            log(event="join", user=email, ip=ip, verdict="door_join_existing_refused")
             return self.join_page(invite, email, "That email already has an account here. Sign in instead.")
         al = allowlist()
         if al.get("enabled") and not ip_listed(ip, al) and not al.get("first_signin", True):

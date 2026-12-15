@@ -57,6 +57,12 @@ class Tokens(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a report token"):
             door.verify_report_token(t)
 
+    def test_a_sign_in_link_works_once(self):
+        t = token({"sub": "once@b.co", "aud": "acme", "exp": int(time.time()) + 120, "via": "apple"})
+        self.assertEqual(door.verify_entry_token(t)["sub"], "once@b.co")
+        with self.assertRaisesRegex(ValueError, "already used"):
+            door.verify_entry_token(t)
+
     def test_wrong_key_wrong_server_expired_and_long_lived_are_refused(self):
         now = int(time.time())
         for claims, key, why in [({"aud": "acme", "scope": "report", "exp": now + 60}, "cd" * 32, "bad signature"),
