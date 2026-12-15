@@ -1064,6 +1064,13 @@ print("PUSH_HOOKS " + json.dumps(out))
 """
 
 
+# Leg verdicts that stop a land. Every leg's "unmeasured" is here: a check that did not run is
+# not a pass (review F1, 2026-12-14: push_hooks_unmeasured was missing).
+BLOCKING = frozenset({"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
+                      "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
+                      "push_hooks_unmeasured", "review_blocking", "review_unmeasured"})
+
+
 def push_hooks_leg(repo, tree, composed, main, files):
     hook = os.path.join(tree, "scripts", "git-hooks", "pre-push")
     if not os.path.exists(hook):
@@ -1275,9 +1282,7 @@ def gate(a):
         time.time() - t_legs, legs["rust"].get("secs", "-"), legs["e2e"].get("secs", "-"),
         (review_out.get("r") or {}).get("secs", "-")))
     legs["review"] = review_out.get("r") or {"verdict": "review_unmeasured"}
-    blocking = {"owner_pending", "owner_unmeasured", "revert_missing", "rust_fail", "rust_unmeasured",
-                "e2e_fail", "e2e_unmeasured", "checks_fail", "checks_unmeasured", "push_hooks_fail",
-                "review_blocking", "review_unmeasured"}
+    blocking = BLOCKING
     bad = [k for k, v in legs.items() if v.get("verdict") in blocking]
     rec = {"patch_id": whole, "commit_patch_ids": sorted(set(cpids.values())), "head": head, "base": base,
            "main": main, "composed": composed, "files": files, "tier": tier, "lane": lane(),

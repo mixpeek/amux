@@ -76,6 +76,8 @@ shutil.rmtree(t)
 t = tree_with_hook(HOOK.format(spa=0, tail="sys.exit(main())\n"))
 r = g.push_hooks_leg(t, t, "c0ffee", "base1", [])
 check(r["verdict"] == "push_hooks_unmeasured", "a hook that runs main on import is unmeasured, not a pass: %s" % r["verdict"])
+check("push_hooks_unmeasured" in g.BLOCKING and "push_hooks_fail" in g.BLOCKING,
+      "an unmeasured or failing push-hook leg blocks the land")
 shutil.rmtree(t)
 
 # The real hook imports without running its main, and has every check the leg names.
@@ -84,8 +86,6 @@ spec = importlib.util.spec_from_loader("real_pre_push", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
 check(all(callable(getattr(m, n, None)) for n in g.PUSH_HOOK_GATES), "the real pre-push defines every check the leg runs")
-check("push_hooks_fail" in open(os.path.join(HERE, "scripts", "land_gate.py")).read().split("blocking = {", 1)[1].split("}", 1)[0],
-      "push_hooks_fail is a blocking verdict")
 
 print("\nland gate push_hooks leg: %d failed" % fails)
 sys.exit(1 if fails else 0)
