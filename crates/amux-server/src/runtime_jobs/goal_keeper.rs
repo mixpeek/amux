@@ -31,6 +31,11 @@
 //! to stop and list what needs the owner when only that remains, so a goal
 //! blocked on the owner costs two short turns, not a loop.
 //!
+//! A worker waiting on its own background shell or subagents gets no continue
+//! (`waiting on its own background work`): Claude Code wakes it when the job
+//! ends. After `AMUX_GOAL_BACKGROUND_WAIT_S` (3600 s) since the last continue
+//! one is sent anyway, so a job that never ends cannot hold the goal.
+//!
 //! WORK, NOT ANY TOOL CALL (owner, 2026-12-03: "make sure amux capabilities
 //! dont introduce excess tokens needlessly"). Progress is [`did_work`]: an edit,
 //! a write, or a shell command that commits, lands, pushes, sends or writes to
@@ -918,6 +923,12 @@ pub fn interval_s() -> f64 {
     env_f64("AMUX_GOAL_CONTINUE_INTERVAL_S", 600.0)
 }
 
+/// How long a worker waiting on its own background shell or subagents goes
+/// without a continue (see decide_with).
+pub fn background_wait_s() -> f64 {
+    env_f64("AMUX_GOAL_BACKGROUND_WAIT_S", 3600.0)
+}
+
 /// The last continuation of each worker by ANY mechanism (the keeper, or a
 /// goal-continuation schedule), so two of them never wake one worker within
 /// [`interval_s`] of each other. mxp-gs12 measured 84 such double wakes
@@ -1020,6 +1031,16 @@ fn decide_with(k: &mut Keep, goal: &Goal, res: &Resolved, records: &[Value], now
     // The interval ALWAYS holds, whatever else happened since the last send.
     if k.last_sent > 0.0 && now - k.last_sent < interval_s() {
         return Decision::Skip("interval");
+    }
+    // WAITING ON ITS OWN BACKGROUND WORK: no continue. Claude Code wakes the
+    // worker when the job ends, so a continue while it runs only buys a turn
+    // that says "still waiting" (token audit, 12-15: amux-app answered 14
+    // continues 10 minutes apart with one line each while its land gate waited
+    // hours for a slot; amux-cloud 15 of 27). Bounded: after
+    // AMUX_GOAL_BACKGROUND_WAIT_S (3600 s) since the last continue one is sent
+    // anyway, so a job that never ends (a dev server) cannot hold a goal.
+    if k.background_live && k.last_sent > 0.0 && now - k.last_sent < background_wait_s() {
+        return Decision::Skip("waiting on its own background work");
     }
     // Someone else writing to the worker resets the no-progress count only.
     if k.last_sent > 0.0 && foreign_input_since(records, k.last_sent) {
@@ -1567,6 +1588,24 @@ mod tests {
         };
         assert_eq!(run(true), 0);
         assert_eq!(run(false), 1, "with nothing running it still counts");
+    }
+
+    /// amux-app, 12-15: 14 continues, 10 minutes apart, each answered "the
+    /// land gate is still waiting" while that gate ran in the background.
+    /// While its own background work runs, a worker gets no continue, until
+    /// the bound passes.
+    #[test]
+    fn a_worker_waiting_on_its_background_work_is_not_continued_until_the_bound() {
+        let goal = super::Goal { met: false, condition: "ship".into(), ts: 1.0, cleared: None };
+        let res = super::Resolved { state: "unmet", why: String::new(), active: true, footer: Some(true) };
+        let at = |live, after| {
+            let mut k = super::Keep { condition: "ship".into(), last_sent: 1000.0, background_live: live, ..Default::default() };
+            super::decide(&mut k, &goal, &res, &[], 1000.0 + after)
+        };
+        let waiting = super::Decision::Skip("waiting on its own background work");
+        assert_eq!(at(true, super::interval_s() + 1.0), waiting);
+        assert_ne!(at(false, super::interval_s() + 1.0), waiting, "nothing running: the usual continue");
+        assert_ne!(at(true, super::background_wait_s() + 1.0), waiting, "a job that never ends cannot hold the goal");
     }
 
     /// mongo-migrate, 12-13: eight continues in a row, each answered by a
