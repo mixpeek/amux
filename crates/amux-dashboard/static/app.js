@@ -50352,8 +50352,18 @@ let _chromeLinkBootAdded = 0;
 // THE PAGE BOOTS ON WHAT ITS TAB SHOWS NOW. Another browser tab may have moved
 // that tab while this one was away (a reload after a deploy, a discarded tab).
 let _chromeBootAdopted = '';
+// A link the owner opened to act on something (approve a land, veto a digest, open a task) is
+// the reason for this load, so it beats the tab's remembered address. Taking the remembered one
+// replaced #land-approve= before its handler read it, and the second visit to an approval link
+// did nothing (2026-12-15; land-approve.spec.ts failed whenever the timing allowed).
+const _CHROME_ACTION_LINKS = ['#land-approve=', '#bridge-approve=', '#digest-veto=', '#task=', '#issue=', '#messages=', '#menu='];
 (function _chromePageAdoptView() {
   if (_isInTab || _nativeTabs || _linkViewer || _chromeLinkBootFrom) return;
+  const opened = location.hash || '';
+  if (_CHROME_ACTION_LINKS.some(p => opened.startsWith(p))) {
+    console.info('[amux] chrome_tab_boot_view', { verdict: 'page_kept_opened_action_link', tab: _chromePageId, link: opened.slice(0, opened.indexOf('=') + 1) });
+    return;
+  }
   const h = _chromeViewShared(_chromePageId);
   if (h === null || h === (location.hash || '')) return;
   if (h && h.charAt(0) !== '#') return;
