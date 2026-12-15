@@ -367,6 +367,27 @@ fn resolve_home(get: impl Fn(&str) -> Option<String>) -> PathBuf {
     }
 }
 
+/// Whether this server runs on the default home, `$HOME/.amux`.
+///
+/// A server under any other home (a test server, a second server beside the
+/// real one) still shares `$HOME` with the owner, so it must leave the owner's
+/// Claude config alone: no status hooks, no shipped commands, no settings
+/// edits. The two hook installers each checked this privately; the boot
+/// command install and the trace-retention guard did not, and a server under a
+/// throwaway AMUX_HOME wrote 15 commands into the real `~/.claude/commands` and
+/// set `cleanupPeriodDays` in the real `~/.claude/settings.json`.
+pub fn amux_home_is_default() -> bool {
+    home_is_default(|k| std::env::var(k).ok())
+}
+
+/// The check itself, over an injected lookup (see [`resolve_home`]).
+fn home_is_default(get: impl Fn(&str) -> Option<String>) -> bool {
+    match get("HOME") {
+        Some(h) if !h.is_empty() => resolve_home(&get) == PathBuf::from(h).join(".amux"),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod home_resolution_tests {
     use super::*;
@@ -429,6 +450,20 @@ mod home_resolution_tests {
     /// `$HOME` missing split the old copies too: `unwrap_or_default()` gave the
     /// relative `.amux`, `PathBuf::from("/")` gave `/.amux`. Absolute wins —
     /// wrong loudly beats wrong silently.
+    #[test]
+    fn only_the_default_home_may_touch_the_owners_claude_config() {
+        assert!(home_is_default(env(&[("HOME", "/h")])));
+        assert!(home_is_default(env(&[("AMUX_HOME", "/h/.amux"), ("HOME", "/h")])));
+        assert!(home_is_default(env(&[("AMUX_HOME", "/h/.amux/"), ("HOME", "/h")])));
+        assert!(
+            !home_is_default(env(&[("AMUX_HOME", "/tmp/amux-test"), ("HOME", "/h")])),
+            "a throwaway AMUX_HOME shares HOME with the owner: its server must not write the owner's ~/.claude"
+        );
+        assert!(!home_is_default(env(&[("CC_HOME", "/c"), ("HOME", "/h")])));
+        assert!(!home_is_default(env(&[("AMUX_HOME", "/a")])), "no HOME: no owner config to share");
+        assert!(!home_is_default(env(&[("HOME", "")])));
+    }
+
     #[test]
     fn a_missing_home_still_resolves_absolute() {
         let got = resolve_home(env(&[]));

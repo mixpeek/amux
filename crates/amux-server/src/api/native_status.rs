@@ -206,11 +206,10 @@ pub(crate) fn ensure_claude_denies(settings: &Path) -> std::io::Result<bool> {
 /// throwaway AMUX_HOME with the real HOME, and must not point the user's
 /// Claude at a temporary observer.
 pub(crate) fn ensure_claude_hooks_here() {
-    let home = crate::config::amux_home();
-    let default_home = std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".amux"));
-    if default_home.as_deref() != Some(home.as_path()) {
+    if !crate::config::amux_home_is_default() {
         return;
     }
+    let home = crate::config::amux_home();
     let settings = super::session_verbs::claude_home().join("settings.json");
     match ensure_claude_hooks(&settings, &home.join("native-status.py")) {
         Ok(true) => tracing::warn!(measured = true, n_considered = 1, verdict = "claude_status_hooks_installed",

@@ -65,6 +65,14 @@ pub fn retention_action(settings: &Value) -> Option<&'static str> {
 }
 
 fn retention_guard() {
+    if !crate::config::amux_home_is_default() {
+        let key = "trace-retention-non-default-home".to_string();
+        if crate::log_dedupe::first_this_bucket(&key, crate::log_dedupe::hour_bucket(crate::config::now_f64())) {
+            tracing::info!(target: "amux::traces", verdict = "trace_retention_skipped_non_default_home", measured = true, n_considered = 0,
+                "AMUX_HOME is not the default ~/.amux; left the owner's Claude cleanupPeriodDays alone");
+        }
+        return;
+    }
     let path = user_home().join(".claude/settings.json");
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let Ok(mut v) = serde_json::from_str::<Value>(&text) else { return };

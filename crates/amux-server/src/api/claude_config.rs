@@ -271,11 +271,10 @@ fn observe_tree_with(name: &str, pids: &[u32], read: impl Fn(u32) -> Option<Stri
 fn install_hooks(dir: &Path) {
     // Same guard as ensure_claude_hooks_here: a test server under a throwaway
     // AMUX_HOME must not point a real Claude folder at its observer.
-    let home = crate::config::amux_home();
-    let default_home = std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".amux"));
-    if default_home.as_deref() != Some(home.as_path()) {
+    if !crate::config::amux_home_is_default() {
         return;
     }
+    let home = crate::config::amux_home();
     let settings = dir.join("settings.json");
     match super::native_status::ensure_claude_hooks(&settings, &home.join("native-status.py")) {
         Ok(true) => tracing::warn!(measured = true, n_considered = 1, verdict = "claude_status_hooks_installed",
