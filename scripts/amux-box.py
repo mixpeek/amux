@@ -1615,7 +1615,7 @@ def door_ready(stt: dict, modal: bool = False) -> bool:
     """worker.mjs isUp(): a commit, a dashboard that loads and an update verdict. A Modal box runs a
     fixed image and never self-updates, so it has no update verdict to wait for."""
     if modal:
-        return bool(stt.get("dashboard") or stt.get("live_commit"))
+        return bool(stt.get("dashboard") and stt.get("live_commit"))
     return bool(stt.get("live_commit") and stt.get("dashboard") and stt.get("verdict") and stt.get("verdict") != "unknown")
 
 
