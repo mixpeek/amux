@@ -4965,6 +4965,12 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for p in REGISTRY {
             assert!(seen.insert(p.id), "duplicate connector id {}", p.id);
+            // A device connector (Apple Health) stores nothing on the server:
+            // the phone pushes. Every other connector names its credentials.
+            if matches!(p.auth, Auth::Device { .. }) {
+                assert!(env_keys(p).is_empty(), "{} is a device connector and stores no credential", p.id);
+                continue;
+            }
             assert!(!env_keys(p).is_empty(), "{} declares no env keys", p.id);
         }
     }
