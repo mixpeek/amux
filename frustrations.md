@@ -7045,3 +7045,14 @@ CARD: none (this worker's board is switched off; 403 board_off)
 SYMPTOM: scripts/land_gate.py playwright() parses the JSON report into test names (res["unexpected"]) and unlinks the report in a finally block. The receipt and the land log name "FAIL [mobile] worker-lifecycle.spec.ts > ..." with no error message, no step, no location, and the gate's temporary tree is removed, so nothing anywhere holds the error.
 COST: every e2e gate failure has to be re-run by hand to learn its cause, and some (a spec that only runs its real half under the gate's server) cannot be reproduced at all.
 FIX: keep the first error message and location of each unexpected test in the receipt (results[].error in the JSON report). land_gate.py is an [owner] path, so this needs the owner's approval of the diff.
+
+## A duplicate start re-minted a running worker's token, so the worker could not add a vault entry
+AREA: identity
+SEVERITY: costs-correctness
+STATUS: fixed
+DATE: 2026-12-15
+SESSION: amux-frustrations
+CARD: none (this lane's board is off); request MSG-154330
+SYMPTOM: `amux vault add` from inside amux-frustrations answered "this request names worker 'amux-frustrations' without that worker's token" while AMUX_WORKER_TOKEN was set. Ten queued resume calls ran start_session one after another: the first started Claude at 16:01:15Z with token A; the second minted token B over the lane's hash at 16:01:22Z, then logged start_found_live_worker and launched nothing. The live worker kept A, which matched no hash. 11 lanes log worker_identity_would_refuse; report mode lets those requests through everywhere except the vault's worker path, which needs a valid token.
+COST: no long-running worker could store a secret it minted (the owner asked for workers to create vault entries, MSG-154330), and the refusal told it to restart, which only holds until the next duplicate start.
+FIX: start_session reads the lane's hash before minting, and restore_hash puts it back when the start finds the agent alive and launches nothing (verdict worker_token_kept_for_live_worker). Test a_start_that_launches_nothing_keeps_the_running_workers_token. A lane already stale recovers at its next real launch.

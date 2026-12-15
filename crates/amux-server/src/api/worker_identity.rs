@@ -268,6 +268,54 @@ fn run_token_valid(home: &Path, lane: &str, presented: &str) -> bool {
     ok
 }
 
+/// The hash a lane holds now. A start reads it before minting over it, so a
+/// start that then leaves the live worker running can put it back.
+pub fn current_hash(home: &Path, lane: &str) -> Option<String> {
+    std::fs::read_to_string(hash_path(home, lane)).ok()
+}
+
+/// Put back the hash a start replaced when that start launched nothing.
+/// amux-frustrations, 2026-12-15: ten queued resumes of one lane arrived
+/// together. The first started Claude (16:01:15Z); the second minted a new
+/// token at 16:01:22Z, then found the agent alive and left it running. The
+/// live process kept the first token, now matching no hash, so everything
+/// that requires a valid token refused it, `amux vault add` included
+/// ("names worker ... without that worker's token"), until a restart.
+/// Put `previous` back as the lane's hash, but only while the lane still holds
+/// the hash of `minted`, the token this start made and never launched with.
+/// A concurrent start (a create-time autostart beside an explicit one) may have
+/// minted again and LAUNCHED with its token; restoring over that would retire
+/// the running worker's token, the bug this function exists to prevent.
+pub fn restore_hash(home: &Path, lane: &str, minted: &str, previous: Option<&str>) {
+    let path = hash_path(home, lane);
+    let current = current_hash(home, lane);
+    if current.as_deref() != Some(digest(minted).as_str()) {
+        tracing::info!(lane, measured = true, n_considered = 1, verdict = "worker_token_restore_skipped_newer_mint",
+            "rule 10: another start minted after this one, so its token is the running one; left it in place");
+        return;
+    }
+    let result = match previous {
+        Some(h) => {
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, h).and_then(|_| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+                }
+                std::fs::rename(&tmp, &path)
+            })
+        }
+        None => std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+    };
+    match result {
+        Ok(()) => tracing::info!(lane, measured = true, n_considered = 1, verdict = "worker_token_kept_for_live_worker",
+            "rule 10: a start found the worker alive and launched nothing, so its running token stays the lane's"),
+        Err(e) => tracing::warn!(lane, error = %e, measured = true, n_considered = 1, verdict = "worker_token_restore_failed",
+            "rule 10: a start that launched nothing could not put the running worker's token back; it is refused until a restart"),
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Check {
     /// The lane is not covered: headers are trusted as before.
@@ -536,6 +584,40 @@ mod tests {
         let t2 = mint(h, "w").unwrap();
         assert_eq!(check(h, "w", Some(&t)), Check::Invalid, "a relaunch retires the old token");
         assert_eq!(check(h, "w", Some(&t2)), Check::Valid);
+    }
+
+    /// amux-frustrations, 2026-12-15: a duplicate start minted over a lane
+    /// whose agent was alive, launched nothing, and left the running worker's
+    /// token matching no hash. Putting the prior hash back keeps it valid.
+    #[test]
+    fn a_start_that_launches_nothing_keeps_the_running_workers_token() {
+        let d = home_with("AMUX_CONTRACT_DONE=1\n");
+        let h = d.path();
+        let live = mint(h, "w").unwrap();
+        let prior = current_hash(h, "w");
+        let unused = mint(h, "w").unwrap();
+        assert_eq!(check(h, "w", Some(&live)), Check::Invalid, "the second mint replaced the hash");
+        restore_hash(h, "w", &unused, prior.as_deref());
+        assert_eq!(check(h, "w", Some(&live)), Check::Valid, "the running worker's token is the lane's again");
+        assert_eq!(check(h, "w", Some(&unused)), Check::Invalid, "the token nobody received is retired");
+
+        // Two starts race: A reads no prior hash and mints; B reads A's hash,
+        // mints and LAUNCHES with its token; A then finds the worker alive.
+        // A must leave B's hash alone, or the running worker is refused.
+        let d = home_with("AMUX_CONTRACT_DONE=1\n");
+        let h = d.path();
+        let a_prior = current_hash(h, "w");
+        let a_token = mint(h, "w").unwrap();
+        let b_token = mint(h, "w").unwrap();
+        restore_hash(h, "w", &a_token, a_prior.as_deref());
+        assert_eq!(check(h, "w", Some(&b_token)), Check::Valid, "the launched token survives a racing start's restore");
+
+        // No prior hash and no race: the lane goes back to unminted.
+        let d = home_with("AMUX_CONTRACT_DONE=1\n");
+        let h = d.path();
+        let t = mint(h, "w").unwrap();
+        restore_hash(h, "w", &t, None);
+        assert_eq!(check(h, "w", Some(&t)), Check::Unminted, "no prior hash: the lane is unminted, as before the start");
     }
 
     /// gtm-engine, 2026-10-07 (SCHED-173): a scheduled shell run speaks as

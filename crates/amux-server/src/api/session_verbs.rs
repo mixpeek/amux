@@ -18674,7 +18674,12 @@ pub(crate) async fn start_session(
     let otel_plan = super::cli_telemetry::plan_for_launch(
         &home(), name, &provider, cfg.get("CC_TAGS").unwrap_or(""));
     let mut otel_prefix = String::new();
+    // The hash before this mint: a start that finds the agent alive below
+    // launches nothing and puts it back, so the running worker's token stays valid.
+    let prior_token_hash = super::worker_identity::current_hash(&home(), name);
+    let mut minted_token: Option<String> = None;
     if let Some(token) = super::worker_identity::mint(&home(), name) {
+        minted_token = Some(token.clone());
         if let super::cli_telemetry::Plan::Wire { vars } = &otel_plan {
             vault_values.push((super::cli_telemetry::HEADERS_ENV.to_string(),
                 super::cli_telemetry::headers_value(name, &token)));
@@ -18859,6 +18864,9 @@ pub(crate) async fn start_session(
             tracing::warn!(session = name, caller, measured = true, n_considered = 1,
                 verdict = "start_found_live_worker",
                 "start found the agent alive in its pane; left it running");
+            if let Some(minted) = minted_token.as_deref() {
+                super::worker_identity::restore_hash(&home(), name, minted, prior_token_hash.as_deref());
+            }
             update_meta(name, &[("boot_readiness_pending", json!(false))]);
             return (true, "already running".into());
         }
