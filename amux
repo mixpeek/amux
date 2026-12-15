@@ -8410,6 +8410,8 @@ ${BOLD}Dashboard:${RESET}
   amux                           Interactive dashboard (optimized for phone)
   amux pin <file> [--opacity 0.85] [--x X] [--y Y] [--width W] [--height H]
                                  Float a file as an always-on-top macOS overlay window
+  amux files pin <path> [--group G | --global | --worker W]
+                                 Pin a file or folder to the file viewer (saved on the server); unpin, pins
 
 ${BOLD}Web Dashboard:${RESET}
   amux serve [port]              Start the Rust server (normally launchd's job;
@@ -9119,6 +9121,60 @@ print("Listed in the Apps tab; remove with: amux publish --revoke " + d["id"], f
 ' "$token_dir"
 }
 
+# amux files pin|unpin|pins: the file viewer's Pinned shortcuts, saved on the
+# server (/api/file-pins, api/file_pins.rs), for one worker, a group or
+# everyone. A worker pins to itself by default; the owner names the worker.
+cmd_files() {
+  local sub="${1:-}"; shift || true
+  case "$sub" in
+    pin|unpin)
+      local path="" scope="" label=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --group) scope="group:${2:?--group needs a name}"; shift 2 ;;
+          --global|--everyone) scope="global"; shift ;;
+          --worker) scope="worker:${2:?--worker needs a name}"; shift 2 ;;
+          --label) label="${2:?--label needs text}"; shift 2 ;;
+          -*) die "amux files $sub: unknown option $1" ;;
+          *) path="$1"; shift ;;
+        esac
+      done
+      [[ -n "$path" ]] || die "amux files $sub <path> [--group <name> | --global | --worker <name>] [--label <text>]"
+      [[ "$path" = /* ]] || path="$(cd "$(dirname "$path")" 2>/dev/null && pwd)/$(basename "$path")"
+      local method=POST; [[ "$sub" == unpin ]] && method=DELETE
+      local json
+      json=$(python3 -c 'import json,sys; print(json.dumps({k: v for k, v in (("path", sys.argv[1]), ("scope", sys.argv[2]), ("label", sys.argv[3])) if v}))' "$path" "$scope" "$label") || exit 1
+      _curl -sk -X "$method" -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_SESSION:-}" -d "$json" "$AMUX_API/api/file-pins" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit("amux files: the server gave no JSON answer")
+if d.get("error"):
+    sys.exit("amux files: %s (%s)" % (d["error"], d.get("code", "")))
+print("%s %s: %s" % (d.get("note"), d.get("scope"), d.get("path")))' ;;
+    pins|ls|"")
+      local worker="${1:-${AMUX_SESSION:-}}"
+      _curl -sk -H "X-Amux-Session: ${AMUX_SESSION:-}" "$AMUX_API/api/file-pins?worker=$worker" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("error"):
+    sys.exit("amux files: %s" % d["error"])
+for p in d.get("pins") or []:
+    print("%-22s %-5s %s%s" % (p.get("scope"), p.get("type") or "", p.get("path"), "" if p.get("label") == p.get("path", "").rsplit("/", 1)[-1] else "  (" + str(p.get("label")) + ")"))
+print("%d pin(s) for %s" % (len(d.get("pins") or []), d.get("worker") or "everyone"), file=sys.stderr)' ;;
+    -h|--help|help)
+      echo "Usage: amux files pin <path> [--group <name> | --global | --worker <name>] [--label <text>]"
+      echo "       amux files unpin <path> [--group <name> | --global | --worker <name>]"
+      echo "       amux files pins [worker]"
+      echo "Pin a file or folder to the file viewer's Pinned shortcuts, saved on the server."
+      echo "Default: your own worker's file view. A worker pins to itself, a group it is in, or everyone;"
+      echo "it removes from a group or everyone only what it pinned. API: GET/POST/DELETE /api/file-pins"
+      echo "{\"path\":\"/abs/path\",\"scope\":\"worker|worker:<w>|group:<g>|global\",\"label\":\"...\"}." ;;
+    *) die "amux files: unknown command $sub (pin, unpin, pins)" ;;
+  esac
+}
+
 cmd_pin() {
   local file="${1:-}"
   if [[ -z "$file" || "$file" == "-h" || "$file" == "--help" ]]; then
@@ -9128,6 +9184,7 @@ cmd_pin() {
     echo "Supports full markdown rendering with interactive checkboxes and editing."
     echo "--worker pins the files to that worker (its Pinned list) instead of opening them;"
     echo "several files pin as one group. API: POST /api/pinned {\"file_paths\":[...],\"session\":\"<worker>\"}."
+    echo "To pin to the file viewer's Pinned shortcuts (a worker, a group or everyone): amux files pin."
     return 0
   fi
   if [[ "$file" == "--worker" ]]; then
@@ -18019,6 +18076,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     fresh)            shift; cmd_fresh "$@" ;;
     url)              shift; cmd_url "$@" ;;
     pin)              shift; cmd_pin "$@" ;;
+    files)            shift; cmd_files "$@" ;;
     help|--help|-h)
       # `amux help computer` is how the access-ladder rule names this verb.
       if [[ "${2:-}" == "computer" || "${2:-}" == "cu" ]]; then cmd_computer help; else cmd_help; fi ;;

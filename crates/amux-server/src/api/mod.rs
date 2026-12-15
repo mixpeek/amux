@@ -102,6 +102,7 @@ pub mod email_links;
 pub mod email_prior;
 pub mod email_intel;
 pub mod env_config;
+pub mod file_pins;
 pub mod file_viewer;
 pub mod media_hls;
 pub mod files;
@@ -514,6 +515,7 @@ pub fn router_with_connector_transport(
         // Social posting and results (AA-42): YouTube first, the rest report their gate.
         .nest("/api/social", social::routes())
         .nest("/api/pinned", pinned::routes())
+        .nest("/api/file-pins", file_pins::routes())
         // The New Worker / Connect modals' supporting reads (AMUX-2871).
         .merge(worker_create::routes())
         .merge(outcome_plan::routes())

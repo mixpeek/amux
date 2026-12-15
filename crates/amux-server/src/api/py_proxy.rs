@@ -144,6 +144,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/metrics", "metrics"),
     ("/api/traces", "agent trace archive: list archived transcripts and fetch one (api/traces.rs, runtime_jobs/trace_archive.rs)"),
     ("/api/pinned", "pinned launchers: list, create, edit, delete, launch (api/pinned.rs)"),
+    ("/api/file-pins", "file viewer pins for a worker, a group or everyone (api/file_pins.rs)"),
     ("/api/vault", "credential vault entries and form fill (api/vault.rs)"),
     ("/api/chat-delegate", "read-only background jobs a worker's Chat starts on the worker's own provider (api/chat_delegate.rs, AMUX-5432)"),
     ("/api/chatgpt-app", "ChatGPT app connections: approve, deny, revoke (api/chatgpt_app.rs, AMUX-5396)"),
