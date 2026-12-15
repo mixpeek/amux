@@ -78,6 +78,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -918,6 +919,8 @@ def cmd_verify(a):
         checks.append({"name": name, "ok": ok, "detail": detail})
 
     inst = instance(g, st)
+    if is_modal(st):
+        return verify_modal(a, g, st, inst, checks, check)
     if inst is None:
         check("instance exists", False, "not found: it ended or was never made")
     else:
@@ -991,6 +994,47 @@ def cmd_verify(a):
     ok = bool(checks) and all(c["ok"] for c in checks)
     res = {"id": st["id"], "ok": ok, "measured": True, "n_considered": len(checks), "checks": checks,
            "host": host, "providers": providers, "door_status": st.get("door_status") if host else None, "at": int(time.time())}
+    st["last_verify"] = res
+    save(st)
+    if a.json:
+        say(json.dumps(res))
+    else:
+        for c in checks:
+            say(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']}" + (f"  ({c['detail']})" if c["detail"] else ""))
+        say(f"verdict=box_verified id={st['id']} ok={ok} checks={len(checks)}")
+    return 0 if ok else 1
+
+
+def verify_modal(a, g, st, inst, checks, check):
+    """`amux box verify` for a Modal box (land review F2: the Google Cloud checks read a service
+    account and instance metadata a sandbox does not have). What a Modal box promises: it runs, its
+    one address answers only through the door, and it is this amux with the providers signed in."""
+    providers = {"measured": False, "why_unmeasured": "the box is not running"}
+    check("sandbox running", inst is not None, st.get("sandbox_id", ""))
+    if inst is not None:
+        stt = door_status(st.get("url", ""))
+        st["door_status"] = stt
+        check("door ready (/_door/status)", door_ready(stt, True), f"commit {stt.get('live_commit') or '-'}, dashboard {stt.get('dashboard')}")
+        try:
+            ctx = ssl.create_default_context()
+            with urllib.request.urlopen(st["url"].rstrip("/") + "/api/sessions", context=ctx, timeout=15) as r:
+                code = r.status
+        except urllib.error.HTTPError as e:
+            code = e.code
+        except Exception as e:  # noqa: BLE001 - said as the detail
+            code = f"unreachable: {str(e)[:80]}"
+        check("a request that has not signed in is refused", code in (401, 403), f"/api/sessions answered {code}")
+        if not a.no_ssh:
+            rc, out, err = on_box(g, st, "bash -s", stdin=VERIFY_HOST, timeout=180)
+            check("reachable over modal exec", rc == 0, (err.strip()[-200:] if rc else "ok"))
+            if rc == 0:
+                providers = host_checks(out, st, check)
+    if st.get("provision"):
+        failed = st["provision"].get("failed") or []
+        check("host provisioning completed", not failed, ("failed: " + ",".join(failed)) if failed else ",".join(st["provision"].get("steps", {})))
+    ok = bool(checks) and all(c["ok"] for c in checks)
+    res = {"id": st["id"], "ok": ok, "measured": True, "n_considered": len(checks), "checks": checks, "host": True,
+           "provider": "modal", "providers": providers, "door_status": st.get("door_status"), "at": int(time.time())}
     st["last_verify"] = res
     save(st)
     if a.json:
@@ -1353,9 +1397,18 @@ if key:
     r = subprocess.run(["codex", "login", "--with-api-key"], input=key, capture_output=True, text=True)
     out["codex_login"] = "ok" if r.returncode == 0 else "failed: " + (r.stderr or r.stdout).strip()[-200:]
 uid = os.getuid()
-e = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
-r = subprocess.run(["systemctl", "--user", "restart", "amux-server.service"], env=e, capture_output=True, text=True)
-out["server_restart"] = "ok" if r.returncode == 0 else "failed: " + r.stderr.strip()[-200:]
+if os.path.isdir("/run/systemd/system"):
+    e = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{uid}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{uid}/bus")
+    r = subprocess.run(["systemctl", "--user", "restart", "amux-server.service"], env=e, capture_output=True, text=True)
+    out["server_restart"] = "ok" if r.returncode == 0 else "failed: " + r.stderr.strip()[-200:]
+else:
+    # A Modal box has no systemd (cloud/modal/box-entry.sh started amux): restart it the same way.
+    subprocess.run(["pkill", "-f", "amux-server-rs"], capture_output=True)
+    time.sleep(2)
+    with open("/var/log/amux-server.log", "a") as lf:
+        subprocess.Popen(["/usr/local/bin/amux-server-rs"], stdout=lf, stderr=lf, start_new_session=True,
+                         env=dict(os.environ, AMUX_RS_BIND="127.0.0.1", AMUX_RS_PORT="8824"))
+    out["server_restart"] = "ok (no systemd: restarted directly)"
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 up = False
 for _ in range(60):

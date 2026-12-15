@@ -522,6 +522,8 @@ ok "a Modal box is created as a sandbox with the TTL, idle stop and size" '[[ -n
 ok "the owner password reaches Modal only as its scrypt hash" 'PW=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"password\"])" "$T/boxes/secrets/$ID.login"); grep -q "scrypt\\$" "$T_MODAL/create.json" && ! grep -qF -- "$PW" "$T_MODAL/create.json" "$T/log"'
 ok "no gcloud call is made for a Modal box" '! grep -q "^gcloud" "$T/log"'
 ok "Google Cloud grants are refused on Modal before anything is made" '! AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal g --grant bucket:b1:read --owner bench-lane >/dev/null 2>&1'
+AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" verify "$ID" --no-ssh > "$T/out" 2>&1 && rc=0 || rc=$?
+ok "verify reads a Modal box without Google Cloud checks (review F2)" '! grep -q Traceback "$T/out" && grep -q "PASS  sandbox running" "$T/out" && grep -q "verdict=box_verified id=$ID" "$T/out" && ! grep -q "service account" "$T/out"'
 echo running > "$T_MODAL/state"; : > "$T/log"
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
 ok "ending a Modal box terminates the sandbox and checks it is gone" 'grep -q "modal terminate sb-fake1" "$T/log" && grep -q "modal status sb-fake1" "$T/log" && grep -q "verdict=box_deleted" "$T/out" && [[ "$(cat "$T_MODAL/state")" == stopped ]]'
