@@ -10846,9 +10846,13 @@ async fn steer_enqueue_precond_with_id(
             // the row it joined: cmd_history links by queue_id, and delivery
             // stamps every history row on that id, so each send still reads
             // delivered. Logged steering_folded_same_sender.
-            // Only a plain message folds: a board note (board-progress) or any
-            // other guarded row is its own delivery (two_different_board_notes_*).
-            if stable_w.is_none() && precond_w.is_none() && matches!(guard_s.as_str(), "" | "deferred-automation") && folds_peer_burst(&sender_s) {
+            // Only a peer send the server parked for a busy worker folds
+            // (guard deferred-automation). An explicit queue post (/steer, empty
+            // guard) is a deliberate message of its own and keeps its row and its
+            // place in line (restart_persistence: two queued posts read back as
+            // two, in order); a board note or any other guarded row is its own
+            // delivery too (two_different_board_notes_*).
+            if stable_w.is_none() && precond_w.is_none() && guard_s == "deferred-automation" && folds_peer_burst(&sender_s) {
                 use rusqlite::OptionalExtension;
                 let waiting: Option<(String, String)> = conn.query_row(
                     "SELECT id, text FROM steering_queue WHERE session=?1 AND COALESCE(sender,'')=?2 AND COALESCE(guard,'')=?3 \
@@ -58509,6 +58513,12 @@ mod steer_coalescing_tests {
         assert!(got.iter().any(|t| t == "other: three"), "another peer's message is not overwritten: {got:?}");
         assert!(!folds_peer_burst(""), "the owner's sends are never folded");
         assert!(!folds_peer_burst("harness:signal-subscription"), "harness producers keep their own rules");
+        // An explicit queue post (empty guard) is its own message, in its own place.
+        steer_enqueue_store(&st, "lane", "queued one", "", "meta").await.unwrap();
+        steer_enqueue_store(&st, "lane", "queued two", "", "meta").await.unwrap();
+        let got = pending(&st, "lane");
+        assert!(got.iter().any(|t| t == "queued one") && got.iter().any(|t| t == "queued two"),
+            "two explicit queue posts stay two rows: {got:?}");
     }
 
     #[tokio::test]
