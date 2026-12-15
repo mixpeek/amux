@@ -9073,6 +9073,11 @@ body.light .bd-answer-head { color: var(--orange); }
 
 /* Multiplayer typing presence (AC-474): another account typing to this worker. */
 .typing-ind {
+  /* Its own line above the composer: in a wrapping row (the worker view's
+     .peek-cmd-row) it sat beside the input (owner, 2026-12-15). */
+  flex: 0 0 100%;
+  width: 100%;
+  box-sizing: border-box;
   font-size: var(--fs-sm);
   font-style: italic;
   color: var(--dim);

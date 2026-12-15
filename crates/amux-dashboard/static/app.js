@@ -16472,8 +16472,27 @@ function _workerHereRender() {
   el.textContent = (names.length === 1 ? names[0] + ' also has this worker open' : names.length + ' others have this worker open');
   el.title = names.join(', ');
 }
-function _typingOnEvent(msg) {
+// WHO "YOU" ARE, so your own typing never reads as someone else's (owner,
+// 2026-12-15: "there shouldn't be an X is typing if it's me typing"). It was
+// learned only from this tab's own first ping, so a tab you had not typed in
+// showed your phone's or another tab's typing as "owner is typing". Now: what
+// this tab learned, else the realtime connection's identity (the same
+// actor), else one quiet ask the first time anyone's typing arrives.
+let _typingSelfAsk = null;
+function _typingSelfKnown() {
+  if (!_typingSelf && typeof _rt !== 'undefined' && _rt.me && _rt.me.actor) _typingSelf = _rt.me.actor;
+  return _typingSelf;
+}
+function _typingLearnSelf(session) {
+  if (!_typingSelfAsk) _typingSelfAsk = fetch('/api/sessions/' + encodeURIComponent(session) + '/typing', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({active: false}), _skipOutbox: true, _background: true,
+  }).then(r => r.ok ? r.json() : null).then(d => { if (d && d.actor) _typingSelf = d.actor; else _typingSelfAsk = null; })
+    .catch(e => { _typingSelfAsk = null; console.warn('[typing] could not learn who this page is', e); });
+  return _typingSelfAsk;
+}
+function _typingOnEvent(msg, asked) {
   if (!msg || !msg.session) return;
+  if (!asked && !_typingSelfKnown() && (msg.who || []).length) { _typingLearnSelf(msg.session).then(() => _typingOnEvent(msg, true)); return; }
   const until = Date.now() + (msg.ttl_ms || 8000);
   const next = new Map();
   for (const w of (msg.who || [])) {

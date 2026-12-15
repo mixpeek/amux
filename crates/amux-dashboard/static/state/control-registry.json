@@ -7050,6 +7050,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_typingLearnSelf": {
+      "kind": "command._typingLearnSelf",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_typingOnEvent": {
+      "kind": "command._typingOnEvent",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_typingPing": {
       "kind": "command._typingPing",
       "feedback_required": true,
