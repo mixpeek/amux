@@ -515,7 +515,8 @@ cat > "$T/bin/fake-modal-python" <<'MEOF'
 shift   # the helper's path
 echo "modal $*" >> "$FAKE_LOG"
 case "$1" in
-  create) cat > "$T_MODAL/create.json"; echo running > "$T_MODAL/state"
+  create) [[ -n "${FAKE_MODAL_CREATE_FAIL:-}" ]] && { cat > /dev/null; echo "modal: no capacity in this region" >&2; exit 1; }
+          cat > "$T_MODAL/create.json"; echo running > "$T_MODAL/state"
           echo '{"sandbox_id": "sb-fake1", "url": "https://fake.modal.host", "image_id": "im-fake", "image_reused": true}' ;;
   exec)   shift 3; cat >> "$T_MODAL/stdin"; echo "exec: $*" >> "$FAKE_LOG"; echo ok ;;
   status) [[ "$(cat "$T_MODAL/state" 2>/dev/null)" == running ]] && echo '{"running": true, "returncode": null}' || echo '{"running": false, "returncode": 137}' ;;
@@ -528,6 +529,8 @@ ID=$(sed -n 's/.*verdict=box_up id=\([^ ]*\).*/\1/p' "$T/out" | head -1)
 ok "a Modal box is created as a sandbox with the TTL, idle stop and size" '[[ -n "$ID" ]] && grep -q "provider=modal sandbox=sb-fake1" "$T/out" && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"ttl_s\"]==3600 and d[\"cpu\"]==2 and d[\"idle_s\"]==1800" "$T_MODAL/create.json"'
 ok "the owner password reaches Modal only as its scrypt hash" 'PW=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"password\"])" "$T/boxes/secrets/$ID.login"); grep -q "scrypt\\$" "$T_MODAL/create.json" && ! grep -qF -- "$PW" "$T_MODAL/create.json" "$T/log"'
 ok "no gcloud call is made for a Modal box" '! grep -q "^gcloud" "$T/log"'
+: > "$T/log"; FAKE_MODAL_CREATE_FAIL=1 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal "will not start" --check "exit 1" --ttl 1h --owner bench-lane > "$T/out" 2>&1 || true
+ok "a Modal box that cannot be created puts its task card back to todo with why (review F1)" 'grep -q "box_create_failed" "$T/out" && grep -aq "api PATCH /api/board/AMUX-77 .*could not be created.*\"status\": \"todo\"" "$T/log"'
 ok "Google Cloud grants are refused on Modal before anything is made" '! AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal g --grant bucket:b1:read --owner bench-lane >/dev/null 2>&1'
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" verify "$ID" --no-ssh > "$T/out" 2>&1 && rc=0 || rc=$?
 ok "a Modal box records the Box tab's way in: the loopback relay to its address" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); t=d[\"ui_tunnel\"]; assert \"ui-relay \"+d[\"id\"]+\" {port}\" in t and t.startswith(\"exec python3 \"), t" "$T/boxes/$ID.json"'

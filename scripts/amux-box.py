@@ -512,6 +512,9 @@ def box_task_close(st, line, why):
     body = {"desc_append": f"\n\n{line}"}
     if why == "goal_met":
         body.update({"status": "done", "evidence": line[:900]})
+    elif why == "create_failed":
+        # The box never ran, so its goal is not worked on: back to todo with the reason.
+        body["status"] = "todo"
     code, out = amux_api("PATCH", f"/api/board/{urllib.parse.quote(t['id'])}", body)
     if code not in (200, 201) and "status" in body:
         # A done the board refuses (a gate on the card) still leaves the receipt on it.
@@ -868,6 +871,8 @@ def cmd_up_modal(a):
         say(f"WARN verdict=box_create_failed id={box_id} error={e}")
         st["state"], st["error"] = "failed", str(e)[:2000]
         save(st)
+        # The card filed for it goes back to todo with why, never left in doing (review F1).
+        box_task_close(st, f"amux box {box_id} could not be created: {str(e)[:400]}", "create_failed")
         return 1
     st.update({"sandbox_id": v["sandbox_id"], "url": v["url"], "image_id": v["image_id"], "state": "running",
                # The Box tab reaches it through this relay (box_ui.rs runs `ui_tunnel`, {port} filled in).
