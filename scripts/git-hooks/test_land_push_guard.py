@@ -58,6 +58,10 @@ def main():
     if not any("push=1" in p and "lane=gs12-extra-1" in p for p in ASKED):
         fails.append(f"the guard never asked the policy with push=1: {ASKED}")
     check("a feature branch push", run("git push origin feature-x", url), False)
+    # A ref that only has main inside its name is not main (12-14).
+    check("delete a per-host land-ahead ref", run("git push origin :refs/amux/land-ahead/main@mixpeek-dev", url), False)
+    check("a branch named after main", run("git push origin HEAD:main-fix", url), False)
+    check("force push to main", run("git push -f origin +HEAD:main", url), True)
     check("a non-push command", run("git log --oneline -3 main", url), False)
     check("no session", run("git push origin HEAD:main", url, session=""), False)
     QUEUE["on"] = False

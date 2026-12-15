@@ -2184,7 +2184,10 @@ def _land_queue_push_verdict(scrubbed, cwd=None):
     lane = os.environ.get("AMUX_SESSION", "").strip()
     if not lane:
         return None
-    pushes_main = re.search(r'\bgit\s+' + GIT_GLOBALS + r'push\b[^;&|\n]*(\bmain\b|refs/heads/main)', scrubbed)
+    # `main` as a whole refspec side (main, HEAD:main, refs/heads/main), never
+    # inside another ref's name: deleting refs/amux/land-ahead/main@<host> was
+    # refused as a push to main (12-14, retiring mixpeek-dev).
+    pushes_main = re.search(r'\bgit\s+' + GIT_GLOBALS + r'push\b[^;&|\n]*(?<![\w/@.-])(?:refs/heads/)?main(?![\w/@.-])', scrubbed)
     graft = re.search(r'(^|[\s/;&|])graft-push\.sh\b', scrubbed)
     if not (pushes_main or graft):
         return None
