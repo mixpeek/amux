@@ -2194,6 +2194,18 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["POST"],
     },
     RouteEntry {
+        path: "/api/boxes/quote",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/ui",
+        methods: &["POST"],
+    },
+    RouteEntry {
+        path: "/api/boxes/{id}/ui/release",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/policy",
         methods: &["GET", "PUT"],
     },
