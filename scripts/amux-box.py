@@ -812,6 +812,10 @@ def cmd_reap(a):
         save(st)
         if rc == 0 and (st.get("check_on_box") or out.strip()):
             st["result"] = out.strip() or None
+            if st.get("pr_via_here"):
+                prs = open_box_prs(g, st)
+                if prs:
+                    st["result"] = ((st["result"] or "") + "\n" + "\n".join(prs)).strip()
             relay_outbox(g, st)
             why = "goal_failed" if (st.get("result") or "").startswith("FAILED:") else "goal_met"
     elif st.get("check"):
@@ -2055,6 +2059,18 @@ def github_grant_push(g, st, force=False) -> tuple:
         perms = ({"contents": "read", "metadata": "read"} if gr["mode"] == "read"
                  else {"contents": "write", "pull_requests": "write", "metadata": "read"})
         token, why = mint_repo_token([gr["repo"]], perms)
+        if not token and "pull_requests" in perms and "422" in (why or ""):
+            # The App can push but was not granted pull requests (GitHub: "The permissions requested
+            # are not granted to this installation"). The box pushes; this machine opens the PR it
+            # asks for in ~/.amux-box-prs.json with its own gh login (open_box_prs), so the goal
+            # still ends in a pull request with nobody in the loop (2026-12-15).
+            token, why = mint_repo_token([gr["repo"]], {"contents": "write", "metadata": "read"})
+            if token:
+                st.setdefault("pr_via_here", [])
+                if gr["repo"] not in st["pr_via_here"]:
+                    st["pr_via_here"].append(gr["repo"])
+                say(f"verdict=box_github_pr_via_here id={st['id']} repo={gr['repo']}: the App cannot open pull "
+                    f"requests, so the box pushes and this machine opens them")
         if not token:
             ok = False
             lines.append(f"{gr['repo']}: {why}")
@@ -2135,6 +2151,7 @@ def cmd_pull(a):
 DONE_FILE = ".amux-box-done"      # under the box's amux home: the goal worker writes its result here
 OUTBOX_DIR = ".amux-box-outbox"   # notes the box's worker leaves for the worker that started the box
 GOAL_WORKER = "goal"
+PR_FILE = ".amux-box-prs.json"   # pull requests the box asks this machine to open (open_box_prs)
 
 GOAL_BRIEF = """You are the only worker on an amux box: a private cloud machine started for one goal. Nobody is
 watching and nobody will answer a question, so decide and proceed. Needs-you is off and the amux
@@ -2151,7 +2168,7 @@ Work in {workdir}. When the goal needs it, commit, push and open a pull request 
 To tell the worker that started this box something (a question you went ahead on, a result, a
 link), write a short markdown file into ~/{outbox}/; it is carried back within 5 minutes.
 
-When the goal is met, write ~/{done_file} with one line per result (for example the pull request
+{pr_note}When the goal is met, write ~/{done_file} with one line per result (for example the pull request
 URL). The box then ends itself. If the goal cannot be met, write ~/{done_file} starting with
 "FAILED:" and why, so the box still ends and the reason reaches its owner."""
 
@@ -2170,7 +2187,15 @@ def start_goal_worker(g, st, agent: str) -> tuple:
     """Register and start one worker in the box's own amux on the goal, and hand it the brief."""
     workdir = st.get("goal_workdir") or "~"
     done = st.get("check_on_box") and f"`{st['check_on_box']}` exits 0 on the box" or f"you have written ~/{DONE_FILE}"
-    brief = GOAL_BRIEF.format(goal=st["goal"], done=done, workdir=workdir, outbox=OUTBOX_DIR, done_file=DONE_FILE)
+    via = st.get("pr_via_here") or []
+    pr_note = ("" if not via else
+               f"This box can push to {', '.join(via)} but cannot open pull requests there. Push your branch, "
+               f"then instead of `gh pr create` add the pull request you want to ~/{PR_FILE}, a JSON list of "
+               '{"repo": "owner/name", "head": "<your branch>", "base": "main", "title": "...", "body": "..."}. '
+               "It is opened for you when the box ends, and its URL goes in the result; write the done file "
+               "after you have pushed and listed it.\n\n")
+    brief = GOAL_BRIEF.format(goal=st["goal"], done=done, workdir=workdir, outbox=OUTBOX_DIR, done_file=DONE_FILE,
+                              pr_note=pr_note)
     flags = "--yolo" + ("" if agent == "claude" else f" --provider {shlex.quote(agent)}")
     # Quoted, with a leading ~ kept expandable (review F3).
     qdir = ('"$HOME"' + ("/" + shlex.quote(workdir[2:]) if workdir[2:] else "")) if workdir in ("~",) or workdir.startswith("~/") \
@@ -2221,6 +2246,35 @@ def box_done_result(g, st):
     """The goal worker's result file, or None when it has not written one."""
     rc, out, _ = on_box(g, st, f"sudo -u amux -H sh -c 'cat ~/{DONE_FILE} 2>/dev/null'", timeout=120)
     return out.strip() if rc == 0 and out.strip() else None
+
+
+def open_box_prs(g, st) -> list:
+    """Open the pull requests the box listed in ~/.amux-box-prs.json, with this machine's gh login,
+    for repos the box holds a push grant on. Returns one line per request (URL or why not)."""
+    rc, out, _ = on_box(g, st, f"sudo -u amux -H sh -c 'cat ~/{PR_FILE} 2>/dev/null'", timeout=120)
+    if rc != 0 or not out.strip():
+        return []
+    try:
+        reqs = json.loads(out)
+        reqs = reqs if isinstance(reqs, list) else [reqs]
+    except ValueError as e:
+        return [f"{PR_FILE} is not JSON: {e}"]
+    allowed = {x["repo"].lower() for x in st.get("grants", []) if x["kind"] == "github" and x["mode"] != "read"}
+    lines = []
+    for q in reqs[:10]:
+        repo, head = str(q.get("repo", "")), str(q.get("head", ""))
+        if repo.lower() not in allowed or not head:
+            lines.append(f"skipped {repo or '?'}:{head or '?'}: not a repo this box may push to")
+            continue
+        env_ = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        r = subprocess.run(["gh", "pr", "create", "--repo", repo, "--head", head, "--base", str(q.get("base") or "main"),
+                            "--title", str(q.get("title") or f"amux box {st['id']}")[:200],
+                            "--body", (str(q.get("body") or "") + f"\n\nOpened for amux box {st['id']}.")[:20000]],
+                           capture_output=True, text=True, timeout=120, env=env_)
+        url = next((w for w in r.stdout.split() if w.startswith("https://github.com/")), "")
+        lines.append(url if r.returncode == 0 and url else f"{repo}:{head}: gh pr create failed: {(r.stdout + r.stderr).strip()[-200:]}")
+        say(f"verdict=box_pr_opened_here id={st['id']} repo={repo} head={head} ok={r.returncode == 0} {url}")
+    return lines
 
 
 def cmd_send(a):
