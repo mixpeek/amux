@@ -17,8 +17,10 @@ test('the Apple Health connector shows its device status and who may read it', a
 
   await page.goto('/');
   await page.evaluate(() => (window as any).switchView('connectors'));
-  await page.waitForFunction(() => (((window as any)._connectorsData || {}).connectors || []).some((c: any) => c.id === 'apple-health'));
-  const row = await page.evaluate(() => (((window as any)._connectorsData || {}).connectors || []).find((c: any) => c.id === 'apple-health'));
+  // _connectorsData is a top-level let: a global name, not a window property.
+  const data = "((typeof _connectorsData !== 'undefined' && _connectorsData) || {}).connectors || []";
+  await page.waitForFunction(`(${data}).some(c => c.id === 'apple-health')`);
+  const row = await page.evaluate(`(${data}).find(c => c.id === 'apple-health')`) as any;
   expect(row.auth).toBe('device');
   expect(row.status).toBe('connected');
 
