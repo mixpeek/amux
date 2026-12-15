@@ -42,16 +42,43 @@ def out(d):
     print(json.dumps(d), flush=True)
 
 
-def recipe_key() -> str:
+def base_digest() -> str:
+    """The digest BASE points at now, from the registry, or "" when it cannot be read. The image
+    cache keyed on BASE's NAME alone kept serving the amux of whenever it was first built, so a box
+    ran yesterday's amux after main moved (2026-12-15); the digest makes a new amux a new image."""
+    import urllib.request
+    ref = BASE.split("@", 1)[0]
+    host, _, rest = ref.partition("/")
+    repo, _, tag = rest.rpartition(":") if ":" in rest.split("/")[-1] else (rest, "", "latest")
+    try:
+        with urllib.request.urlopen(f"https://{host}/token?scope=repository:{repo}:pull", timeout=15) as r:
+            token = json.load(r).get("token", "")
+        req = urllib.request.Request(f"https://{host}/v2/{repo}/manifests/{tag}", method="HEAD", headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": ", ".join(("application/vnd.oci.image.index.v1+json",
+                                 "application/vnd.docker.distribution.manifest.list.v2+json",
+                                 "application/vnd.docker.distribution.manifest.v2+json",
+                                 "application/vnd.oci.image.manifest.v1+json"))})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.headers.get("Docker-Content-Digest", "")
+    except Exception as e:  # noqa: BLE001 - said on stderr; the cached image is used
+        print(f"WARN verdict=box_modal_base_digest_unmeasured base={BASE}: {str(e)[:160]}", file=sys.stderr)
+        return ""
+
+
+def recipe_key(digest: str = "") -> str:
     h = hashlib.sha256()
     h.update(BASE.encode())
+    h.update(digest.encode())
     for p in (ENTRY, DOOR):
         h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
 
-def build_image():
-    return (modal.Image.from_registry(BASE)
+def build_image(digest: str = ""):
+    # Built from the exact digest the key names, so the image is the amux the key says it is.
+    src = BASE.split("@", 1)[0].rsplit(":", 1)[0] + "@" + digest if digest else BASE
+    return (modal.Image.from_registry(src)
             .apt_install("caddy", "gh", "openssl", "curl", "rsync", "sudo")
             # The amux Cloud layout: amux runs as the `amux` user, root runs the door and Caddy, so
             # every `sudo -u amux -H ...` step amux-box.py uses on Google Cloud works here unchanged.
@@ -63,17 +90,24 @@ def build_image():
 
 def image(app):
     """The box image, built once per recipe and reused by id after that."""
-    key = recipe_key()
     try:
         saved = json.loads(STATE.read_text())
     except (OSError, ValueError):
         saved = {}
+    digest = base_digest()
+    if not digest and saved.get("image_id"):
+        # The registry could not be read: the last image is better than none, and it is said.
+        print(f"WARN verdict=box_modal_image_unverified image={saved['image_id']} base_digest={saved.get('base_digest') or '?'}",
+              file=sys.stderr)
+        return modal.Image.from_id(saved["image_id"]), True
+    key = recipe_key(digest)
     if saved.get("key") == key and saved.get("image_id"):
         return modal.Image.from_id(saved["image_id"]), True
-    img = build_image()
+    img = build_image(digest)
     img.build(app)
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"key": key, "image_id": img.object_id, "base": BASE, "built": int(time.time())}))
+    STATE.write_text(json.dumps({"key": key, "image_id": img.object_id, "base": BASE, "base_digest": digest,
+                                 "built": int(time.time())}))
     return img, False
 
 
