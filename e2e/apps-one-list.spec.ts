@@ -33,6 +33,12 @@ test('Apps is one list: one empty state, waiting first, chips filter, one row on
   // The chips filter the one grid.
   await page.locator('#apps-chips [data-show="wait"]').click();
   await expect(page.locator('#apps-grid [data-state]:not(.apps-hidden)')).toHaveCount(await page.locator('#apps-grid [data-state="wait"]').count());
+  // A chosen chip whose apps all go falls back to All rather than hiding everything (review F1).
+  await page.evaluate(() => { (window as any).eval('_appsShow = "stopped"'); (window as any).eval('_appsChips()'); });
+  if (await page.locator('#apps-grid [data-state="stopped"]').count() === 0) {
+    await expect(page.locator('#apps-chips [data-show="all"]')).toHaveClass(/active/);
+    await expect(page.locator('#apps-grid [data-state]:not(.apps-hidden)')).toHaveCount(await page.locator('#apps-grid [data-state]').count());
+  }
   await page.locator('#apps-chips [data-show="all"]').click();
   // No red button on a card that is not waiting on you; Remove is in the ⋮ menu.
   await expect(page.locator('#apps-grid .pub-card:not(.pub-pending) .btn.danger')).toHaveCount(0);

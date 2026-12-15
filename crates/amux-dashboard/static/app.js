@@ -76585,6 +76585,9 @@ function _appsChips() {
   const cards = [...document.querySelectorAll('#apps-grid [data-state]')];
   const n = st => cards.filter(c => st === 'all' || c.dataset.state === st || (st === 'public' && c.dataset.public === '1')).length;
   const chips = [['all', 'All'], ['wait', 'Waiting on you'], ['running', 'Running'], ['stopped', 'Stopped'], ['public', 'Public']];
+  // A chip whose apps all went (approved, removed, started) is not drawn, so it cannot stay
+  // chosen: it would hide every card with no way back (land review F1). Back to All.
+  if (_appsShow !== 'all' && !n(_appsShow)) _appsShow = 'all';
   el.innerHTML = chips.filter(([k]) => k === 'all' || n(k)).map(([k, label]) => '<button class="btn apps-chip' + (k === _appsShow ? ' active' : '')
     + '" aria-pressed="' + (k === _appsShow) + '" data-show="' + k + '" onclick="_appsSetShow(\'' + k + '\')">' + esc(label) + ' <span class="apps-chip-n">' + n(k) + '</span></button>').join('');
   for (const c of cards) {
