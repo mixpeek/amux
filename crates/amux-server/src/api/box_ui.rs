@@ -164,7 +164,11 @@ fn insecure_client() -> &'static reqwest::Client {
             // host key is checked; see the module doc.
             .danger_accept_invalid_certs(true)
             .build()
-            .expect("box ui http client")
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, measured = true, n_considered = 1, verdict = "box_ui_client_fallback",
+                    "the box UI's HTTP client could not be built; a plain client is used and box requests will say why they fail");
+                reqwest::Client::new()
+            })
     })
 }
 
@@ -256,8 +260,12 @@ async fn supervise(id: String, rec: Value, stop: Arc<Notify>) {
                 status = child.wait() => break status,
                 _ = stop.notified() => {
                     term_group(&child);
-                    let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
-                    let _ = child.kill().await;
+                    if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+                        if let Err(e) = child.kill().await {
+                            tracing::warn!(id = %id, error = %e, measured = true, n_considered = 1, verdict = "box_ui_tunnel_kill_failed",
+                                "a box UI tunnel did not exit on stop and could not be killed");
+                        }
+                    }
                     let why = with(|m| m.remove(&id).map(|t| t.stop_why)).unwrap_or("stopped");
                     app_ports::close_box_port(&id);
                     log_closed(&id, why, port);
@@ -286,7 +294,9 @@ async fn supervise(id: String, rec: Value, stop: Arc<Notify>) {
         };
         if let Some(r) = reader {
             // The last of stderr is the reason; let the reader finish it.
-            let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
+            if tokio::time::timeout(Duration::from_secs(2), r).await.is_err() {
+                tracing::debug!(id = %id, verdict = "box_ui_stderr_reader_slow", "the tunnel's stderr reader did not finish in 2 s");
+            }
         }
         let code = exit.as_ref().ok().and_then(|s| s.code());
         let tail = with(|m| m.get(&id).map(|t| t.stderr.trim().to_string())).unwrap_or_default();
@@ -626,7 +636,12 @@ pub(crate) async fn serve(id: &str, req: Request) -> Response {
 
 fn app_relay_client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(5)).build().expect("box ui http client"))
+    C.get_or_init(|| reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(5)).build()
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, measured = true, n_considered = 1, verdict = "box_ui_client_fallback",
+                "the box app relay's HTTP client could not be built; a plain client is used");
+            reqwest::Client::new()
+        }))
 }
 
 /// Accepts the box's certificate: the hop is loopback into a host-key-checked SSH channel.
@@ -710,7 +725,10 @@ async fn relay_ws(id: &str, scheme: &str, port: u16, tail: &str, req: Request, d
             Ok(c) => c,
             Err(e) => return fail(e.to_string()),
         };
-        let name = rustls::pki_types::ServerName::try_from("localhost").expect("static name");
+        let name = match rustls::pki_types::ServerName::try_from("localhost") {
+            Ok(n) => n,
+            Err(e) => return fail(e.to_string()),
+        };
         let tls = match tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(name, tcp).await {
             Ok(t) => t,
             Err(e) => return fail(e.to_string()),
