@@ -70,8 +70,37 @@ PY
   say "verdict=$1 commit=$(commit_of) $2"
 }
 
+# 0. ROOT RUNS ONLY ROOT-OWNED CODE (security review 2026-12-14 #4). Everything this script runs
+# or installs as root (itself, the door, the Caddy files and their migration, edge hardening) comes
+# from ROOT_SRC, a clone only root can write, fetched from GitHub. The amux user's checkout ($SRC)
+# is still updated for the bash CLI and the user-side hooks, which run as that user anyway; a worker
+# that edits it gains nothing. Before this, any worker could edit $SRC and be root within minutes.
+ROOT_SRC=/opt/amux/src
+ROOT_REMOTE="${AMUX_ROOT_SRC_REMOTE:-https://github.com/mixpeek/amux.git}"
+install -d -o root -g root -m 755 /opt/amux
+if [[ ! -d "$ROOT_SRC/.git" ]]; then
+  rm -rf "$ROOT_SRC.new"
+  if git clone -q --depth 1 --branch main "$ROOT_REMOTE" "$ROOT_SRC.new" && mv "$ROOT_SRC.new" "$ROOT_SRC"; then
+    say "verdict=root_src_cloned from $ROOT_REMOTE"
+  else
+    say "WARN verdict=root_src_unavailable: could not clone $ROOT_REMOTE; this run uses $SRC once more"
+  fi
+elif git -C "$ROOT_SRC" fetch -q --depth 1 origin main && git -C "$ROOT_SRC" reset -q --hard FETCH_HEAD; then
+  :
+else
+  say "WARN verdict=root_src_fetch_failed: keeping $ROOT_SRC at $(git -C "$ROOT_SRC" rev-parse --short HEAD 2>/dev/null)"
+fi
+chown -R root:root "$ROOT_SRC" 2>/dev/null; chmod -R go-w "$ROOT_SRC" 2>/dev/null
+[[ -d "$ROOT_SRC/.git" ]] && RSRC="$ROOT_SRC" || RSRC="$SRC"
+# The timer runs this script from ROOT_SRC; a server set up before this still points at $SRC.
+UNIT=/etc/systemd/system/amux-update.service
+if [[ "$RSRC" == "$ROOT_SRC" && -f $UNIT ]] && grep -q "^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh" $UNIT; then
+  sed -i "s|^ExecStart=/bin/bash $SRC/cloud/desktop/update.sh|ExecStart=/bin/bash $ROOT_SRC/cloud/desktop/update.sh|" $UNIT \
+    && systemctl daemon-reload && say "verdict=update_unit_runs_root_owned_copy"
+fi
+
 # 1. Checkout (fast-forward only; a diverged checkout is reported, never forced).
-SELF="$SRC/cloud/desktop/update.sh"
+SELF="$RSRC/cloud/desktop/update.sh"
 before=$(sha256sum "$SELF" 2>/dev/null | cut -c1-64)
 # The builder's launcher self-heals by writing a version of itself from main into this checkout
 # (scripts/rust-auto-build-authority.sh). That left the checkout dirty, the pull below refused,
@@ -96,8 +125,8 @@ as_user make -C "$SRC" install-cli BIN_DIR="$BIN_DIR" >/dev/null 2>&1 || say "WA
 # The sign-in (door.py) ships from the checkout too, so its fixes arrive with the scripts.
 # The door writes its own state there (the address allowlist, sign-in counts); older hosts made it 750.
 [[ -d /etc/amux-door ]] && chmod 770 /etc/amux-door
-if [[ -f "$SRC/cloud/desktop/door.py" ]] && ! cmp -s "$SRC/cloud/desktop/door.py" /opt/amux-door/door.py; then
-  install -m 755 "$SRC/cloud/desktop/door.py" /opt/amux-door/door.py.new && mv /opt/amux-door/door.py.new /opt/amux-door/door.py
+if [[ -f "$RSRC/cloud/desktop/door.py" ]] && ! cmp -s "$RSRC/cloud/desktop/door.py" /opt/amux-door/door.py; then
+  install -m 755 "$RSRC/cloud/desktop/door.py" /opt/amux-door/door.py.new && mv /opt/amux-door/door.py.new /opt/amux-door/door.py
   systemctl restart amux-door && say "door.py updated from the checkout"
 fi
 
@@ -179,6 +208,24 @@ if [[ -f "$EF" ]] && ! grep -q '^AMUX_PULL_SENDS_LOCAL_AS_PR=' "$EF"; then
   printf 'AMUX_PULL_SENDS_LOCAL_AS_PR=1\n' >> "$EF" && say "verdict=pull_sends_local_as_pr_enabled"
 fi
 
+# amux on loopback on every host (security review 2026-12-14 #3; bootstrap.sh sets it on new ones).
+# Caddy reaches it at 127.0.0.1, so nothing legitimate needs the public bind. Restarted here only
+# when the line changed, and checked: a server that does not answer on loopback afterwards gets its
+# previous env back.
+if [[ -f "$EF" ]] && ! grep -qx 'AMUX_RS_BIND=127.0.0.1' "$EF"; then
+  cp -p "$EF" "$EF.prev-bind"
+  { grep -v '^AMUX_RS_BIND=' "$EF.prev-bind"; echo 'AMUX_RS_BIND=127.0.0.1'; } > "$EF.tmp" && chown "$USER_NAME:$USER_NAME" "$EF.tmp" \
+    && chmod --reference="$EF.prev-bind" "$EF.tmp" && mv "$EF.tmp" "$EF"
+  ucl restart amux-server.service
+  ok=0; for _ in $(seq 1 60); do [[ -n "$(commit_of)" ]] && { ok=1; break; }; sleep 2; done
+  if [[ $ok == 1 ]]; then
+    say "verdict=amux_bound_to_loopback"
+  else
+    mv "$EF.prev-bind" "$EF"; ucl restart amux-server.service
+    say "verdict=amux_loopback_bind_reverted: the server did not answer on 127.0.0.1 after the change"
+  fi
+fi
+
 # Config fixes that bootstrap.sh now writes, applied to servers bootstrapped before them. Each is
 # idempotent, validated before it is used, and reverted if Caddy rejects it.
 CF=/etc/caddy/Caddyfile
@@ -196,7 +243,7 @@ fi
 # who joins later gets an empty member cookie and amux serves them as the owner. Move the map's
 # names into the door's members file and forward the door's X-Amux-Member instead, as
 # bootstrap.sh writes it (caddy_member_map_migrate.py). Validated, reverted if Caddy refuses it.
-MIGRATE="$SRC/cloud/desktop/caddy_member_map_migrate.py"
+MIGRATE="$RSRC/cloud/desktop/caddy_member_map_migrate.py"
 DOOR_MEMBERS=/etc/amux-door/members
 if [[ -f $CF && -f "$MIGRATE" ]] && grep -q '^ *map {http.request.header.X-Door-User} {amux_member} {' $CF; then
   cp -p $CF $CF.prev; had=$([[ -f $DOOR_MEMBERS ]] && echo 1 || echo 0)
@@ -234,10 +281,10 @@ fi
 
 # The "amux is restarting" page instead of a bare 502 (C14). The snippet is refreshed from the
 # checkout every run; a Caddyfile from before it gains the import line once.
-if [[ -f $CF && -f "$SRC/cloud/desktop/caddy-errors.caddy" ]] && ! cmp -s "$SRC/cloud/desktop/caddy-errors.caddy" /etc/caddy/amux-errors.caddy; then
+if [[ -f $CF && -f "$RSRC/cloud/desktop/caddy-errors.caddy" ]] && ! cmp -s "$RSRC/cloud/desktop/caddy-errors.caddy" /etc/caddy/amux-errors.caddy; then
   had=$([[ -f /etc/caddy/amux-errors.caddy ]] && echo 1 || echo 0)
   cp -p $CF $CF.prev; [[ $had == 1 ]] && cp -p /etc/caddy/amux-errors.caddy /etc/caddy/amux-errors.caddy.prev
-  install -m 644 "$SRC/cloud/desktop/caddy-errors.caddy" /etc/caddy/amux-errors.caddy
+  install -m 644 "$RSRC/cloud/desktop/caddy-errors.caddy" /etc/caddy/amux-errors.caddy
   grep -q 'import /etc/caddy/amux-errors.caddy' $CF || sed -i '$ s|^}$|  import /etc/caddy/amux-errors.caddy\n}|' $CF
   if runuser -u caddy -- caddy validate --config $CF --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; then
     say "verdict=caddy_error_page_installed"
@@ -250,7 +297,7 @@ fi
 
 # Public links (/pub/<id>/, `amux publish`): the snippet that lets them past the door, refreshed
 # from the checkout every run; a Caddyfile from before it gains the import line once.
-PUB="$SRC/cloud/desktop/caddy-public-links.caddy"
+PUB="$RSRC/cloud/desktop/caddy-public-links.caddy"
 if [[ -f $CF && -f "$PUB" ]] && { ! cmp -s "$PUB" /etc/caddy/amux-public-links.caddy || ! grep -q 'import /etc/caddy/amux-public-links.caddy' $CF; }; then
   had=$([[ -f /etc/caddy/amux-public-links.caddy ]] && echo 1 || echo 0)
   cp -p $CF $CF.prev; [[ $had == 1 ]] && cp -p /etc/caddy/amux-public-links.caddy /etc/caddy/amux-public-links.caddy.prev
@@ -270,7 +317,7 @@ fi
 # servers bootstrapped before it: the snippet refreshed from the checkout, a :8443 site block
 # added once, port 8443 opened, and AMUX_APPS_URL set. Validated before reload; rolled back if
 # Caddy rejects it.
-APPS="$SRC/cloud/desktop/caddy-apps-origin.caddy"
+APPS="$RSRC/cloud/desktop/caddy-apps-origin.caddy"
 if [[ -f $CF && -f "$APPS" ]]; then
   site=$(grep -m1 -E '^[A-Za-z0-9.-]+\.[A-Za-z]{2,} *\{' $CF | cut -d' ' -f1)
   if [[ -n "$site" ]] && { ! cmp -s "$APPS" /etc/caddy/amux-apps-origin.caddy || ! grep -q "^$site:8443 {" $CF; }; then
@@ -368,6 +415,38 @@ elif [[ "$LATEST" == "$CURRENT" ]]; then
 elif [[ "$LATEST" == "$FAILED" ]]; then
   VERDICT="held_failed_image"; DETAIL="${LATEST:7:12} failed /health before; waiting for a newer $TAG image"
 else
+  # 2b. Is this image one CI built and signed? (security review 2026-12-14 #5: an image at the tag
+  # went to root on every server unverified.) The images are signed keylessly by the two image
+  # workflows on main. AMUX_IMAGE_VERIFY: report (default, stage one) installs and says what it
+  # found; enforce refuses an image that does not verify; off skips the check.
+  VERIFY_MODE="${AMUX_IMAGE_VERIFY:-report}"
+  verify_image() {   # 0 verified, 1 failed verification, 2 could not check
+    local cos=/opt/amux/bin/cosign want arch
+    if [[ ! -x $cos ]]; then
+      case "$(uname -m)" in
+        x86_64) arch=amd64; want=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+        aarch64|arm64) arch=arm64; want=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+        *) return 2 ;;
+      esac
+      install -d -o root -g root -m 755 /opt/amux/bin
+      curl -fsSL --max-time 60 -o $cos.new "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-$arch" || return 2
+      if [[ "$(sha256sum $cos.new | cut -c1-64)" != "$want" ]]; then rm -f $cos.new; say "WARN verdict=cosign_checksum_mismatch"; return 2; fi
+      chmod 755 $cos.new && mv $cos.new $cos
+    fi
+    $cos verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      --certificate-identity-regexp '^https://github.com/mixpeek/amux/\.github/workflows/(cloud-image-main|deploy-cloud)\.yml@refs/heads/main$' \
+      "ghcr.io/$IMAGE_REPO@$1" >/dev/null 2>&1 && return 0
+    return 1
+  }
+  SIG=skipped
+  if [[ "$VERIFY_MODE" != off ]]; then
+    verify_image "$LATEST"; case $? in 0) SIG=verified ;; 1) SIG=unverified ;; *) SIG=unmeasured ;; esac
+    say "verdict=image_signature_$SIG mode=$VERIFY_MODE digest=${LATEST:7:12}"
+  fi
+  if [[ "$VERIFY_MODE" == enforce && "$SIG" != verified ]]; then
+    VERDICT="failed_unverified"; DETAIL="image ${LATEST:7:12} signature $SIG; not installed (AMUX_IMAGE_VERIFY=enforce)"
+  else
+
   # 3. Install by rename, keep the previous binaries for rollback.
   CID=""
   cleanup() { [[ -n "$CID" ]] && docker rm -f "$CID" >/dev/null 2>&1; }
@@ -399,6 +478,8 @@ else
   else
     VERDICT="failed_pull"; DETAIL="docker could not pull ${LATEST:7:12}"
   fi
+  [[ "$SIG" != verified && "$SIG" != skipped ]] && DETAIL="$DETAIL; image signature $SIG (report mode)"
+  fi   # AMUX_IMAGE_VERIFY
   docker image prune -af >/dev/null 2>&1 || true
 fi
 
@@ -406,7 +487,7 @@ fi
 
 # Edge hardening, re-run every update: Cloudflare's address list moves, and a host bootstrapped
 # before cloud/desktop/edge-harden.sh existed gains it here.
-[[ -f "$SRC/cloud/desktop/edge-harden.sh" ]] && bash "$SRC/cloud/desktop/edge-harden.sh" >/dev/null 2>&1
+[[ -f "$RSRC/cloud/desktop/edge-harden.sh" ]] && bash "$RSRC/cloud/desktop/edge-harden.sh" >/dev/null 2>&1
 
 # 4. Recovery, whatever happened above.
 if [[ -z "$(commit_of)" ]]; then

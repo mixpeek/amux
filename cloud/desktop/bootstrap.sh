@@ -385,8 +385,10 @@ fi
 # 401s the whole dashboard (first real run). Same arrangement as the cloud
 # containers behind their gateway: amux auth off, 8824 closed by ufw.
 set_env AMUX_AUTH_TOKEN none
-# Private: amux on loopback too. Caddy reaches it at 127.0.0.1 either way.
-[[ "$PRIVATE" == 1 ]] && set_env AMUX_RS_BIND 127.0.0.1
+# amux on loopback on every host. Caddy reaches it at 127.0.0.1 either way, and with auth off
+# behind the door a public bind left ufw as the only layer between the internet and owner access
+# on 8824/8825 (security review 2026-12-14 #3).
+set_env AMUX_RS_BIND 127.0.0.1
 # amux Cloud: Settings links the owner to billing and account deletion (the signup sets it).
 [[ -n "${AMUX_ACCOUNT_URL:-}" ]] && set_env AMUX_ACCOUNT_URL "$AMUX_ACCOUNT_URL"
 # The address workers build links from (static_files/public_links.rs): without it a worker
@@ -775,6 +777,16 @@ if [[ -f "$EDGE_SH" ]]; then bash "$EDGE_SH" | while read -r l; do log "$l"; don
 # Source mode too: its server is built by the builder, but the door, Caddy snippets and CLIs come
 # from this script, so a source-mode host left without it never got their fixes.
 if [[ "$FLEET" == 0 && "${AMUX_AUTO_UPDATE:-1}" == 1 ]]; then
+  # Root runs the updater from a clone only root can write (security review 2026-12-14 #4), never
+  # from the amux user's checkout, which any worker can edit. update.sh keeps it current.
+  UPDATER="$SRC/cloud/desktop/update.sh"
+  install -d -o root -g root -m 755 /opt/amux
+  if [[ -d /opt/amux/src/.git ]] || git clone -q --depth 1 --branch main https://github.com/mixpeek/amux.git /opt/amux/src; then
+    chown -R root:root /opt/amux/src; chmod -R go-w /opt/amux/src
+    UPDATER=/opt/amux/src/cloud/desktop/update.sh
+  else
+    log "WARN: could not clone the root-owned updater copy; update.sh moves the unit to it on a later run"
+  fi
   cat > /etc/systemd/system/amux-update.service <<UNIT
 [Unit]
 Description=amux: follow the newest CI-green amux and keep the server up (cloud/desktop/update.sh)
@@ -782,7 +794,7 @@ After=network-online.target docker.service
 Wants=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/bin/bash $SRC/cloud/desktop/update.sh
+ExecStart=/bin/bash $UPDATER
 TimeoutStartSec=900
 UNIT
   cat > /etc/systemd/system/amux-update.timer <<'UNIT'

@@ -200,6 +200,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write   # Sigstore keyless signing of the pushed image
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -236,6 +237,17 @@ jobs:
             AMUX_SOURCE_COMMIT=${{ github.event.workflow_run.head_sha || github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Sign the pushed image with this workflow's GitHub identity (Sigstore keyless), so a server
+      # can tell a CI-built image from anything else at that tag (security review 2026-12-14 #5).
+      # cloud/desktop/update.sh checks it before installing.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image
+        # Stage one: a signing failure is reported by every server (update.sh), not a red image job.
+        continue-on-error: true
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${{ env.IMAGE }}@${DIGEST}"
 
   # ── 3. Host: gateway + compose template + pull ─────────────────────────────
   deploy:
