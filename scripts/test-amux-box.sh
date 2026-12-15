@@ -541,5 +541,19 @@ python3 "$BOX" send "$ID" goal "please also update the README" > "$T/out" 2>&1 |
 ok "amux box send reaches the box's worker through amux send there" 'grep -q "verdict=box_message_sent id=$ID to=goal" "$T/out" && grep -aq "amux send goal --stdin" "$T/log" && grep -aq "please also update the README" "$FAKE_STDIN"'
 python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
+# 20. An installed CLI (amux-box.py alone, as make install-cli ships it) still runs the Modal helper.
+mkdir -p "$T/installed/scripts" && cp "$BOX" "$T/installed/scripts/amux-box.py"
+python3 - "$T/installed/scripts/amux-box.py" "$(cd "$(dirname "$BOX")/.." && pwd)" > "$T/out" 2>&1 <<'PY' && rc=0 || rc=$?
+import importlib.util, os, subprocess, sys
+os.environ["AMUX_BOX_REPO"] = sys.argv[2]
+spec = importlib.util.spec_from_file_location("installed_box", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+h = m.modal_helper()
+root = os.path.dirname(os.path.dirname(h))
+want = subprocess.run(["git", "-C", sys.argv[2], "show", "origin/main:scripts/amux-box-modal.py"], capture_output=True).stdout
+print("helper", h, "same_as_main", open(h, "rb").read() == want,
+      "entry", os.path.exists(os.path.join(root, "cloud/modal/box-entry.sh")), "door", os.path.exists(os.path.join(root, "cloud/desktop/door.py")))
+PY
+ok "an installed amux-box.py runs the committed Modal helper with box-entry.sh and door.py beside it" '[[ $rc == 0 ]] && grep -q "same_as_main True entry True door True" "$T/out"'
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

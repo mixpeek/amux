@@ -71,6 +71,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import socket
 import ssl
 import subprocess
@@ -1555,8 +1556,32 @@ def modal_python() -> list:
     return [sys.executable]
 
 
+MODAL_SOURCES = ("scripts/amux-box-modal.py", "cloud/modal/box-entry.sh", "cloud/desktop/door.py")
+
+
 def modal_helper() -> str:
-    return str(Path(__file__).resolve().parent / "amux-box-modal.py")
+    """The Modal helper and the two files its image adds, as committed (repo_bytes), laid out as in
+    the repo under ~/.amux/boxes/modal-src/<hash>. The installed CLI (make install-cli) ships only
+    amux-box.py, and a shared checkout's worktree can hold a peer's draft, so neither the file beside
+    this script nor the worktree is the one to run (2026-12-15: an installed CLI could not start a
+    Modal box: "can't open file .../scripts/amux-box-modal.py")."""
+    blobs = {rel: repo_bytes(rel) for rel in MODAL_SOURCES}
+    digest = hashlib.sha256(b"".join(rel.encode() + b"\0" + blobs[rel] for rel in MODAL_SOURCES)).hexdigest()[:16]
+    root = box_dir() / "modal-src" / digest
+    if not (root / MODAL_SOURCES[0]).exists():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=f"{digest}.", dir=str(root.parent)))
+        for rel, data in blobs.items():
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_bytes(data)
+        try:
+            tmp.rename(root)
+        except OSError:  # another box got there first with the same bytes
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not (root / MODAL_SOURCES[0]).exists():
+                raise RuntimeError(f"could not place the Modal helper sources at {root}")
+        say(f"verdict=box_modal_sources id={digest} from={repo_dir()}")
+    return str(root / MODAL_SOURCES[0])
 
 
 def modal_call(args: list, stdin: str = "", timeout: int = 900) -> dict:
