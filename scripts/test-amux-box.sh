@@ -502,5 +502,29 @@ up_host --no-accounts --check "exit 1"; ID=$(box_id)
 ok "a host box is told to skip grok" 'grep -rq "AMUX_SKIP_GROK=1" "$T/boxes/$ID.user-data" 2>/dev/null || grep -aq "AMUX_SKIP_GROK=1" "$T/log" "$FAKE_STDIN"'
 python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
+# 18. Modal as the cloud (owner, 2026-12-14): the same box life on a Modal Sandbox.
+cat > "$T/bin/fake-modal-python" <<'MEOF'
+#!/usr/bin/env bash
+shift   # the helper's path
+echo "modal $*" >> "$FAKE_LOG"
+case "$1" in
+  create) cat > "$T_MODAL/create.json"; echo running > "$T_MODAL/state"
+          echo '{"sandbox_id": "sb-fake1", "url": "https://fake.modal.host", "image_id": "im-fake", "image_reused": true}' ;;
+  exec)   shift 3; cat >> "$T_MODAL/stdin"; echo "exec: $*" >> "$FAKE_LOG"; echo ok ;;
+  status) [[ "$(cat "$T_MODAL/state" 2>/dev/null)" == running ]] && echo '{"running": true, "returncode": null}' || echo '{"running": false, "returncode": 137}' ;;
+  terminate) echo stopped > "$T_MODAL/state"; echo '{"terminated": "sb-fake1"}' ;;
+esac
+MEOF
+chmod +x "$T/bin/fake-modal-python"; export T_MODAL="$T/modal"; mkdir -p "$T_MODAL"
+: > "$T/log"; AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal "modal e2e" --check "exit 1" --ttl 1h --size s --owner bench-lane --grant github:mixpeek/amux:read > "$T/out" 2>&1 || true
+ID=$(sed -n 's/.*verdict=box_up id=\([^ ]*\).*/\1/p' "$T/out" | head -1)
+ok "a Modal box is created as a sandbox with the TTL, idle stop and size" '[[ -n "$ID" ]] && grep -q "provider=modal sandbox=sb-fake1" "$T/out" && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"ttl_s\"]==3600 and d[\"cpu\"]==2 and d[\"idle_s\"]==1800" "$T_MODAL/create.json"'
+ok "the owner password reaches Modal only as its scrypt hash" 'PW=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"password\"])" "$T/boxes/secrets/$ID.login"); grep -q "scrypt\\$" "$T_MODAL/create.json" && ! grep -qF -- "$PW" "$T_MODAL/create.json" "$T/log"'
+ok "no gcloud call is made for a Modal box" '! grep -q "^gcloud" "$T/log"'
+ok "Google Cloud grants are refused on Modal before anything is made" '! AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" up --provider modal --goal g --grant bucket:b1:read --owner bench-lane >/dev/null 2>&1'
+echo running > "$T_MODAL/state"; : > "$T/log"
+AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
+ok "ending a Modal box terminates the sandbox and checks it is gone" 'grep -q "modal terminate sb-fake1" "$T/log" && grep -q "modal status sb-fake1" "$T/log" && grep -q "verdict=box_deleted" "$T/out" && [[ "$(cat "$T_MODAL/state")" == stopped ]]'
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

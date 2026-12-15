@@ -481,6 +481,8 @@ def cmd_quote(a):
 
 
 def cmd_up(a):
+    if (getattr(a, "provider", "") or env("AMUX_BOX_PROVIDER", "gcp")) == "modal":
+        return cmd_up_modal(a)
     g = Gcloud(dry=a.dry_run)
     if not g.project:
         raise SystemExit("amux box: set AMUX_BOX_PROJECT (server.env or the Scope tab)")
@@ -680,7 +682,101 @@ def tailscale_join(g, st, key) -> bool:
 
 
 def instance(g, st):
+    if is_modal(st):
+        try:
+            v = modal_call(["status", st["sandbox_id"]], timeout=120)
+        except RuntimeError:
+            return None
+        return {"status": "RUNNING"} if v.get("running") else None
     return g.json(["compute", "instances", "describe", st["id"], f"--zone={st['zone']}"])
+
+
+MODAL_SIZES = {"xs": (1, 2048), "s": (2, 4096), "m": (4, 16384), "hm": (4, 32768), "l": (8, 32768)}
+
+
+def modal_quote(cpu, mem_mb, gpu):
+    """Modal bills per second of CPU, memory and GPU. AMUX_BOX_MODAL_RATES gives the hourly rates
+    (cpu_core_hour,mem_gib_hour[,gpu_hour]); without them the price is said to be unmeasured."""
+    rates = [x.strip() for x in env("AMUX_BOX_MODAL_RATES").split(",") if x.strip()]
+    if len(rates) < 2 or (gpu and len(rates) < 3):
+        return {"measured": False, "why_unmeasured": "set AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>] from modal.com/pricing"}
+    usd = cpu * float(rates[0]) + mem_mb / 1024 * float(rates[1]) + (float(rates[2]) if gpu else 0)
+    return {"measured": True, "usd_hour": round(usd, 4), "source": "AMUX_BOX_MODAL_RATES", "cpu": cpu, "memory_mb": mem_mb, "gpu": gpu or ""}
+
+
+def cmd_up_modal(a):
+    """A box on Modal: the same goal, TTL, idle stop, reaper, receipt, settings copy, files and
+    GitHub grant as on Google Cloud. Google Cloud grants (bucket, registry, secret, role) do not
+    apply and are refused."""
+    owner = slug(a.owner or env("AMUX_SESSION"), 50)
+    if owner == "unknown":
+        raise SystemExit("amux box: no owner (run it from a worker, or pass --owner)")
+    grants = [parse_grant(x) for x in a.grant]
+    cloud = [x for x in grants if x["kind"] != "github"]
+    if cloud:
+        raise SystemExit("amux box: on Modal only github: grants apply (bucket, registry, secret and role are "
+                         "Google Cloud grants); refused: " + ", ".join(grant_label(x) for x in cloud))
+    if a.bare:
+        raise SystemExit("amux box: a Modal box is always an amux host (--bare is Google Cloud only)")
+    ttl = parse_ttl(a.ttl)
+    cpu, mem = MODAL_SIZES.get(a.size, MODAL_SIZES["m"])
+    gpu = env("AMUX_BOX_MODAL_GPU") if a.size in ("gpu",) else ""
+    q = modal_quote(cpu, mem, gpu)
+    usd_day = round(q["usd_hour"] * 24, 2) if q.get("measured") else None
+    cap = env("AMUX_BOX_CAP_CHECK")
+    if cap:
+        r = subprocess.run(["bash", "-c", cap], capture_output=True, text=True, timeout=120,
+                           env={**scope_env(), **os.environ, "AMUX_BOX_OWNER": owner, "AMUX_BOX_USD_DAY": str(usd_day or ""),
+                                "AMUX_BOX_PROVIDER": "modal"})
+        if r.returncode != 0:
+            say(f"verdict=box_refused_over_cap owner={owner} exit={r.returncode}")
+            say((r.stdout + r.stderr).strip()[-800:])
+            return 3
+        say(f"verdict=box_cap_ok owner={owner}")
+    check = a.check if a.check is not None else env("AMUX_GOAL_CHECK")
+    box_id = f"box-{slug(owner, 30)}-{secrets.token_hex(3)}"
+    now = int(time.time())
+    idle_s = int(env("AMUX_BOX_IDLE_MIN", "30")) * 60
+    st = {"id": box_id, "owner": owner, "goal": a.goal, "check": check or "", "cwd": os.getcwd(), "provider": "modal",
+          "transport": "modal", "machine": f"modal {cpu} CPU / {mem // 1024} GiB" + (f" / {gpu}" if gpu else ""),
+          "spot": False, "ttl_s": ttl, "created": now, "expires": now + ttl, "grants": grants, "quote": q,
+          "state": "creating", "bare": False, "with_data": bool(a.with_data), "project": "", "zone": "modal", "account": ""}
+    if a.dry_run:
+        say(f"dry-run: a Modal sandbox ({st['machine']}) for {ttl // 3600} h, idle stop {idle_s // 60} min")
+        return 0
+    save(st)
+    login = write_login(box_id)
+    st["owner_login"] = {"email": login["email"], "file": str(login_path(box_id))}
+    try:
+        v = modal_call(["create"], stdin=json.dumps({"id": box_id, "ttl_s": ttl, "idle_s": idle_s, "cpu": cpu, "memory_mb": mem,
+                                                     "gpu": gpu, "owner_email": login["email"],
+                                                     "owner_hash": scrypt_hash(login["password"])}), timeout=1200)
+    except RuntimeError as e:
+        say(f"WARN verdict=box_create_failed id={box_id} error={e}")
+        st["state"], st["error"] = "failed", str(e)[:2000]
+        save(st)
+        return 1
+    st.update({"sandbox_id": v["sandbox_id"], "url": v["url"], "image_id": v["image_id"], "state": "running"})
+    save(st)
+    say(f"verdict=box_up id={box_id} owner={owner} provider=modal sandbox={v['sandbox_id']} image={v['image_id']}"
+        f"{' (reused)' if v.get('image_reused') else ' (built)'} ttl={ttl / 3600:g}h")
+    say("cost: " + (f"{q['usd_hour']:.3f} USD/h, at most {q['usd_hour'] * ttl / 3600:.2f} USD" if q.get("measured")
+                    else f"price unmeasured ({q['why_unmeasured']})"))
+    every = env("AMUX_BOX_REAP_EVERY", "every 5m")
+    every = every if every.startswith("every ") else "every " + every
+    code, body = amux_api("POST", "/api/schedules", {
+        "title": f"amux box reaper: {box_id}", "session": owner, "kind": "shell",
+        "command": f"python3 {shlex.quote(str(Path(__file__).resolve()))} reap {box_id}", "schedule_expr": every,
+        "until": dt.datetime.fromtimestamp(now + ttl + 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    if 200 <= code < 300:
+        st["reaper"] = json.loads(body).get("id")
+        say(f"verdict=box_reaper_scheduled schedule={st['reaper']} {every}")
+    else:
+        say(f"WARN verdict=box_reaper_unscheduled http={code}: Modal still ends it at its timeout. {body[:200]}")
+    save(st)
+    say(f"ends: Modal timeout in {ttl / 3600:g} h" + (", or when its check passes" if check else "")
+        + f", or after {idle_s // 60} min idle")
+    return 0 if provision(Gcloud(), st, a, only=None) else 5
 
 
 def cmd_reap(a):
@@ -734,7 +830,14 @@ def teardown(st, why, inst=None) -> bool:
         stopped = int(dt.datetime.fromisoformat(inst["lastStopTimestamp"]).timestamp())
     elif inst is None and why == "ttl":
         stopped = min(stopped, st["expires"])
-    if inst is not None:
+    if is_modal(st):
+        try:
+            modal_call(["terminate", st["sandbox_id"]], timeout=180)
+            if (modal_call(["status", st["sandbox_id"]], timeout=120) or {}).get("running"):
+                errors.append("modal sandbox still running after terminate")
+        except RuntimeError as e:
+            errors.append(f"modal sandbox: {e}")
+    elif inst is not None:
         try:
             g.run(["compute", "instances", "delete", st["id"], f"--zone={st['zone']}"])
         except RuntimeError as e:
@@ -742,8 +845,8 @@ def teardown(st, why, inst=None) -> bool:
     left = drop_xfer_bucket(g, st)
     if left:
         errors.append(f"transfer bucket {st.get('xfer_bucket')}: {left}")
-    member = f"serviceAccount:{st['service_account']}"
-    for gr in st.get("grants", []):
+    member = f"serviceAccount:{st.get('service_account')}"
+    for gr in st.get("grants", []) if not is_modal(st) else []:
         if gr["kind"] == "github":
             continue   # its token lived only on the box, which is gone, and expires within the hour
         try:
@@ -751,7 +854,7 @@ def teardown(st, why, inst=None) -> bool:
         except RuntimeError as e:
             errors.append(f"grant {gr}: {e}")
     try:
-        if not st.get("fixed_account"):
+        if not st.get("fixed_account") and not is_modal(st):
             g.run(["iam", "service-accounts", "delete", st["service_account"]])
     except RuntimeError as e:
         if "NOT_FOUND" not in str(e) and "does not exist" not in str(e):
@@ -874,7 +977,7 @@ def cmd_verify(a):
                 except RuntimeError as e:
                     stt = {"measured": False, "why_unmeasured": str(e)}
                 st["door_status"] = stt
-                check("door ready over the tunnel (/_door/status, the amux.io/start check)", door_ready(stt),
+                check("door ready over the tunnel (/_door/status, the amux.io/start check)", door_ready(stt, is_modal(st)),
                       f"commit {stt.get('live_commit') or '-'}, dashboard {stt.get('dashboard')}, update verdict "
                       f"{stt.get('verdict') or '-'}" + (f" ({stt['why_unmeasured']})" if stt.get("why_unmeasured") else ""))
         elif host:
@@ -1214,6 +1317,8 @@ def remote_argv(g: Gcloud, st: dict, command: str) -> list:
     """One remote command line over the box's transport (the same as `amux box ssh`)."""
     if st.get("transport") == "tailscale":
         return ["tailscale", "ssh", st["id"], command]
+    if is_modal(st):
+        return modal_python() + [modal_helper(), "exec", st["sandbox_id"], "--", command]
     return g.base() + ["compute", "ssh", st["id"], f"--zone={st['zone']}", "--tunnel-through-iap", "--command", command]
 
 
@@ -1360,16 +1465,50 @@ def free_port() -> int:
         return so.getsockname()[1]
 
 
+# ── Modal as a cloud for boxes (owner, 2026-12-14: "add modal as a provider for amux box").
+# scripts/amux-box-modal.py does each Modal call; everything else (goal check, TTL, reaper,
+# receipt, settings copy, files, grants) is this file's, the same as on Google Cloud. ──
+def modal_python() -> list:
+    """The Python that has the Modal SDK. AMUX_BOX_MODAL_PYTHON names it (words split on spaces);
+    otherwise the `uv tool install modal` environment, run as x86_64 on a Mac whose wheels are."""
+    v = env("AMUX_BOX_MODAL_PYTHON")
+    if v:
+        return shlex.split(v)
+    tool = Path.home() / ".local" / "share" / "uv" / "tools" / "modal" / "bin" / "python"
+    if tool.exists():
+        return (["arch", "-x86_64", str(tool)] if sys.platform == "darwin" and os.uname().machine == "arm64" else [str(tool)])
+    return [sys.executable]
+
+
+def modal_helper() -> str:
+    return str(Path(__file__).resolve().parent / "amux-box-modal.py")
+
+
+def modal_call(args: list, stdin: str = "", timeout: int = 900) -> dict:
+    r = subprocess.run(modal_python() + [modal_helper()] + args, input=stdin, capture_output=True, text=True, timeout=timeout)
+    last = next((l for l in reversed(r.stdout.strip().splitlines()) if l.startswith("{")), "")
+    if r.returncode != 0 or not last:
+        raise RuntimeError(f"modal {args[0]} failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[-400:]}")
+    return json.loads(last)
+
+
+def is_modal(st) -> bool:
+    return st.get("provider") == "modal"
+
+
 class Forward:
     """`with Forward(g, st, 443) as port:` the box's 127.0.0.1:443 at this machine's 127.0.0.1:<port>,
     over the box's own transport (IAP or Tailscale), closed on exit."""
 
     def __init__(self, g, st, remote, local=None):
         self.local, self.remote = local or free_port(), remote
-        self.argv = forward_argv(g, st, self.local, remote)
+        self.url = st.get("url", "") if is_modal(st) else ""
+        self.argv = None if is_modal(st) else forward_argv(g, st, self.local, remote)
         self.proc = None
 
     def __enter__(self):
+        if self.argv is None:   # a Modal box: its tunnel URL is the door's address already
+            return self.url
         self.proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         deadline = time.time() + 90
         while True:
@@ -1402,20 +1541,28 @@ class Forward:
         return self.proc is None or self.proc.poll() is not None
 
 
+def box_base(port) -> str:
+    """The base URL a Forward gave: a local port for an SSH forward, or a Modal tunnel URL."""
+    return port.rstrip("/") if isinstance(port, str) else f"https://localhost:{port}"
+
+
 def door_status(port) -> dict:
     """GET /_door/status through the forward: the same public, secret-free status amux.io/start's
     cron reads (worker.mjs isUp)."""
     ctx = ssl.create_default_context()
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # Caddy's internal CA signs a private box
     try:
-        with urllib.request.urlopen(f"https://localhost:{port}/_door/status", context=ctx, timeout=10) as r:
+        with urllib.request.urlopen(f"{box_base(port)}/_door/status", context=ctx, timeout=10) as r:
             return json.loads(r.read() or b"{}")
     except Exception as e:  # noqa: BLE001 - reported as the reason, never as ready
         return {"measured": False, "why_unmeasured": str(e)[:200]}
 
 
-def door_ready(stt: dict) -> bool:
-    """worker.mjs isUp(): a commit, a dashboard that loads and an update verdict."""
+def door_ready(stt: dict, modal: bool = False) -> bool:
+    """worker.mjs isUp(): a commit, a dashboard that loads and an update verdict. A Modal box runs a
+    fixed image and never self-updates, so it has no update verdict to wait for."""
+    if modal:
+        return bool(stt.get("dashboard") or stt.get("live_commit"))
     return bool(stt.get("live_commit") and stt.get("dashboard") and stt.get("verdict") and stt.get("verdict") != "unknown")
 
 
@@ -1461,6 +1608,10 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
         wanted = ["reach", "bootstrap", "ready"]
     elif only:
         wanted = ["reach", only]
+    elif is_modal(st):
+        # The image is already the host (amux, CLIs, door, Caddy), and the Claude sign-in drives a
+        # browser over an SSH forward, which a Modal sandbox has no SSH for.
+        wanted = ["reach", "ready", "import", "config", "files", "github"]
     else:
         wanted = ["reach", "ready", "import", "config", "files", "github", "accounts"]
     deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
@@ -1497,7 +1648,7 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
             with Forward(g, st, 443) as port:
                 while True:
                     stt = door_status(port)
-                    if door_ready(stt):
+                    if door_ready(stt, is_modal(st)):
                         break
                     rc, out, _ = on_box(g, st, "sudo grep -q BOOTSTRAP_FAILED /var/log/amux-standalone.log && "
                                                "sudo tail -n 4 /var/log/amux-standalone.log", timeout=90)
@@ -1510,7 +1661,7 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
         except RuntimeError as e:
             stt = {"measured": False, "why_unmeasured": str(e)}
         st["door_status"] = stt
-        ok = door_ready(stt)
+        ok = door_ready(stt, is_modal(st))
         detail = (f"/_door/status: commit {stt.get('live_commit') or '-'}, dashboard {stt.get('dashboard')}, "
                   f"update verdict {stt.get('verdict') or '-'}")
         if failed_boot:
@@ -1607,8 +1758,10 @@ def dir_files(root: Path):
 def _tar_proc(root: Path, rels: list, tmp: str):
     lst = Path(tmp) / "files.lst"
     lst.write_bytes(b"\0".join(r.encode() for r in rels) + (b"\0" if rels else b""))
+    # COPYFILE_DISABLE: macOS tar otherwise adds a ._<name> AppleDouble file beside every file it
+    # sends (seen on the first Modal box: ._README.md next to README.md).
     return subprocess.Popen(["tar", "-C", str(root), "-czf", "-", "--null", "-T", str(lst)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "COPYFILE_DISABLE": "1"})
 
 
 def _pipe(src, argv, timeout):
@@ -1859,7 +2012,7 @@ def cmd_pull(a):
     g.project, g.zone, g.account = st["project"], st["zone"], st.get("account", "")
     t0 = time.time()
     src = subprocess.Popen(remote_argv(g, st, "sudo -u amux -H sh -c " + shlex.quote(f'cd "$HOME" && tar -czf - -- {rel}')),
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     rc, out, err = _pipe(src, ["tar", "-xzf", "-", "-C", str(dest)], int(env("AMUX_BOX_FILES_TIMEOUT_S", "21600")))
     if rc != 0:
         say(f"WARN verdict=box_pull_failed id={st['id']} path={rel}: {(out + err).strip()[-300:]}")
@@ -1894,7 +2047,7 @@ def move_import(g, st, with_data=False):
         child["AMUX_IMPORT_PASSWORD"] = login["password"]
         try:
             with Forward(g, st, 443) as port:
-                r = subprocess.run([cli, "import", bundle, "--to", f"https://localhost:{port}", "--user", login["email"], "--yes"],
+                r = subprocess.run([cli, "import", bundle, "--to", box_base(port), "--user", login["email"], "--yes"],
                                    env=child, capture_output=True, text=True, timeout=1800)
         except RuntimeError as e:
             return False, str(e)
@@ -2133,6 +2286,10 @@ def cmd_ssh(a):
     st = load(a.id)
     g = Gcloud()
     g.project, g.zone, g.account = st["project"], st["zone"], st.get("account", "")
+    if is_modal(st):
+        # No SSH into a Modal sandbox: a command runs through Modal's exec; without one, a shell.
+        argv = remote_argv(g, st, remote_cmd(a.rest) if a.rest else "bash -l")
+        os.execvp(argv[0], argv)
     if st.get("transport") == "tailscale":
         os.execvp("tailscale", ["tailscale", "ssh", st["id"]] + ([remote_cmd(a.rest)] if a.rest else []))
     cmd = g.base() + ["compute", "ssh", st["id"], f"--zone={st['zone']}", "--tunnel-through-iap"]
@@ -2168,6 +2325,7 @@ def main(argv=None):
     up.add_argument("--no-accounts", action="store_true", help="skip the Claude account sign-ins")
     up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
     up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
+    up.add_argument("--provider", default="", choices=["", "gcp", "modal"], help="gcp (default, or AMUX_BOX_PROVIDER) or modal")
     up.add_argument("--dir", action="append", default=[], help="send a local folder: PATH[:DEST under the box's home]")
     up.add_argument("--repo", action="append", default=[], help="clone owner/name[:DEST] with a read-only token for it")
     pv = sub.add_parser("provision")
