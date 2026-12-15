@@ -44333,7 +44333,42 @@ function _cxGoogleSvcState(c, a) {
 // Accounts relevant to a connector, each with its state for that connector.
 // For the Google group, `svcs` carries the per-service states and `st` rolls
 // them up: Expired beats everything, then all-active, then Partial.
+// x, linkedin, instagram: their tokens live in server.env, so the accounts
+// rollup never lists them and these cards showed no accounts at all (12-15:
+// @mixpeekai posted with no token and nothing on this page said so).
+// GET /api/social/tokens has one row per stored token and, in `warn`, every
+// account that posts without one or whose token cannot renew.
+const _CONN_SOCIAL = ['x', 'linkedin', 'instagram'];
+let _connSocial = null;
+async function _connSocialLoad() {
+  try {
+    const r = await fetch('/api/social/tokens');
+    if (r.ok) _connSocial = await r.json();
+  } catch (_) { /* the cards keep their last rows */ }
+}
+function _connSocialRows(c) {
+  const d = _connSocial || {};
+  const warned = {};
+  for (const w of (d.warn || [])) if (w.platform === c.id) warned[w.account] = w;
+  const out = [];
+  for (const t of (d.tokens || [])) {
+    if (t.platform !== c.id) continue;
+    const w = warned[t.account];
+    delete warned[t.account];
+    const days = typeof t.days_left === 'number' ? t.days_left : null;
+    const st = w || (days !== null && days <= 0) ? ['Needs reconnect', 'bad', 'reconnect']
+      : (!t.refreshable && days !== null && days < 7) ? ['Expires in ' + Math.max(1, Math.round(days)) + 'd', 'warn', 'reconnect']
+      : ['Active', 'ok', ''];
+    out.push({ a: { account: t.account }, st, family: c.id, note: w ? w.problem : '' });
+  }
+  for (const account of Object.keys(warned)) {
+    out.push({ a: { account }, st: ['Not connected', 'bad', 'connect'], family: c.id, note: warned[account].problem });
+  }
+  return out;
+}
+
 function _connAccountsFor(c) {
+  if (_CONN_SOCIAL.indexOf(c.id) >= 0) return _connSocialRows(c);
   const out = [];
   for (const a of ((_connAccts && _connAccts.accounts) || [])) {
     const fam = a.families || {};
@@ -44400,7 +44435,8 @@ function _connPill(label, cls) {
 
 function _connAcctRow(c, r, wide) {
   const a = r.a;
-  const action = r.st[2] === 'reconnect' ? '<button class="btn cx-mini" onclick="event.stopPropagation();_connReconnect(\'' + escJs(r.family === 'google' ? 'google' : r.family) + '\',\'' + escJs(a.account) + '\')">Reconnect</button>'
+  const reAcct = a.account === '(default)' ? '' : a.account;
+  const action = r.st[2] === 'reconnect' || r.st[2] === 'connect' ? '<button class="btn cx-mini" title="' + esc(r.note || '') + '" onclick="event.stopPropagation();_connReconnect(\'' + escJs(r.family === 'google' ? 'google' : r.family) + '\',\'' + escJs(reAcct) + '\')">' + (r.st[2] === 'connect' ? 'Connect' : 'Reconnect') + '</button>'
     : r.st[2] === 'grant' ? '<button class="btn cx-mini" onclick="event.stopPropagation();_connReconnect(\'google\',\'' + escJs(a.account) + '\')">Grant</button>' : '';
   const chips = r.svcs ? '<span class="cx-svcs">' + r.svcs.map(x => '<span class="cx-svc cx-' + x.st[1] + '" title="' + esc(x.sv.label + ': ' + x.st[0]) + '">'
     + (x.st[1] === 'ok' ? (_icon('check') + ' ') : x.st[1] === 'warn' ? '– ' : (_icon('x') + ' ')) + esc(x.sv.label.replace(/^Google /, '')) + '</span>').join('') + '</span>' : '';
@@ -44475,6 +44511,7 @@ let _connAcctsState = 'idle';   // idle | loading | ok | failed
 let _connAcctsRetry = 0;
 async function _connAccountsLoad() {
   if (_connAcctsState !== 'ok') _connAcctsState = 'loading';
+  const social = _connSocialLoad();
   try {
     const r = await fetch('/api/connectors/accounts');
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -44488,6 +44525,7 @@ async function _connAccountsLoad() {
       setTimeout(() => { if (activeView === 'connectors') _connAccountsLoad(); }, wait);
     }
   }
+  await social;
   if (_connectorsData) _connectorsRender(_connectorsData);
   if (_connOpenId) _connDrawerRender();
 }
