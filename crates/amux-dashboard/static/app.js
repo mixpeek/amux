@@ -1266,6 +1266,11 @@ function _workerStatus(s) {
   if (s.agent_state === 'unknown') return g('unknown');
   if (s.status === 'active' && s.activity === 'api_retry') return g('retrying', 'working');
   if (s.status === 'active' && s.activity === 'background_shell') return g('background', 'working');
+  // A turn that ended with its own job still running is not idle (owner,
+  // 2026-12-15: a card read "idle" and "waiting" beside a list of running
+  // background jobs). A question to the owner still wins.
+  const ownJob = (s.background_jobs || []).some(j => !j.waiting);
+  if (ownJob && s.waiting_reason !== 'owner' && ['idle', 'waiting', 'unattributed'].includes(s.status)) return g('background', 'working');
   if (s.status === 'waiting') return s.waiting_reason === 'owner' ? g('needs_input', 'waiting') : g('waiting');
   if (s.status === 'error') return g('error');
   if (s.status === 'active') return g('working');
@@ -9358,6 +9363,11 @@ function _workerExecutionBadge(s, runtimeBoard, opts) {
   else if (k === 'api_error') badge = `<button type="button" class="status-badge rate-limited" title="API Error ${esc(s.api_error_code || '5xx')} — server-side and retryable. Send &quot;continue&quot;." onclick="event.stopPropagation();_openStatusDetail('${escJs(s.name)}')">API ${esc(s.api_error_code || '5xx')} ▾</button>`;
   else if (k === 'idle')    badge = '<span class="status-badge idle"' + _idleMovedTitle(s) + '>idle' + _idleMovedSuffix(s) + '</span>';
 
+  // SAY WHEN THE STATUS IS A GUESS (owner, 2026-12-15). `inferred` means amux
+  // read the worker's screen because no report or probe decided it, so the
+  // badge carries the word rather than looking as certain as a reported one.
+  if (s.running && s.status_authority === 'inferred' && k !== 'stopped' && k !== 'unknown') badge += '<span class="status-badge status-inferred" title="'
+    + esc('Inferred from the screen: no report from the worker or structured probe decided this status, so amux read its pane. The next report replaces it.') + '">inferred</span>';
   if (s.running && (tele.health === 'degraded' || tele.health === 'missing')) badge += '<span class="status-badge telemetry-warn" title="'
     + esc('Status channel ' + tele.health + ': ' + (tele.reason || '') + ' The status shown is ' + (s.status_authority || 'inferred') + '.') + ('">' + _icon('triangle-alert', 'ic-warn') + ' telemetry</span>');
   // The worker-details header makes the pill itself the entry to this

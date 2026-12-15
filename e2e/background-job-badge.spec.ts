@@ -37,3 +37,38 @@ test('a background job shows as a status with its age, and the tooltip names the
   // A lane whose row carries no job list keeps the old wording.
   await expect(page.locator('#cards .card[data-session="plain-lane"] .status-badge.background')).toHaveText('background job');
 });
+
+// Owner, 2026-12-15: a card read "idle" and "waiting" while the same worker's
+// view listed its background jobs running, beside an inferred status. A row
+// the server left idle, waiting or unattributed shows the job instead, an
+// owner question still shows as one, and a guessed status says so.
+test('a worker whose own job runs is not shown idle, and an inferred status is labelled', async ({ page }) => {
+  const job = [{ pid: '201', label: 'amux land', elapsed_s: 600, waiting: false }];
+  const rows = [
+    { ...base, name: 'idle-with-job', status: 'idle', activity: 'none', background_jobs: job, last_activity: 50 },
+    { ...base, name: 'waiting-with-job', status: 'waiting', activity: 'waiting_for_input', background_jobs: job, last_activity: 40 },
+    { ...base, name: 'unattributed-with-job', status: 'unattributed', activity: 'working', background_jobs: job,
+      runtime_board: { runtime_status: 'idle', verdict: 'active-without-card' }, last_activity: 30 },
+    { ...base, name: 'asks-owner-with-job', status: 'waiting', waiting_reason: 'owner', background_jobs: job, last_activity: 20 },
+    { ...base, name: 'idle-watch-only', status: 'idle', activity: 'none',
+      background_jobs: [{ pid: '202', label: 'until test -f x; do sleep 5; done', elapsed_s: 60, waiting: true }], last_activity: 10 },
+    { ...base, name: 'guessed', status: 'idle', activity: 'none', status_authority: 'inferred', background_jobs: [], last_activity: 5 },
+    { ...base, name: 'reported', status: 'idle', activity: 'none', status_authority: 'authoritative', background_jobs: [], last_activity: 4 },
+  ];
+  await page.addInitScript(w => {
+    localStorage.setItem('amux_walkthrough_done', '1');
+    localStorage.setItem('amux_sessions_cache', JSON.stringify(w));
+  }, rows);
+  await page.route(/\/api\/sessions(?:\?.*)?$/, r => r.fulfill({ json: rows }));
+  await page.goto('/');
+  await expect(page.locator('#cards .card[data-session]')).toHaveCount(rows.length);
+  const card = (n: string) => page.locator(`#cards .card[data-session="${n}"]`);
+  for (const n of ['idle-with-job', 'waiting-with-job', 'unattributed-with-job']) {
+    await expect(card(n).locator('.status-badge.background'), n).toHaveText('background job 10m');
+    await expect(card(n).locator('.status-badge.idle'), n).toHaveCount(0);
+  }
+  await expect(card('asks-owner-with-job').locator('.status-badge.background')).toHaveCount(0);
+  await expect(card('idle-watch-only').locator('.status-badge.background'), 'a watch loop is not a job').toHaveCount(0);
+  await expect(card('guessed').locator('.status-badge.status-inferred')).toHaveText('inferred');
+  await expect(card('reported').locator('.status-badge.status-inferred')).toHaveCount(0);
+});

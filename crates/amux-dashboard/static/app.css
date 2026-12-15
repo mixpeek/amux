@@ -8150,6 +8150,8 @@ input.mdai-edge-path-input:focus { border-color: var(--accent); box-shadow: 0 0 
 .status-badge.unknown { background:color-mix(in srgb, var(--dim) 18%, transparent); color:var(--dim); border:1px dashed color-mix(in srgb, var(--dim) 60%, transparent); cursor:pointer; }
 .status-badge.background { background:color-mix(in srgb, var(--accent) 14%, transparent); color:var(--accent); }
 .status-badge.telemetry-warn { background:color-mix(in srgb, var(--yellow) 14%, transparent); color:var(--yellow); margin-left:var(--space-1); }
+/* A status amux guessed from the screen: quieter than the status it qualifies. */
+.status-badge.status-inferred { background:transparent; color:var(--dim); border:1px dashed var(--border); margin-left:var(--space-1); }
 /* Host guard (runtime_jobs/host_guard.rs): same chip as "N limited", amber
    while strained, red at critical, hidden when the host is ok. */
 .header-row .btn-host-pressure.strained { color:var(--yellow); border-color:color-mix(in srgb, var(--yellow) 50%, transparent); background:color-mix(in srgb, var(--yellow) 12%, transparent); }

@@ -7808,7 +7808,12 @@ fn build_array(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<serde_json::
                 claimed_card,
                 claimed_card_valid,
                 selection.conflicting_live_claims,
-                marker.is_some_and(|(_, _, cardless, _)| *cardless),
+                // A worker with no board (its board switched off, or isolated)
+                // cannot hold a card, so its work is cardless by definition.
+                // Without this it read "unattributed" all day while working
+                // (amux-frustrations, 2026-12-15, board off).
+                marker.is_some_and(|(_, _, cardless, _)| *cardless)
+                    || !crate::api::board_lifecycle::lane_has_board(&name),
                 doing_count,
             );
             let truth = apply_verifying(
