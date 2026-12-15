@@ -12603,7 +12603,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-id { font-family:var(--font-mono); font-size:var(--fs-md); overflow-wrap:anywhere; }
 .box-owner { color:var(--accent); cursor:pointer; font-size:var(--fs-sm); }
 .box-goal { font-size:var(--fs-md); }
-.box-task { display:flex; align-items:center; gap:var(--space-1); flex-wrap:wrap; }
+.box-task { display:flex; align-items:center; gap:var(--space-1); flex-wrap:wrap; font-size:var(--fs-sm); }
 .box-connect { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
 .box-connect code { overflow-x:auto; white-space:nowrap; min-width:0; font-size:var(--fs-sm); }
 .box-btns { display:flex; gap:var(--space-1); flex-wrap:wrap; }
@@ -12640,7 +12640,7 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .box-bring-row .input { flex:1; min-width:0; }
 .box-price { font-size:var(--fs-md); font-variant-numeric:tabular-nums; padding:var(--space-2) 0; border-top:1px solid var(--border); }
 /* A box's own amux inside the tab (api/box_ui.rs): one slim bar, the frame fills the rest. */
-.box-ui { display:flex; flex-direction:column; flex:1; min-height:0; }
+.box-ui { display:flex; flex-direction:column; flex:none; min-height:0; height:max(420px, calc(100dvh - var(--box-ui-top, 160px) - env(safe-area-inset-bottom, 0px))); }
 .box-ui-bar .box-id { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .box-ui-status { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-sm); }
 .box-ui-meta { white-space:nowrap; font-size:var(--fs-sm); font-variant-numeric:tabular-nums; flex-shrink:0; }

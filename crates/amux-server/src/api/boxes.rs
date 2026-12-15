@@ -212,11 +212,7 @@ async fn list(Query(q): Query<HashMap<String, String>>) -> Response {
     let idle_min = crate::integrations::computer::scoped(&home, worker.unwrap_or(""), "AMUX_BOX_IDLE_MIN")
         .and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(30);
     let unpriced = receipts.iter().filter(|r| r["usd"].is_null()).count();
-    let configured: Vec<&str> = BOX_KEYS
-        .iter()
-        .copied()
-        .filter(|k| crate::integrations::computer::scoped(&home, worker.unwrap_or(""), k).is_some())
-        .collect();
+    let configured = configured_keys(&home, worker);
     tracing::debug!(n_considered, shown = boxes.len(), verdict = "boxes_listed", "boxes listed");
     Json(json!({
         "measured": true,
@@ -413,9 +409,38 @@ async fn start(State(state): State<AppState>, headers: HeaderMap, uri: Uri, Json
     run_box("up", &owner, args, envs, cwd, 300).await
 }
 
+/// The box settings in effect for `worker`, or for everyone when no worker is chosen. With no worker
+/// ("All workers") the lane resolver reads no scope file, so settings set for everyone in amux.env
+/// read as unset and the tab said "No cloud project is set" while boxes were being made (Box tab
+/// e2e, 2026-12-15). The global layer and server.env count too.
+fn configured_keys(home: &std::path::Path, worker: Option<&str>) -> Vec<&'static str> {
+    let global = crate::config::parse_env_file(&home.join("amux.env"));
+    let server = crate::config::parse_env_file(&home.join("server.env"));
+    BOX_KEYS
+        .iter()
+        .copied()
+        .filter(|k| {
+            crate::integrations::computer::scoped(home, worker.unwrap_or(""), k).is_some()
+                || (worker.is_none()
+                    && [global.get(*k), server.get(*k)].into_iter().flatten().any(|v| !v.trim().is_empty()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_set_for_everyone_count_when_no_worker_is_chosen() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        assert!(!configured_keys(h, None).contains(&"AMUX_BOX_PROJECT"), "nothing set: not set");
+        write(&h.join("amux.env"), "AMUX_BOX_PROJECT=p1\n");
+        assert!(configured_keys(h, None).contains(&"AMUX_BOX_PROJECT"), "global amux.env counts for All workers");
+        write(&h.join("sessions/w1.env"), "CC_TAGS=ci\n");
+        assert!(configured_keys(h, Some("w1")).contains(&"AMUX_BOX_PROJECT"), "and for a worker under it");
+    }
 
     fn write(p: &Path, s: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

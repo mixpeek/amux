@@ -581,5 +581,15 @@ up_host --no-accounts --no-worker --check "exit 1" --task AMUX-404; NT=$(box_id)
 ok "--task naming a card that does not exist says so" 'grep -q "box_task_missing id=$NT.*--task AMUX-404: the board answered 404" "$T/out"'
 python3 "$BOX" down "$NT" >/dev/null 2>&1 || true
 
+# 22. The Box tab's relay into a Modal box ends with the box (it outlived a dashboard Stop, 2026-12-15).
+RB="box-bench-lane-relay1"
+python3 -c "import json,sys; json.dump({'id': sys.argv[1], 'owner': 'bench-lane', 'state': 'running', 'provider': 'modal', 'url': 'https://example.invalid'}, open(sys.argv[2], 'w'))" "$RB" "$T/boxes/$RB.json"
+RP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+AMUX_BOX_RELAY_WATCH_S=1 python3 "$BOX" ui-relay "$RB" "$RP" > "$T/relay.out" 2>&1 & RPID=$!
+sleep 2; python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['state']='deleted'; json.dump(d, open(p,'w'))" "$T/boxes/$RB.json"
+for _ in 1 2 3 4 5 6; do kill -0 $RPID 2>/dev/null || break; sleep 1; done
+ok "the relay ends once its box is no longer running" '! kill -0 $RPID 2>/dev/null && grep -q "verdict=box_ui_relay_ended id=$RB state=deleted" "$T/relay.out"'
+kill $RPID 2>/dev/null || true
+
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail

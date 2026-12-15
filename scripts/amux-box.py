@@ -570,6 +570,20 @@ def cmd_ui_relay(a):
                 except OSError:
                     pass
 
+    def watch():
+        # The relay ends with its box (it was left running after a box stopped from the dashboard,
+        # 2026-12-15): every 30 s, a record that is no longer running or creating ends it.
+        while True:
+            time.sleep(float(env("AMUX_BOX_RELAY_WATCH_S", "30")))
+            try:
+                state = load(a.id).get("state")
+            except SystemExit:
+                state = "gone"
+            if state not in ("running", "creating"):
+                say(f"verdict=box_ui_relay_ended id={a.id} state={state}")
+                os._exit(0)
+
+    threading.Thread(target=watch, daemon=True).start()
     while True:
         conn, _ = srv.accept()
         threading.Thread(target=pipe, args=(conn,), daemon=True).start()

@@ -91170,7 +91170,7 @@ function _boxCard(b) {
     + '<div class="box-task">' + (b.task && b.task.id
       ? '<span class="box-dim">task</span> <button class="btn pol-mini" onclick="_openIssue(' + esc(JSON.stringify(b.task.id)) + ')">' + esc(b.task.id) + '</button>'
       : '<span class="box-dim" title="' + esc((b.task && b.task.error) || 'started before boxes filed a task card') + '">no task card</span>') + '</div>'
-    + '<div class="box-line"><span class="box-dim">' + esc([b.machine, b.spot ? 'spot' : 'on-demand', b.zone, b.transport === 'tailscale' ? 'Tailscale' : 'IAP'].filter(Boolean).join(' · ')) + '</span>'
+    + '<div class="box-line"><span class="box-dim">' + esc([b.machine, b.spot ? 'spot' : 'on-demand', b.zone, b.transport === 'tailscale' ? 'Tailscale' : b.transport === 'modal' ? 'Modal' : 'IAP'].filter(Boolean).join(' · ')) + '</span>'
     + '<span class="box-money">' + esc(money) + '</span></div>'
     + (live ? _boxTimeBar(b) : '')
     + (b.receipt ? '<div class="pol-why">Ended (' + esc(b.receipt.why) + ') after ' + esc(String(b.receipt.hours)) + ' h, ' + esc(_boxUsd(b.receipt.usd)) + '</div>' : '')
@@ -91358,7 +91358,19 @@ async function _boxUiOpen(id, view) {
   // The handoff's 303 keeps the fragment, so the box's own amux opens at that view.
   f.src = d.url + (view === 'files' ? '#view=files' : '');
   document.getElementById('box-ui-body').replaceChildren(f);
+  _boxUiFit();
 }
+
+// The box's amux fills the window below the Boxes header, as the Files view does (--files-top).
+// #boxes-view sits in a block page, so flex:1 alone left the frame at the iframe default 150 px
+// (Box tab e2e on a real Modal box, 2026-12-15).
+function _boxUiFit() {
+  const el = document.getElementById('box-ui');
+  if (!el || !el.offsetParent) return;   // hidden (display:none): nothing to measure
+  const top = Math.round(el.getBoundingClientRect().top + window.scrollY) + 'px';
+  if (el.style.getPropertyValue('--box-ui-top') !== top) el.style.setProperty('--box-ui-top', top);
+}
+window.addEventListener('resize', () => requestAnimationFrame(_boxUiFit));
 
 // Files: the box's own file view, in the same frame (its session is already signed in).
 function _boxUiFiles() {
