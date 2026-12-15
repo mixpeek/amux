@@ -12742,3 +12742,14 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 #craft-view .craft-note { color:var(--dim);padding:var(--space-5);text-align:center; }
 #craft-view .craft-open-bar { display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2); }
 #craft-view .craft-frame { flex:1;min-height:420px;border:1px solid var(--border);border-radius:var(--radius-md); }
+
+/* Teleprompter take still recording while you use amux (app.js _tpMinimize). */
+.tp-float { position:fixed; right:calc(12px + env(safe-area-inset-right)); bottom:calc(84px + env(safe-area-inset-bottom)); z-index:10001; width:200px; border-radius:var(--radius-lg); overflow:hidden; background:var(--shade); color:var(--on-solid); box-shadow:0 6px 24px rgba(0,0,0,.35); }
+.tp-float[hidden] { display:none; }
+.tp-float-video { display:block; width:100%; aspect-ratio:3/4; object-fit:cover; transform:scaleX(-1); background:#000; }
+.tp-float-bar { display:flex; align-items:center; gap:var(--space-1-5); padding:var(--space-1-5); flex-wrap:wrap; }
+.tp-float-bar .btn { min-height:44px; flex:1 1 auto; }
+.tp-float-dot { width:10px; height:10px; border-radius:var(--radius-round); background:var(--red); animation:tp-float-pulse 1.2s ease-in-out infinite; }
+.tp-float-time { font-variant-numeric:tabular-nums; font-weight:600; margin-right:auto; }
+@keyframes tp-float-pulse { 50% { opacity:.35; } }
+@media (max-width: 600px) { .tp-float { width:150px; } }

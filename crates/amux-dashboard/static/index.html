@@ -2850,6 +2850,13 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
 </div>
 
 <!-- Teleprompter overlay -->
+<!-- A take that keeps recording while you use amux (app.js _tpMinimize). -->
+<div id="tp-float" class="tp-float" hidden role="region" aria-label="Recording with the camera">
+  <video id="tp-float-video" class="tp-float-video" playsinline muted autoplay></video>
+  <div class="tp-float-bar"><span class="tp-float-dot" aria-hidden="true"></span><span id="tp-float-time" class="tp-float-time">0:00</span>
+    <button type="button" class="btn" onclick="_tpReopen()" aria-label="Back to the teleprompter">Teleprompter</button>
+    <button type="button" class="btn danger" id="tp-float-stop" onclick="_tpFloatStop()" aria-label="Stop recording and save">Stop</button></div>
+</div>
 <div id="teleprompter-overlay" style="display:none;position:fixed;inset:0;z-index:10002;background:var(--shade);color:var(--on-solid);font-family:var(--font-ui);">
   <!-- Selfie camera behind the script (AA-39): mirrored like a mirror, the take itself is not -->
   <video id="tp-camera" playsinline muted autoplay style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);"></video>

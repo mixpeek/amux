@@ -77098,7 +77098,7 @@ function _dbAskClear() {
 // Swipe-from-left-edge to open the notes sidebar on mobile (Bear/Apple Notes pattern)
 
 // ── Teleprompter ──
-let _tp = { running: false, y: 0, wpm: 150, size: 48, mirror: false, lastT: 0, raf: null, toolbarTimer: null };
+let _tp = { running: false, y: 0, wpm: 150, size: 48, mirror: false, lastT: 0, raf: null, toolbarTimer: null, minimized: false };
 
 function _filesOpenTeleprompter() {
   // Render currently-open markdown file content as the teleprompter script
@@ -77122,13 +77122,24 @@ function _filesOpenTeleprompter() {
   _tp.running = false;
   document.getElementById('tp-play').innerHTML = '&#x25B6;';
   overlay.style.display = 'block';
+  // A take still recording from a minimized teleprompter carries on here.
+  _tp.minimized = false;
+  _tpCamUi();
   _tpShowToolbar();
   document.addEventListener('keydown', _tpKeyHandler);
   document.getElementById('tp-viewport').addEventListener('mousemove', _tpShowToolbar);
   document.getElementById('tp-viewport').addEventListener('wheel', _tpWheelScroll, { passive: false });
 }
 
+// KEEP RECORDING WHILE YOU USE AMUX (owner, 2026-12-15: "make it so that I
+// can do Teleprompter or any kind of amux stuff and keep the camera running
+// recording"). Closing the teleprompter mid-take no longer stops the take: the
+// overlay hides, the camera keeps recording, and a small floating preview
+// (#tp-float) stays over every view with the time, Stop, and Teleprompter to
+// bring the script back where it was. Closing with no take running frees the
+// camera as before.
 function _tpClose() {
+  if (_tpRecording()) { _tpMinimize(); return; }
   _tpCameraRelease();
   _tp.running = false;
   if (_tp.raf) cancelAnimationFrame(_tp.raf);
@@ -77140,6 +77151,36 @@ function _tpClose() {
     localStorage.setItem('amux_tp_settings', JSON.stringify({ wpm: _tp.wpm, size: _tp.size, mirror: _tp.mirror }));
   } catch(e) {}
   if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+}
+
+function _tpMinimize() {
+  _tp.running = false;
+  if (_tp.raf) cancelAnimationFrame(_tp.raf);
+  _tp.raf = null;
+  document.getElementById('teleprompter-overlay').style.display = 'none';
+  document.removeEventListener('keydown', _tpKeyHandler);
+  clearTimeout(_tp.toolbarTimer);
+  if (document.fullscreenElement) document.exitFullscreen().catch(e => console.warn('[teleprompter] exit fullscreen', e));
+  _tp.minimized = true;
+  _tpCamUi();
+}
+// Back to the script, at the line it was on. A take still running keeps
+// running; the overlay is the same one, so nothing is re-rendered.
+function _tpReopen() {
+  const overlay = document.getElementById('teleprompter-overlay');
+  if (!overlay || !document.getElementById('tp-content').innerHTML) return;
+  _tp.minimized = false;
+  overlay.style.display = 'block';
+  _tpShowToolbar();
+  document.addEventListener('keydown', _tpKeyHandler);
+  const v = document.getElementById('tp-camera');
+  if (v && _tpCam.stream && v.srcObject !== _tpCam.stream) { v.srcObject = _tpCam.stream; v.play().catch(e => console.warn('[teleprompter] preview', e)); }
+  _tpCamUi();
+}
+// The floating preview's Stop: ends and saves the take, then frees the camera.
+function _tpFloatStop() {
+  _tpCam.releaseAfter = true;
+  _tpRecordStop();
 }
 
 function _tpRenderMarkdown(text) {
@@ -77282,6 +77323,21 @@ function _tpCamUi() {
   if (save) save.style.display = (_tpCam.take && !_tpCam.saving) ? '' : 'none';
   const badge = document.getElementById('tp-rec-badge');
   if (badge) badge.style.display = rec ? 'block' : 'none';
+  // The floating preview shows while a take runs (or saves) with the
+  // teleprompter closed, and goes when it is done.
+  const fl = document.getElementById('tp-float');
+  if (fl) {
+    const show = !!_tp.minimized && (rec || _tpCam.saving);
+    fl.hidden = !show;
+    const fv = document.getElementById('tp-float-video');
+    if (fv) {
+      if (show && _tpCam.stream && fv.srcObject !== _tpCam.stream) { fv.srcObject = _tpCam.stream; fv.play().catch(e => console.warn('[teleprompter] float preview', e)); }
+      if (!show && fv.srcObject) fv.srcObject = null;
+    }
+    const st = document.getElementById('tp-float-stop');
+    if (st) { st.disabled = !rec; st.textContent = _tpCam.saving ? 'Saving…' : 'Stop'; }
+    if (!show && !rec && !_tpCam.saving) _tp.minimized = false;
+  }
 }
 
 async function _tpCameraOn() {
@@ -77347,8 +77403,11 @@ async function _tpRecordToggle() {
   clearInterval(_tpCam.timer);
   _tpCam.timer = setInterval(() => {
     const s = Math.floor((Date.now() - _tpCam.startedAt) / 1000);
+    const t = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
     const el = document.getElementById('tp-rec-time');
-    if (el) el.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    if (el) el.textContent = t;
+    const ft = document.getElementById('tp-float-time');
+    if (ft) ft.textContent = t;
   }, 500);
   if (!_tp.running) _tpToggle();
   _tpCamUi();

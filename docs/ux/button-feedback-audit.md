@@ -1806,9 +1806,11 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | div | `_toggleTmplItem` | onclick |
 | index.html | Camera | `_tpCameraToggle` | onclick |
 | index.html | button | `_tpClose` | onclick |
+| index.html | Stop recording and save | `_tpFloatStop` | onclick |
 | index.html | Fullscreen (F) | `_tpFullscreen` | onclick |
 | index.html | Save take | `_tpRecordRetrySave` | onclick |
 | index.html | Rec | `_tpRecordToggle` | onclick |
+| index.html | Back to the teleprompter | `_tpReopen` | onclick |
 | index.html | Restart (R) | `_tpRestart` | onclick |
 | index.html | tp-play | `_tpToggle` | onclick |
 | index.html | Mirror | `_tpToggleMirror` | onclick |

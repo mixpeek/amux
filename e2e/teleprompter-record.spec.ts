@@ -113,13 +113,48 @@ test('a take Photos refuses is kept and saves on retry', async ({ page }) => {
   await expect(retry).toBeHidden();
 });
 
-test('closing mid-take saves the take and releases the camera', async ({ page }) => {
+// Owner, 2026-12-15: "make it so that I can do Teleprompter or any kind of
+// amux stuff and keep the camera running recording". Closing mid-take keeps
+// the take going in a floating preview; Stop there saves it and frees the camera.
+test('closing mid-take keeps recording in a floating preview while you use amux', async ({ page }) => {
   await openTeleprompter(page);
   await page.locator('#tp-rec-btn').click();
   await expect(page.locator('#tp-rec-time')).toHaveText(/0:0[1-9]/, { timeout: 10_000 });
   await page.evaluate(() => (window as any)._tpClose());
   await expect(page.locator('#teleprompter-overlay')).toBeHidden();
+  const float = page.locator('#tp-float');
+  await expect(float).toBeVisible();
+  expect(await saved(page), 'closing does not end the take').toHaveLength(0);
+
+  // Somewhere else in amux: the take keeps running and the preview stays.
+  await page.evaluate(() => (window as any).switchView('board'));
+  await expect(page.locator('#tp-float-time')).toHaveText(/0:0[4-9]|0:[1-5]\d/, { timeout: 10_000 });
+  await expect(float).toBeVisible();
+  expect(await page.evaluate(() => (window as any)._tpRecording())).toBe(true);
+  const box = (await float.boundingBox())!;
+  const vp = page.viewportSize()!;
+  expect(box.x + box.width <= vp.width && box.y + box.height <= vp.height, 'the preview is on screen').toBe(true);
+
+  // Back to the script, still recording; then close again and stop from the preview.
+  await page.locator('#tp-float').getByRole('button', { name: 'Back to the teleprompter' }).click();
+  await expect(page.locator('#teleprompter-overlay')).toBeVisible();
+  await expect(float).toBeHidden();
+  await expect(page.locator('#tp-rec-badge')).toBeVisible();
+  await page.evaluate(() => (window as any)._tpClose());
+  await page.locator('#tp-float-stop').click();
   await expect.poll(async () => (await saved(page)).length, { timeout: 15_000 }).toBe(1);
+  await expect(float).toBeHidden();
+  const live = await page.evaluate(() =>
+    ((window as any).__tpStreams as MediaStream[]).flatMap((s) => s.getTracks()).filter((t) => t.readyState === 'live').length);
+  expect(live, 'Stop frees the camera').toBe(0);
+});
+
+test('closing with no take running frees the camera at once', async ({ page }) => {
+  await openTeleprompter(page);
+  await page.locator('#tp-cam-btn').click();
+  await expect(page.locator('#tp-camera')).toBeVisible();
+  await page.evaluate(() => (window as any)._tpClose());
+  await expect(page.locator('#tp-float')).toBeHidden();
   const live = await page.evaluate(() =>
     ((window as any).__tpStreams as MediaStream[]).flatMap((s) => s.getTracks()).filter((t) => t.readyState === 'live').length);
   expect(live).toBe(0);
