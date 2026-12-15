@@ -76107,6 +76107,15 @@ async function _pubOpenInternal(id, at) {
   // Each handoff opens once, so a new tab asks for its own, at the page shown.
   standalone.onclick = async (e) => {
     e.preventDefault();
+    // The Mac app hands every new window to macOS unless it is an amux link; a blank window
+    // opened first reached macOS as about:blank, which refused it ("The application can't be
+    // opened. -50", owner, 2026-12-15). There the handoff link is fetched first and opened
+    // itself: an amux_t link to this host opens as another Amux window (amux-desktop.swift).
+    if (_boxUiMacApp()) {
+      try { window.open(_appUrlAt(await _pubHandoff(id), trail[trail.length - 1]), '_blank'); }
+      catch (err) { showToast('Could not open: ' + err.message); }
+      return;
+    }
     const w = window.open('', '_blank');
     try { const u = _appUrlAt(await _pubHandoff(id), trail[trail.length - 1]); if (w) { w.opener = null; w.location = u; } }
     catch (err) { if (w) w.close(); showToast('Could not open: ' + err.message); }

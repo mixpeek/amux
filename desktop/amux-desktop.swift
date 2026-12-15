@@ -1059,6 +1059,13 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
                 webView.startDownload(using: navigationAction.request) { $0.delegate = self }
                 return nil
             }
+            // A blank window (window.open('') before its address is known) is not something macOS
+            // can open: handed to NSWorkspace it showed "The application can't be opened. -50"
+            // (Apps Open, 2026-12-15). Say so in the log and open nothing.
+            if url.scheme == "about" || url.absoluteString.isEmpty {
+                dlog("verdict=blank_window_refused url=\(url.absoluteString) from=\(webView.url?.absoluteString ?? "-")")
+                return nil
+            }
             NSWorkspace.shared.open(url)
         }
         return nil
