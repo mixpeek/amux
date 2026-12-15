@@ -26,7 +26,13 @@ struct AmuxApp: App {
             // that file here (DeepLink.swift). onOpenURL receives both the app's
             // scheme and universal links; the activity handler is the same path
             // for a universal link delivered as a browsing activity.
-            .onOpenURL { serverManager.open(deepLink: $0) }
+            // amux://keyboard: the amux keyboard asks for a dictation session
+            // (KeyboardDictationHost); anything else is a deep link.
+            .onOpenURL { url in
+                if KeyboardDictationHost.shared.handle(url: url) { return }
+                serverManager.open(deepLink: url)
+            }
+            .overlay(alignment: .top) { KeyboardSessionBanner() }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 if let url = activity.webpageURL { serverManager.open(deepLink: url) }
             }

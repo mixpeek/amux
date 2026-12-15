@@ -1,0 +1,117 @@
+import Foundation
+
+/// Dictation from the amux keyboard, in any app (owner, 2026-12-15: "add iOS
+/// keyboard dictation with the amux iOS app").
+///
+/// iOS never gives a keyboard extension the microphone, even with Full Access.
+/// So the amux app records and the keyboard drives it, the way Wispr Flow's
+/// keyboard does:
+///
+/// 1. The first mic tap with no live session opens amux (`amux://keyboard`).
+///    amux starts a keyboard session: it holds the audio session in the
+///    background (UIBackgroundModes audio) and writes a heartbeat to the App
+///    Group every second. The person swipes back to the app they were in.
+/// 2. While the heartbeat is fresh, a mic tap posts `start`, the next tap
+///    `stop`. amux records between them, sends the take to the server's
+///    `/api/dictate`, writes the text to the App Group and posts `done`.
+/// 3. The keyboard reads the result for its own take id and types it in.
+///
+/// The two sides talk through Darwin notifications (no payload, any process)
+/// and the shared App Group defaults (the payload). This file is the contract
+/// both targets compile; the logic in it is unit tested (KeyboardDictationTests).
+enum KeyboardDictation {
+    static let openURL = URL(string: "amux://keyboard")!
+
+    enum Signal: String, CaseIterable {
+        case start = "io.amux.keyboard.start"
+        case stop = "io.amux.keyboard.stop"
+        case cancel = "io.amux.keyboard.cancel"
+        case done = "io.amux.keyboard.done"
+        case state = "io.amux.keyboard.state"
+    }
+
+    /// App Group keys.
+    enum Key {
+        static let heartbeat = "kbd.heartbeat"        // Double, seconds since 1970
+        static let sessionUntil = "kbd.sessionUntil"  // Double: when the idle session ends
+        static let take = "kbd.take"                  // String: the take id the keyboard asked for
+        static let phase = "kbd.phase"                // String: KeyboardDictation.Phase
+        static let result = "kbd.result"              // [String: Any]: Result.dictionary
+        static let idleMinutes = "kbd.idleMinutes"    // Int: session length after the last take
+    }
+
+    /// The host's state, as the keyboard shows it.
+    enum Phase: String {
+        case off, ready, recording, transcribing
+    }
+
+    /// A session counts as live while its heartbeat is this fresh.
+    static let heartbeatFresh: TimeInterval = 3
+    static let defaultIdleMinutes = 5
+
+    static func isLive(heartbeat: Double?, now: Date = Date()) -> Bool {
+        guard let h = heartbeat, h > 0 else { return false }
+        let age = now.timeIntervalSince1970 - h
+        return age >= -1 && age <= heartbeatFresh
+    }
+
+    /// How long a session stays up after its last take, from the setting,
+    /// held to 1...60 minutes.
+    static func idleSeconds(_ setting: Int?) -> TimeInterval {
+        let m = setting ?? defaultIdleMinutes
+        return TimeInterval(min(max(m, 1), 60) * 60)
+    }
+
+    /// One take's outcome. The keyboard types `text` only when `take` is the
+    /// one it asked for, so a late result from an earlier take is never typed
+    /// into the wrong field.
+    struct Result: Equatable {
+        var take: String
+        var text: String
+        var error: String
+
+        var dictionary: [String: Any] { ["take": take, "text": text, "error": error] }
+
+        init(take: String, text: String = "", error: String = "") {
+            self.take = take; self.text = text; self.error = error
+        }
+
+        init?(_ d: Any?) {
+            guard let d = d as? [String: Any], let take = d["take"] as? String, !take.isEmpty else { return nil }
+            self.init(take: take, text: d["text"] as? String ?? "", error: d["error"] as? String ?? "")
+        }
+
+        /// What to type for this take, or nil if the result is not for it or
+        /// carries no words. A leading space joins it to the word before the
+        /// cursor the way a person would type it.
+        func insertion(for asked: String, before: String?) -> String? {
+            guard take == asked, error.isEmpty else { return nil }
+            let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { return nil }
+            if let b = before, let last = b.last, !last.isWhitespace, !"([{\"'".contains(last) {
+                return " " + words
+            }
+            return words
+        }
+    }
+
+    // MARK: Darwin notifications
+
+    static func post(_ s: Signal) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName(s.rawValue as CFString), nil, nil, true)
+    }
+
+    /// Observe a signal. Darwin callbacks are C functions with no captures, so
+    /// handlers live in a table keyed by name and run on the main queue.
+    static func observe(_ s: Signal, _ handler: @escaping () -> Void) {
+        handlers[s.rawValue, default: []].append(handler)
+        guard handlers[s.rawValue]?.count == 1 else { return }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
+            guard let n = name?.rawValue as String? else { return }
+            DispatchQueue.main.async { KeyboardDictation.handlers[n]?.forEach { $0() } }
+        }, s.rawValue as CFString, nil, .deliverImmediately)
+    }
+
+    static var handlers: [String: [() -> Void]] = [:]
+}

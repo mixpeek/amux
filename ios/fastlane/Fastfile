@@ -51,6 +51,17 @@ platform :ios do
       UI.message("Enabled App Groups on #{broadcast_id}")
     end
 
+    # The amux keyboard (AmuxKeyboard, keyboard dictation) the same way: its
+    # own App ID with App Groups; assigning the group is the same one-time
+    # portal step as Broadcast's.
+    keyboard_id = "com.EthanSteininger.nextup.Keyboard"
+    keyboard = Spaceship::ConnectAPI::BundleId.find(keyboard_id) ||
+      Spaceship::ConnectAPI::BundleId.create(name: "amux Keyboard", platform: "IOS", identifier: keyboard_id)
+    if keyboard.get_capabilities.none? { |c| c.capability_type == groups }
+      keyboard.create_capability(groups)
+      UI.message("Enabled App Groups on #{keyboard_id}")
+    end
+
     match(
       type: "appstore",
       api_key: api_key,

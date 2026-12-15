@@ -41,9 +41,12 @@ targets:
       # Screen recording (ScreenRecorderBridge.swift): embedded so the system
       # broadcast picker can offer it.
       - target: AmuxBroadcast
+      # Keyboard dictation (KeyboardDictation.swift): the amux keyboard.
+      - target: AmuxKeyboard
     sources:
       - path: AmuxApp/Sources
       - path: AmuxApp/Assets.xcassets
+      - path: Shared/KeyboardDictation.swift
       # Location history uploads through the same owner-authenticated client
       # the share extension uses (AMUX-5458).
       - path: AmuxShare/Sources/AmuxClient.swift
@@ -153,6 +156,7 @@ targets:
         CODE_SIGNING_ALLOWED: "NO"
     sources:
       - path: AmuxAppTests
+      - path: Shared/KeyboardDictation.swift
       - path: AmuxShare/Sources/AmuxClient.swift
       - path: AmuxShare/Sources/DoorSession.swift
       - path: AmuxShare/Sources/ShareOutbox.swift
@@ -307,6 +311,58 @@ targets:
       # Same group as the app: the recording queue and the selected server
       # live there.
       path: AmuxBroadcast/AmuxBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.EthanSteininger.nextup
+
+  # Keyboard dictation (owner, 2026-12-15): a custom keyboard with one mic
+  # button that types what you say into any app. iOS gives keyboards no
+  # microphone, so the keyboard drives the app, which records in the background
+  # and transcribes on the owner's server (Shared/KeyboardDictation.swift).
+  #
+  # Signing needs its own App ID (com.EthanSteininger.nextup.Keyboard) with
+  # App Groups and group.com.EthanSteininger.nextup assigned, and a match
+  # profile for it (Matchfile lists it; create_certs mints it), like Broadcast.
+  # RequestsOpenAccess is what lets it read the App Group and signal the app.
+  AmuxKeyboard:
+    type: app-extension
+    platform: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.EthanSteininger.nextup.Keyboard
+        PRODUCT_NAME: AmuxKeyboard
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution"
+        PROVISIONING_PROFILE_SPECIFIER: "match AppStore com.EthanSteininger.nextup.Keyboard"
+      configs:
+        Debug:
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "match AppStore com.EthanSteininger.nextup.Keyboard"
+        Release:
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "match AppStore com.EthanSteininger.nextup.Keyboard"
+    sources:
+      - path: AmuxKeyboard/Sources
+      - path: Shared/KeyboardDictation.swift
+    info:
+      # Generated from these properties, like AmuxShare's; keep NSExtension HERE.
+      path: AmuxKeyboard/Info.plist
+      properties:
+        CFBundleDisplayName: amux
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundlePackageType: XPC!
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+    entitlements:
+      path: AmuxKeyboard/AmuxKeyboard.entitlements
       properties:
         com.apple.security.application-groups:
           - group.com.EthanSteininger.nextup

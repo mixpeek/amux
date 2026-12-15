@@ -7,5 +7,6 @@ type "appstore"
 # needs the App Groups capability on both App IDs in the developer portal, and
 # `create_certs` (readonly: false, force: true) dispatched ONCE to mint them.
 # The screen recorder's broadcast extension (AmuxBroadcast) is the third.
-app_identifier ["com.EthanSteininger.nextup", "com.EthanSteininger.nextup.Share", "com.EthanSteininger.nextup.Broadcast"]
+# The amux keyboard (AmuxKeyboard, keyboard dictation) is the fourth.
+app_identifier ["com.EthanSteininger.nextup", "com.EthanSteininger.nextup.Share", "com.EthanSteininger.nextup.Broadcast", "com.EthanSteininger.nextup.Keyboard"]
 username "esteininger21@gmail.com"
