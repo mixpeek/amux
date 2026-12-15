@@ -91,11 +91,11 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    fn is_public(&self) -> bool {
+    pub(crate) fn is_public(&self) -> bool {
         self.kind == "app" || self.kind == "file"
     }
     /// Served to anyone with the link: public, and approved by a person.
-    fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         self.is_public() && !self.approved_by.is_empty()
     }
     fn is_pending(&self) -> bool {
@@ -400,6 +400,11 @@ fn link_json(home: &Path, l: &Link) -> Value {
         "path": path,
         "url": origin_url.clone().or_else(|| base.as_ref().map(|b| format!("{b}{path}"))),
         "app_path": (!l.is_public()).then(|| format!("/app/{}/", l.id)),
+        // The short address the Apps tab shows and copies (owner, 2026-12-14:
+        // "/f/ = files, /i/ = internal apps, /a/ external apps"). Each forwards
+        // to where the item is served (deep_links.rs short_link).
+        "short_path": short_path(l),
+        "short_url": base.as_ref().map(|b| format!("{b}{}", short_path(l))),
         // What amux the app itself may call (app_identity.rs): never its token.
         "api_requested": l.api_requested,
         "api_allow": l.api_allow,
@@ -407,6 +412,17 @@ fn link_json(home: &Path, l: &Link) -> Value {
         "origin": l.origin,
         "origin_url": origin_url,
     })
+}
+
+/// `/i/<name>` for an app inside amux, `/a/<name>/` for a public app,
+/// `/f/<name>` for a shared file or folder.
+pub(crate) fn short_path(l: &Link) -> String {
+    match l.kind.as_str() {
+        "internal" => format!("/i/{}", l.id),
+        "file" if Path::new(&l.path).is_dir() => format!("/f/{}/", l.id),
+        "file" => format!("/f/{}", l.id),
+        _ => format!("/a/{}/", l.id),
+    }
 }
 
 fn bad(status: StatusCode, msg: &str) -> Response {

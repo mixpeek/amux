@@ -39,13 +39,19 @@ test('the owner renames a public app and an app inside amux; old addresses still
     await modalBtn('Create link').click();
     const pub = page.locator('#pub-apps .pub-card', { hasText: `pubren ${stamp}` });
     const oldHref = (await pub.locator('.pub-url').getAttribute('href'))!;
-    const oldId = /\/pub\/([0-9a-f]{32})\/$/.exec(oldHref)![1];
+    const oldId = /\/a\/([0-9a-f]{32})\/$/.exec(oldHref)![1];
     // A worker (the bearer, no person) cannot rename it.
     const byWorker = await anon.patch(`${base}/api/page-links/${oldId}`, { headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, data: { id: 'worker-pick' } });
     expect(byWorker.status()).toBe(403);
     const pubName = `demo-${stamp}`;
     await rename(pub, pubName);
-    await expect(pub.locator('.pub-url')).toHaveAttribute('href', new RegExp(`/pub/${pubName}/$`));
+    // Its short address is /a/<name>/ and forwards to where it is served.
+    await expect(pub.locator('.pub-url')).toHaveAttribute('href', new RegExp(`/a/${pubName}/$`));
+    await expect(pub.locator('.pub-url')).toHaveText(`/a/${pubName}/`);
+    await expect(pub.locator('.pub-status')).toHaveText('Public');
+    const short = await anon.get(`${base}/a/${pubName}/deep?x=1`);
+    expect(short.status()).toBe(200);
+    expect(await short.text()).toContain('<p id="at">/deep?x=1</p>');
     const fresh = await anon.get(`${base}/pub/${pubName}/deep?x=1`);
     expect(fresh.status()).toBe(200);
     expect(await fresh.text()).toContain('<p id="at">/deep?x=1</p>');
@@ -60,10 +66,12 @@ test('the owner renames a public app and an app inside amux; old addresses still
     await page.locator('#pub-new-title').fill(`inren ${stamp}`);
     await modalBtn('Add').click();
     const inside = page.locator('#pub-internal .pub-card', { hasText: `inren ${stamp}` });
-    const oldApp = /\/app\/([0-9a-f]{32})\//.exec((await inside.locator('.pub-card-meta').textContent())!)![1];
+    const oldApp = /\/i\/([0-9a-f]{32})/.exec((await inside.locator('.pub-card-meta').textContent())!)![1];
     const inName = `inside-${stamp}`;
     await rename(inside, inName);
-    await expect(inside.locator('.pub-card-meta')).toContainText(`/app/${inName}/`);
+    await expect(inside.locator('.pub-card-meta')).toContainText(`/i/${inName}`);
+    const toApps = await anon.get(`${base}/i/${inName}`, { maxRedirects: 0 });
+    expect(toApps.headers()['location']).toBe(`/?via=link#view=apps&open=${inName}`);
     // Another link's name is taken.
     // Sent the way the dashboard sends it: the page's token and the owner's cookie.
     const clash = await page.evaluate(([from, to]) => (window as any)._pubFetch('/' + from, { method: 'PATCH', body: JSON.stringify({ id: to }) })

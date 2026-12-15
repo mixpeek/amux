@@ -2085,6 +2085,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <div id="pages-list-wrap" class="pages-list-wrap">
     <div class="pages-top">
       <div class="pages-top-text"><h1 class="pages-h1">Apps</h1><p class="ui-help">Apps with a backend, inside amux or public, and files shared outside amux.</p></div>
+      <button id="pub-waiting" class="btn pub-waiting" hidden onclick="_pubJumpWaiting()"></button>
       <input id="pages-search" class="input pages-search" type="search" placeholder="Search apps or files&hellip;"
         aria-label="Search apps or files" autocomplete="off" oninput="_pagesFilter(this.value)">
     </div>

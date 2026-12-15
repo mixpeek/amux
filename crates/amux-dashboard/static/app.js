@@ -75364,19 +75364,31 @@ function _pubApiText(l) {
   if (asked.length) return 'asks for amux access: ' + asked.join('; ');
   return 'no amux access';
 }
+// The address a card shows and copies: /i/ inside amux, /a/ public, /f/ a
+// file (owner, 2026-12-14). The older /app/ and /pub/ addresses keep working.
+function _pubAddr(l) {
+  return l.short_url || l.short_path || (l.kind === 'internal' ? (l.app_path || '') : (l.url || l.path));
+}
+// One status word per card: waiting on you, running, stopped, public.
+function _pubStatus(l) {
+  if (l.pending) return '<span class="pub-status pub-status-wait">Waiting on you</span>';
+  if (l.file) return '';
+  if (l.running === false) return '<span class="pub-status pub-status-off">Stopped</span>';
+  return l.kind === 'internal' ? '<span class="pub-status pub-status-on">Running</span>' : '<span class="pub-status pub-status-pub">Public</span>';
+}
 function _pubCard(l) {
   const id = escJs(l.id), name = esc(_pubName(l)), worker = _pubWorker(l);
   const chip = worker ? '<span class="pub-chip">' + esc(worker) + '</span>' : '';
   const by = ' &middot; by ' + (worker ? esc(worker) : 'you');
   const internal = l.kind === 'internal';
-  const link = internal ? (l.app_path || '') : (l.url || l.path);
-  const linkHtml = internal ? esc(link) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(link) + '</a>';
+  const link = _pubAddr(l), shown = l.short_path || link;
+  const linkHtml = internal ? esc(shown) : '<a class="pub-url" href="' + esc(link) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(shown) + '</a>';
   // An app names its port; a file inside amux names its path.
   const where = l.file ? esc(l.file) : 'port ' + esc(String(l.port));
   const meta = linkHtml + ' &middot; ' + where + by;
   if (l.pending) {
     return `<div class="pub-card pub-pending" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
-      <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>
+      <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}
         <span class="ui-help pub-pending-note">Waiting for your approval: ${internal ? 'it does not open yet.' : 'nobody can open it yet.'}</span>
         <span class="ui-help pub-card-meta">${where}${by}</span>
         <span class="ui-help pub-api" data-pub-api="${esc(l.id)}">${esc(_pubApiText(l))}</span></div></div>
@@ -75385,16 +75397,15 @@ function _pubCard(l) {
   }
   const open = internal ? ` role="button" tabindex="0" onclick="_pubOpenInternal('${id}')" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();_pubOpenInternal('${id}')}"` : '';
   return `<div class="pub-card" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}"${open}>
-    <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b><span class="ui-help pub-card-meta">${meta}</span>
+    <div class="pub-card-head"><div class="pub-card-text"><b>${name}${chip}</b>${_pubStatus(l)}<span class="ui-help pub-card-meta">${meta}</span>
       <span class="ui-help pub-api" data-pub-api="${esc(l.id)}">${esc(_pubApiText(l))}</span></div>
-      <button class="btn pub-more" aria-label="More actions for ${name}" onclick="event.stopPropagation();_pubMenu(event,'${id}')">&#x22EE;</button>
-      <button class="btn danger pub-remove" onclick="event.stopPropagation();_pubRevoke('${id}')">${internal ? 'Remove' : 'Turn off'}</button></div>
+      <button class="btn pub-more" aria-label="More actions for ${name}" onclick="event.stopPropagation();_pubMenu(event,'${id}')">&#x22EE;</button></div>
     <div class="pub-preview" data-preview="${esc(l.id)}" aria-hidden="true">${l.running === false
       ? '<div class="pub-preview-note">Not running. The preview appears when the app on port ' + esc(String(l.port)) + ' is up.</div>'
       : '<div class="pub-preview-note">Loading preview&hellip;</div>'}</div></div>`;
 }
 function _pubFileRow(l) {
-  const id = escJs(l.id), href = l.url || l.path, folder = (l.files || 0) !== 1 || !/\.[^/]+$/.test(l.file || '');
+  const id = escJs(l.id), href = _pubAddr(l), folder = (l.files || 0) !== 1 || !/\.[^/]+$/.test(l.file || '');
   if (l.pending) {
     return `<div class="pub-file pub-pending" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
       <span class="pub-file-icon" aria-hidden="true">${folder ? (_icon('folder')) : (_icon('file-text'))}</span>
@@ -75407,7 +75418,7 @@ function _pubFileRow(l) {
   return `<div class="pub-file" data-pub="${esc(l.id)}" data-search="${esc(_pubSearchText(l))}">
     <span class="pub-file-icon" aria-hidden="true">${folder ? (_icon('folder')) : (_icon('file-text'))}</span>
     <div class="pages-row-main"><b>${esc(_pubName(l))}</b>
-      <a class="ui-help pub-url" href="${esc(href)}" target="_blank" rel="noopener">${esc(href)}</a>
+      <a class="ui-help pub-url" href="${esc(href)}" target="_blank" rel="noopener">${esc(l.short_path || href)}</a>
       <span class="ui-help">${esc(l.file)} &middot; ${size}</span></div>
     <button class="btn" onclick="_copyTextWithToast('${escJs(href)}', 'Link copied')">Copy</button>
     <button class="btn danger" onclick="_pubRevoke('${id}')">Turn off</button></div>`;
@@ -75424,8 +75435,8 @@ function _pubMenu(e, id) {
   const m = document.createElement('div');
   m.className = 'card-menu open'; m.id = 'pub-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = item('open', '&#x2197;', internal ? 'Open' : 'Open link')
-    + (internal ? '' : item('copy', '&#x2398;', 'Copy link'))
-    + item('rename', (_icon('pencil')), 'Rename address')
+    + item('copy', '&#x2398;', internal ? 'Copy address' : 'Copy link')
+    + item('rename', (_icon('pencil')), 'Name and address')
     + '<div class="card-menu-sep"></div>' + item('remove', (_icon('x')), internal ? 'Remove from Apps' : 'Turn off');
   m.addEventListener('click', ev => {
     const it = ev.target.closest('[data-act]');
@@ -75436,7 +75447,7 @@ function _pubMenu(e, id) {
       else if (_ownPageLink(l.url || l.path)) _openOwnPage(l.url || l.path, 'apps-menu');
       else window.open(l.url || l.path, '_blank', 'noopener');
     }
-    else if (it.dataset.act === 'copy') _copyTextWithToast(l.url || l.path, 'Link copied');
+    else if (it.dataset.act === 'copy') _copyTextWithToast(_pubAbs(_pubAddr(l)), internal ? 'Address copied: it opens for you, signed in' : 'Link copied');
     else if (it.dataset.act === 'rename') _pubRename(id);
     else if (it.dataset.act === 'remove') _pubRevoke(id);
   });
@@ -75500,8 +75511,9 @@ async function _pubRename(id) {
   const l = _pubLinks.find(x => x.id === id);
   if (!l) return;
   const internal = l.kind === 'internal';
-  const name = await showPrompt((internal ? 'Name for this app\'s address' : 'Name for this link')
-    + ' (lowercase letters, digits and hyphens). The old address keeps working.'
+  const prefix = internal ? '/i/' : (l.file ? '/f/' : '/a/');
+  const name = await showPrompt('Short name for this ' + (internal ? 'app' : (l.file ? 'file' : 'link')) + '. Its address becomes '
+    + prefix + '<name> (lowercase letters, digits and hyphens). The old address keeps working.'
     + (internal ? '' : ' Anyone who can guess a public link\'s name can open it.'), 'my-app', id);
   if (name == null) return;
   const want = String(name).trim().toLowerCase();
@@ -75526,6 +75538,23 @@ async function _pubApprove(id) {
   catch (e) { showToast('Not approved: ' + e.message); }
   _pubList();
 }
+// A path made absolute on this page's origin, for copying.
+function _pubAbs(u) {
+  try { return new URL(u, location.origin).toString(); } catch (_) { return u; }
+}
+// Items waiting for your approval, across every section: first in their
+// section, and counted at the top of the tab with a jump to the first one.
+function _pubWaiting() {
+  const el = document.getElementById('pub-waiting');
+  if (!el) return;
+  const n = _pubLinks.filter(l => l.pending).length;
+  el.hidden = !n;
+  el.textContent = n === 1 ? '1 waiting on you' : n + ' waiting on you';
+}
+function _pubJumpWaiting() {
+  const c = document.querySelector('#pages-list-wrap .pub-pending');
+  if (c) { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.classList.add('pub-flash'); setTimeout(() => c.classList.remove('pub-flash'), 1200); }
+}
 async function _pubList() {
   const ids = { internal: 'pub-internal', app: 'pub-apps', file: 'pub-files' };
   let d;
@@ -75538,11 +75567,12 @@ async function _pubList() {
   for (const [kind, id] of Object.entries(ids)) {
     const el = document.getElementById(id);
     if (!el) continue;
-    const rows = _pubLinks.filter(l => l.kind === kind);
+    const rows = _pubLinks.filter(l => l.kind === kind).sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
     const draw = kind === 'file' ? _pubFileRow : _pubCard;
     el.innerHTML = (kind !== 'internal' && rows.length ? unknown : '')
       + (rows.length ? rows.map(draw).join('') : _PUB_EMPTY[kind]);
   }
+  _pubWaiting();
   _pubPreviews(document.getElementById('pages-list-wrap'));
   const q = document.getElementById('pages-search');
   if (q && q.value) _pagesFilter(q.value);

@@ -49,7 +49,8 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     await page.locator('#pub-new-title').fill(`inside ${tag}`);
     await modalBtn('Add').click();
     const inside = page.locator('#pub-internal .pub-card', { hasText: `inside ${tag}` });
-    await expect(inside).toContainText(/\/app\/[0-9a-f]{32}\//);
+    await expect(inside).toContainText(/\/i\/[0-9a-f]{32}/);
+    await expect(inside.locator('.pub-status')).toHaveText('Running');
     await inside.click();
     await expect(page.locator('#pages-open')).toBeVisible();
     await expect(page.frameLocator('.pub-app-frame').locator('h1')).toHaveText('shared app');
@@ -114,7 +115,8 @@ test('Apps provisions an app and a file inside amux, a public app and a public f
     await modalBtn('Create link').click();
     const pub = page.locator('#pub-apps .pub-card', { hasText: `public ${tag}` });
     const appHref = await pub.locator('.pub-url').getAttribute('href');
-    expect(appHref).toMatch(/\/pub\/[0-9a-f]{32}\/$/);
+    // The card links the short /a/ address, which forwards to /pub/<id>/.
+    expect(appHref).toMatch(/\/a\/[0-9a-f]{32}\/$/);
     const appUrl = new URL(appHref!, base()).toString();
     const opened = await anon.get(appUrl, { headers: { Cookie: 'amux_member=m; appsid=1' } });
     expect(opened.status()).toBe(200);
