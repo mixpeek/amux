@@ -774,6 +774,25 @@ fn load_session_gates(
 /// writing its OWN worker layer grants itself nothing it did not have.
 /// "Human" = no X-Amux-Worker/X-Amux-Session header = the dashboard (the
 /// same convention `_caller_scope` uses for tag isolation).
+/// The note a memory write asks to append (`{"append": "<text>"}`), when it is one.
+pub(crate) fn memory_append_of(value: Option<&Value>) -> Option<String> {
+    value.and_then(|v| v.get("append")).and_then(Value::as_str).map(str::to_string).filter(|t| !t.trim().is_empty())
+}
+
+/// Who may APPEND to a memory layer (`amux remember`, owner 2026-12-14: "Should remember be a command
+/// that creates a memory for the worker, group, global"). A worker adds to its own memory and to the
+/// memory of a group it is in: an append adds a line every member reads and cannot rewrite what is
+/// there. Replacing a group layer, and anything on the global layer, stays the owner's
+/// (scope_write_allowed).
+pub(crate) fn memory_append_allowed(level: &str, name: &str, actor: &str) -> (bool, String) {
+    if level == "group" && !actor.is_empty() && super::session_verbs::lane_groups(actor).contains(&name.to_lowercase()) {
+        tracing::info!(actor, group = name, measured = true, n_considered = 1, verdict = "memory_append_group_member",
+            "a worker appended to the memory of a group it is in");
+        return (true, format!("{actor} appends to the memory of its group {name}"));
+    }
+    scope_write_allowed(level, name, actor)
+}
+
 pub(crate) fn scope_write_allowed(level: &str, name: &str, actor: &str) -> (bool, String) {
     let open = std::env::var("AMUX_SCOPE_WRITE_AGENTS")
         .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
@@ -1087,6 +1106,7 @@ async fn scope_write(
                 measured = true, n_considered = 1, "an admin-group worker passed an owner-only gate");
             (true, format!("admin-group worker {actor} (owner reach)"))
         }
+        None if key == "memory" && memory_append_of(value).is_some() => memory_append_allowed(level, name, actor),
         None => scope_write_allowed(level, name, actor),
     };
     if !ok {
@@ -1219,6 +1239,15 @@ fn write_memory(
     let f = memory_file(home, level, name, key);
     if let Some(parent) = f.parent() {
         std::fs::create_dir_all(parent).map_err(|e| (500, e.to_string()))?;
+    }
+    // `{"append": "..."}` adds a note (`amux remember`): the file is extended, never replaced, so
+    // workers remembering things at once do not overwrite each other the way whole-text writes do.
+    if let Some(add) = memory_append_of(Some(value)) {
+        use std::io::Write;
+        let prior = std::fs::read_to_string(&f).unwrap_or_default();
+        let sep = if prior.trim().is_empty() || prior.ends_with("\n\n") { "" } else if prior.ends_with('\n') { "\n" } else { "\n\n" };
+        let mut h = std::fs::OpenOptions::new().create(true).append(true).open(&f).map_err(|e| (500, e.to_string()))?;
+        return h.write_all(format!("{sep}{}\n", add.trim_end()).as_bytes()).map_err(|e| (500, e.to_string()));
     }
     // Python: value if str else (value or {}).get("text", "")
     let text = match value {
@@ -2394,5 +2423,36 @@ mod tests {
         assert_eq!(m["value"]["text"].as_str().unwrap().len(), 100);
         assert_eq!(m["value"]["truncated"], true);
         std::env::remove_var("AMUX_SCOPE_TEXT_CAP");
+    }
+
+    /// `amux remember` (owner, 2026-12-14): a memory APPEND extends the file and never replaces it;
+    /// a worker appends to its own memory and to a group it is in; a group it is not in, a group
+    /// REPLACE and the global layer stay the owner's.
+    #[tokio::test]
+    async fn remember_appends_to_own_and_member_group_memory_only() {
+        let home = tempfile::tempdir().unwrap();
+        fleet(home.path(), &[("w1", "alpha", false)]);
+        let _home = crate::api::settings::test_env::set_home(home.path());
+        let st = state();
+        let app = app(&st);
+        let put = |level: &str, name: &str, value: Value| json!({"level": level, "name": name, "capability": "memory", "value": value});
+        let (s, v) = call(&app, "PUT", "/api/scope", Some(put("group", "alpha", json!({"append": "first note"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("group", "alpha", json!({"append": "second note"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::OK);
+        let f = home.path().join("memory").join("tags").join("alpha.md");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "first note\n\nsecond note\n", "appends keep what was there");
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("group", "beta", json!({"append": "x"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "not a member of beta");
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("group", "alpha", json!({"text": "replaced"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "a member appends; replacing the group layer stays the owner's");
+        assert!(std::fs::read_to_string(&f).unwrap().contains("second note"));
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("global", "", json!({"append": "x"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "global stays the owner's");
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("worker", "w1", json!({"append": "mine"}))), Some("w1")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(home.path().join("memory").join("w1.md")).unwrap(), "mine\n");
+        let (s, _) = call(&app, "PUT", "/api/scope", Some(put("global", "", json!({"append": "owner note"}))), None).await;
+        assert_eq!(s, StatusCode::OK, "the owner appends anywhere");
     }
 }

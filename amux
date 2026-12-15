@@ -8351,6 +8351,7 @@ ${BOLD}Coordination:${RESET}
   amux receipts [--keep] [<worker>]
                                  Read (and consume) outcomes held back so they would not wake you
   amux memory [add --stdin]      Show, or append to, your worker memory (the Memory tab)
+  amux remember "<note>" [--group G|--global|--worker W] [--stdin]   Add a note to a memory layer every worker in it reads
   amux signal wait <CARD> <name> Park YOUR card until a peer raises <name>
   amux signal raise <name> --note <text>
                                  Raise it: clears every waiting card, wakes their lanes
@@ -17518,6 +17519,44 @@ cmd_cdp() {
 # amux memory add --stdin | <text>  append a note to it
 # amux memory curate --stdin         replace it with a curated rewrite (the prior is kept)
 # --worker NAME targets another worker (the owner's use).
+# amux remember: add a note to a memory layer (owner, 2026-12-14: "Should remember be a command that
+# creates a memory for the worker, group, global"). It appends through the Scope tab's memory, the
+# text amux puts into the context of every worker in that layer: your own worker by default, a group
+# you are in with --group, everyone with --global (the owner's). An append never replaces what is there.
+cmd_remember() {
+  local level="worker" name="${AMUX_WORKER:-${AMUX_SESSION:-}}" text="" from_stdin=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --group)  level="group"; name="${2:-}"; shift 2 ;;
+      --global) level="global"; name=""; shift ;;
+      --worker) level="worker"; name="${2:-}"; shift 2 ;;
+      --stdin)  from_stdin=1; shift ;;
+      -h|--help|help)
+        echo 'Usage: amux remember "<note>" [--group NAME | --global | --worker NAME] [--stdin]'
+        echo "Adds the note to that layer's memory (Scope tab); every worker in the layer reads it at its next launch."
+        echo "A worker may add to its own memory and to a group it is in; --global and other workers are the owner's."
+        return 0 ;;
+      *)        text="${text:+$text }$1"; shift ;;
+    esac
+  done
+  [[ -n "$from_stdin" ]] && text="$(cat)"
+  [[ -n "${text//[[:space:]]/}" ]] || die 'Usage: amux remember "<note>" [--group NAME | --global | --worker NAME] [--stdin]'
+  [[ "$level" == global || -n "$name" ]] || die "amux remember: no worker (set AMUX_SESSION, or pass --worker/--group/--global)"
+  local resp
+  resp=$(LEVEL="$level" NAME="$name" TEXT="$text" python3 -c 'import json,os; print(json.dumps({"level": os.environ["LEVEL"], "name": os.environ["NAME"], "capability": "memory", "value": {"append": os.environ["TEXT"]}}))' \
+    | _curl -sk -X PUT -H 'Content-Type: application/json' -H "X-Amux-Session: ${AMUX_WORKER:-${AMUX_SESSION:-}}" \
+        -d @- -w '\n%{http_code}' "$AMUX_API/api/scope") || die "amux remember: cannot reach the server"
+  local code="${resp##*$'\n'}" body="${resp%$'\n'*}"
+  if [[ "$code" == 2* ]]; then
+    echo "remembered in the ${level}${name:+ $name} memory (Scope tab); workers in it read it at their next launch"
+  else
+    echo "amux remember refused ($code): $(printf '%s' "$body" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("error",""))
+except Exception: print("")')" >&2
+    return 1
+  fi
+}
+
 cmd_memory() {
   local sub="show" who="${AMUX_WORKER:-${AMUX_SESSION:-}}" text="" from_stdin=""
   if [[ "${1:-}" == "add" || "${1:-}" == "show" || "${1:-}" == "curate" ]]; then sub="$1"; shift; fi
@@ -17935,6 +17974,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     subscriptions)    shift; cmd_subscriptions "$@" ;;
     social)           shift; cmd_social "$@" ;;
     memory|mem)       shift; cmd_memory "$@" ;;
+    remember)         shift; cmd_remember "$@" ;;
     land)             shift; cmd_land "$@" ;;
     explain)          shift; cmd_explain "$@" ;;
     ci)               shift; cmd_ci "$@" ;;
