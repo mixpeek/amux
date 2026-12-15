@@ -757,6 +757,18 @@ amux box receipts                 # hours and cost of every box that ended</code
 
 <p>The <strong>Box tab</strong> shows each box with its cost, time left and health, and <strong>Open</strong> shows the box's own amux in the tab or its own window. Only the owner can open a box.</p>
 
+<h3 id="boxes-modal">On Modal instead of Google Cloud</h3>
+
+<p><code>amux box up --provider modal</code> (or <code>AMUX_BOX_PROVIDER=modal</code>) runs the box as a Modal Sandbox. The goal check, time limit, idle stop, receipt, settings, <code>--dir</code>, <code>--repo</code>, <code>pull</code> and <code>--grant github:</code> work the same; bucket, registry, secret and role grants are Google Cloud's and are refused.</p>
+
+<ol>
+<li>Install the Modal CLI and sign in: <code>uv tool install modal</code>, then <code>modal token set --token-id ... --token-secret ... --profile=&lt;name&gt;</code>.</li>
+<li>The first box builds the image (the published amux image plus Caddy and the door) and later boxes reuse it. It is rebuilt only when what goes into it changes.</li>
+<li>Optional: <code>AMUX_BOX_MODAL_RATES=&lt;CPU core-hour&gt;,&lt;GiB-hour&gt;[,&lt;GPU-hour&gt;]</code> from Modal's pricing page, so quotes and receipts carry a price; without it they say the price was not measured.</li>
+</ol>
+
+<p>A Modal box has a public HTTPS address from Modal, and only the door answers there: a request that has not signed in gets 401. <code>amux box ssh &lt;id&gt;</code> opens a shell through Modal; there is no SSH.</p>
+
 <h3 id="boxes-security">What a box gets, and never gets</h3>
 
 <ul>

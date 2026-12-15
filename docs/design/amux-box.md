@@ -309,3 +309,21 @@ AMUX_BOX_LABELS=cost-center=ci
 AMUX_BOX_SNAPSHOT=<warm checkout snapshot>
 AMUX_BOX_CAP_CHECK=<script that exits 1 when $AMUX_BOX_OWNER is at its daily cap>
 ```
+
+## Modal
+
+`amux box up --provider modal` (or `AMUX_BOX_PROVIDER=modal`) runs a box as a Modal Sandbox through
+`scripts/amux-box-modal.py`. Everything above that is not Google Cloud specific is the same code: the
+goal check, TTL (the sandbox timeout), idle stop (the sandbox idle timeout), reaper, receipt, settings
+copy, `--dir`, `--repo`, `pull` and the GitHub grant. Bucket, registry, secret and role grants are refused.
+
+- **Image.** The published amux image (amux, Claude Code, Codex, Gemini, node, git) plus Caddy, the
+  door and `cloud/modal/box-entry.sh`. Built once and reused by id (`~/.amux/boxes/modal-image.json`),
+  rebuilt when the recipe (base image, door, entry script) changes.
+- **Layout.** No systemd, so `box-entry.sh` starts what bootstrap.sh would: amux as the `amux` user on
+  127.0.0.1:8824 (`AMUX_AUTH_TOKEN=none`, `AMUX_RS_PORT=8824`), the door on 127.0.0.1:8890, and Caddy
+  on :8080 behind Modal's TLS tunnel. A request that has not signed in gets 401.
+- **Commands.** Modal's exec, bytes both ways; `amux box ssh ID` opens a shell there.
+- **Price.** `AMUX_BOX_MODAL_RATES=<cpu core-hour>,<GiB-hour>[,<GPU-hour>]`; unmeasured without it.
+- **Python.** `AMUX_BOX_MODAL_PYTHON` names the Python with the Modal SDK; by default the
+  `uv tool install modal` environment (run as x86_64 on an Apple-silicon Mac whose wheels are).
