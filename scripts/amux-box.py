@@ -547,7 +547,9 @@ def cmd_up(a):
           "project": g.project, "zone": g.zone, "account": g.account, "machine": machine, "spot": spot,
           "disk_gb": disk_gb, "ttl_s": ttl, "created": now, "expires": now + ttl, "service_account": sa,
           "grants": grants, "labels": labels, "quote": q, "state": "creating", "transport": "iap",
-          "fixed_account": bool(fixed), "bare": bool(a.bare), "with_data": bool(a.with_data)}
+          "fixed_account": bool(fixed), "bare": bool(a.bare), "with_data": bool(a.with_data),
+          "goal_agent": "" if (a.no_worker or a.bare) else (a.agent or env("AMUX_BOX_AGENT", "codex")),
+          "check_on_box": a.check_on_box or "", "goal_workdir": a.workdir or ""}
     if not a.dry_run:
         save(st)
     try:
@@ -739,6 +741,8 @@ def cmd_up_modal(a):
     now = int(time.time())
     idle_s = int(env("AMUX_BOX_IDLE_MIN", "30")) * 60
     st = {"id": box_id, "owner": owner, "goal": a.goal, "check": check or "", "cwd": os.getcwd(), "provider": "modal",
+          "goal_agent": "" if a.no_worker else (a.agent or env("AMUX_BOX_AGENT", "codex")),
+          "check_on_box": a.check_on_box or "", "goal_workdir": a.workdir or "",
           "transport": "modal", "machine": f"modal {cpu} CPU / {mem // 1024} GiB" + (f" / {gpu}" if gpu else ""),
           "spot": False, "ttl_s": ttl, "created": now, "expires": now + ttl, "grants": grants, "quote": q,
           "state": "creating", "bare": False, "with_data": bool(a.with_data), "project": "", "zone": "modal", "account": ""}
@@ -796,7 +800,19 @@ def cmd_reap(a):
         why = "ttl" if now >= st["expires"] - 60 else "preempted_or_deleted"
     elif inst.get("status") in ("TERMINATED", "STOPPED", "SUSPENDED"):
         why = "idle"
+    elif st.get("check_on_box") or (st.get("goal_agent") and not st.get("check")):
+        relay_outbox(g, st)
+        probe = st.get("check_on_box") or f"test -s ~/{DONE_FILE}"
+        rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(probe), timeout=300)
+        st["last_check"] = {"at": now, "exit": rc, "out": (out + err).strip()[-300:], "on_box": True}
+        save(st)
+        if rc == 0:
+            st["result"] = box_done_result(g, st)
+            relay_outbox(g, st)
+            why = "goal_failed" if (st.get("result") or "").startswith("FAILED:") else "goal_met"
     elif st.get("check"):
+        if st.get("goal_agent"):
+            relay_outbox(g, st)
         r = subprocess.run(["bash", "-c", st["check"]], cwd=st.get("cwd") or None, capture_output=True, text=True, timeout=540)
         st["last_check"] = {"at": now, "exit": r.returncode, "out": (r.stdout + r.stderr).strip()[-300:]}
         save(st)
@@ -872,6 +888,7 @@ def teardown(st, why, inst=None) -> bool:
                "price_source": q.get("source") or q.get("why_unmeasured"), "measured": bool(q.get("measured")),
                "started": started, "ended": stopped, "cleanup_errors": errors,
                "grants": [grant_label(gr) for gr in st.get("grants", [])],
+               **({"result": st["result"][:2000]} if st.get("result") else {}),
                "host": "bare" if st.get("bare") else {
                    "provisioned": (st.get("provision") or {}).get("ok"),
                    "failed_steps": (st.get("provision") or {}).get("failed", []),
@@ -883,6 +900,8 @@ def teardown(st, why, inst=None) -> bool:
     save(st)
     money = f"{usd:.2f} USD" if usd is not None else "USD unmeasured"
     line = f"amux box receipt: {st['id']} ended ({why}) after {hours:.2f} h, {money}, {st['machine']} {'spot' if st['spot'] else 'standard'}."
+    if st.get("result"):
+        line += " Result: " + st["result"][:600]
     if errors:
         line += f" Cleanup left {len(errors)} item(s): " + "; ".join(errors)[:400]
     if receipt["host"] != "bare" and receipt["host"]["failed_steps"]:
@@ -1664,9 +1683,9 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
     elif is_modal(st):
         # The image is already the host (amux, CLIs, door, Caddy), and the Claude sign-in drives a
         # browser over an SSH forward, which a Modal sandbox has no SSH for.
-        wanted = ["reach", "ready", "import", "config", "files", "github"]
+        wanted = ["reach", "ready", "import", "config", "files", "github", "worker"]
     else:
-        wanted = ["reach", "ready", "import", "config", "files", "github", "accounts"]
+        wanted = ["reach", "ready", "import", "config", "files", "github", "accounts", "worker"]
     deadline = time.time() + int(env("AMUX_BOX_SSH_WAIT_S", "300"))
     while True:
         rc, _, err = on_box(g, st, "true", timeout=90)
@@ -1744,6 +1763,12 @@ def provision(g: Gcloud, st: dict, a, only=None) -> bool:
                 record("accounts", True, "this server's rotation knows no Claude account")
             else:
                 record("accounts", *run_claude_accounts(g, st, pairs))
+    # Last, once the box is this amux and signed in: the switches and the worker on the goal.
+    if "worker" in wanted and st.get("goal_agent"):
+        if not record("switches", *box_scope_switches(g, st)):
+            return finish()
+        if not record("worker", *start_goal_worker(g, st, st["goal_agent"])):
+            return finish()
     return finish()
 
 
@@ -2076,6 +2101,103 @@ def cmd_pull(a):
     return 0
 
 
+# ── The box works on its goal by itself (owner, 2026-12-14: "can I issue amux box and then forget
+# about it forever and it does all the work, commits/pushes/pr whatever then shuts down when its
+# done", with "no needs:you" and "no amux guards"). ──
+DONE_FILE = ".amux-box-done"      # under the box's amux home: the goal worker writes its result here
+OUTBOX_DIR = ".amux-box-outbox"   # notes the box's worker leaves for the worker that started the box
+GOAL_WORKER = "goal"
+
+GOAL_BRIEF = """You are the only worker on an amux box: a private cloud machine started for one goal. Nobody is
+watching and nobody will answer a question, so decide and proceed. Needs-you is off and the amux
+guards are off on this box.
+
+The goal: {goal}
+
+Done when: {done}
+
+Work in {workdir}. When the goal needs it, commit, push and open a pull request with git and gh
+(a GitHub token for the granted repository is already set up for git; for gh run
+`GH_TOKEN=$(cat ~/.config/amux-box/github/*.token) gh ...`).
+
+To tell the worker that started this box something (a question you went ahead on, a result, a
+link), write a short markdown file into ~/{outbox}/; it is carried back within 5 minutes.
+
+When the goal is met, write ~/{done_file} with one line per result (for example the pull request
+URL). The box then ends itself. If the goal cannot be met, write ~/{done_file} starting with
+"FAILED:" and why, so the box still ends and the reason reaches its owner."""
+
+
+def box_scope_switches(g, st) -> tuple:
+    """AMUX_NEEDS_YOU=0 and AMUX_GUARDS=0 in the box's own global scope (~/.amux/amux.env)."""
+    script = ("cd && touch .amux/amux.env && chmod 600 .amux/amux.env && "
+              "for kv in AMUX_NEEDS_YOU=0 AMUX_GUARDS=0; do k=${kv%%=*}; "
+              "grep -v \"^$k=\" .amux/amux.env > .amux/amux.env.tmp; echo $kv >> .amux/amux.env.tmp; "
+              "mv .amux/amux.env.tmp .amux/amux.env; done; mkdir -p " + OUTBOX_DIR + " && cat .amux/amux.env | grep -c AMUX_")
+    rc, out, err = on_box(g, st, "sudo -u amux -H sh -c " + shlex.quote(script), timeout=120)
+    return rc == 0, "AMUX_NEEDS_YOU=0 and AMUX_GUARDS=0 in the box's global scope" if rc == 0 else f"exit {rc}: {(out + err).strip()[-200:]}"
+
+
+def start_goal_worker(g, st, agent: str) -> tuple:
+    """Register and start one worker in the box's own amux on the goal, and hand it the brief."""
+    workdir = st.get("goal_workdir") or "~"
+    done = st.get("check_on_box") and f"`{st['check_on_box']}` exits 0 on the box" or f"you have written ~/{DONE_FILE}"
+    brief = GOAL_BRIEF.format(goal=st["goal"], done=done, workdir=workdir, outbox=OUTBOX_DIR, done_file=DONE_FILE)
+    flags = "--yolo" + ("" if agent == "claude" else f" --provider {shlex.quote(agent)}")
+    cmd = (f"cd && amux register {GOAL_WORKER} --dir {workdir} {flags} >/dev/null 2>&1 || true; "
+           f"amux start {GOAL_WORKER} --detach >/dev/null 2>&1; sleep 8; amux send {GOAL_WORKER} --stdin")
+    rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(cmd), stdin=brief, timeout=300)
+    st["goal_worker"] = {"agent": agent, "workdir": workdir, "started": int(time.time()), "rc": rc}
+    save(st)
+    return rc == 0, (f"{agent} worker '{GOAL_WORKER}' started on the goal in {workdir}" if rc == 0
+                     else f"exit {rc}: {(out + err).strip()[-300:]}")
+
+
+def relay_outbox(g, st) -> int:
+    """Carry notes the box's worker left for its starter (~/.amux-box-outbox/*.md) back to the owner
+    worker, then remove them. Returns how many were sent."""
+    rc, out, _ = on_box(g, st, "sudo -u amux -H sh -c " + shlex.quote(
+        f"cd ~/{OUTBOX_DIR} 2>/dev/null && for f in *.md; do [ -f \"$f\" ] || continue; "
+        f"echo '=== '\"$f\"; cat \"$f\"; echo; rm -f \"$f\"; done"), timeout=120)
+    if rc != 0 or not out.strip():
+        return 0
+    notes = [n.strip() for n in out.split("=== ") if n.strip()]
+    sent = 0
+    for n in notes:
+        name, _, body = n.partition("\n")
+        text = f"[from box {st['id']}, worker {GOAL_WORKER}, {name.strip()}]\n{body.strip()}"
+        r = subprocess.run(["amux", "send", st["owner"], "--stdin"], input=text, capture_output=True, text=True)
+        if r.returncode == 0:
+            sent += 1
+        else:
+            say(f"WARN verdict=box_outbox_unsent id={st['id']} owner={st['owner']}: {(r.stdout + r.stderr).strip()[-200:]}")
+    say(f"verdict=box_outbox_relayed id={st['id']} notes={len(notes)} sent={sent}")
+    return sent
+
+
+def box_done_result(g, st):
+    """The goal worker's result file, or None when it has not written one."""
+    rc, out, _ = on_box(g, st, f"sudo -u amux -H sh -c 'cat ~/{DONE_FILE} 2>/dev/null'", timeout=120)
+    return out.strip() if rc == 0 and out.strip() else None
+
+
+def cmd_send(a):
+    """`amux box send ID [WORKER] --stdin`: a message from a worker here to a worker on the box."""
+    st = load(a.id)
+    g = Gcloud()
+    g.project, g.zone, g.account = st.get("project", ""), st.get("zone", ""), st.get("account", "")
+    text = sys.stdin.read() if a.stdin or not a.text else " ".join(a.text)
+    if not text.strip():
+        raise SystemExit("amux box send: nothing to send (pass text or --stdin)")
+    origin = env("AMUX_SESSION") or "owner"
+    body = f"[from {origin}, on the machine that started this box]\n{text.strip()}"
+    rc, out, err = on_box(g, st, "sudo -u amux -H bash -lc " + shlex.quote(f"amux send {shlex.quote(a.worker)} --stdin"),
+                          stdin=body, timeout=120)
+    say(("verdict=box_message_sent " if rc == 0 else "WARN verdict=box_message_failed ")
+        + f"id={st['id']} to={a.worker}" + ("" if rc == 0 else f": {(out + err).strip()[-200:]}"))
+    return 0 if rc == 0 else 1
+
+
 def move_import(g, st, with_data=False):
     """This server's move bundle without its workers (`amux export --no-workers`), imported into the
     box through its door as the owner (`amux import --to <door over the tunnel> --user`), the path
@@ -2379,6 +2501,11 @@ def main(argv=None):
     up.add_argument("--include-key", action="append", default=[], help="copy an env key the box allowlist keeps here")
     up.add_argument("--with-data", action="store_true", help="also move CRM, calendar and journal rows (default: settings only)")
     up.add_argument("--provider", default="", choices=["", "gcp", "modal"], help="gcp (default, or AMUX_BOX_PROVIDER) or modal")
+    up.add_argument("--agent", default="", choices=["", "codex", "claude", "gemini"],
+                    help="the worker the box starts on its goal (default AMUX_BOX_AGENT, else codex)")
+    up.add_argument("--no-worker", action="store_true", help="start no worker on the goal; you drive the box")
+    up.add_argument("--check-on-box", default="", help="a done check run ON the box (default: the goal worker's result file)")
+    up.add_argument("--workdir", default="", help="where the goal worker starts, under the box's home (e.g. ~/labeler)")
     up.add_argument("--dir", action="append", default=[], help="send a local folder: PATH[:DEST under the box's home]")
     up.add_argument("--repo", action="append", default=[], help="clone owner/name[:DEST] with a read-only token for it")
     pv = sub.add_parser("provision")
@@ -2403,6 +2530,11 @@ def main(argv=None):
     ssh = sub.add_parser("ssh")
     ssh.add_argument("id")
     ssh.add_argument("rest", nargs=argparse.REMAINDER)
+    sp_send = sub.add_parser("send")
+    sp_send.add_argument("id")
+    sp_send.add_argument("worker", nargs="?", default=GOAL_WORKER)
+    sp_send.add_argument("text", nargs="*")
+    sp_send.add_argument("--stdin", action="store_true")
     pl = sub.add_parser("pull")
     pl.add_argument("id")
     pl.add_argument("path", help="a path under the box's amux home")
@@ -2417,7 +2549,7 @@ def main(argv=None):
     if getattr(a, "rest", None) and a.rest[:1] == ["--"]:
         a.rest = a.rest[1:]
     return {"up": cmd_up, "quote": cmd_quote, "reap": cmd_reap, "down": cmd_down, "ls": cmd_ls,
-            "ssh": cmd_ssh, "pull": cmd_pull, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
+            "ssh": cmd_ssh, "pull": cmd_pull, "send": cmd_send, "receipts": cmd_receipts, "verify": cmd_verify, "provision": cmd_provision}[a.cmd](a) or 0
 
 
 if __name__ == "__main__":

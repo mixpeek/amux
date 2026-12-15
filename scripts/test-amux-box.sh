@@ -314,7 +314,7 @@ rm -f "$T/home/amux.env" "$T/home/env/grp.env" "$T/home/sessions/box-tester.env"
 #     workers goes in through the door, then what the bundle lacks, then the Claude sign-ins.
 echo RUNNING > "$T/state"; unset FAKE_SA; up_host --check "exit 1"; ID=$(box_id)
 export FAKE_SA=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["service_account"])' "$T/boxes/$ID.json")
-ok "a default box is provisioned and up exits 0" '[[ $(cat "$T/rc") == 0 ]] && grep -q "verdict=box_provisioned id=$ID steps=reach,ready,import,config,accounts" "$T/out"'
+ok "a default box is provisioned and up exits 0" '[[ $(cat "$T/rc") == 0 ]] && grep -q "verdict=box_provisioned id=$ID steps=reach,ready,import,config,accounts,switches,worker" "$T/out"'
 ok "the instance carries cloud-init user-data and bootstrap.sh as metadata" 'grep "instances create" "$T/log" | grep -q -- "--metadata-from-file=startup-script=.*,user-data=$T/boxes/$ID.user-data,amux-bootstrap=$T/boxes/$ID.bootstrap.sh"'
 UD="$T/boxes/$ID.user-data"
 ok "user-data writes standalone.env 0600 with the owner login hashed, and AMUX_PRIVATE" 'grep -q "path: /etc/amux/standalone.env" "$UD" && grep -q "permissions: .0600." "$UD" && grep -q "AMUX_WEB_USERS=.owner@example.test:scrypt\\\$[A-Za-z0-9+/=]*\\\$[A-Za-z0-9+/=]*:owner@example.test:owner." "$UD" && grep -q "AMUX_PRIVATE=1" "$UD" && grep -q "AMUX_DOMAIN=.localhost." "$UD"'
@@ -527,6 +527,19 @@ ok "verify reads a Modal box without Google Cloud checks (review F2)" '! grep -q
 echo running > "$T_MODAL/state"; : > "$T/log"
 AMUX_BOX_MODAL_PYTHON="$T/bin/fake-modal-python" python3 "$BOX" down "$ID" > "$T/out" 2>&1 || true
 ok "ending a Modal box terminates the sandbox and checks it is gone" 'grep -q "modal terminate sb-fake1" "$T/log" && grep -q "modal status sb-fake1" "$T/log" && grep -q "verdict=box_deleted" "$T/out" && [[ "$(cat "$T_MODAL/state")" == stopped ]]'
+
+# 19. The box works its goal by itself (owner, 2026-12-14: "issue amux box and then forget about it").
+unset AMUX_BOX_MODAL_PYTHON
+up_host --no-accounts --check "exit 1"; GID=$(box_id)
+ok "a goal box switches needs-you and the guards off on itself" 'grep -q "step=switches: AMUX_NEEDS_YOU=0 and AMUX_GUARDS=0" "$T/out" && grep -aq "AMUX_NEEDS_YOU=0 AMUX_GUARDS=0" "$T/log"'
+ok "the goal worker is registered, started and briefed on the box" 'grep -aq "amux register goal" "$T/log" && grep -aq "amux start goal --detach" "$T/log" && grep -aq "You are the only worker on an amux box" "$FAKE_STDIN" && grep -q "step=worker: codex worker" "$T/out"'
+python3 "$BOX" down "$GID" >/dev/null 2>&1 || true
+up_host --no-accounts --no-worker --check "exit 1"
+ok "--no-worker starts no worker" '! grep -aq "amux register goal" "$T/log" && ! grep -q "step=worker" "$T/out"'
+ID=$(box_id); : > "$T/log"
+python3 "$BOX" send "$ID" goal "please also update the README" > "$T/out" 2>&1 || true
+ok "amux box send reaches the box's worker through amux send there" 'grep -q "verdict=box_message_sent id=$ID to=goal" "$T/out" && grep -aq "amux send goal --stdin" "$T/log" && grep -aq "please also update the README" "$FAKE_STDIN"'
+python3 "$BOX" down "$ID" >/dev/null 2>&1 || true
 
 [[ $fail == 0 ]] && echo "PASS $n checks (amux box: cap refusal, isolation, expiry, grants, reaper, teardown, receipts, host provisioning, config allowlist, settings-only bundle, role allowlist, tailscale key off metadata, provider verify)"
 exit $fail
