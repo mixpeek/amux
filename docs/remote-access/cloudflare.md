@@ -141,11 +141,12 @@ amux's own session lasts 30 days. Each sign-in logs `verdict="cf_access_verified
 ## Apps
 
 - **Browsers and the installed web app** (Android, iPhone, desktop): fully supported.
-- **Mac app:** its windows are WebKit pages, so the dashboard works once Access's sign-in completes
-  inside the app. Google refuses sign-in inside embedded browsers, so use One-time PIN or another
-  provider there. The app's native calls (menu bar count, Dock badge, pins and workspace sync) do
-  not carry Access's cookie yet and are refused by Access, so for now use the Mac app over
-  [Tailscale](tailscale.md) or on the server itself.
+- **Mac app:** set its server to your Access address and sign in once in its window; no token is
+  needed. The app's native calls (menu bar count, Dock badge, pins, workspaces, Computer Use and
+  recorder uploads) carry the cookies of that sign-in and the owner token the dashboard page hands
+  them. Google refuses sign-in inside embedded browsers, so use One-time PIN or another provider
+  there. When Access's session ends, the app's log says `native_api_proxy_login` until you sign
+  in again in a window.
 - **iPhone and iPad app:** not yet tested through Access; use Tailscale.
 - **`amux` CLI, `amux-remote`, hooks and scripts on another machine:** Access refuses them (they
   would need Access service tokens, which amux does not send). Use Tailscale or SSH, or run them on

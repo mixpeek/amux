@@ -882,6 +882,7 @@ final class NativeRecorder {
         req.httpMethod = method
         req.timeoutInterval = 60
         if let t = token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
+        req.addWebCookies()
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         if let j = json { req.httpBody = try? JSONSerialization.data(withJSONObject: j) } else { req.httpBody = body }
         let done = DispatchSemaphore(value: 0)
