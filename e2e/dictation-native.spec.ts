@@ -270,3 +270,14 @@ test('a chosen microphone that sends only silence is swapped for the default mid
   await page.waitForTimeout(2200);
   expect((await starts()).length, 'a microphone that hears you stays').toBe(1);
 });
+
+// Land review (2026-12-16): a silent microphone plugged in again is used
+// again, and the note says so rather than "keeps using the default".
+test('a silent microphone plugged back in is used again, and the note says so', async ({ page }) => {
+  await settle(page);
+  await page.evaluate(() => { localStorage.setItem('amux_dict_mic', 'ATR2500x-USB Microphone'); (window as any).eval("_dictMicSilent = { name: 'ATR2500x-USB Microphone', at: Date.now() }"); });
+  expect(await page.evaluate(() => (window as any).eval('_dictMic()')), 'passed over while silent').toBe('');
+  await page.evaluate(() => (window as any)._dictMicsChanged({ added: ['ATR2500x-USB Microphone'], removed: [], inputs: ['ATR2500x-USB Microphone', 'MacBook Microphone'], default: 'MacBook Microphone' }));
+  await expect(page.locator('#toast')).toContainText('ATR2500x-USB Microphone connected. Dictation uses it.');
+  expect(await page.evaluate(() => (window as any).eval('_dictMic()'))).toBe('ATR2500x-USB Microphone');
+});

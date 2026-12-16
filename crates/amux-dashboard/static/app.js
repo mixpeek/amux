@@ -33800,6 +33800,11 @@ window._dictNativeEvent = function (ev, relayed) {
 // the one chosen in Dictation settings when it is connected, else the system default.
 window._dictMicsChanged = function (ev) {
   if (!ev) return;
+  // A silent microphone plugged in again is used again, so the mark goes
+  // BEFORE the note works out which microphone dictation uses; cleared after,
+  // the note said "keeps using the default" while the next take used the
+  // reconnected one (land review, 2026-12-16).
+  if (_dictMicSilent && (ev.added || []).includes(_dictMicSilent.name)) { _dictMicSilent = null; _dictBeacon('dict_mic_silent_cleared', { reason: 'plugged_in' }); }
   const chosen = _dictMic(), inputs = ev.inputs || [], def = ev.default || 'the default microphone';
   const using = chosen && inputs.includes(chosen) ? chosen : def;
   const lines = [];
@@ -33813,7 +33818,6 @@ window._dictMicsChanged = function (ev) {
     else lines.push(m + ' disconnected. Dictation did not use it.');
   }
   if (!lines.length) return;
-  if (_dictMicSilent && (ev.added || []).includes(_dictMicSilent.name)) { _dictMicSilent = null; _dictBeacon('dict_mic_silent_cleared', { reason: 'plugged_in' }); }
   _dictBeacon('dict_mic_changed', { added: (ev.added || []).length, removed: (ev.removed || []).length, uses_new: (ev.added || []).includes(using),
     added_names: (ev.added || []).slice(0, 4), removed_names: (ev.removed || []).slice(0, 4), using, during_take: !!_dictRecording,
     lost_chosen: !!chosen && (ev.removed || []).includes(chosen) });
