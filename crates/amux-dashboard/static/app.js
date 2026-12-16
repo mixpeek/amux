@@ -51570,6 +51570,7 @@ function switchView(view) {
     ['pages', 'pages', 'flex'], ['artifacts', 'artifacts', 'flex'], ['hotkeys', 'hotkeys', 'flex'], ['photos', 'photos', 'flex'],
     ['calls', 'calls', 'flex'], ['outbound', 'outbound', 'flex'], ['social', 'social', 'flex'], ['dictation', 'dictation', 'flex'], ['crm', 'crm', 'flex'],
     ['home', 'home', 'flex'], ['policies', 'policies', 'flex'], ['boxes', 'boxes', 'flex'], ['craft', 'craft', 'flex'],
+    ['factories', 'factories', 'flex'],
   ];
   for (const [domId, name, display] of _svViews) {
     const ve = document.getElementById(domId + '-view');
@@ -51598,6 +51599,7 @@ function switchView(view) {
   if (view === 'vault') _vaultEnter(); else if (typeof _vaultLeave === 'function') _vaultLeave();
   if (view === 'sql') _sqlInit();
   if (view === 'pages') _pagesEnter(); else if (typeof _pagesLeave === 'function' && _pagesCur) _pagesLeave();
+  if (view === 'factories') _facEnter();
   if (view === 'tasks') _tasksLoad('main', true);
   if (view === 'artifacts') { _art.main.retries = 0; _artLoad('main'); }
   if (view === 'hotkeys') _hkEnter();
@@ -92945,4 +92947,275 @@ function _scMenu(e, id) {
   document.body.appendChild(m);
   _placeMenuAtPointer(m, e);
   setTimeout(() => document.addEventListener('click', _pubMenuClose), 0);
+}
+
+// FACTORIES (docs/design/knowledge-factory-ux.md, owner 2026-12-16: amux as a
+// factory for knowledge workers, technical and not). A factory is a group of
+// workers with a purpose, a folder and a rhythm, built only from primitives
+// amux already has:
+//
+//   ~/factories/<id>/factory.json   what it is (template, name, rhythm, ...)
+//   ~/factories/<id>/outputs/       what it produced (its face)
+//   ~/factories/<id>/sources/       what it reads (dropped files, notes)
+//   workers tagged <id>             its group (one lead worker to start)
+//   a schedule on the lead          its rhythm
+//   needsyou cards of its workers   what needs the person
+//
+// Everything here composes existing APIs with the person's own auth:
+// POST /api/sessions, POST/PATCH /api/schedules, PUT /api/file,
+// POST /api/fs/mkdir, GET /api/fs/list, POST /api/sessions/<w>/send, and the
+// board the page already holds. No server change, so nothing new to secure.
+//
+// The views are the Use level: plain words, no worker machinery. The five
+// templates are the five most used factories on sandbox.amux.io (the doc's
+// eval set), described by what they do for a person.
+
+// Where factories live: ~/factories, unless this browser names another root
+// (localStorage amux_factory_root; the e2e test points it at a temp folder so
+// it never writes into the real home).
+let FACTORY_ROOT = (() => { try { return localStorage.getItem('amux_factory_root') || '~/factories'; } catch (e) { return '~/factories'; } })();
+const FACTORY_TEMPLATES = [
+  { id: 'compliance', name: 'Compliance desk', icon: '✓',
+    pitch: 'Drafts plans of correction, checks staffing against the rules, reviews policies against regulations, and writes the reports you file.',
+    rhythm: 'weekdays', sources: 'Survey findings, staffing exports, your policies',
+    brief: 'You run a compliance desk. Read what is in sources/, check it against the regulations that apply, and write drafts to outputs/ (plans of correction, staffing checks, policy reviews, reports). Anything you cannot settle from the sources, or that needs a person to sign, is a needsyou card with one plain question. Draft only: never file, send or sign anything.' },
+  { id: 'property-ops', name: 'Property operations desk', icon: '⌂',
+    pitch: 'Rebuilds open violations and work orders every night, checks them against what is known, and gives each super a call sheet.',
+    rhythm: 'nightly', sources: 'Violation and work order exports, building lists',
+    brief: 'You run a property operations desk. Each run, rebuild the open violations and work orders from sources/, check the result against the last known state, and write to outputs/: a daily call sheet per superintendent and a weekly exception report. Exceptions you cannot resolve from the data are needsyou cards, one per item, in plain words. Read-only on every outside system; draft only.' },
+  { id: 'prospecting', name: 'Prospecting engine', icon: '➤',
+    pitch: 'Finds companies like your best customers and the people to reach there, keeps a record per lead, and drafts outreach for your OK.',
+    rhythm: 'weekdays', sources: 'Your best customers, your offer, who to avoid',
+    brief: 'You run a prospecting engine. From sources/ (best customers, the offer, exclusions) find lookalike companies and the decision-makers there, keep one record per lead in outputs/leads/, and draft outreach in outputs/drafts/. Every message to anyone outside goes through the amux email API, which holds it for the owner\'s OK. Never send another way, never spend money.' },
+  { id: 'bid-feasibility', name: 'Bid and feasibility studio', icon: '▦',
+    pitch: 'Turns a site and a program into a feasibility study, a code and zoning check, a scope and a cost estimate for the bid.',
+    rhythm: 'on request', sources: 'Plans, site details, the program, past bids',
+    brief: 'You run a bid and feasibility studio. For each project folder in sources/, write to outputs/<project>/: a feasibility summary, a code and zoning review, a scope, and a cost estimate with its assumptions. Questions only a person can answer (budget, client choices) are needsyou cards. Draft only.' },
+  { id: 'close', name: 'Close and reconciliation', icon: '≡',
+    pitch: 'Matches payments to invoices, explains every exception, and builds a summary that balances to zero.',
+    rhythm: 'weekly', sources: 'Payment and invoice exports from your finance system',
+    brief: 'You run close and reconciliation. Each run, match the payments in sources/ to closed invoices, explain every exception in plain words, and write to outputs/ a reconciliation and a summary that balances to zero (say so if it does not). An exception you cannot explain from the data is a needsyou card. Read-only on finance systems; draft only.' },
+];
+const FACTORY_RHYTHMS = [
+  { id: 'nightly', label: 'Every night', expr: 'daily at 2am' },
+  { id: 'weekdays', label: 'Every weekday morning', expr: 'every weekday at 7am' },
+  { id: 'weekly', label: 'Every Monday morning', expr: 'weekly on Monday at 7am' },
+  { id: 'monthly', label: 'First of the month', expr: 'monthly on 1 at 7am' },
+  { id: 'on request', label: 'Only when I ask', expr: '' },
+];
+
+let _fac = { list: [], loaded: false, open: null };
+
+function _facSlug(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'factory';
+}
+async function _facJson(path, init) {
+  const r = await fetch(API + path, Object.assign({ headers: _authHeaders({ 'Content-Type': 'application/json' }) }, init || {}));
+  let d = null;
+  try { d = await r.json(); } catch (e) { d = null; }
+  if (!r.ok) throw new Error((d && (d.error || d.message)) || ('HTTP ' + r.status));
+  return d;
+}
+async function _facList(dir) {
+  try { return (await _facJson('/api/fs/list?path=' + encodeURIComponent(dir))).entries || []; }
+  catch (e) { return []; }
+}
+
+// Every factory: the folders under ~/factories that hold a factory.json.
+async function _facLoad() {
+  const dirs = (await _facList(FACTORY_ROOT)).filter(e => e.dir);
+  const out = [];
+  for (const d of dirs) {
+    const base = FACTORY_ROOT + '/' + d.name;
+    try {
+      const f = await _facJson('/api/file?path=' + encodeURIComponent(base + '/factory.json'));
+      const meta = JSON.parse(f.content || '{}');
+      if (!meta.name) continue;
+      const outputs = (await _facList(base + '/outputs')).filter(e => !e.name.startsWith('.'))
+        .sort((a, b) => (b.modified || 0) - (a.modified || 0));
+      out.push(Object.assign({ id: d.name, dir: base, outputs }, meta));
+    } catch (e) { /* a folder without a readable factory.json is not a factory */ }
+  }
+  _fac.list = out;
+  _fac.loaded = true;
+  // The workers' state ("Working", "Ready") reads the session list, which may
+  // be older than a factory made a moment ago: refresh it in the background
+  // and redraw what is showing, without holding the view up.
+  if (typeof fetchSessions === 'function') {
+    Promise.resolve(fetchSessions()).then(() => {
+      if (typeof activeView !== 'undefined' && activeView !== 'factories') return;
+      if (_fac.open) _facOpen(_fac.open); else if (_fac.list.length) _facRenderHome();
+    }).catch(e => console.warn('[factories] worker list not refreshed', e));
+  }
+  return out;
+}
+
+// What needs the person for a factory: its workers' needsyou cards.
+function _facAsks(f) {
+  const members = new Set(f.workers || []);
+  return (typeof boardItems !== 'undefined' ? boardItems : []).filter(i => i && members.has(i.session)
+    && i.status === 'needsyou' && !i.archived && !i.deleted);
+}
+function _facRunning(f) {
+  const s = (typeof sessions !== 'undefined' ? sessions : []).filter(x => (f.workers || []).includes(x.name));
+  if (s.some(x => x.status === 'active' || x.status === 'working')) return 'Working';
+  if (s.length) return 'Ready';
+  return 'Setting up';
+}
+function _facAgo(t) {
+  if (!t) return '';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function _facRhythmLabel(id) { return (FACTORY_RHYTHMS.find(r => r.id === id) || FACTORY_RHYTHMS[4]).label; }
+
+async function _facEnter() {
+  const root = document.getElementById('factories-view');
+  if (!root) return;
+  if (_fac.open) { _facOpen(_fac.open); return; }
+  root.innerHTML = '<div class="fac-wrap"><p class="ui-help">Loading your factories…</p></div>';
+  try { await _facLoad(); } catch (e) { root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.message) + '</div></div>'; return; }
+  _facRenderHome();
+}
+
+function _facRenderHome() {
+  const root = document.getElementById('factories-view');
+  const list = _fac.list;
+  if (!list.length) { _facRenderGallery(true); return; }
+  root.innerHTML = '<div class="fac-wrap"><div class="fac-head"><h1>Your factories</h1>'
+    + '<button class="btn" onclick="_facRenderGallery(false)">+ New factory</button></div>'
+    + '<div class="fac-grid">' + list.map(f => {
+      const asks = _facAsks(f).length, last = f.outputs[0];
+      return `<button class="fac-card" data-factory="${esc(f.id)}" onclick="_facOpen('${escJs(f.id)}')">
+        <span class="fac-card-top"><b>${esc(f.name)}</b><span class="fac-pill">${esc(_facRunning(f))}</span></span>
+        <span class="fac-card-line">${asks ? '<span class="fac-ask">' + asks + ' need' + (asks === 1 ? 's' : '') + ' you</span>' : 'Nothing needs you'}</span>
+        <span class="fac-card-line ui-help">${last ? 'Latest: ' + esc(last.name) + ' · ' + esc(_facAgo(last.modified)) : 'No results yet'}</span>
+      </button>`;
+    }).join('') + '</div></div>';
+}
+
+function _facRenderGallery(first) {
+  const root = document.getElementById('factories-view');
+  root.innerHTML = '<div class="fac-wrap"><div class="fac-head"><h1>' + (first ? 'Start your first factory' : 'Start a factory') + '</h1>'
+    + (first ? '' : '<button class="btn" onclick="_facRenderHome()">Back</button>') + '</div>'
+    + '<p class="ui-help">A factory does one job for you on a rhythm: it reads what you give it, does the work, checks it, and brings you only what needs you.</p>'
+    + '<div class="fac-grid">' + FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
+        <span class="fac-card-top"><b>${esc(t.icon)} ${esc(t.name)}</b></span>
+        <span class="fac-card-line">${esc(t.pitch)}</span>
+        <span class="fac-card-line ui-help">Reads: ${esc(t.sources)}</span>
+        <button class="btn primary" onclick="_facStart('${escJs(t.id)}')">Start</button></div>`).join('') + '</div></div>';
+}
+
+// Create a factory from a template: its folders and record, one lead worker
+// in its group, and the schedule for its rhythm.
+async function _facStart(templateId) {
+  const t = FACTORY_TEMPLATES.find(x => x.id === templateId);
+  if (!t) return;
+  const name = await showPrompt('Name this factory', t.name, t.name);
+  if (name == null || !String(name).trim()) return;
+  const taken = new Set(_fac.list.map(f => f.id));
+  let id = _facSlug(name), n = 2;
+  while (taken.has(id)) id = _facSlug(name) + '-' + n++;
+  const dir = FACTORY_ROOT + '/' + id;
+  const lead = id + '-lead';
+  const rhythm = FACTORY_RHYTHMS.find(r => r.id === t.rhythm) || FACTORY_RHYTHMS[4];
+  showToast('Setting up ' + name + '…');
+  try {
+    for (const p of [dir, dir + '/outputs', dir + '/sources']) await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: p }) });
+    const meta = { name: String(name).trim(), template: t.id, rhythm: rhythm.id, approvals: 'hold', sources: t.sources,
+      workers: [lead], lead, schedule: null, created: new Date().toISOString() };
+    await _facJson('/api/sessions', { method: 'POST', body: JSON.stringify({
+      name: lead, dir, tags: [id], desc: meta.name + ': ' + t.pitch, creator: 'factory:' + id,
+      prompt: t.brief + ' Your folder is ' + dir + '. Start by reading sources/ and saying in one line what you need.' }) });
+    // Its asks live on its board (the factory page's Needs you), and a new
+    // worker starts with the board off.
+    await _facJson('/api/sessions/' + encodeURIComponent(lead) + '/config', { method: 'PATCH',
+      body: JSON.stringify({ board_enabled: true, reason: 'factory ' + id + ': its Needs you lives on this board' }) });
+    if (rhythm.expr) {
+      const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify({
+        title: meta.name + ': ' + rhythm.label.toLowerCase(), session: lead, kind: 'tmux', schedule_expr: rhythm.expr,
+        command: 'Run the ' + meta.name + ' rebuild now: read sources/, write to outputs/, and file a needsyou card for anything that needs me.' }) });
+      meta.schedule = (s && (s.id || (s.schedule && s.schedule.id))) || null;
+    }
+    await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_created', template: t.id, measured: true, n_considered: 1 });
+  } catch (e) {
+    showToast('Not set up: ' + e.message);
+    return;
+  }
+  await _facLoad();
+  _facOpen(id);
+}
+
+// One factory: what needs you, what it produced, ask it, and its settings.
+async function _facOpen(id) {
+  _fac.open = id;
+  if (!_fac.loaded) await _facLoad();
+  const f = _fac.list.find(x => x.id === id);
+  const root = document.getElementById('factories-view');
+  if (!f) { _fac.open = null; _facRenderHome(); return; }
+  const asks = _facAsks(f);
+  const outs = f.outputs.slice(0, 8);
+  root.innerHTML = `<div class="fac-wrap fac-page" data-factory="${esc(f.id)}">
+    <div class="fac-head"><button class="btn" onclick="_fac.open=null;_facRenderHome()" aria-label="All factories">‹</button>
+      <h1>${esc(f.name)}</h1><span class="fac-pill">${esc(_facRunning(f))}</span></div>
+    <section class="fac-sec"><h2>Needs you</h2>${asks.length ? '<ul class="fac-list">' + asks.map(i =>
+      `<li><button class="fac-row" onclick="_openIssue('${escJs(i.id)}')">${esc(i.ask_question || i.title)}</button></li>`).join('') + '</ul>'
+      : '<p class="ui-help">Nothing right now.</p>'}</section>
+    <section class="fac-sec"><h2>Latest results</h2>${outs.length ? '<ul class="fac-list">' + outs.map(o =>
+      `<li><button class="fac-row" onclick="openFilePreview('${escJs(f.dir + '/outputs/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>'
+      : '<p class="ui-help">No results yet. They appear here after its first run.</p>'}</section>
+    <section class="fac-sec"><h2>Ask</h2><div class="fac-ask-row">
+      <input class="input" id="fac-ask-input" placeholder="Ask this factory for something…" aria-label="Ask this factory">
+      <button class="btn primary" onclick="_facAsk('${escJs(f.id)}')">Send</button></div></section>
+    <details class="fac-sec fac-settings"><summary>Settings</summary>
+      <label class="fac-field">Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
+        ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
+      <label class="fac-field">Messages to anyone outside <select class="input" id="fac-approvals" onchange="_facSet('${escJs(f.id)}', 'approvals', this.value)">
+        <option value="hold"${f.approvals !== 'never' ? ' selected' : ''}>Wait for my OK</option>
+        <option value="never"${f.approvals === 'never' ? ' selected' : ''}>Never send any</option></select></label>
+      <label class="fac-field">It reads <input class="input" id="fac-sources" value="${esc(f.sources || '')}" onchange="_facSet('${escJs(f.id)}', 'sources', this.value)"></label>
+      <p class="ui-help">Put files for it in <a href="#path=${encodeURIComponent(f.dir + '/sources')}">its sources folder</a>.</p>
+    </details></div>`;
+}
+
+async function _facAsk(id) {
+  const f = _fac.list.find(x => x.id === id);
+  const input = document.getElementById('fac-ask-input');
+  const text = (input && input.value || '').trim();
+  if (!f || !text) return;
+  try {
+    await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text, record_history: true }) });
+    input.value = '';
+    showToast('Sent to ' + f.name);
+  } catch (e) { showToast('Not sent: ' + e.message); }
+}
+
+// A setting changes the factory's record, and the rhythm its schedule.
+async function _facSet(id, key, value) {
+  const f = _fac.list.find(x => x.id === id);
+  if (!f) return;
+  const meta = Object.assign({}, f);
+  delete meta.id; delete meta.dir; delete meta.outputs;
+  meta[key] = value;
+  try {
+    if (key === 'rhythm') {
+      const r = FACTORY_RHYTHMS.find(x => x.id === value) || FACTORY_RHYTHMS[4];
+      if (f.schedule && r.expr) await _facJson('/api/schedules/' + encodeURIComponent(f.schedule), { method: 'PATCH', body: JSON.stringify({ schedule_expr: r.expr, enabled: 1 }) });
+      else if (f.schedule && !r.expr) await _facJson('/api/schedules/' + encodeURIComponent(f.schedule), { method: 'PATCH', body: JSON.stringify({ enabled: 0 }) });
+      else if (!f.schedule && r.expr) {
+        const s = await _facJson('/api/schedules', { method: 'POST', body: JSON.stringify({ title: f.name + ': ' + r.label.toLowerCase(), session: f.lead, kind: 'tmux', schedule_expr: r.expr,
+          command: 'Run the ' + f.name + ' rebuild now: read sources/, write to outputs/, and file a needsyou card for anything that needs me.' }) });
+        meta.schedule = (s && (s.id || (s.schedule && s.schedule.id))) || null;
+      }
+    }
+    if (key === 'approvals' && value === 'never') {
+      await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text: 'From now on, send no message to anyone outside the company, not even a draft for my OK.', record_history: true }) });
+    }
+    await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
+    Object.assign(f, meta);
+    showToast('Saved');
+  } catch (e) { showToast('Not saved: ' + e.message); }
 }

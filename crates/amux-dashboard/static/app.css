@@ -12905,3 +12905,24 @@ body.view-outbound #email-approvals-banner { display: none !important; }
 .more-row:hover, .more-row:focus-visible { border-color: var(--accent); }
 .more-name { font-weight: 600; }
 .more-row, .more-row .ui-help { height: auto; white-space: normal; overflow: visible; }
+
+/* Factories (app.js _fac*): the Use-level home. Plain words, few controls. */
+.fac-wrap { max-width:960px; width:100%; margin:0 auto; padding:var(--space-4); display:flex; flex-direction:column; gap:var(--space-3); box-sizing:border-box; }
+.fac-head { display:flex; align-items:center; gap:var(--space-2); }
+.fac-head h1 { font-size:var(--fs-xl, 22px); margin:0; flex:1; min-width:0; }
+.fac-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:var(--space-3); }
+.fac-card { display:flex; flex-direction:column; align-items:stretch; gap:var(--space-1-5); text-align:left; padding:var(--space-3); border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--card, var(--bg)); color:inherit; font:inherit; min-height:44px; cursor:pointer; }
+.fac-template { cursor:default; }
+.fac-template .btn { align-self:flex-start; min-height:44px; }
+.fac-card-top { display:flex; align-items:center; gap:var(--space-2); justify-content:space-between; }
+.fac-card-line { line-height:1.4; }
+.fac-pill { font-size:var(--fs-sm); padding:1px var(--space-2); border-radius:var(--radius-pill); border:1px solid var(--border); color:var(--dim); white-space:nowrap; }
+.fac-ask { color:var(--warning, #d29922); font-weight:600; }
+.fac-sec h2 { font-size:var(--fs-lg, 16px); margin:0 0 var(--space-1-5); }
+.fac-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--space-1); }
+.fac-row { width:100%; text-align:left; padding:var(--space-2) var(--space-2-5); min-height:44px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--card, var(--bg)); color:inherit; font:inherit; cursor:pointer; }
+.fac-ask-row { display:flex; gap:var(--space-2); }
+.fac-ask-row .input { flex:1; min-width:0; min-height:44px; }
+.fac-settings summary { cursor:pointer; font-weight:600; min-height:44px; display:flex; align-items:center; }
+.fac-field { display:flex; flex-direction:column; gap:var(--space-1); margin:var(--space-2) 0; }
+.fac-field .input { min-height:44px; }

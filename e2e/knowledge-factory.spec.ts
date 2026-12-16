@@ -1,0 +1,124 @@
+// The knowledge-factory UX end to end (docs/design/knowledge-factory-ux.md;
+// owner, 2026-12-16: "test e2e the full onboarding and configuration of
+// knowledge factory ux against the criteria defined").
+//
+// A new person with no factories: the gallery offers the five factories
+// drawn from the sandbox use cases; they start all five; each gets its folder,
+// a lead worker in its group and a schedule for its rhythm. With a result and
+// a question seeded for each, the criteria from the doc's eval are asserted on
+// the real dashboard:
+//
+//   one click from home to each result, no worker cards to scan, under 30
+//   controls on a factory page, no developer terms, and one place showing the
+//   result with what needs the person.
+//
+// Then configuration: the rhythm changes its schedule, "never send" is
+// recorded, and Ask reaches the factory's worker. Real server, real APIs;
+// factories live in a temp folder (localStorage amux_factory_root) so the
+// real home is never written.
+import { test, expect } from './fixtures';
+import { cleanup } from './teardown';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const TEMPLATES = ['Compliance desk', 'Property operations desk', 'Prospecting engine', 'Bid and feasibility studio', 'Close and reconciliation'];
+const JARGON = [/\bYOLO\b/, /\bINFERRED\b/, /\bCARDLESS\b/, /\bISOLATED\b/, /⎇/, /\/home\//, /\bCLAUDE-/i, /\bworktree\b/i,
+  /\bSteering\b/, /\bTranscript\b/, /\bCommits\b/, /__pycache__/, /\.py\b/, /\basks open\b/, /\bsched\b/];
+
+test('a new person starts the five factories, sees each result and ask in one place, and configures one', async ({ page, request }, info) => {
+  test.setTimeout(240_000);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'amux-factories-'));
+  const tag = info.project.name;
+  const modalBtn = (name: string) => page.locator('#modal-btns').getByRole('button', { name });
+  try {
+    await page.addInitScript(r => { localStorage.setItem('amux_factory_root', r); localStorage.setItem('amux_walkthrough_done', '1'); }, root);
+    await page.goto('/');
+    await page.waitForFunction(() => !!(window as any)._AMUX_AUTH_TOKEN && typeof (window as any)._facEnter === 'function', null, { timeout: 30_000 });
+    const token = await page.evaluate(() => (window as any)._AMUX_AUTH_TOKEN as string);
+    const auth = { Authorization: 'Bearer ' + token };
+
+    // ONBOARDING: no factories yet, so home is the gallery of the five.
+    await page.evaluate(() => (window as any).switchView('factories'));
+    await expect(page.getByRole('heading', { name: 'Start your first factory' })).toBeVisible();
+    await expect(page.locator('.fac-template')).toHaveCount(5);
+    for (const t of TEMPLATES) await expect(page.locator('.fac-template', { hasText: t })).toBeVisible();
+
+    const made: { id: string; name: string; lead: string; dir: string }[] = [];
+    for (const t of TEMPLATES) {
+      const name = `${t} ${tag}`;
+      if (made.length) { await page.getByRole('button', { name: 'All factories' }).click(); await page.getByRole('button', { name: '+ New factory' }).click(); }
+      await page.locator('.fac-template', { hasText: t }).getByRole('button', { name: 'Start' }).click();
+      await page.locator('#modal-prompt-input').fill(name);
+      await modalBtn('OK').click();
+      await expect(page.locator('.fac-page h1')).toHaveText(name, { timeout: 30_000 });
+      const f = await page.evaluate(n => (window as any).eval('_fac.list').find((x: any) => x.name === n), name);
+      expect(f, 'the factory is listed after it is made').toBeTruthy();
+      made.push({ id: f.id, name, lead: f.lead, dir: f.dir });
+      // Its folder and record exist, its lead worker is in its group.
+      expect(fs.existsSync(path.join(root, f.id, 'factory.json'))).toBe(true);
+      expect(fs.existsSync(path.join(root, f.id, 'outputs'))).toBe(true);
+      const sessions = await (await request.get('/api/sessions', { headers: auth })).json();
+      const lead = sessions.find((s: any) => s.name === f.lead);
+      expect(lead, 'the lead worker was created').toBeTruthy();
+      expect(JSON.stringify(lead.tags || lead.groups || [])).toContain(f.id);
+    }
+
+    // Seed one result and one question per factory, as a run would leave them.
+    for (const m of made) {
+      fs.writeFileSync(path.join(root, m.id, 'outputs', 'this-week.md'), `# ${m.name}\n\nThe result.\n`);
+      const r = await request.post('/api/board', { headers: { ...auth, 'X-Amux-Session': m.lead },
+        data: { title: `Approve the result for ${m.name}`, status: 'needsyou', session: m.lead, owner_type: 'human', ask_type: 'judgment', ask_actor: 'Dana Reviewer',
+          ask_question: `Is the ${m.name} result right?`, ask_unblocks: 'The result goes out as final.' } });
+      expect(r.ok(), await r.text()).toBeTruthy();
+    }
+    await page.evaluate(async () => { const w = window as any; await w.fetchBoard(); w.eval('_fac.open = null'); await w._facEnter(); });
+
+    // CRITERIA, on every factory.
+    await expect(page.getByRole('heading', { name: 'Your factories' })).toBeVisible();
+    const home = await page.evaluate(() => document.querySelector('#factories-view')!.textContent || '');
+    for (const j of JARGON) expect(home, 'no developer terms on the factories home: ' + j).not.toMatch(j);
+    for (const m of made) {
+      const card = page.locator(`.fac-card[data-factory="${m.id}"]`);
+      await expect(card).toContainText('1 needs you');
+      await expect(card).toContainText('this-week.md');
+      // One click from home to the result: the card opens the page that has it.
+      await card.click();
+      const pg = page.locator(`.fac-page[data-factory="${m.id}"]`);
+      await expect(pg).toBeVisible();
+      await expect(pg.locator('.fac-pill')).not.toHaveText('Setting up');
+      // One place: the result and what needs the person, together.
+      await expect(pg.locator('.fac-sec', { hasText: 'Latest results' })).toContainText('this-week.md');
+      await expect(pg.locator('.fac-sec', { hasText: 'Needs you' })).toContainText(`Is the ${m.name} result right?`);
+      const n = await page.evaluate(() => {
+        const vis = (el: Element) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+        return [...document.querySelectorAll('#factories-view button, #factories-view a[href], #factories-view input, #factories-view select, #factories-view summary')].filter(vis).length;
+      });
+      expect(n, 'controls on the factory page').toBeLessThan(30);
+      const text = await pg.textContent() || '';
+      for (const j of JARGON) expect(text, 'no developer terms on the factory page: ' + j).not.toMatch(j);
+      await page.getByRole('button', { name: 'All factories' }).click();
+    }
+    // No worker cards to scan: the factories home lists factories, not workers.
+    await expect(page.locator('#factories-view [data-session]')).toHaveCount(0);
+
+    // CONFIGURATION on one factory.
+    const c = made[made.length - 1];
+    await page.locator(`.fac-card[data-factory="${c.id}"]`).click();
+    await page.locator('.fac-settings summary').click();
+    await page.locator('#fac-rhythm').selectOption('nightly');
+    await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).rhythm).toBe('nightly');
+    const meta = JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8'));
+    expect(meta.schedule, 'the factory has a schedule').toBeTruthy();
+    const sched = await (await request.get('/api/schedules/' + meta.schedule, { headers: auth })).json();
+    expect(JSON.stringify(sched)).toContain('daily at 2am');
+    await page.locator('#fac-approvals').selectOption('never');
+    await expect.poll(() => JSON.parse(fs.readFileSync(path.join(root, c.id, 'factory.json'), 'utf8')).approvals).toBe('never');
+    await page.locator('#fac-ask-input').fill('Rerun this week with the new export');
+    await page.locator('.fac-ask-row').getByRole('button', { name: 'Send' }).click();
+    await expect(page.locator('#toast, .toast').first()).toContainText(/Sent to/);
+    await page.screenshot({ path: info.outputPath('factory-page.png') });
+  } finally {
+    await cleanup('remove the temp factories folder', async () => { fs.rmSync(root, { recursive: true, force: true }); });
+  }
+});

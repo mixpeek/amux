@@ -2610,6 +2610,30 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_facEnter": {
+      "kind": "command._facEnter",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facLoad": {
+      "kind": "command._facLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facOpen": {
+      "kind": "command._facOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facStart": {
+      "kind": "command._facStart",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_fcInit": {
       "kind": "command._fcInit",
       "feedback_required": true,
