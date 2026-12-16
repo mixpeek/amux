@@ -128,6 +128,21 @@ forwarded headers, LAN addresses, other tailnet users, tagged devices and expire
 devices do not qualify. Existing invited-member sessions retain their scope.
 The server exchanges this verified identity for its existing Secure, HttpOnly owner
 session cookie; it never puts the owner key in a link or browser storage.
+
+Behind a Cloudflare Tunnel with an Access application in front, set
+`AMUX_CF_ACCESS_TEAM_DOMAIN` (e.g. `yourteam.cloudflareaccess.com`) and
+`AMUX_CF_ACCESS_AUD` (the application's AUD tag; comma-separate several) so the
+Access sign-in itself signs the owner in, on any browser or installed phone app,
+with no `?_token=`. `AMUX_CF_ACCESS_EMAILS` (comma-separated) names the owner's
+address(es) and is required: an Access policy can admit people who are not the
+owner, so with the list empty every sign-in is refused (`cf_access_rejected
+reason=no_owner_emails`, which names the verified address to add). The server
+verifies the `Cf-Access-Jwt-Assertion` signature against the team's published
+keys, the issuer, the audience and the expiry; the header alone is never a
+credential, and service tokens (no email) never qualify. None of these are
+secrets: the AUD tag appears in every Access login redirect. Off when unset; a
+signed request that arrives while they are unset logs `cf_access_unconfigured`
+once with the issuer and audience it claimed.
 Unavailable identity checks leave ordinary token sign-in available and log
 `tailnet_owner_unmeasured`; completed checks log `tailnet_owner_checked`.
 

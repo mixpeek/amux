@@ -7825,9 +7825,16 @@ async function _staleShellRecover() {
   // minutes forever and tells the person at the keyboard nothing. Measured
   // 2026-09-09: one laptop sat in this state for 22.5 hours and 28,355 401s,
   // showing a dashboard that looked fine because it was rendering its cache.
-  if (_authWithheld) { _amuxAuthWithheldBanner(); return; }
-  if (_authRecoveryAttempted) return;
+  //
+  // One exception, checked once: behind a sign-in proxy the server can verify
+  // (Cloudflare Access, cf_access.rs) a FRESH request is signed in even though
+  // this cached shell was not. An installed phone app runs its cached
+  // anonymous shell first, so without this probe it would sit on the banner
+  // until a second launch picked up the refreshed cache. If the probe brings no
+  // owner credential, the banner says so as before.
+  if (_authRecoveryAttempted) { if (_authWithheld) _amuxAuthWithheldBanner(); return; }
   _authRecoveryAttempted = true;
+  let recovering = false;
   // A SW update alone reuses the cached anonymous shell within the same app
   // version. Ask the server for its actual bootstrap, under the existing owner
   // or member cookie rules. Never evaluate returned HTML or mint credentials.
@@ -7846,13 +7853,17 @@ async function _staleShellRecover() {
     const last = Number(sessionStorage.getItem('amux_401_reload') || '0');
     if (Date.now() - last < 60000) return;
     sessionStorage.setItem('amux_401_reload', String(Date.now()));
+    recovering = true;
     // Reload the full bootstrap so its UI guard rotates with the bearer.
     // _fresh bypasses the SW's canonical '/' cache; preserve the user's view.
     location.replace('/?_fresh=auth' + location.hash);
   } catch (_) {
     // The original 401 remains visible. Failure to fetch recovery HTML is not
     // evidence that the access problem was repaired.
-  } finally { clearTimeout(timeout); }
+  } finally {
+    clearTimeout(timeout);
+    if (_authWithheld && !recovering) _amuxAuthWithheldBanner();
+  }
 }
 
 function _sessionReadFailed(status, reason) {
