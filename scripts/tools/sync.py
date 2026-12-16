@@ -177,8 +177,10 @@ def install_kind(tool, kind, up, art, tok):
                 raise RuntimeError("its MCP server lists no tools")
         else:
             web = os.path.join(root, "web")
-            if not os.path.isfile(os.path.join(web, "index.html")) or not any(f.endswith(".wasm") for f in os.listdir(web)):
-                raise RuntimeError("the browser build has no index.html or .wasm")
+            # A build may ship its module as `.wasm.bin` (figcraft 0.21: served as plain bytes
+            # and wrapped as wasm by its loader, so any static host works).
+            if not os.path.isfile(os.path.join(web, "index.html")) or not any(f.endswith((".wasm", ".wasm.bin")) for f in os.listdir(web)):
+                raise RuntimeError("the browser build has no index.html or .wasm (or .wasm.bin)")
         if os.path.exists(final):
             shutil.rmtree(final)
         os.replace(os.path.join(root, "bin") if kind == "cli" else os.path.join(root, "web"), final)

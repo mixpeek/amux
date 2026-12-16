@@ -134,6 +134,28 @@ class Install(unittest.TestCase):
             self.install("3" * 40, describe="9" * 40)
         self.assertEqual(self.current(), "1" * 12)
 
+    def install_web(self, sha, files):
+        d = tempfile.mkdtemp(dir=self.home)
+        z = os.path.join(d, "w.zip")
+        with zipfile.ZipFile(z, "w") as zf:
+            for name in files:
+                zf.writestr("web/" + name, "x")
+            zf.writestr("tool.json", json.dumps({"id": "figcraft", "sha": sha, "kind": "web"}))
+        self.sync.download_artifact = lambda art, dest, tok: shutil.copy(z, dest)
+        return self.sync.install_kind(self.tool, "web", {"sha": sha, "tag": "t"}, {}, "tok")
+
+    def test_a_browser_build_needs_a_page_and_a_module_named_wasm_or_wasm_bin(self):
+        self.install_web("a" * 40, ["index.html", "app_bg.wasm"])
+        # figcraft 0.21 ships its module as .wasm.bin; its loader wraps the bytes itself.
+        self.install_web("b" * 40, ["index.html", "app_bg.wasm.bin", "app.js"])
+        web = os.path.join(self.home, "tools", "figcraft", "web")
+        self.assertEqual(os.readlink(os.path.join(web, "current")), "b" * 12)
+        with self.assertRaisesRegex(RuntimeError, "no index.html or .wasm"):
+            self.install_web("c" * 40, ["index.html", "app.js"])
+        with self.assertRaisesRegex(RuntimeError, "no index.html or .wasm"):
+            self.install_web("d" * 40, ["app_bg.wasm"])
+        self.assertEqual(os.readlink(os.path.join(web, "current")), "b" * 12, "a refused build never replaces the working one")
+
     def test_the_previous_build_is_kept_and_older_ones_pruned(self):
         for c in "456":
             self.install(c * 40)
