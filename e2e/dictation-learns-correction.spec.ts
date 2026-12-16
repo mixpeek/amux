@@ -182,3 +182,15 @@ test('a name the server corrected is learned with no edit at all', async ({ page
   await expect(learned(page)).toContainText('Learned mixpeek-research');
   expect(posted).toContainEqual({ word: 'mix peak research', correct: 'mixpeek-research', learned: true });
 });
+
+// Land review F1/F2: a save slower than 1.5 s inserts the words as heard, and
+// its corrected names are still learned when the answer lands.
+test('a late save still teaches the names the server corrected', async ({ page }) => {
+  const posted = await setup(page);
+  await page.route(/\/api\/dictate(\?|$)/, async route => {
+    await new Promise(r => setTimeout(r, 2500));
+    await route.fulfill({ json: { id: 3, text: 'ping mixpeek-research today', engine: 'apple', words: 3 } }).catch(() => {});
+  });
+  await page.evaluate(() => (window as any)._dictNativeDone({ text: 'ping mix peak research today', audio: '', ms: 900 }, { take: 'tlate1' }));
+  await expect.poll(() => posted.some((p: any) => p && p.word === 'mix peak research' && p.correct === 'mixpeek-research'), { timeout: 8000 }).toBe(true);
+});

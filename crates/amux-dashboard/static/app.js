@@ -33839,6 +33839,9 @@ async function _dictNativeDone(ev, take) {
   _dictLearnFromNames(heard, text);
   if (!quick) save.then(d => {
     _dictBeacon(d && d.ok ? 'dict_native_saved_late' : 'dict_native_save_failed', { ms: Date.now() - t0, error: (d && d.error) || '' });
+    // A late save still carries the server's name fixes: learn them, though
+    // the words already went in as heard (land review, F1/F2).
+    if (d && d.ok && d.text) _dictLearnFromNames(heard, d.text);
     if (d && d.ok && _peekTab === 'dictation') _dictLoad();
   });
   _dictInsert(text);
