@@ -427,6 +427,7 @@ pub(crate) mod app_relay;
 pub(crate) mod apps_origin;
 pub(crate) mod public_links;
 pub(crate) mod public_origin;
+pub(crate) mod cf_access;
 pub(crate) mod tailnet_auth;
 
 async fn serve_shell(
@@ -454,8 +455,50 @@ async fn serve_shell(
                 return establish_owner_session(state);
             }
         }
+        // A Cloudflare Access sign-in, verified against the team's signing
+        // keys (cf_access.rs). Answered with the owner shell itself rather
+        // than a redirect: an installed app's service worker refreshes `/` in
+        // the background and would cache a redirect's landing page as the shell.
+        if let Some(email) = cf_access::verified(headers).await {
+            return owner_shell_with_new_session(state, legacy, headers, uri, peer, &email);
+        }
     }
     serve_index(state, legacy, headers, uri, peer)
+}
+
+/// The owner shell for a request whose identity was just verified, carrying
+/// the Set-Cookie that makes the owner session stick for later loads.
+fn owner_shell_with_new_session(
+    state: &AppState,
+    legacy: Option<u16>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    peer: Option<IpAddr>,
+    who: &str,
+) -> Response {
+    let Some(value) = owner_session_value(state) else {
+        return serve_index(state, legacy, headers, uri, peer);
+    };
+    let mut with_session = headers.clone();
+    let Ok(cookie_header) = HeaderValue::from_str(&format!("{OWNER_COOKIE}={value}")) else {
+        return serve_index(state, legacy, headers, uri, peer);
+    };
+    with_session.append(header::COOKIE, cookie_header);
+    let mut response = serve_index(state, legacy, &with_session, uri, peer);
+    let cookie =
+        format!("{OWNER_COOKIE}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000");
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).expect("hex owner-session cookie is a valid header"),
+    );
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    tracing::info!(
+        target: "amux::auth",
+        verdict = "cf_access_owner_session_established",
+        who,
+        "a verified Cloudflare Access sign-in was exchanged for the HttpOnly owner session"
+    );
+    response
 }
 
 fn request_authority(headers: &HeaderMap, uri: &Uri) -> Option<String> {
@@ -1369,6 +1412,58 @@ mod tests {
         // The same loopback peer with no relay header is still this machine.
         let local = shell(&app, "https://amux.example.com/", None, Some("127.0.0.1")).await;
         assert!(local.contains("window._AMUX_AUTH_TOKEN=\"tok123\""), "{local}");
+    }
+
+    /// The owner behind Cloudflare Access: the tunnel relays the shell from
+    /// loopback, and Access forwards its signed assertion. A verified one gets
+    /// the owner shell and the HttpOnly session at once, with no redirect for a
+    /// PWA's service worker to cache; a forged or foreign one stays withheld.
+    #[tokio::test]
+    async fn a_verified_cloudflare_access_sign_in_gets_the_owner_shell_and_session() {
+        use super::cf_access::tests as cf;
+        use tower::ServiceExt;
+        super::cf_access::install_for_test(cf::cfg("owner@example.com"), cf::keys("k1"));
+        let app = routes().with_state(state(Some("tok123")));
+        let ask = |assertion: String| {
+            let app = app.clone();
+            async move {
+                let mut request = axum::http::Request::builder()
+                    .uri("https://amux.example.com/")
+                    .header("cf-connecting-ip", "203.0.113.7")
+                    .header("cf-access-jwt-assertion", assertion)
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+                request
+                    .extensions_mut()
+                    .insert(ConnectInfo("127.0.0.1:50000".parse::<SocketAddr>().unwrap()));
+                let res = app.oneshot(request).await.unwrap();
+                assert_eq!(res.status(), StatusCode::OK, "the shell itself, never a redirect");
+                let cookie = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
+                let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                (cookie, String::from_utf8_lossy(&body).into_owned())
+            }
+        };
+        let good = cf::token("k1", cf::claims(cf::ISS, "aud-tag", "owner@example.com", 600));
+        let (cookie, body) = ask(good).await;
+        let cookie = cookie.expect("a verified sign-in sets the owner session");
+        assert!(cookie.starts_with("__Host-amux_owner=") && cookie.contains("HttpOnly"), "{cookie}");
+        assert!(body.contains("window._AMUX_AUTH_TOKEN=\"tok123\""), "owner bootstrap");
+        assert!(!body.contains("window._AMUX_AUTH_WITHHELD=true;"));
+        // The cookie it set is the one later loads present.
+        let again = shell(&app, "https://amux.example.com/", Some(cookie.split(';').next().unwrap()), Some("127.0.0.1")).await;
+        assert!(again.contains("window._AMUX_AUTH_TOKEN=\"tok123\""));
+
+        for bad in [
+            cf::token("k1", cf::claims(cf::ISS, "aud-tag", "intruder@example.com", 600)),
+            cf::token("k1", cf::claims(cf::ISS, "other-app", "owner@example.com", 600)),
+            cf::token("k9", cf::claims(cf::ISS, "aud-tag", "owner@example.com", 600)),
+            "forged".to_string(),
+        ] {
+            let (cookie, body) = ask(bad).await;
+            assert!(cookie.is_none(), "no session for a bad assertion");
+            assert!(!body.contains("tok123"), "owner bearer leaked");
+            assert!(body.contains("window._AMUX_AUTH_WITHHELD=true;"));
+        }
     }
 
     /// Anything under the public-link prefix that is not a canonical link is a
