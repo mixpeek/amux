@@ -105,6 +105,7 @@ pub mod email_links;
 pub mod email_prior;
 pub mod email_intel;
 pub mod env_config;
+pub(crate) mod env_view;
 pub mod file_pins;
 pub mod file_viewer;
 pub mod media_hls;

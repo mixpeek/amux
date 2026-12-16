@@ -8,6 +8,8 @@
 //!   POST /api/env/apply            apply the YAML (idempotent)
 //!   POST /api/env/apply?dry_run=1  report what WOULD change, write nothing
 //!   GET  /api/env/schema           the accepted shape, as docs
+//!   GET  /api/env/export           this environment as that YAML
+//!   GET  /api/env/factory-templates  the factories a `template:` can name, with their sample files
 //!
 //! Body is YAML (Content-Type text/yaml or application/x-yaml) OR JSON — both
 //! parse to the same shape. Idempotent by IDENTITY: a group is its name, a
@@ -34,6 +36,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/apply", post(apply))
         .route("/schema", get(schema))
+        .route("/export", get(export))
+        .route("/factory-templates", get(factory_templates))
 }
 
 // ---- the accepted shape ----------------------------------------------------
@@ -70,6 +74,13 @@ struct EnvSpec {
     columns: Vec<Value>,
     #[serde(default)]
     global: Option<Value>,
+    // What people see, what work may cost, and the factories (env_view.rs; owner, 2026-12-16).
+    #[serde(default)]
+    view: Option<super::env_view::ViewSpec>,
+    #[serde(default)]
+    resources: Option<super::env_view::ResourceSpec>,
+    #[serde(default)]
+    factories: Vec<super::env_view::FactorySpec>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,7 +171,10 @@ struct WorkerSpec {
 
 async fn schema() -> Response {
     Json(json!({
-        "applied_now": ["groups", "workers", "files", "schedules", "cards", "messages", "worker.prompt"],
+        "applied_now": ["view", "resources", "factories", "groups", "workers", "files", "schedules", "cards", "messages", "worker.prompt"],
+        "view_shape": {"home": "factories (a tab), or \"app: <name>\"", "tabs": ["factories", "apps", "files"], "theme": "amux-light", "dark_mode": false, "name": "shown on the sign-in page", "tagline": "", "color": "#b93f2c"},
+        "resources_shape": {"worker_model": "sonnet", "helper_model": "haiku", "card_max_usd": 5, "boxes_usd_per_day": 20},
+        "factories_shape": [{"name": "Close", "template": "close", "rhythm": "nightly | weekdays | weekly | monthly | on request", "approvals": "hold | never", "samples": false, "brief": "(instead of a template)"}],
         "phase_2": ["columns", "gates", "global"],
         "files_shape": [{"path": "/abs/path/doc.md", "content": "literal file content"}],
         "schedules_shape": [{"worker": "backend-dev", "title": "nightly", "expr": "daily at 02:00", "enabled": false, "command": "the prompt"}],
@@ -186,6 +200,22 @@ async fn schema() -> Response {
 struct ApplyQ {
     #[serde(default)]
     dry_run: u8,
+}
+
+async fn export(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    // A signed-in member of one group has no business reading every worker's setup.
+    if super::org::local_member_scope(&headers).is_some_and(|s| !matches!(s, super::org::MemberScope::Global)) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "the whole environment is the owner's to read"}))).into_response();
+    }
+    let home = crate::config::amux_home();
+    match super::env_view::as_yaml(&super::env_view::export(&state, &home)) {
+        Ok(y) => ([(axum::http::header::CONTENT_TYPE, "text/yaml; charset=utf-8")], y).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn factory_templates() -> Response {
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], super::env_view::TEMPLATES).into_response()
 }
 
 async fn apply(
@@ -216,7 +246,7 @@ async fn apply(
     let home = crate::config::amux_home();
     let sessions_dir = home.join("sessions");
 
-    let mut report = Vec::<Value>::new();
+    let mut report = super::env_view::plan(&state, &home, spec.view.as_ref(), spec.resources.as_ref(), &spec.factories);
 
     // ---- workers: an env file per worker (idempotent write) ----------------
     // Validate first so a dry-run reports the same refusals an apply would hit.
@@ -529,7 +559,9 @@ async fn apply(
     }
 
     // ---- APPLY (writes) ----------------------------------------------------
-    let mut errors = vec![];
+    let ident: Vec<(String, String)> = ["authorization", "cookie", "x-amux-session", "x-amux-worker", "x-amux-worker-token"].iter()
+        .filter_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()).map(|v| (h.to_string(), v.to_string()))).collect();
+    let mut errors = super::env_view::apply(&state, &home, &ident, spec.view.as_ref(), spec.resources.as_ref(), &spec.factories).await;
     for (path, content, name, _action, workdir) in worker_writes {
         // Create the worker's WORKDIR (the bootstrap — CC_DIR must exist for the
         // pane to boot into it). A failure here is the real, reportable error the

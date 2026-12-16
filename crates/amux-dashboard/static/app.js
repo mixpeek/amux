@@ -687,7 +687,9 @@ function _themePaint(t) {
 // Mac app window gets it), and tell other pages of this origin (split panes,
 // Mac app tabs) through the storage event they already receive.
 function themeActivate(id, opts) {
-  const t = themeById(id);
+  let t = themeById(id);
+  // A server whose view has no dark mode (env YAML `view: {dark_mode: false}`) shows light, whatever this device kept.
+  if (t && t.base !== 'light' && document.body.classList.contains('view-light-only')) t = themeById('amux-light');
   if (!t) return false;
   _themePreviewing = null;
   if (!_themePaint(t)) return false;
@@ -704,14 +706,14 @@ function themeActivate(id, opts) {
 // Preview without saving: the whole UI shows the theme until it is activated
 // or the preview ends, when the active theme comes back.
 function themePreview(t) {
-  if (_themePreviewing === null) _themePreviewing = themeActiveId() || 'amux-dark';
+  if (_themePreviewing === null) _themePreviewing = themeActiveId() || 'amux-light';
   return _themePaint(t);
 }
 function themePreviewEnd() {
   if (_themePreviewing === null) return;
   const back = _themePreviewing;
   _themePreviewing = null;
-  _themePaint(themeById(back) || BUILTIN_THEMES[0]);
+  _themePaint(themeById(back) || themeById('amux-light'));
 }
 function themeSaveCustom(doc) {
   const v = themeValidate(doc);
@@ -729,7 +731,7 @@ function themeDeleteCustom(id) {
   try { localStorage.setItem(_THEMES_KEY, JSON.stringify(list)); } catch (e) {}
   _themeSyncCustom(null, id);
   _themeSelectFill();
-  if (themeActiveId() === '' || localStorage.getItem(_THEME_KEY) === id) themeActivate('amux-dark');
+  if (themeActiveId() === '' || localStorage.getItem(_THEME_KEY) === id) themeActivate('amux-light');
 }
 // The server keeps every device's themes: change ONE theme in its list (read,
 // change, write) rather than writing this device's list over the others'.
@@ -780,8 +782,10 @@ function toggleTheme(checked) {
 }
 (function initTheme() {
   const saved = localStorage.getItem(_THEME_KEY);
-  const t = (saved && themeById(saved)) || themeById(window.matchMedia('(prefers-color-scheme: light)').matches ? 'amux-light' : 'amux-dark');
-  if (!_themePaint(t)) _themePaint(BUILTIN_THEMES[0]);
+  // Light unless someone chose otherwise (owner, 2026-12-16: "make amux light the default"). The
+  // device's dark setting used to decide, so one person saw two different apps on two devices.
+  const t = (saved && themeById(saved)) || themeById('amux-light');
+  if (!_themePaint(t)) _themePaint(themeById('amux-light'));
   _themeSelectFill();
   // Another page of this origin (a split pane, another Mac app tab) changed it.
   window.addEventListener('storage', e => {
@@ -3834,7 +3838,7 @@ async function _themeDelete(id) {
   _themeDialogRender();
 }
 function _themeNew() {
-  const from = themeById(themeActiveId()) || BUILTIN_THEMES[0];
+  const from = themeById(themeActiveId()) || themeById('amux-light');
   _themeEditOpen({ schema: THEME_SCHEMA, version: THEME_VERSION, name: 'My theme', base: from.base, colors: { ...from.colors } }, true);
 }
 function _themeEdit(id) {
@@ -3962,7 +3966,7 @@ function closeStyleGuide() {
   const overlay = document.getElementById('ui-guide-overlay');
   if (!overlay) return;
   // Whatever the guide previewed, the theme in use comes back.
-  if (_themePreviewing !== null) themePreviewEnd(); else _themePaint(themeById(themeActiveId()) || BUILTIN_THEMES[0]);
+  if (_themePreviewing !== null) themePreviewEnd(); else _themePaint(themeById(themeActiveId()) || themeById('amux-light'));
   overlay.remove(); document.getElementById('settings-btn')?.focus();
 }
 // Steps through every theme, so each component is seen in each one.
@@ -12253,7 +12257,7 @@ function _renderTabCustomizerMenu() {
   const menu = document.getElementById('tab-customizer-menu');
   if (!menu) return;
   const orderedTabs = tabOrder.map(id => ALL_TABS.find(t => t.id === id)).filter(Boolean);
-  let html = '<div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
+  let html = '<button type="button" class="btn tab-cust-view" onclick="closeTabCustomizer();_viewOpen()">Your view…</button><div class="tab-cust-search-wrap" onclick="event.stopPropagation()">'
     + '<input type="text" id="tab-cust-search" class="input" placeholder="Filter tabs…" '
     + 'style="flex:1;min-width:0;font-size:var(--fs-md);padding:var(--space-1) var(--space-2);margin:0;" oninput="_filterTabCustomizer(this.value)">'
     + _tabCustCloseHtml('closeTabCustomizer()')
@@ -14653,51 +14657,14 @@ function _homeSimple(on) { document.body.classList.toggle('intent-simple', !!on)
 // all tabs at once, make it so it's not overwhelming"). A new person starts
 // with Chat alone. A tab joins the bar when it is used (opened from More, a
 // link, a notification) or when the person has something in it (a worker of
-// their own), and stays. More lists the rest, one line each, with a way to
-// show every tab. Kept on the server (pref tabs_shown) so it follows the
-// person across devices; "Show every tab" leaves simple mode for good
-// (pref home=fleet), where Settings > Tabs hides any of them.
+// their own), and stays. More opens "Your view" (_viewOpen), which adds and
+// takes away tabs, or shows every one (pref home=fleet), and works from there
+// too. Kept on the server (pref tabs_shown), so it follows the person.
 // A brand-new person (nothing saved here or on the server) starts with
 // Factories beside Chat: it is the front door for someone who wants a job done
 // on a rhythm (docs/design/knowledge-factory-ux.md; the 2026-12-16 walkthrough
 // found a new person could not find it). A saved list is never changed.
 let _tabsShown = new Set((() => { try { const v = localStorage.getItem('amux_tabs_shown'); return v === null ? ['factories'] : JSON.parse(v || '[]'); } catch (e) { return []; } })());
-const _TAB_ABOUT = {
-  factories: 'A factory does one job for you on a rhythm and brings you only what needs you',
-  sessions: 'Your workers: each one is an AI agent with its own folder and memory',
-  messages: 'Talk with workers and people, in channels and direct messages',
-  files: 'Browse, open and edit the files on this machine',
-  calendar: 'Events, reminders and what is coming up',
-  board: 'Tasks and their progress, as cards',
-  tasks: 'Your own to-dos',
-  scheduler: 'Run a worker or a command on a schedule',
-  scratchpad: 'A quick note that syncs everywhere',
-  craft: 'Design, video, document and audio apps that workers can use too',
-  draw: 'Sketch and diagram',
-  record: 'Record a meeting or a screen and get notes',
-  dictation: 'Speak instead of typing',
-  photos: 'Your photos and images',
-  pages: 'Apps and pages you have published or shared',
-  email: 'Your inbox, and messages waiting for your approval',
-  calls: 'Phone calls made for you',
-  crm: 'People and companies you work with',
-  outbound: 'Outreach waiting for your approval before it goes out',
-  social: 'Posts for your social accounts',
-  connectors: 'Connect your accounts: Gmail, Slack, GitHub and more',
-  groups: 'Group workers so they share settings and can talk',
-  skills: 'Reusable instructions workers can follow',
-  usage: 'What your workers cost and how much they use',
-  cost: 'Spend by worker and by day',
-  logs: 'What happened, and errors to look at',
-};
-const _TAB_GROUPS = [
-  ['Start here', ['factories', 'sessions', 'messages', 'files', 'calendar']],
-  ['Plan and track', ['board', 'tasks', 'scheduler', 'scratchpad']],
-  ['Make things', ['craft', 'draw', 'record', 'dictation', 'photos', 'pages']],
-  ['Reach people', ['email', 'calls', 'crm', 'outbound', 'social']],
-  ['Set up', ['connectors', 'groups', 'skills']],
-  ['Watch and measure', ['usage', 'cost', 'logs']],
-];
 function _tabsShownApply() {
   document.querySelectorAll('.tab-bar > button[id^="tab-"]').forEach(b => b.classList.toggle('tab-shown', _tabsShown.has(b.id.slice(4))));
 }
@@ -14728,49 +14695,163 @@ function _tabsShowAdd(id) {
 }
 function _tabVisible(id) {
   if (!document.body.classList.contains('intent-simple')) return true;
-  return id === 'home' || _tabsShown.has(id);
+  return (id === 'home' && !document.body.classList.contains('view-nohome')) || _tabsShown.has(id);
 }
-function _homeShowEverything() { _moreOpen(); }
-function _moreOpen() {
-  if (document.getElementById('more-dialog')) return;
-  const label = id => { const b = document.querySelector('#tab-' + id + ' .tab-lbl'); return b ? b.textContent.trim() : id; };
-  const listed = new Set();
-  let rows = '';
-  for (const [title, ids] of _TAB_GROUPS) {
-    const here = ids.filter(id => document.getElementById('tab-' + id) && !_tabsShown.has(id));
-    here.forEach(id => listed.add(id));
-    if (!here.length) continue;
-    rows += '<h4 class="more-group">' + esc(title) + '</h4>' + here.map(id =>
-      '<button type="button" class="more-row" data-tab="' + esc(id) + '" onclick="_moreChoose(\'' + esc(id) + '\')">'
-      + '<span class="more-name">' + esc(label(id)) + '</span><span class="ui-help">' + esc(_TAB_ABOUT[id] || '') + '</span></button>').join('');
+// YOUR VIEW: one dialog for what the bar shows, the look, and the same settings as YAML (owner,
+// 2026-12-16: "More popup is too crowded, make it easier to configure", "improve the add to your
+// bar", "I showed all tabs and I can't configure a skin/view", "configurable via yaml"). It
+// replaces the "Add to your bar" list, and works from every state: the short bar, every tab, or a
+// server whose view came from YAML (api/env_view.rs).
+// Three layers (owner, 2026-12-16): someone who wants outcomes, someone who tweaks the parts, and
+// whoever runs the whole thing. Each person signed in keeps their own (api/prefs.rs PERSONAL);
+// the same names are `view: level:` in the YAML (api/env_view.rs LEVELS).
+const VIEW_PRESETS = {
+  results: { label: 'Results', about: 'What gets done, and what needs you', home: 'factories', tabs: ['factories'] },
+  builder: { label: 'Builder', about: 'Open and change the parts behind each result', home: 'factories', tabs: ['factories', 'pages', 'files', 'board', 'scheduler', 'sessions', 'messages'] },
+  everything: { label: 'Everything', about: 'Every tab, for running amux itself', home: '', tabs: 'all' },
+};
+const VIEW_TABS = ['factories', 'home', 'pages', 'files', 'messages', 'calendar', 'board', 'sessions', 'scheduler', 'email', 'crm', 'connectors', 'record', 'craft', 'photos', 'usage'];
+let _view = { home: '', darkMode: true, loaded: false, picked: null };
+function _viewFromPrefs(p) {
+  _view.home = p.view_home || '';
+  _view.darkMode = p.view_dark_mode !== 'off';
+  _view.loaded = true;
+  _viewApply();
+}
+// One tab that is also the home is the whole product: the bar goes away and the factories rail
+// keeps "Customize your view". Intent shows only where the view asks for it.
+function _viewApply() {
+  const short = document.body.classList.contains('intent-simple');
+  const solo = short && !!_view.home && _tabsShown.size === 1 && _tabsShown.has(_view.home) && _view.home === 'factories' && activeView === 'factories';
+  document.body.classList.toggle('view-solo', solo);
+  document.body.classList.toggle('view-nohome', short && !!_view.home && !_tabsShown.has('home'));
+  document.body.classList.toggle('view-light-only', !_view.darkMode);
+  if (!_view.darkMode && !document.body.classList.contains('light')) themeActivate('amux-light', { local: true });
+}
+// Where a person lands: a tab, or one app by its name.
+async function _viewLand() {
+  const h = _view.home;
+  if (!h) return false;
+  if (h.startsWith('app:')) {
+    try {
+      const want = h.slice(4).trim().toLowerCase();
+      const l = ((await _facJson('/api/page-links')).links || []).find(x => String(x.title || '').trim().toLowerCase() === want && !x.pending);
+      if (l) { switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(l.id); else location.hash = '#view=apps&open=' + l.id; return true; }
+      console.warn('[view] home app not found', h);
+    } catch (e) { console.warn('[view] home app not opened', e); }
+    return false;
   }
-  const rest = [...document.querySelectorAll('.tab-bar > button[id^="tab-"]')].map(b => b.id.slice(4))
-    .filter(id => id !== 'home' && id !== 'everything' && !listed.has(id) && !_tabsShown.has(id));
-  const overlay = document.createElement('div');
-  overlay.id = 'more-dialog'; overlay.className = 'modal-overlay active';
-  overlay.innerHTML = '<section class="modal more-dialog" role="dialog" aria-modal="true" aria-labelledby="more-title">'
-    + '<header class="modal-header"><div><h3 id="more-title">Add to your bar</h3><p class="ui-help">Pick what you need. It stays in your bar; nothing else changes.</p></div>'
-    + '<button class="modal-close" aria-label="Close" onclick="_moreClose()">×</button></header>'
-    + '<div class="modal-body more-list">' + (rows || '<p class="ui-help">Everything in this list is already in your bar.</p>') + '</div>'
-    + '<footer class="modal-footer"><span class="ui-help">' + (rest.length ? rest.length + ' more for advanced use.' : '') + '</span>'
-    + '<button class="btn" onclick="_tabsShowAll()">Show every tab</button></footer></section>';
-  overlay.addEventListener('click', e => { if (e.target === overlay) _moreClose(); });
-  overlay.addEventListener('keydown', e => { if (e.key === 'Escape') _moreClose(); });
-  document.body.appendChild(overlay);
-  overlay.querySelector('.modal-close').focus();
+  if (!document.getElementById('tab-' + h)) return false;
+  switchView(h);
+  return true;
 }
+async function _viewSave(v) {
+  const sets = { view_home: v.home || '', home: v.tabs === 'all' ? 'fleet' : 'intent' };
+  if (v.tabs !== 'all') sets.tabs_shown = JSON.stringify(v.tabs);
+  for (const [key, value] of Object.entries(sets)) await _facJson('/api/prefs', { method: 'POST', body: JSON.stringify({ key, value }) });
+  try { localStorage.setItem('amux_home_choice', sets.home); if (v.tabs !== 'all') localStorage.setItem('amux_tabs_shown', sets.tabs_shown); } catch (e) { console.warn('[view] storage unwritable', e); }
+  _view.home = sets.view_home;
+  if (v.tabs !== 'all') _tabsShown = new Set(v.tabs);
+  _homeSimple(v.tabs !== 'all');
+  _tabsShownApply();
+  _viewApply();
+  _facFit();
+}
+function _viewNow() { return document.body.classList.contains('intent-simple') ? [..._tabsShown] : 'all'; }
+function _viewPresetOf(tabs) {
+  const k = t => t === 'all' ? 'all' : [...t].sort().join();
+  return Object.keys(VIEW_PRESETS).find(p => k(VIEW_PRESETS[p].tabs) === k(tabs)) || '';
+}
+function _viewOpen() {
+  if (document.getElementById('more-dialog')) return;
+  _view.picked = _viewNow();
+  const o = document.createElement('div');
+  o.id = 'more-dialog'; o.className = 'modal-overlay active';
+  o.innerHTML = '<section class="modal more-dialog" role="dialog" aria-modal="true" aria-labelledby="more-title"><header class="modal-header"><h3 id="more-title">Your view</h3>'
+    + '<button class="modal-close" aria-label="Close" onclick="_moreClose()">×</button></header><div class="modal-body" id="view-body"></div></section>';
+  o.addEventListener('click', e => { if (e.target === o) _moreClose(); });
+  o.addEventListener('keydown', e => { if (e.key === 'Escape') _moreClose(); });
+  document.body.appendChild(o);
+  _viewRender();
+  o.querySelector('.modal-close').focus();
+}
+function _viewRender() {
+  const el = document.getElementById('view-body');
+  if (!el) return;
+  const tabs = _view.picked, on = _viewPresetOf(tabs), all = tabs === 'all';
+  const name = id => { const b = document.querySelector('#tab-' + id + ' .tab-lbl'); return b ? b.textContent.trim() : id; };
+  const ico = id => { const b = document.querySelector('#tab-' + id + ' .tab-ico'); return b ? b.textContent : ''; };
+  const light = document.body.classList.contains('light');
+  const rest = [...document.querySelectorAll('.tab-bar > button[id^="tab-"]')].map(b => b.id.slice(4)).filter(id => id !== 'everything' && !VIEW_TABS.includes(id));
+  const chip = id => `<button type="button" class="view-chip" data-tab="${esc(id)}" aria-pressed="${all || tabs.includes(id) || (id === 'home' && !_view.home)}"${all ? ' disabled' : ''} onclick="_viewToggle('${escJs(id)}')"><span aria-hidden="true">${esc(ico(id))}</span> ${esc(name(id))}</button>`;
+  el.innerHTML = `<div class="view-presets" role="radiogroup" aria-label="How much to show">${Object.entries(VIEW_PRESETS).map(([k, p]) =>
+      `<button type="button" role="radio" class="view-preset" data-preset="${k}" aria-checked="${on === k}" onclick="_viewPreset('${k}')"><b>${esc(p.label)}</b><span class="ui-help">${esc(p.about)}</span></button>`).join('')}</div>
+    <h4>In your bar</h4><div class="view-chips">${VIEW_TABS.filter(id => document.getElementById('tab-' + id)).map(chip).join('')}</div>
+    ${all ? '<p class="ui-help">Every tab is showing. Pick Results or Builder to choose your own.</p>' : `<details class="view-more"><summary>${rest.length} more, for advanced use</summary><div class="view-chips">${rest.map(chip).join('')}</div></details>`}
+    <div class="view-foot">${_view.darkMode ? `<div class="view-look" role="radiogroup" aria-label="Look"><button class="view-chip" role="radio" aria-checked="${light}" onclick="_viewLook(true)">Light</button><button class="view-chip" role="radio" aria-checked="${!light}" onclick="_viewLook(false)">Dark</button></div>` : '<span></span>'}
+      <button class="btn" onclick="_viewYaml()">Edit as YAML</button></div>`;
+}
+async function _viewPreset(k) {
+  const p = VIEW_PRESETS[k];
+  _view.picked = p.tabs === 'all' ? 'all' : [...p.tabs];
+  try { await _viewSave({ home: p.home, tabs: _view.picked }); } catch (e) { showToast('Not saved: ' + e.message); return; }
+  _viewRender();
+  if (p.home && activeView !== p.home) switchView(p.home);
+}
+async function _viewToggle(id) {
+  const s = new Set(_view.picked);
+  if (!_view.home) s.add('home');   // the short bar a new person starts with opens on Intent
+  s.has(id) ? s.delete(id) : s.add(id);
+  if (!s.size) { showToast('Keep at least one'); return; }
+  _view.picked = [...s];
+  // Adding a tab never changes what opens first. Only taking that one away does: a home that left
+  // the bar would open a screen with no way back to it.
+  const was = _view.home || 'home';
+  const home = s.has(was) ? _view.home : was.startsWith('app:') ? was : (s.has('factories') ? 'factories' : _view.picked[0]);
+  try { await _viewSave({ home, tabs: _view.picked }); } catch (e) { showToast('Not saved: ' + e.message); return; }
+  _viewRender();
+  if (!_tabVisible(activeView) && !_view.home.startsWith('app:')) switchView(home); else _viewApply();
+}
+function _viewLook(light) { themeActivate(light ? 'amux-light' : 'amux-dark'); _viewRender(); }
+// The same settings as text, with a check before anything changes.
+async function _viewYaml() {
+  const el = document.getElementById('view-body');
+  if (!el) return;
+  let y = '';
+  try { const r = await fetch(API + '/api/env/export', { headers: _authHeaders() }); y = await r.text(); if (!r.ok) throw new Error(y.slice(0, 160)); }
+  catch (e) { showToast('Could not read it: ' + e.message); return; }
+  el.innerHTML = `<p class="ui-help">Your view, limits, factories, workers and schedules. Change it here, or keep it in a file and apply it to another amux.</p>
+    <textarea class="input view-yaml" id="view-yaml" spellcheck="false" aria-label="Your setup as YAML"></textarea><div id="view-plan" role="status"></div>
+    <div class="view-foot"><button class="btn" onclick="_viewRender()">Back</button><span class="fac-btns"><button class="btn" onclick="_viewYamlRun(true)">Check</button><button class="btn primary" onclick="_viewYamlRun(false)">Apply</button></span></div>`;
+  document.getElementById('view-yaml').value = y;
+}
+async function _viewYamlRun(dry) {
+  const out = document.getElementById('view-plan'), y = document.getElementById('view-yaml').value;
+  out.innerHTML = '<p class="ui-help">' + (dry ? 'Checking…' : 'Applying…') + '</p>';
+  try {
+    const r = await fetch(API + '/api/env/apply' + (dry ? '?dry_run=1' : ''), { method: 'POST', headers: _authHeaders({ 'Content-Type': 'text/yaml' }), body: y });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    const rep = d.report || [], bad = rep.filter(x => x.action === 'error').map(x => x.detail).concat((d.errors || []).map(x => (x.name ? x.name + ': ' : '') + x.error));
+    const ch = rep.filter(x => ['create', 'update'].includes(x.action));
+    out.innerHTML = (bad.length ? '<div class="ui-error">' + bad.map(esc).join('<br>') + '</div>' : '')
+      + (ch.length ? '<p>' + (dry ? 'This would change: ' : 'Changed: ') + ch.map(x => esc((x.kind === 'view' || x.kind === 'resource' ? '' : x.kind + ' ') + (x.name || x.title || x.path || ''))).join(', ') + '</p>' : bad.length ? '' : '<p>Nothing to change.</p>');
+    if (!dry && !bad.length) { await _viewReload(); showToast('Applied'); }
+  } catch (e) { out.innerHTML = '<div class="ui-error">' + esc(e.message) + '</div>'; }
+}
+async function _viewReload() {
+  const p = await _facJson('/api/prefs');
+  try { if (p.home) localStorage.setItem('amux_home_choice', p.home); if (p.tabs_shown) localStorage.setItem('amux_tabs_shown', p.tabs_shown); } catch (e) { console.warn('[view] storage unwritable', e); }
+  if (p.tabs_shown) _tabsShown = new Set(JSON.parse(p.tabs_shown));
+  _homeSimple(p.home !== 'fleet');
+  if (p.ui_theme) themeActivate(p.ui_theme, { local: true });
+  _tabsShownApply();
+  _viewFromPrefs(p);
+  _facFit();   // the bar above it may have come or gone
+  _view.picked = _viewNow();
+}
+function _homeShowEverything() { _viewOpen(); }
 function _moreClose() { document.getElementById('more-dialog')?.remove(); }
-function _moreChoose(id) { _moreClose(); _tabsShowAdd(id); switchView(id); }
-// Leaves simple mode for good: every tab, the header, Settings > Tabs to hide any.
-function _tabsShowAll() {
-  _moreClose();
-  try { localStorage.setItem('amux_home_choice', 'fleet'); } catch (e) { console.warn('[tabs] storage unwritable', e); }
-  fetch(API + '/api/prefs', { method: 'POST', headers: _authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ key: 'home', value: 'fleet' }) })
-    .catch(e => console.warn('[tabs] home choice not saved', e));
-  _homeSimple(false);
-  switchView('sessions');
-  showToast('Every tab is in your bar. Settings, Tabs hides any of them.');
-}
 // Every 2s while an open request is still being worked on, else every 4s.
 function _homeEnsureTimer() {
   if (_home.timer) return;
@@ -15468,22 +15549,25 @@ async function _homeBootChoice() {
   try { choice = localStorage.getItem('amux_home_choice'); } catch (e) { console.warn('[home] storage unreadable', e); }
   // Retried: a server still starting answers nothing, and a missed answer
   // used to leave a new person on the fleet with the first-run tour over it.
+  const prefsAsked = _homeJson('/api/prefs');   // beside it, not after: the first screen waits on both
   let r = await _homeJson('/api/intent/home');
   for (let i = 0; i < 6 && !r.ok; i++) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); r = await _homeJson('/api/intent/home'); }
   if (r.ok && r.v.home) { choice = r.v.home; try { localStorage.setItem('amux_home_choice', choice); } catch (e) { console.warn('[home] storage unwritable', e); } }
   _homeSimple(choice === 'intent');
+  const pv = await prefsAsked;
   if (choice === 'intent') {
     await _tabsShownLoad();
-    // A worker of their own: Workers joins the bar.
-    if (r.ok && (r.v.workers_counted || 0) > 0) _tabsShowAdd('sessions');
+    if (pv.ok) _viewFromPrefs(pv.v);
+    // A worker of their own: Workers joins the bar, unless somebody chose this view.
+    if (!_view.home && r.ok && (r.v.workers_counted || 0) > 0) _tabsShowAdd('sessions');
     // A restored screen whose tab is not in the bar would leave them on a
     // page they cannot see the way back to: Chat instead.
     if (typeof activeView !== 'undefined' && !_tabVisible(activeView) && !peekSession) {
       // A link they followed names what they asked for: its tab joins the bar.
       if (window._amuxBootDeeplink) _tabsShowAdd(activeView);
-      else { try { switchView('home'); } catch (e) { console.warn('[home] could not open Home', e); } }
+      else { try { if (!(await _viewLand())) switchView('home'); } catch (e) { console.warn('[home] could not open Home', e); } }
     }
-  }
+  } else if (pv.ok) _viewFromPrefs(pv.v);
   document.documentElement.classList.remove('boot-home-pending');
   // Settled after the caller's switch (a microtask later): the first-run tour
   // waits on this, so it never opens over a Home about to appear.
@@ -51684,13 +51768,16 @@ function switchView(view) {
   // Simple mode: a tab the person reaches (a link, a notification, More)
   // joins their bar and stays. Only once the boot has settled, so restoring a
   // saved screen never adds a tab by itself (see _homeBootChoice).
-  if (window._homeChoiceSettled && document.body.classList.contains('intent-simple')) _tabsShowAdd(view);
+  // Not in a view somebody chose: there the tab shows while it is open (app.css .active) and
+  // their bar stays as they set it.
+  if (window._homeChoiceSettled && document.body.classList.contains('intent-simple') && !_view.home) _tabsShowAdd(view);
   _navVisit('view', view, ((document.querySelector('[id^="tab-"][onclick*="switchView(\'' + view + '\')"]') || {}).textContent || view)
     .replace(/[^\p{L}\p{N} &'-]/gu, ' ').replace(/\s+/g, ' ').trim());
   // Explicit navigation supersedes a pending restore of an older worker.
   if (typeof _peekOpenGeneration !== 'undefined' && !peekSession) _peekOpenGeneration++;
   if (document.getElementById('grid-view').classList.contains('active')) exitGridMode();
   activeView = view;
+  if (window._homeChoiceSettled && _view.loaded) _viewApply();
   if (view !== 'files') _fdPauseMedia();   // the drawer's video or audio stops with the view
   _zoomFontModeSync(view);
   // Persist the tab to localStorage so it survives iOS evicting the backgrounded
@@ -71069,7 +71156,7 @@ function _restoreScreen(bootHash) {
         // Home) picks the first screen. Hidden until it answers, so a new
         // person never sees the fleet flash first.
         _homeChoiceAsked = true;
-        _homeBootChoice().then(c => { if (c === 'intent' && activeView === 'sessions' && !peekSession) { try { switchView('home'); } catch(e) { console.warn('[home] could not open Home', e); } } });
+        _homeBootChoice().then(async c => { if (activeView === 'sessions' && !peekSession) { try { if (!(await _viewLand()) && c === 'intent') switchView('home'); } catch(e) { console.warn('[home] could not open Home', e); } } });
       }
     } catch(e) {}
   }
@@ -93813,34 +93900,12 @@ function _scMenu(e, id) {
 //
 // The views are the Use level: plain words, no worker machinery. The five
 // templates are the five most used factories on sandbox.amux.io (the doc's
-// eval set), described by what they do for a person.
+// eval set); amux serves them (GET /api/env/factory-templates).
 
 // Where factories live: ~/factories, unless this browser names another root
 // (localStorage amux_factory_root; the e2e test points it at a temp folder so
 // it never writes into the real home).
 let FACTORY_ROOT = (() => { try { return localStorage.getItem('amux_factory_root') || '~/factories'; } catch (e) { return '~/factories'; } })();
-const FACTORY_TEMPLATES = [
-  { id: 'compliance', name: 'Compliance desk', icon: '✓',
-    pitch: 'Drafts plans of correction, checks staffing against the rules, reviews policies against regulations, and writes the reports you file.',
-    rhythm: 'weekdays', sources: 'Survey findings, staffing exports, your policies',
-    brief: 'You run a compliance desk. Read what is in sources/, check it against the regulations that apply, and write drafts to outputs/ (plans of correction, staffing checks, policy reviews, reports). Anything you cannot settle from the sources, or that needs a person to sign, is a needsyou card with one plain question. Draft only: never file, send or sign anything.' },
-  { id: 'property-ops', name: 'Property operations desk', icon: '⌂',
-    pitch: 'Rebuilds open violations and work orders every night, checks them against what is known, and gives each super a call sheet.',
-    rhythm: 'nightly', sources: 'Violation and work order exports, building lists',
-    brief: 'You run a property operations desk. Each run, rebuild the open violations and work orders from sources/, check the result against the last known state, and write to outputs/: a daily call sheet per superintendent and a weekly exception report. Exceptions you cannot resolve from the data are needsyou cards, one per item, in plain words. Read-only on every outside system; draft only.' },
-  { id: 'prospecting', name: 'Prospecting engine', icon: '➤',
-    pitch: 'Finds companies like your best customers and the people to reach there, keeps a record per lead, and drafts outreach for your OK.',
-    rhythm: 'weekdays', sources: 'Your best customers, your offer, who to avoid',
-    brief: 'You run a prospecting engine. From sources/ (best customers, the offer, exclusions) find lookalike companies and the decision-makers there, keep one record per lead in outputs/leads/, and draft outreach in outputs/drafts/. Every message to anyone outside goes through the amux email API, which holds it for the owner\'s OK. Never send another way, never spend money.' },
-  { id: 'bid-feasibility', name: 'Bid and feasibility studio', icon: '▦',
-    pitch: 'Turns a site and a program into a feasibility study, a code and zoning check, a scope and a cost estimate for the bid.',
-    rhythm: 'on request', sources: 'Plans, site details, the program, past bids',
-    brief: 'You run a bid and feasibility studio. For each project folder in sources/, write to outputs/<project>/: a feasibility summary, a code and zoning review, a scope, and a cost estimate with its assumptions. Questions only a person can answer (budget, client choices) are needsyou cards. Draft only.' },
-  { id: 'close', name: 'Close and reconciliation', icon: '≡',
-    pitch: 'Matches payments to invoices, explains every exception, and builds a summary that balances to zero.',
-    rhythm: 'weekly', sources: 'Payment and invoice exports from your finance system',
-    brief: 'You run close and reconciliation. Each run, match the payments in sources/ to closed invoices, explain every exception in plain words, and write to outputs/ a reconciliation and a summary that balances to zero (say so if it does not). An exception you cannot explain from the data is a needsyou card. Read-only on finance systems; draft only.' },
-];
 const FACTORY_RHYTHMS = [
   { id: 'nightly', label: 'Every night', expr: 'daily at 2am' },
   { id: 'weekdays', label: 'Every weekday morning', expr: 'every weekday at 7am' },
@@ -93849,7 +93914,15 @@ const FACTORY_RHYTHMS = [
   { id: 'on request', label: 'Only when I ask', expr: '' },
 ];
 
-let _fac = { list: [], loaded: false, open: null };
+let _fac = { list: [], loaded: false, open: null, apps: [], live: {}, replies: {}, timer: null, seq: 0, home: false };
+// The gallery's factories and their sample files: one list, served by amux, which the environment
+// YAML's `factories:` reads too (api/env_view.rs).
+let FACTORY_TEMPLATES = [];
+async function _facTemplates() {
+  if (FACTORY_TEMPLATES.length) return;
+  try { FACTORY_TEMPLATES = (await _facJson('/api/env/factory-templates')).templates || []; }
+  catch (e) { console.warn('[factories] templates not loaded', e); }
+}
 
 // A factory's schedule. Its wake check (the schedule's `when`, run in a shell
 // before each fire) lets the turn happen only when there is something to do:
@@ -93899,9 +93972,9 @@ async function _facLoad() {
       const f = await _facJson('/api/file?path=' + encodeURIComponent(base + '/factory.json'));
       const meta = JSON.parse(f.content || '{}');
       if (!meta.name) continue;
-      const outputs = (await _facList(base + '/outputs')).filter(e => !e.name.startsWith('.'))
+      const outputs = (await _facList(_facDirs({ dir: base, ...meta }).outputs)).filter(e => !e.name.startsWith('.') && !e.dir)
         .sort((a, b) => (b.modified || 0) - (a.modified || 0));
-      const inputs = (await _facList(base + '/sources')).filter(e => !e.name.startsWith('.') && !e.dir);
+      const inputs = (await _facList(_facDirs({ dir: base, ...meta }).sources)).filter(e => !e.name.startsWith('.') && !e.dir);
       out.push(Object.assign({ id: d.name, dir: base, outputs, inputs }, meta));
     } catch (e) { console.warn('[factories] skipped ' + base + ': no readable factory.json', e); }
   }
@@ -93913,18 +93986,20 @@ async function _facLoad() {
   if (typeof fetchSessions === 'function') {
     Promise.resolve(fetchSessions()).then(() => {
       if (typeof activeView !== 'undefined' && activeView !== 'factories') return;
-      // Someone choosing a template keeps the gallery: this redraw used to
-      // put the list back over it, so Start vanished as they reached for it.
-      if (_fac.open) _facOpen(_fac.open);
-      else if (_fac.list.length && !document.querySelector('#factories-view .fac-template')) _facRenderHome();
+      // The rail only: the conversation keeps itself current, and a redraw under a person typing is a nuisance.
+      _facRailRefresh();
     }).catch(e => console.warn('[factories] worker list not refreshed', e));
   }
   return out;
 }
 
+// Where a factory's files are: its own folders, or the existing ones its record names.
+function _facDirs(f) { return { outputs: f.results || f.dir + '/outputs', sources: f.reads || f.dir + '/sources' }; }
+
 // What needs the person for a factory: its workers' needsyou cards.
 function _facAsks(f) {
   const members = new Set(f.workers || []);
+  if (f.asks) return f.asks;   // read from the server while the factory is open (_facLive)
   return (typeof boardItems !== 'undefined' ? boardItems : []).filter(i => i && members.has(i.session)
     && i.status === 'needsyou' && !i.archived && !i.deleted);
 }
@@ -93943,43 +94018,96 @@ function _facAgo(t) {
 }
 function _facRhythmLabel(id) { return (FACTORY_RHYTHMS.find(r => r.id === id) || FACTORY_RHYTHMS[4]).label; }
 
+// ONE PLACE (owner, 2026-12-16: "a single location that just uses all the amux primitives and it
+// theoretically can be the only view they see ... we orchestrate all the amux primitives under the
+// hood"). A rail of factories, a conversation in the middle, details beside it. The conversation is
+// the factory's lead worker: what was said to it is the worker's message history, its answer is
+// GET /api/history/<id>/reply, a question is a needsyou card, a file it made is in outputs/.
+//
+// Before this, a message was sent and the page showed nothing: a factory that had answered "I need
+// your survey findings" in 20 seconds read "Nothing needs you" (owner, 2026-12-16: "nothing happens").
+function _facRoot() { return document.getElementById('factories-view'); }
 async function _facEnter() {
-  const root = document.getElementById('factories-view');
+  const root = _facRoot();
   if (!root) return;
-  if (_fac.open) { _facOpen(_fac.open); return; }
-  root.innerHTML = '<div class="fac-wrap"><p class="ui-help">Loading your factories…</p></div>';
-  try { await _facLoad(); } catch (e) { root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.message) + '</div></div>'; return; }
-  _facRenderHome();
+  if (!_fac.loaded) root.innerHTML = '<div class="fac-wrap"><p class="ui-help">Loading…</p></div>';
+  try { await Promise.all([_facTemplates(), _facLoad(), _facAppsLoad()]); }
+  catch (e) { root.innerHTML = '<div class="fac-wrap"><div class="ui-error">Could not load factories: ' + esc(e.message) + '</div></div>'; return; }
+  if (_fac.open) _facOpen(_fac.open); else _facRenderHome();
 }
-
-function _facRenderHome() {
-  const root = document.getElementById('factories-view');
+async function _facAppsLoad() {
+  try { _fac.links = ((await _facJson('/api/page-links')).links || []).filter(l => !l.pending); }
+  catch (e) { _fac.links = []; }   // a member may not list apps: the rail just has none
+}
+function _facDot(f) {
+  const n = _facAsks(f).length;
+  if (n) return `<span class="fac-ask" aria-label="${n} need${n === 1 ? 's' : ''} you">${n} need${n === 1 ? 's' : ''} you</span>`;
+  return _facRunning(f) === 'Working' ? '<span class="fac-dot" role="img" aria-label="Working" title="Working"></span>' : '';
+}
+function _facRailHtml() {
   const list = _fac.list;
-  if (!list.length) { _facRenderGallery(true); return; }
-  root.innerHTML = '<div class="fac-wrap"><div class="fac-head"><h1>Your factories</h1>'
-    + '<button class="btn" onclick="_facRenderGallery(false)">+ New factory</button></div>'
-    + '<div class="fac-grid">' + list.map(f => {
-      const asks = _facAsks(f).length, last = f.outputs[0];
-      return `<button class="fac-card" data-factory="${esc(f.id)}" onclick="_facOpen('${escJs(f.id)}')">
-        <span class="fac-card-top"><b>${esc(f.name)}</b><span class="fac-pill">${esc(_facRunning(f))}</span></span>
-        <span class="fac-card-line">${asks ? '<span class="fac-ask">' + asks + ' need' + (asks === 1 ? 's' : '') + ' you</span>' : 'Nothing needs you'}</span>
-        <span class="fac-card-line ui-help">${last ? 'Latest: ' + esc(last.name) + ' · ' + esc(_facAgo(last.modified)) : 'No results yet'}</span>
-      </button>`;
-    }).join('') + '</div></div>';
+  return `<nav class="fac-rail" aria-label="Your factories">
+    <button class="btn fac-new" onclick="_facHome()" aria-label="+ New factory">+ New</button>
+    <h2 class="fac-rail-h">Your factories</h2>
+    ${list.length ? list.map(f => { const last = f.outputs[0];
+      return `<button class="fac-card" data-factory="${esc(f.id)}"${_fac.open === f.id ? ' aria-current="page"' : ''} onclick="_facOpen('${escJs(f.id)}')">
+        <span class="fac-card-top"><b>${esc(f.name)}</b>${_facDot(f)}</span>
+        <span class="fac-card-line ui-help">${last ? esc(last.name) + ' · ' + esc(_facAgo(last.modified)) : 'No results yet'}</span></button>`; }).join('')
+      : '<p class="ui-help">Nothing yet. Ask for something and it starts here.</p>'}
+    ${_facLoose().length ? '<h2 class="fac-rail-h">Apps</h2>' + _facLoose().map(a => `<button class="fac-card fac-app" onclick="_facAppOpen('${escJs(a.id)}')"><b>${esc(a.title || 'App')}</b></button>`).join('') : ''}
+    <button class="btn fac-view-btn" onclick="_viewOpen()">Customize your view</button></nav>`;
 }
-
-function _facRenderGallery(first) {
-  const root = document.getElementById('factories-view');
-  root.innerHTML = '<div class="fac-wrap"><div class="fac-head"><h1>' + (first ? 'Start your first factory' : 'Start a factory') + '</h1>'
-    + (first ? '' : '<button class="btn" onclick="_facRenderHome()">Back</button>') + '</div>'
-    + '<p class="ui-help">A factory does one job for you on a rhythm: it reads what you give it, does the work, checks it, and brings you only what needs you.</p>'
-    + '<div class="fac-grid">' + FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
-        <span class="fac-card-top"><b>${esc(t.icon)} ${esc(t.name)}</b></span>
-        <span class="fac-card-line">${esc(t.pitch)}</span>
-        <span class="fac-card-line ui-help">Reads: ${esc(t.sources)}</span>
-        <button class="btn primary" onclick="_facStart('${escJs(t.id)}')">Start</button></div>`).join('') + '</div></div>';
+// The apps a factory names, and (for the rail) the ones no factory does.
+function _facApps(f) { const want = (f.apps || []).map(a => String(a).trim().toLowerCase()); return (_fac.links || []).filter(l => want.includes(String(l.title || '').trim().toLowerCase())); }
+function _facLoose() { const taken = new Set(_fac.list.flatMap(f => _facApps(f)).map(l => l.id)); return (_fac.links || []).filter(l => l.kind === 'internal' && l.port && !taken.has(l.id)); }
+function _facAppOpen(id) { switchView('pages'); if (typeof _pubOpenInternal === 'function') _pubOpenInternal(id); else location.hash = '#view=apps&open=' + id; }
+// The view fills the window from where it starts, so the box to type in is at the bottom edge on a
+// phone too, where the page itself is what scrolls.
+function _facFit() {
+  const root = _facRoot();
+  if (root && root.offsetParent !== null) root.style.setProperty('--fac-top', Math.max(0, Math.round(root.getBoundingClientRect().top + window.scrollY)) + 'px');
 }
+window.addEventListener('resize', _facFit);
+function _facShell(main, cls) {
+  const root = _facRoot();
+  root.innerHTML = `<div class="fac-shell ${cls}">${_facRailHtml()}<div class="fac-main">${main}</div></div>`;
+  _facFit();
+}
+function _facComposer(ph, send, extra) {
+  return `<div class="fac-composer"><textarea class="input" id="fac-ask-input" rows="1" placeholder="${esc(ph)}" aria-label="${esc(ph)}"
+      oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,180)+'px'"
+      onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();${send}}"></textarea>
+    <div class="fac-ask-row">${extra || ''}<button class="btn primary" onclick="${send}">Send</button></div></div>`;
+}
+function _facHome() { _fac.open = null; _facRenderHome(); }
+// Nothing open: one question, one box, and the ready-made factories.
+function _facRenderHome() {
+  _facLiveStop();
+  _fac.home = true;
+  const draft = (document.getElementById('fac-ask-input') || {}).value || '';
+  _facShell(`<div class="fac-home"><h1>What should we work on?</h1>
+    <p class="ui-help">Say what you want done. It gets its own worker and folder, and it keeps going until it's done or needs you.</p>
+    ${_facComposer('Ask for anything…', '_facAskNew()', '<span class="ui-help fac-grow">You see everything before it goes to anyone outside.</span>')}
+    <h2>Or start with one that's ready</h2><div class="fac-grid">${FACTORY_TEMPLATES.map(t => `<div class="fac-card fac-template" data-template="${esc(t.id)}">
+      <b>${esc(t.name)}</b><span class="fac-card-line ui-help">${esc(t.pitch)}</span>
+      <button class="btn" onclick="_facStart('${escJs(t.id)}')" aria-label="Start ${esc(t.name)}">Start</button></div>`).join('')}</div></div>`, 'fac-at-home' + (_fac.list.length ? ' fac-has' : ''));
+  if (draft) document.getElementById('fac-ask-input').value = draft;
+}
+function _facRenderGallery() { _facHome(); }
 
+// A request with no factory open becomes one: named by its first words, run when asked.
+async function _facAskNew() {
+  const input = document.getElementById('fac-ask-input');
+  const text = (input && input.value || '').trim();
+  if (!text) { if (input) input.focus(); return; }
+  const first = text.split(/(?<=[.!?])\s|\n/)[0].replace(/[.!?]+$/, '');
+  const name = first.length > 48 ? first.slice(0, 48).replace(/\s+\S*$/, '') + '…' : first;
+  input.disabled = true;
+  const ok = await _facMake({ id: '', name, pitch: first, rhythm: 'on request', sources: 'Anything you add',
+    brief: text + '\n\nYou are the one worker for this request, talking with a person who is not technical. Answer in plain words. Put any file you make in outputs/. If you need something only they have, ask one plain question on a needsyou card and say it in your reply. Send nothing to anyone outside the company without their OK.' }, name);
+  if (!ok) { input.disabled = false; return; }
+  input.value = '';
+}
 // Create a factory from a template: its folders and record, one lead worker
 // in its group, and the schedule for its rhythm.
 async function _facStart(templateId) {
@@ -93987,6 +94115,9 @@ async function _facStart(templateId) {
   if (!t) return;
   const name = await showPrompt('Name this factory', t.name, t.name);
   if (name == null || !String(name).trim()) return;
+  if (await _facMake(t, String(name).trim())) showToast(String(name).trim() + ' is set up');
+}
+async function _facMake(t, name) {
   // A name is free when no factory and no worker already uses it: a worker
   // left from an earlier factory of the same name made the create fail half
   // way, with its folder made and no worker (2026-12-16 walkthrough).
@@ -93997,14 +94128,15 @@ async function _facStart(templateId) {
   const dir = FACTORY_ROOT + '/' + id;
   const lead = id + '-lead';
   const rhythm = FACTORY_RHYTHMS.find(r => r.id === t.rhythm) || FACTORY_RHYTHMS[4];
-  showToast('Setting up ' + name + '…');
+  showToast('Setting up…');
   try {
     for (const p of [dir, dir + '/outputs', dir + '/sources']) await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: p }) });
-    const meta = { name: String(name).trim(), template: t.id, rhythm: rhythm.id, approvals: 'hold', sources: t.sources,
+    const meta = { name, template: t.id, rhythm: rhythm.id, approvals: 'hold', sources: t.sources,
       workers: [lead], lead, schedule: null, created: new Date().toISOString() };
+    if (!t.id) meta.request = t.brief.split('\n\nYou are the one worker')[0];
     await _facJson('/api/sessions', { method: 'POST', body: JSON.stringify({
-      name: lead, dir, tags: [id], desc: meta.name + ': ' + t.pitch, creator: 'factory:' + id,
-      prompt: t.brief + ' Your folder is ' + dir + '. Start by reading sources/ and saying in one line what you need.' }) });
+      name: lead, dir, tags: [id], desc: name + ': ' + t.pitch, creator: 'factory:' + id,
+      prompt: t.brief + ' Your folder is ' + dir + '.' + (t.id ? ' Start by reading sources/ and saying in one line what you need.' : '') }) });
     // Its asks live on its board (the factory page's Needs you), and a new
     // worker starts with the board off.
     await _facJson('/api/sessions/' + encodeURIComponent(lead) + '/config', { method: 'PATCH',
@@ -94014,82 +94146,234 @@ async function _facStart(templateId) {
       meta.schedule = (s && (s.id || (s.schedule && s.schedule.id))) || null;
     }
     await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
-    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_created', template: t.id, measured: true, n_considered: 1 });
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_created', template: t.id || 'request', measured: true, n_considered: 1 });
   } catch (e) {
     // Nothing half made is left looking like a factory: without its record
     // the folder is not listed, and the worker made so far is removed.
     showToast('Not set up: ' + e.message);
     _facJson('/api/sessions/' + encodeURIComponent(lead), { method: 'DELETE' }).catch(() => {});
-    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_create_failed', template: t.id, error: String(e.message).slice(0, 160), measured: true, n_considered: 1 });
-    return;
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_create_failed', template: t.id || 'request', error: String(e.message).slice(0, 160), measured: true, n_considered: 1 });
+    return false;
   }
   await _facLoad();
   _facOpen(id);
-  showToast(String(name).trim() + ' is set up');
+  return true;
 }
 
-// One factory: what needs you, what it produced, ask it, and its settings.
+// One factory: the conversation, and beside it what needs you, what it made, what it reads and its settings.
 async function _facOpen(id) {
-  _fac.open = id;
+  _fac.open = id; _fac.home = false;
   if (!_fac.loaded) await _facLoad();
   const f = _fac.list.find(x => x.id === id);
-  const root = document.getElementById('factories-view');
   if (!f) { _fac.open = null; _facRenderHome(); return; }
-  const asks = _facAsks(f);
-  const outs = f.outputs.slice(0, 8);
+  const root = _facRoot();
+  const same = root.querySelector('.fac-page[data-factory="' + CSS.escape(f.id) + '"]');
   // A redraw (a background refresh, files arriving) keeps what the person
   // had open: Settings snapped shut under them while they used it.
-  const settingsOpen = !!(root.querySelector('.fac-page[data-factory="' + CSS.escape(f.id) + '"] .fac-settings') || {}).open;
-  const askDraft = (document.getElementById('fac-ask-input') || {}).value || '';
-  root.innerHTML = `<div class="fac-wrap fac-page" data-factory="${esc(f.id)}">
-    <div class="fac-head"><button class="btn" onclick="_fac.open=null;_facRenderHome()" aria-label="All factories">‹</button>
-      <h1>${esc(f.name)}</h1><span class="fac-pill">${esc(_facRunning(f))}</span></div>
-    <section class="fac-sec"><h2>Needs you</h2>${asks.length ? '<ul class="fac-list">' + asks.map(i =>
-      `<li><button class="fac-row" onclick="_openIssue('${escJs(i.id)}')">${esc(i.ask_question || i.title)}</button></li>`).join('') + '</ul>'
-      : '<p class="ui-help">Nothing right now.</p>'}</section>
-    <section class="fac-sec"><h2>Latest results</h2>${outs.length ? '<ul class="fac-list">' + outs.map(o =>
-      `<li><button class="fac-row" onclick="openFilePreview('${escJs(f.dir + '/outputs/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>'
-      : '<p class="ui-help">No results yet. They appear here after its first run.</p>'}</section>
-    <section class="fac-sec"><h2>What it reads</h2>
-      ${(f.inputs || []).length ? '<ul class="fac-list">' + f.inputs.slice(0, 6).map(o =>
-        `<li><button class="fac-row" onclick="openFilePreview('${escJs(f.dir + '/sources/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>'
-        : '<p class="ui-help">' + esc(f.sources || 'Nothing yet.') + '</p>'}
-      <input type="file" id="fac-add-input" multiple hidden onchange="_facAddFiles('${escJs(f.id)}', this.files); this.value=''">
-      <button class="btn" onclick="document.getElementById('fac-add-input').click()">Add files</button></section>
-    <section class="fac-sec"><h2>Ask</h2><div class="fac-ask-row">
-      <input class="input" id="fac-ask-input" placeholder="Ask this factory for something…" aria-label="Ask this factory">
-      <button class="btn primary" onclick="_facAsk('${escJs(f.id)}')">Send</button></div></section>
-    <details class="fac-sec fac-settings"${settingsOpen ? ' open' : ''} ontoggle="if(this.open)_facTeamRender('${escJs(f.id)}')"><summary>Settings</summary>
-      <label class="fac-field">Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
-        ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
-      <label class="fac-field">Messages to anyone outside <select class="input" id="fac-approvals" onchange="_facSet('${escJs(f.id)}', 'approvals', this.value)">
-        <option value="hold"${f.approvals !== 'never' ? ' selected' : ''}>Wait for my OK</option>
-        <option value="never"${f.approvals === 'never' ? ' selected' : ''}>Never send any</option></select></label>
-      <label class="fac-field">It reads <input class="input" id="fac-sources" value="${esc(f.sources || '')}" onchange="_facSet('${escJs(f.id)}', 'sources', this.value)"></label>
-      <div class="fac-field"><span>Who works on it</span><div id="fac-team" class="fac-team"></div></div>
-      <div class="fac-field"><span>When it runs</span><div id="fac-scheds" class="fac-team"></div></div>
-    </details></div>`;
-  if (askDraft) { const ai = document.getElementById('fac-ask-input'); if (ai) ai.value = askDraft; }
+  const settingsOpen = !!(same && (same.querySelector('.fac-settings') || {}).open);
+  const sideOpen = !!(same && same.classList.contains('fac-side-open'));
+  // Closed for someone who wants the result, open for someone who tweaks the parts.
+  const insideOpen = same ? !!(same.querySelector('.fac-inside') || {}).open : ['builder', 'everything'].includes(_viewPresetOf(_viewNow()));
+  const old = document.getElementById('fac-ask-input');
+  const askDraft = same && old ? old.value : '', focused = same && document.activeElement === old;
+  const talk = same && document.getElementById('fac-talk'), talkHtml = talk ? talk.innerHTML : '', top = talk ? talk.scrollTop : 0;
+  _facShell(`<div class="fac-page${sideOpen ? ' fac-side-open' : ''}" data-factory="${esc(f.id)}">
+    <div class="fac-chat"><div class="fac-head"><button class="btn fac-back" onclick="_facHome()" aria-label="All factories">‹</button>
+      <h1>${esc(f.name)}</h1><span class="fac-pill" id="fac-state">${esc(_facRunning(f))}</span>
+      <button class="btn" onclick="_facRun('${escJs(f.id)}')">Run now</button>
+      <button class="btn fac-side-btn" onclick="this.closest('.fac-page').classList.toggle('fac-side-open')">Details</button></div>
+      <div class="fac-talk" id="fac-talk" aria-live="polite">${talkHtml || '<p class="ui-help">Loading the conversation…</p>'}</div>
+      ${_facComposer('Ask this factory for something…', `_facAsk('${escJs(f.id)}')`, `<button class="btn" onclick="document.getElementById('fac-add-input').click()">Add files</button>
+        ${f.rhythm ? '' : '<span class="fac-grow"></span>'}<label class="fac-grow fac-runs"${f.rhythm ? '' : ' hidden'}>Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
+        ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>`)}
+      <input type="file" id="fac-add-input" multiple hidden onchange="_facAddFiles('${escJs(f.id)}', this.files); this.value=''"></div>
+    <aside class="fac-side" aria-label="Details">
+      ${_facApps(f).length ? `<section class="fac-sec fac-open">${_facApps(f).map(a => `<button class="btn" onclick="_facAppOpen('${escJs(a.id)}')">Open ${esc(a.title || 'the app')}</button>`).join('')}</section>` : ''}
+      <section class="fac-sec"><h2>Needs you</h2><div id="fac-needs"></div></section>
+      <section class="fac-sec"><h2>Latest results</h2><div id="fac-results"></div></section>
+      <section class="fac-sec"><h2>What it reads</h2><div id="fac-reads"></div></section>
+      <details class="fac-sec fac-inside"${insideOpen ? ' open' : ''} ontoggle="if(this.open)_facInside('${escJs(f.id)}')"><summary>What's inside</summary><div id="fac-inside"><p class="ui-help">Loading…</p></div></details>
+      <details class="fac-sec fac-settings"${settingsOpen ? ' open' : ''} ontoggle="if(this.open)_facTeamRender('${escJs(f.id)}')"><summary>Settings</summary>
+        <label class="fac-field">Messages to anyone outside <select class="input" id="fac-approvals" onchange="_facSet('${escJs(f.id)}', 'approvals', this.value)">
+          <option value="hold"${f.approvals !== 'never' ? ' selected' : ''}>Wait for my OK</option>
+          <option value="never"${f.approvals === 'never' ? ' selected' : ''}>Never send any</option></select></label>
+        <label class="fac-field">It reads <input class="input" id="fac-sources" value="${esc(f.sources || '')}" onchange="_facSet('${escJs(f.id)}', 'sources', this.value)"></label>
+        <div class="fac-field"><span>Who works on it</span><div id="fac-team" class="fac-team"></div></div>
+        <div class="fac-field"><span>When it runs</span><div id="fac-scheds" class="fac-team"></div></div>
+        <button class="btn" onclick="_viewOpen()">Customize your view</button>
+      </details></aside></div>`, 'fac-in');
+  const inp = document.getElementById('fac-ask-input');
+  if (askDraft) inp.value = askDraft;
+  if (focused) inp.focus({ preventScroll: true });
+  if (talkHtml) document.getElementById('fac-talk').scrollTop = top;
+  _facSideRender(f);
   // Drawn already open, Settings fires no toggle: fill its team and schedules
   // here, or a background redraw left them empty (land review F1/F3).
   if (settingsOpen) _facTeamRender(f.id);
-  if (_facRunning(f) === 'Setting up') _facSettle(f.id);
+  if (insideOpen) _facInside(f.id);
+  _facLiveStart(f.id);
 }
-// "Setting up" is drawn from the page's worker list, which can lag a worker
-// made a moment ago. Ask the server until it lists one, then say so; before
-// this the page read "Setting up" until it was opened again.
-async function _facSettle(id) {
-  if (_fac.settling === id) return;
-  _fac.settling = id;
-  for (let i = 0; i < 40 && _fac.open === id && _fac.settling === id; i++) {
-    const f = _fac.list.find(x => x.id === id);
-    const pill = document.querySelector('.fac-page[data-factory="' + CSS.escape(id) + '"] .fac-pill');
-    if (!f || !pill) break;
-    const all = await _facWorkers(), label = _facRunning(f, all);
-    if (label !== 'Setting up') { if (pill.isConnected) { pill.textContent = label; break; } continue; }
-    await new Promise(r => setTimeout(r, 1500));
+function _facFileRows(f, dir, list) {
+  return '<ul class="fac-list">' + list.map(o => `<li><button class="fac-row" onclick="openFilePreview('${escJs(_facDirs(f)[dir] + '/' + o.name)}')">${esc(o.name)}<span class="ui-help"> · ${esc(_facAgo(o.modified))}</span></button></li>`).join('') + '</ul>';
+}
+// Every part a factory is made of, each opening where that part is read and changed. Nothing here
+// is a copy: an app, a folder, a worker, a schedule and a task are the same ones their own tabs show.
+async function _facInside(id) {
+  const f = _fac.list.find(x => x.id === id), el = () => _fac.open === id && document.getElementById('fac-inside');
+  if (!f || !el()) return;
+  const mine = new Set(f.workers || []);
+  let scheds = [], cards = [];
+  try {
+    const [s, ...b] = await Promise.all([_facJson('/api/schedules'), ...[...mine].map(w => _facJson('/api/board?session=' + encodeURIComponent(w)).catch(() => []))]);
+    scheds = (Array.isArray(s) ? s : s.schedules || []).filter(x => mine.has(x.session));
+    cards = b.flat().filter(i => i && !i.archived && !i.deleted && !['done', 'verified', 'discarded'].includes(i.status));
+  } catch (e) { console.warn('[factories] parts not all read', e); }
+  if (!el()) return;
+  const st = n => (typeof sessions !== 'undefined' ? sessions : []).find(x => x.name === n) || {};
+  const row = (label, note, go) => `<li><button class="fac-row" onclick="${go}">${esc(label)}${note ? `<span class="ui-help"> · ${esc(note)}</span>` : ''}</button></li>`;
+  const part = (title, rows) => rows.length ? `<h3>${title}</h3><ul class="fac-list">${rows.join('')}</ul>` : '';
+  const d = _facDirs(f), name = p => p.split('/').filter(Boolean).pop();
+  const html = part('Apps', _facApps(f).map(a => row(a.title || 'App', a.kind === 'internal' ? 'inside amux' : 'has a link', `_facAppOpen('${escJs(a.id)}')`)))
+    + part('Files', [row(f.results ? name(f.results) : 'Results', 'what it makes', `openExplore('${escJs(d.outputs)}')`), row(f.reads ? name(f.reads) : 'Sources', 'what it reads', `openExplore('${escJs(d.sources)}')`)])
+    + part('Workers', [...mine].map(w => row(w, String(st(w).desc || '').split(': ')[0], `openPeek('${escJs(w)}')`)))
+    + part('When it runs', scheds.map(x => row(x.title || x.id, x.enabled === 0 || x.enabled === false ? 'off' : (x.schedule_expr || ''), `switchView('scheduler');openSchedDetail('${escJs(x.id)}')`)))
+    + part('Tasks', cards.slice(0, 6).map(i => row(i.title, i.status === 'needsyou' ? 'needs you' : i.status, `_openIssue('${escJs(i.id)}')`)))
+    + part('Log', [...mine].slice(0, 4).map(w => row('Everything ' + w + ' was asked and said', '', `openPeek('${escJs(w)}');setPeekTab('messages')`)));
+  if (el()._h !== html) { el()._h = html; el().innerHTML = html; }
+}
+function _facSideRender(f) {
+  const put = (id, html) => { const el = document.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
+  const asks = _facAsks(f);
+  put('fac-needs', asks.length ? '<ul class="fac-list">' + asks.map(i => `<li><button class="fac-row" onclick="_openIssue('${escJs(i.id)}')">${esc(i.ask_question || i.title)}</button></li>`).join('') + '</ul>' : '<p class="ui-help">Nothing right now.</p>');
+  const line = document.querySelector(`.fac-rail .fac-card[data-factory="${CSS.escape(f.id)}"] .fac-card-line`), o = f.outputs[0];
+  if (line && o) { const t = o.name + ' · ' + _facAgo(o.modified); if (line.textContent !== t) line.textContent = t; }
+  put('fac-results', f.outputs.length ? _facFileRows(f, 'outputs', f.outputs.slice(0, 8)) : '<p class="ui-help">No results yet. They appear here after its first run.</p>');
+  put('fac-reads', (f.inputs || []).length ? _facFileRows(f, 'sources', f.inputs.slice(0, 8)) : '<p class="ui-help">' + esc(f.sources || 'Nothing yet.') + '</p>');
+}
+
+// ── The conversation, kept current while it is on screen ──
+function _facLiveStop() { clearTimeout(_fac.timer); _fac.timer = null; _fac.seq++; }
+function _facLiveStart(id) { _facLiveStop(); _facLive(id, _fac.seq); }
+async function _facLive(id, seq) {
+  const f = _fac.list.find(x => x.id === id);
+  const here = () => f && _fac.open === id && seq === _fac.seq && activeView === 'factories' && document.getElementById('fac-talk');
+  if (!here()) return;
+  let busy = false;
+  try {
+    const w = encodeURIComponent(f.lead);
+    const [rows, st, outs, ins, ...cards] = await Promise.all([
+      _facJson('/api/history?session=' + w + '&limit=40'), _facJson('/api/sessions/' + w).catch(() => ({})),
+      _facList(_facDirs(f).outputs), _facList(_facDirs(f).sources),
+      // From the server, not the page's board copy: a board the page has not loaded reads "Nothing".
+      ...(f.workers || []).map(x => _facJson('/api/board?status=needsyou&session=' + encodeURIComponent(x)).catch(() => []))]);
+    if (!here()) return;
+    const shown = e => !e.name.startsWith('.');
+    f.outputs = outs.filter(e => shown(e) && !e.dir).sort((a, b) => (b.modified || 0) - (a.modified || 0));
+    f.inputs = ins.filter(e => shown(e) && !e.dir);
+    f.asks = cards.flat().filter(i => i && i.status === 'needsyou' && !i.archived && !i.deleted);
+    const msgs = (Array.isArray(rows) ? rows : rows.items || rows.history || []).filter(m => ['human', 'schedule'].includes(m.kind)).sort((a, b) => a.ts - b.ts).slice(-12);
+    await Promise.all(msgs.slice(-6).map(async m => {
+      const have = _fac.replies[m.id];
+      if (have && have.done) return;
+      try {
+        const r = await _facJson('/api/history/' + m.id + '/reply');
+        _fac.replies[m.id] = { text: r.found ? r.text : '', at: r.at, done: !!(r.found && r.ended) };
+      } catch (e) { if (!have) _fac.replies[m.id] = { text: '', done: false }; }
+    }));
+    if (!here()) return;
+    const last = msgs[msgs.length - 1], lr = last && _fac.replies[last.id];
+    const working = ['active', 'working'].includes(st.status);
+    busy = working || !!(st.running !== false && last && !(lr && lr.text) && Date.now() - last.ts < 600000);
+    const limited = st.credit_limited;
+    const pill = document.getElementById('fac-state');
+    if (pill) { const t = limited ? 'Paused' : busy ? 'Working' : st.running === false ? 'Stopped' : f.asks.length ? 'Needs you' : 'Ready'; if (pill.textContent !== t) pill.textContent = t; pill.classList.toggle('on', t === 'Working'); }
+    _facTalkRender(f, msgs, { busy, limited, stopped: st.running === false });
+    _facSideRender(f);
+  } catch (e) { console.warn('[factories] conversation not refreshed', e); }
+  if (here()) _fac.timer = setTimeout(() => _facLive(id, seq), busy ? 2500 : 8000);
+}
+// What a message looks like to a person: the set-up brief is the factory's purpose, not their words.
+function _facSaid(f, m) {
+  const t = String(m.text || '').trim();
+  if (m.kind === 'schedule') return { sys: 'Started its run on schedule' };
+  const tpl = FACTORY_TEMPLATES.find(x => x.id === f.template);
+  if (tpl && t.startsWith(tpl.brief.slice(0, 40))) return { sys: f.name + ' was set up' };
+  if (f.request && t.startsWith(f.request.slice(0, 60))) return { me: f.request };
+  if (/^New files are in sources\/: /.test(t)) return { me: 'Added ' + t.slice(27).split('. Read them')[0] };
+  if (/^Run now\. /.test(t)) return { me: 'Run now' };
+  // What an app hands its worker: a line saying so, with the words that started it.
+  const req = /^((?:Change request|Question|Unit email|New tenant email,? message) #\d+)[\s\S]*?(?:\n\n|---\n)([\s\S]+?)(?:\n\n|\n---|$)/.exec(t);
+  if (req) return { sys: req[1].replace(/,? message/, '') + ', from the app: “' + (req[2].length > 110 ? req[2].slice(0, 110) + '…' : req[2]) + '”' };
+  return { me: t.replace(/^\[[^\]]{3,40}\]\s*/, '') };
+}
+function _facTalkRender(f, msgs, st) {
+  const el = document.getElementById('fac-talk');
+  if (!el) return;
+  const tpl = FACTORY_TEMPLATES.find(x => x.id === f.template);
+  let html = msgs.map(m => {
+    const s = _facSaid(f, m), r = _fac.replies[m.id];
+    return (s.sys ? `<p class="fac-sys">${esc(s.sys)} · ${esc(_facAgo(m.ts / 1000))}</p>` : `<div class="fac-msg fac-me">${esc(s.me)}</div>`)
+      + (r && r.text ? `<div class="fac-msg fac-it">${renderMarkdown(r.text, f.dir)}</div>` : '');
+  }).join('') || (f.about ? `<div class="fac-msg fac-it"><p>${esc(f.about)}</p><p class="ui-help">Ask it anything, or open its app.</p></div>` : '<p class="fac-sys">Setting up…</p>');
+  if (!(f.inputs || []).length && tpl && !st.busy) html += `<div class="fac-step"><b>Give it something to read</b><p>It needs ${esc(tpl.needs || tpl.sources.toLowerCase())}.</p>
+    <div class="fac-btns"><button class="btn primary" onclick="document.getElementById('fac-add-input').click()">Add my files</button><button class="btn" onclick="_facSamples('${escJs(f.id)}', this)">Try it with sample files</button></div></div>`;
+  else if (f.asks.length && !st.busy) html += f.asks.slice(0, 3).map(i => `<div class="fac-step"><b>${esc(i.ask_question || i.title)}</b>${i.ask_unblocks ? `<p>${esc(i.ask_unblocks)}</p>` : ''}
+    <div class="fac-btns"><button class="btn primary" onclick="_facAnswer('${escJs(i.id)}')">Answer</button><button class="btn" onclick="_openIssue('${escJs(i.id)}')">See more</button></div></div>`).join('');
+  const fresh = f.outputs.filter(o => msgs.length && o.modified * 1000 > msgs[msgs.length - 1].ts - 1000).slice(0, 4);
+  if (fresh.length) html += '<div class="fac-made"><p class="fac-sys">New results</p>' + _facFileRows(f, 'outputs', fresh) + '</div>';
+  if (st.limited) html += '<p class="fac-sys fac-warn">Out of AI usage for now. It picks up by itself when more is available.</p>';
+  else if (st.busy) html += '<p class="fac-working"><span class="fac-dot"></span> Working on it…</p>';
+  else if (st.stopped) html += `<p class="fac-sys fac-warn">This factory is stopped. <button class="btn" onclick="_facWake('${escJs(f.id)}')">Start it</button></p>`;
+  if (el._h === html) return;
+  const stick = !el._h || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  el._h = html; el.innerHTML = html;
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+function _facAnswer(cardId) {
+  const f = _fac.list.find(x => x.id === _fac.open), i = f && (f.asks || []).find(x => x.id === cardId);
+  const inp = document.getElementById('fac-ask-input');
+  if (!inp) return;
+  inp.placeholder = i ? 'Your answer: ' + (i.ask_question || i.title) : inp.placeholder;
+  inp.dataset.card = cardId;
+  inp.focus();
+}
+async function _facWake(id) {
+  const f = _fac.list.find(x => x.id === id);
+  try { await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/start', { method: 'POST', body: '{}' }); showToast('Starting…'); } catch (e) { showToast('Not started: ' + e.message); }
+  _facLiveStart(id);
+}
+// Say something to a factory's worker, and show it at once.
+async function _facSay(f, text) {
+  await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text, record_history: true }) });
+  if (_fac.open === f.id) {
+    const el = document.getElementById('fac-talk');
+    if (el) {
+      el.insertAdjacentHTML('beforeend', `<div class="fac-msg fac-me">${esc(_facSaid(f, { kind: 'human', text }).me || text)}</div><p class="fac-working"><span class="fac-dot"></span> Working on it…</p>`);
+      el._h = ''; el.scrollTop = el.scrollHeight;
+    }
+    _facLiveStop(); const seq = _fac.seq; _fac.timer = setTimeout(() => _facLive(f.id, seq), 1200);
   }
-  if (_fac.settling === id) _fac.settling = null;
+}
+async function _facRun(id) {
+  const f = _fac.list.find(x => x.id === id);
+  if (!f) return;
+  try { await _facSay(f, (f.about && !f.template) ? 'Run now. Do your usual job once, then tell me in a few plain sentences what you found. Ask me one question if you need something.' : 'Run now. Read sources/, write the results to outputs/, and tell me in a few plain sentences what you found. Ask me one question if you need something.'); }
+  catch (e) { showToast('Not started: ' + e.message); }
+}
+// The template's sample files, so the first run shows what it does before anyone finds their own.
+async function _facSamples(id, btn) {
+  const f = _fac.list.find(x => x.id === id), t = f && FACTORY_TEMPLATES.find(x => x.id === f.template);
+  if (!t) return;
+  if (btn) btn.disabled = true;
+  try {
+    for (const [name, content] of Object.entries(t.samples || {})) await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/sources/' + name, content }) });
+    window._clientDebug && window._clientDebug('factory', { verdict: 'factory_samples_added', template: t.id, measured: true, n_considered: Object.keys(t.samples || {}).length });
+    await _facSay(f, 'New files are in sources/: ' + Object.keys(t.samples).join(', ') + '. Read them and update outputs/. They are made-up samples: do the whole job on them now, then tell me in a few plain sentences what you found.');
+  } catch (e) { showToast('Samples not added: ' + e.message); if (btn) btn.disabled = false; }
+}
+function _facRailRefresh() {
+  const nav = document.querySelector('#factories-view .fac-rail');
+  if (nav) nav.outerHTML = _facRailHtml();
 }
 
 // Files for the factory to read, uploaded into its sources folder with the
@@ -94124,11 +94408,8 @@ async function _facAddFiles(id, files) {
     return;
   }
   showToast('Added ' + names.length + ' file' + (names.length === 1 ? '' : 's') + ' for ' + f.name);
-  _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({
-    text: 'New files are in sources/: ' + names.slice(0, 10).join(', ') + '. Read them and update outputs/.', record_history: true }) })
+  _facSay(f, 'New files are in sources/: ' + names.slice(0, 10).join(', ') + '. Read them and update outputs/. Then tell me in a few plain sentences what you found.')
     .catch(e => console.warn('[factories] could not tell the worker about new files', e));
-  await _facLoad();
-  if (_fac.open === id) _facOpen(id);
 }
 // THE FACTORY OWNS ITS PART OF AMUX (owner, 2026-12-16: "gradually
 // reorganizing the amux environment around the usage of the factory ...
@@ -94199,7 +94480,7 @@ async function _facSchedRemove(id, schedId) {
 }
 async function _facSaveMeta(f) {
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks;
   await _facJson('/api/file', { method: 'PUT', body: JSON.stringify({ path: f.dir + '/factory.json', content: JSON.stringify(meta, null, 2) + '\n' }) });
 }
 async function _facAsk(id) {
@@ -94207,11 +94488,12 @@ async function _facAsk(id) {
   const input = document.getElementById('fac-ask-input');
   const text = (input && input.value || '').trim();
   if (!f || !text) return;
+  const ask = input.dataset.card && (f.asks || []).find(x => x.id === input.dataset.card);
+  input.value = ''; input.style.height = '';
   try {
-    await _facJson('/api/sessions/' + encodeURIComponent(f.lead) + '/send', { method: 'POST', body: JSON.stringify({ text, record_history: true }) });
-    input.value = '';
-    showToast('Sent to ' + f.name);
-  } catch (e) { showToast('Not sent: ' + e.message); }
+    await _facSay(f, ask ? 'My answer to "' + (ask.ask_question || ask.title) + '" (' + ask.id + '): ' + text : text);
+    delete input.dataset.card; input.placeholder = 'Ask this factory for something…';
+  } catch (e) { input.value = text; showToast('Not sent: ' + e.message); }
 }
 
 // A setting changes the factory's record, and the rhythm its schedule.
@@ -94219,7 +94501,7 @@ async function _facSet(id, key, value) {
   const f = _fac.list.find(x => x.id === id);
   if (!f) return;
   const meta = Object.assign({}, f);
-  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs;
+  delete meta.id; delete meta.dir; delete meta.outputs; delete meta.inputs; delete meta.asks;
   meta[key] = value;
   try {
     if (key === 'rhythm') {

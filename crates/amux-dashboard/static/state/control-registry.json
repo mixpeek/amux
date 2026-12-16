@@ -2646,6 +2646,18 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
+    "_facAppOpen": {
+      "kind": "command._facAppOpen",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facAskNew": {
+      "kind": "command._facAskNew",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
     "_facEnter": {
       "kind": "command._facEnter",
       "feedback_required": true,
@@ -2654,6 +2666,12 @@
     },
     "_facLoad": {
       "kind": "command._facLoad",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_facMake": {
+      "kind": "command._facMake",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -4424,12 +4442,6 @@
     },
     "_mlSignedIn": {
       "kind": "command._mlSignedIn",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_moreChoose": {
-      "kind": "command._moreChoose",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"
@@ -7170,12 +7182,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_tabsShowAll": {
-      "kind": "command._tabsShowAll",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_tabsShownSave": {
       "kind": "command._tabsShownSave",
       "feedback_required": true,
@@ -7538,6 +7544,60 @@
     },
     "_vaultSecretSave": {
       "kind": "command._vaultSecretSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewApply": {
+      "kind": "command._viewApply",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewFromPrefs": {
+      "kind": "command._viewFromPrefs",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewLand": {
+      "kind": "command._viewLand",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewLook": {
+      "kind": "command._viewLook",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewPreset": {
+      "kind": "command._viewPreset",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewReload": {
+      "kind": "command._viewReload",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewSave": {
+      "kind": "command._viewSave",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewToggle": {
+      "kind": "command._viewToggle",
+      "feedback_required": true,
+      "target": "control-or-request",
+      "queue_policy": "transport-declared"
+    },
+    "_viewYamlRun": {
+      "kind": "command._viewYamlRun",
       "feedback_required": true,
       "target": "control-or-request",
       "queue_policy": "transport-declared"

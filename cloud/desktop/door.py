@@ -58,7 +58,9 @@ import secrets
 import sys
 import threading
 import time
+import ssl
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -68,7 +70,6 @@ def tls_days_left(host):
     emails the operator when this falls under 14, weeks before customers would see an expired
     certificate (C9)."""
     import socket
-    import ssl
     host = host.split(":")[0].strip().lower()
     if not host or len(host) > 253 or not all(c.isalnum() or c in ".-" for c in host):
         return None
@@ -226,7 +227,6 @@ def fleet(path=None):
 
 
 def _amux(method, path, data=None, cookie=None, timeout=5, content_type="application/x-www-form-urlencoded"):
-    import ssl, urllib.request
     ctx = ssl.create_default_context()
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # loopback, self-signed
     req = urllib.request.Request(AMUX + path, data=data, method=method)
@@ -1124,59 +1124,105 @@ def next_from_cookie(header):
     return ""
 
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8">
+# The sign-in page is the first thing a customer sees (owner, 2026-12-16: "make the sign in / login
+# screen more presentable"): light, with the server's own name, line, color and logo from Settings >
+# Branding (or the environment YAML's `view:`), and only the fields this person needs.
+PAGE_TOP = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Sign in to amux</title>
+<meta name="theme-color" content="#f4f5f6"><title>%(title)s</title>
 <style>
-body{margin:0;font:16px -apple-system,system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:flex;min-height:100vh;align-items:center;justify-content:center}
-form{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:28px;width:min(340px,90vw)}
-h1{font-size:20px;margin:0 0 4px}p{color:#8b949e;font-size:13px;margin:0 0 18px}
-label{display:block;font-size:13px;color:#8b949e;margin:12px 0 4px}
-input{width:100%%;box-sizing:border-box;min-height:44px;padding:10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-size:16px}
-button{margin-top:18px;width:100%%;min-height:44px;border:0;border-radius:8px;background:#58a6ff;color:#0d1117;font-weight:600;font-size:16px}
-.err{color:#f85149;font-size:13px;margin-top:10px}
-.note{color:#d29922;font-size:13px;margin:12px 0 0}.chk{display:flex;gap:8px;align-items:flex-start;color:#8b949e;font-size:13px;margin-top:14px}
-.chk input{width:auto;min-height:0;margin-top:2px}
-</style></head><body>
-<form method="post" action="/_door/login">
-<h1>amux</h1><p>%(host)s</p>
-<label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" required value="%(user)s">
-<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
-<label for="c">Code from your authenticator app (if you set one up)</label><input id="c" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*">
-<input type="hidden" name="next" value="%(next)s">%(allow)s
-<button type="submit">Sign in</button>%(err)s
-</form></body></html>"""
+:root{--c:%(color)s;--on:%(on)s}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px max(20px,env(safe-area-inset-left)) max(24px,env(safe-area-inset-bottom));background:#f4f5f6;color:#1b1f23;font:16px/1.5 "IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+main{width:min(400px,100%%)}.brand{margin:0 0 24px}.brand img{display:block;max-width:220px;max-height:72px;margin:0 0 18px}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0;text-wrap:balance}.brand p{margin:6px 0 0;color:#57606a}
+form{background:#fff;border:1px solid #dfe2e6;border-radius:16px;padding:28px}
+label{display:block;font-weight:600;font-size:15px;margin:0 0 6px}.f{margin:0 0 18px}
+input:not([type=checkbox]){width:100%%;min-height:48px;padding:10px 14px;border:1px solid #c4c9cf;border-radius:10px;background:#fff;color:#1b1f23;font:inherit}
+input:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--c) 45%%,transparent);outline-offset:1px;border-color:var(--c)}
+button[type=submit]{width:100%%;min-height:50px;border:0;border-radius:10px;background:var(--c);color:var(--on);font:inherit;font-weight:600;cursor:pointer}
+button[type=submit]:hover{filter:brightness(.93)}button[type=submit][disabled]{opacity:.7;cursor:progress}
+.pw{position:relative}.pw input{padding-right:74px}.pw button{position:absolute;right:4px;top:4px;height:40px;min-width:60px;border:0;border-radius:8px;background:transparent;color:#57606a;font:inherit;font-size:15px;cursor:pointer}
+.err{margin:0 0 18px;padding:12px 14px;border-radius:10px;background:#fdecea;color:#93261b}.note{margin:0 0 18px;padding:12px 14px;border-radius:10px;background:#fff5dc;color:#6b4e00;font-size:15px}
+.chk{display:flex;gap:10px;align-items:flex-start;font-weight:400;color:#57606a;margin:10px 0 0}.chk input{width:18px;height:18px;margin:3px 0 0;flex:none}
+details{margin:16px 0 0}summary{cursor:pointer;color:#57606a;font-size:15px;min-height:32px;display:flex;align-items:center;border-radius:6px}
+.foot{margin:18px 0 0;color:#57606a;font-size:14px;overflow-wrap:anywhere}
+</style></head><body><main><div class="brand">%(logo)s<h1>%(name)s</h1><p>%(line)s</p></div>
+"""
+PAGE_END = """</main><script>
+var p=document.getElementById('p'),s=document.getElementById('show');
+if(s)s.onclick=function(){var t=p.type==='password';p.type=t?'text':'password';s.textContent=t?'Hide':'Show';s.setAttribute('aria-pressed',t);p.focus()};
+document.querySelector('form').addEventListener('submit',function(){var b=this.querySelector('[type=submit]');setTimeout(function(){b.disabled=true;b.textContent=b.dataset.busy},0);setTimeout(function(){b.disabled=false;b.textContent=b.dataset.idle},12000)});
+</script></body></html>"""
+PASSWORD = """<div class="f"><label for="p">%s</label><div class="pw"><input id="p" name="password" type="password" %s required><button type="button" id="show" aria-pressed="false">Show</button></div></div>
+"""
+PAGE = PAGE_TOP + """<form method="post" action="/_door/login">%(err)s%(note)s
+<div class="f"><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="%(user)s"%(focus)s></div>
+""" + PASSWORD % ("Password", 'autocomplete="current-password"') + """%(code)s<input type="hidden" name="next" value="%(next)s">
+<button type="submit" data-idle="Sign in" data-busy="Signing in…">Sign in</button>%(lock)s
+</form><p class="foot">%(host)s</p>
+""" + PAGE_END
+CODE_FIELD = """<div class="f"><label for="c">Code from your authenticator app</label><input id="c" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*" placeholder="If you set one up"></div>
+"""
+JOIN_PAGE = PAGE_TOP + """<form method="post" action="/_door/join">%(err)s
+<div class="f"><label for="u">Your email</label><input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="%(user)s"></div>
+""" + PASSWORD % ("Choose a password", 'autocomplete="new-password" minlength="10"') + """<div class="f"><label for="p2">Password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" required></div>
+<input type="hidden" name="invite" value="%(next)s">
+<button type="submit" data-idle="Join" data-busy="Joining…">Join</button>
+</form><p class="foot">%(host)s</p>
+""" + PAGE_END
 
-JOIN_PAGE = PAGE.replace('<form method="post" action="/_door/login">', '<form method="post" action="/_door/join">').replace(
-    "<title>Sign in to amux</title>", "<title>Join amux</title>").replace(
-    '<h1>amux</h1><p>%(host)s</p>', '<h1>Join %(host)s</h1><p>You were invited to this amux server. Choose the password you will sign in with.</p>').replace(
-    '<label for="u">Username</label>', '<label for="u">Your email</label>').replace(
-    'autocomplete="current-password" required>', 'autocomplete="new-password" minlength="10" required>').replace(
-    # The join page has no code field; the password confirmation takes its place.
-    '<label for="c">Code from your authenticator app (if you set one up)</label><input id="c" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]*">\n',
-    '<label for="p2">Password again</label><input id="p2" name="password2" type="password" autocomplete="new-password" required>').replace(
-    '<input type="hidden" name="next" value="%(next)s">', '<input type="hidden" name="invite" value="%(next)s">').replace(
-    '<button type="submit">Sign in</button>', '<button type="submit">Join</button>').replace('%(allow)s', '')
+_brand = {"at": 0.0, "v": {}}
 
-# str.replace does nothing when its pattern is missing, so a change to PAGE's
-# markup would quietly drop a join-page field (land review, 2026-11-16).
-for _needle in ('action="/_door/join"', 'name="password2"', 'name="invite"', 'autocomplete="new-password" minlength="10"'):
-    if _needle not in JOIN_PAGE:
-        raise RuntimeError("door: JOIN_PAGE lost " + _needle + "; a PAGE markup change broke its replace chain")
+
+def brand_refresh():
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE   # loopback, amux's own certificate
+        with urllib.request.urlopen(AMUX + "/api/branding", timeout=3, context=ctx) as r:
+            d = json.loads(r.read(65536))
+        _brand["v"] = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        pass   # the last answer stands while amux restarts
+
+
+def brand():
+    """This server's name, line, color and logo, from amux (Settings > Branding). Refreshed off to
+    the side once a minute: a sign-in never waits on it, so it cannot make one answer slower than
+    another either."""
+    if time.time() - _brand["at"] > 60:
+        _brand["at"] = time.time()
+        threading.Thread(target=brand_refresh, daemon=True).start()
+    v = _brand["v"]
+    color = str(v.get("color") or "")
+    if not (len(color) == 7 and color[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in color[1:])):
+        color = "#0f7173"
+    r, g, b = (int(color[n:n + 2], 16) / 255 for n in (1, 3, 5))
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    logo = str(v.get("logo_url") or "")
+    return {"name": str(v.get("name") or "")[:80], "line": str(v.get("tagline") or "")[:120], "color": color,
+            "on": "#fff" if lum < 0.4 else "#1b1f23", "logo": logo if logo.startswith("/api/branding/") else ""}
+
+
+def brand_fields(title, name, line):
+    b = brand()
+    e = html.escape
+    return {"title": e(title % (b["name"] or "amux")), "name": e(name % (b["name"] or "amux")), "line": e(line or b["line"] or "Sign in to continue"),
+            "color": b["color"], "on": b["on"], "logo": '<img src="/_door/logo" alt="">' if b["logo"] else ""}
 
 
 ALLOW_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Address allowlist</title>
 <style>
-body{margin:0;font:15px -apple-system,system-ui,sans-serif;background:#0d1117;color:#e6edf3;padding:24px max(16px,env(safe-area-inset-left))}
-main{max-width:760px;margin:0 auto}h1{font-size:20px;margin:0 0 4px}p{color:#8b949e;margin:6px 0}
-table{width:100%%;border-collapse:collapse;margin:16px 0;font-size:14px}td{border-top:1px solid #30363d;padding:8px 6px;vertical-align:middle}
+body{margin:0;font:15px -apple-system,system-ui,sans-serif;background:#f4f5f6;color:#1b1f23;padding:24px max(16px,env(safe-area-inset-left))}
+main{max-width:760px;margin:0 auto}h1{font-size:20px;margin:0 0 4px}p{color:#57606a;margin:6px 0}
+table{width:100%%;border-collapse:collapse;margin:16px 0;font-size:14px}td{border-top:1px solid #dfe2e6;padding:8px 6px;vertical-align:middle}
 .wrap{overflow-x:auto}form.inline{display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0}
-input{min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-size:15px}
-button{min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#58a6ff;color:#0d1117;font-weight:600;font-size:14px}
-button.sec{background:#21262d;color:#e6edf3;border:1px solid #30363d}.err{color:#f85149}.ok{color:#3fb950}
-a{color:#58a6ff}
+input{min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid #c4c9cf;background:#fff;color:#1b1f23;font-size:15px}
+button{min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#0f7173;color:#fff;font-weight:600;font-size:14px}
+button.sec{background:#fff;color:#1b1f23;border:1px solid #c4c9cf}.err{color:#93261b}.ok{color:#1a7f37}
+a{color:#0f7173}
 </style></head><body><main>
 <h1>Address allowlist</h1><p>%(host)s</p>
 %(err)s%(ok)s
@@ -1215,23 +1261,42 @@ class Door(BaseHTTPRequestHandler):
         host = html.escape(self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "")
         ip = client_ip(self.headers, self.client_address[0])
         al = allowlist()
+        note = lock = ""
         if al.get("enabled") and not ip_listed(ip, al):
-            allow = ('<p class="note">Your address, %s, is not on this server\'s allowlist. If this is your '
+            note = ('<p class="note">Your address, %s, is not on this server\'s allowlist. If this is your '
                      'first sign-in, signing in adds it. Otherwise ask the owner to add it.</p>' % html.escape(ip))
         elif not os.path.exists(ALLOW_FILE):
-            allow = ('<label class="chk"><input type="checkbox" name="lock" value="1"> Owner: only let this '
-                     'address (%s) reach this server. You can add others later.</label>' % html.escape(ip))
-        else:
-            allow = ""
-        body = PAGE % {"host": host, "next": html.escape(safe_next(nxt)), "user": html.escape(user), "allow": allow,
-                       "err": '<div class="err">%s</div>' % html.escape(err) if err else ""}
+            lock = ('<details><summary>Security option for the owner</summary><label class="chk"><input type="checkbox" '
+                    'name="lock" value="1"><span>Only let this address (%s) reach this server. You can add others '
+                    'later.</span></label></details>' % html.escape(ip))
+        # The code field shows once somebody here has set up an authenticator app.
+        body = PAGE % {"host": host, "next": html.escape(safe_next(nxt)), "user": html.escape(user), "note": note, "lock": lock,
+                       "code": CODE_FIELD if totp_load() else "", "focus": "" if user else " autofocus",
+                       "err": '<div class="err" role="alert">%s</div>' % html.escape(err) if err else "",
+                       **brand_fields("Sign in to %s", "%s", "")}
         self.send(401 if err else 200, body.encode(), [("Content-Type", "text/html; charset=utf-8"),
                                                        ("Cache-Control", "no-store")])
+
+    def logo(self):
+        """The server's own logo for the sign-in page: an image amux serves, and nothing else of amux's."""
+        src = brand()["logo"]
+        try:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            with urllib.request.urlopen(AMUX + src, timeout=3, context=ctx) as r:
+                kind, data = r.headers.get("Content-Type") or "", r.read(2 * 1024 * 1024 + 1)
+        except (OSError, ValueError):
+            kind, data = "", b""
+        if not src or not kind.startswith("image/") or len(data) > 2 * 1024 * 1024:
+            return self.send(404)
+        self.send(200, data, [("Content-Type", kind), ("Cache-Control", "public, max-age=300"), ("X-Content-Type-Options", "nosniff"),
+                              ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")])
 
     def join_page(self, invite, user="", err=""):
         host = html.escape(self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "")
         body = JOIN_PAGE % {"host": host, "next": html.escape(invite), "user": html.escape(user),
-                            "err": '<div class="err">%s</div>' % html.escape(err) if err else ""}
+                            "err": '<div class="err" role="alert">%s</div>' % html.escape(err) if err else "",
+                            **brand_fields("Join %s", "Join %s", "You were invited. Choose the password you will sign in with.")}
         self.send(400 if err else 200, body.encode(), [("Content-Type", "text/html; charset=utf-8"),
                                                        ("Cache-Control", "no-store")])
 
@@ -1347,6 +1412,8 @@ class Door(BaseHTTPRequestHandler):
             return self.send(403, b"This address is not on the server's allowlist.\n", [("Content-Type", "text/plain")])
         if path.path == "/_door/allowlist":
             return self.allowlist_page()
+        if path.path == "/_door/logo":
+            return self.logo()
         if path.path == "/_door/login":
             q = urllib.parse.parse_qs(path.query)
             return self.page(q.get("next", ["/"])[0])

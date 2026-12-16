@@ -4675,6 +4675,14 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/env/export",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/env/factory-templates",
+        methods: &["GET"],
+    },
+    RouteEntry {
         path: "/api/history",
         methods: &["GET", "POST", "DELETE"],
     },

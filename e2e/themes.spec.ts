@@ -229,6 +229,8 @@ test('preview shows a theme everywhere and closing the dialog puts yours back', 
 
 test('create: edit a color with live preview, validation blocks a bad one, save and use', async ({ page }) => {
   await boot(page);
+  // A new theme starts from the one in use, and this one is dark.
+  await page.evaluate(() => (window as any).themeActivate('amux-dark', { local: true }));
   await page.evaluate(() => (window as any).openThemes());
   await page.getByRole('button', { name: 'New theme' }).click();
   await page.locator('#theme-edit-name').fill('E2E Midnight');
@@ -264,7 +266,7 @@ test('create: edit a color with live preview, validation blocks a bad one, save 
   // The app's own confirmation dialog (showConfirm): its Delete button.
   await page.locator('button[onclick="_modalClose(true)"]', { hasText: 'Delete' }).click();
   await expect(page.locator('.theme-item[data-theme-id="custom-e2e-midnight"]')).toHaveCount(0);
-  expect(await active(page)).toBe('amux-dark');
+  expect(await active(page)).toBe('amux-light');
 });
 
 test('a theme sets its ground and accent; amux keeps text, lines and status colors', async ({ page }) => {

@@ -375,11 +375,15 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Expand to full screen | `_expandPeekInput` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Export | `_exportMessageHistory` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | index.html | Export message history (JSON) | `_exportMessageHistory` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
-| app.js | Send | `_facAsk` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | Open ${esc(a.title \|\| the app)} | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | button | `_facAppOpen` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Take ${esc(s.name)} off this factory | `_facMember` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | button | `_facOpen` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Run now | `_facRun` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | Try it with sample files | `_facSamples` | async (reads) | no busy state (request after an await); disables itself; toast on failure | yes | yes |
 | app.js | Remove ${esc(x.title \|\| x.id)} | `_facSchedRemove` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
-| app.js | Start | `_facStart` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | Start ${esc(t.name)} | `_facStart` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
+| app.js | Start it | `_facWake` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
 | app.js | Open | `_fdOpenFull` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Open for all | `_fdOpenFull` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Open | `_fdOpenFull` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -607,7 +611,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Resources | `_metricsSetMode` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | System | `_metricsSetMode` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | Usage | `_metricsSetMode` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
-| app.js | + | `_moreChoose` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Find in ${esc(locSess)} | `_msgLocate` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Open task  | `_msgOpenCard` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Resend … | `_msgResend` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -671,6 +674,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Connection  security · Sign in | `_openConnectionSecurity` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${esc(i.ask_question \|\| i.title)} | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | See more | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_openIssue` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -919,7 +923,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | Weekly | `_sxSetPreset` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | ${t.kind === shell ? | `_sxUseTemplate` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | Start a factory | `_tabsShowAdd` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | Show every tab | `_tabsShowAll` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | index.html | Send | `_tapTraceEv` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_tasksByWorker` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_tasksByWorker` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1002,6 +1005,13 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | All workers | `_velocityLoad` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | div | `_velocityShowWorker` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
 | app.js | div | `_velocityShowWorker` | async (reads) | outline pulse while running; no double-press guard; failure only in Recent actions | yes | yes |
+| app.js | Dark | `_viewLook` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Light | `_viewLook` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | button | `_viewPreset` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | button | `_viewToggle` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
+| app.js | Edit as YAML | `_viewYaml` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
+| app.js | Apply | `_viewYamlRun` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
+| app.js | Check | `_viewYamlRun` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; toast on success | yes | yes |
 | app.js | Start conversation | `_vxCallButton` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | … | `_vxDelete` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
 | app.js | Download | `_vxDownload` | async (reads) | no busy state (request after an await); no double-press guard; toast on failure | yes | yes |
@@ -1055,6 +1065,7 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | app.js | Open | `closePeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Close worker | `closePeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | button | `closePeek` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
+| app.js | Your view… | `closeTabCustomizer` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | index.html | Connect | `connectIterm2Pane` | async (writes) | no busy state (request after an await); disables itself; toast on failure; toast on success | yes | yes |
 | app.js | … | `deleteBoardStatus` | async (writes) | no busy state (request after an await); no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | Delete | `deleteEvent` | async (writes) | no busy state (request after an await); no double-press guard; toast on failure; toast on success | yes | yes |
@@ -1131,7 +1142,6 @@ Counts (controls inventoried, async, writes, reads, gaps) are printed by the scr
 | index.html | div | `openConnect` | async (reads) | no busy state (request after an await); no double-press guard; failure only in Recent actions | yes | yes |
 | index.html | div | `openConnectIterm2` | async (reads) | no busy state (request after an await); disables itself; failure only in Recent actions | yes | yes |
 | index.html | div | `openCreate` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
-| app.js | ${esc(o.name)} | `openFilePreview` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | ${esc(o.name)} | `openFilePreview` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | + | `openFilePreview` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
 | app.js | : | `openFilePreview` | async (writes) | outline pulse while running; no double-press guard; failure only in Recent actions; success only in Recent actions | yes | yes |
@@ -1373,6 +1383,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ${_workerLifecyclePending.get(s.name) \|\| (s.runn | `` | onclick |
 | app.js | ${caret} | `` | onclick |
 | app.js | ${editing ?  | `` | onclick |
+| app.js | ${esc(label)}${note ? | `` | onclick |
 | app.js | ${esc(s)} | `` | onclick |
 | app.js | ${isExp && (displayTaskName \|\| s.task_override)  | `` | onclick |
 | app.js | ${s.enabled ?  | `` | onclick |
@@ -1394,6 +1405,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | + ( | `` | onclick |
 | app.js | + (it.editable ? | `` | onclick |
 | app.js | Add files | `` | onclick |
+| app.js | Add my files | `` | onclick |
 | app.js | Cancel | `` | onclick |
 | app.js | Choose a folder | `` | onclick |
 | app.js | Choose files | `` | onclick |
@@ -1404,6 +1416,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close connection history | `` | onclick |
 | app.js | Close tab list | `` | onclick |
 | app.js | Commit  | `` | onclick |
+| app.js | Details | `` | onclick |
 | app.js | Drag to move | `` | onclick |
 | app.js | Import… | `` | onclick |
 | app.js | Off | `` | onclick |
@@ -1415,6 +1428,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Select | `` | onclick |
 | app.js | Select  | `` | onclick |
 | app.js | Select row | `` | onclick |
+| app.js | Send | `` | onclick |
 | app.js | View on Google Maps ↗ | `` | onclick |
 | app.js | What can I help with? | `` | onclick |
 | app.js | a | `` | onclick |
@@ -1592,9 +1606,9 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | index.html | Lock | `_drawToggleLock` | onclick |
 | app.js | + | `_emailToggleBody` | onclick |
 | app.js | // Star is the flag, in the position every clien | `_emailToggleBody` | onclick |
-| app.js | + New factory | `_facRenderGallery` | onclick |
-| app.js | All factories | `_facRenderHome` | onclick |
-| app.js | Back | `_facRenderHome` | onclick |
+| app.js | Answer | `_facAnswer` | onclick |
+| app.js | + New factory | `_facHome` | onclick |
+| app.js | All factories | `_facHome` | onclick |
 | index.html | Close the preview | `_fdClose` | onclick |
 | index.html | Open in new window | `_fileOpenNewWindow` | onclick |
 | index.html | Present | `_filePresent` | onclick |
@@ -1633,7 +1647,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | … | `_homeFill` | onclick |
 | app.js | … (…) | `_homeGoalTab` | onclick |
 | app.js | + (_home.remindersAll ? Show fewer : Show all … | `_homeRenderUpcoming` | onclick |
-| index.html | More: add a tab to your bar | `_homeShowEverything` | onclick |
+| index.html | Choose what your bar shows | `_homeShowEverything` | onclick |
 | app.js | … | `_homeToggleRow` | onclick |
 | app.js | … | `_homeToggleRow` | onclick |
 | app.js | button | `_jrnlCalNext` | onclick |
@@ -1898,6 +1912,9 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | Close | `_vaultSubClose` | onclick |
 | app.js | Close | `_vaultSubClose` | onclick |
 | app.js | Close | `_vaultSubClose` | onclick |
+| app.js | Customize your view | `_viewOpen` | onclick |
+| app.js | Customize your view | `_viewOpen` | onclick |
+| app.js | Back | `_viewRender` | onclick |
 | index.html | AirPlay | `_vpAirPlay` | onclick |
 | index.html | Fullscreen | `_vpFullscreen` | onclick |
 | index.html | Picture-in-Picture | `_vpPiP` | onclick |
@@ -1988,6 +2005,7 @@ These change the screen immediately (open a menu, switch a tab) and need no busy
 | app.js | ; html += | `closeSettings` | onclick |
 | app.js | Open | `closeSettings` | onclick |
 | app.js | a | `closeSettings` | onclick |
+| index.html | Your view… | `closeSettings` | onclick |
 | index.html | button | `closeSettings` | onclick |
 | index.html | span | `closeSettings` | onclick |
 | index.html | button | `closeSkillEdit` | onclick |

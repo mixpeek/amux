@@ -94,8 +94,9 @@ class Optional(unittest.TestCase):
 
     def test_an_account_with_a_factor_needs_the_code_once(self):
         d = self.d
-        self.assertIn("one-time-code", d.req("/_door/login")[1], "the form asks for a code")
+        self.assertNotIn("one-time-code", d.req("/_door/login")[1], "nobody here has an authenticator: no field to puzzle over")
         secret, uri = d.enroll(OWNER)
+        self.assertIn("one-time-code", d.req("/_door/login")[1], "once somebody has, the form asks for a code")
         self.assertTrue(uri.startswith("otpauth://totp/amux:owner%40example.com?secret="))
         mode = os.stat(os.path.join(d.etc, "totp")).st_mode & 0o777
         self.assertEqual(mode, 0o600)

@@ -388,3 +388,25 @@ Still open:
 - [Airtable onboarding teardown (Candu)](https://www.candu.ai/blog/airtable-vibecoding-onboarding)
 - [Linear's personalized sidebar](https://linear.app/changelog/2024-12-18-personalized-sidebar) and [Slack's sidebar preferences](https://slack.com/help/articles/212596808-Adjust-your-sidebar-preferences)
 - [Progressive disclosure in AI interfaces (Uxcel)](https://app.uxcel.com/courses/ai-fundamentals-for-ux/human-centered-ai-principles-052/progressive-disclosure-in-ai-interfaces-2103) and [AI agent platforms for non-technical users (MindStudio)](https://mindstudio.ai/blog/best-ai-agent-platforms-non-technical)
+
+## Three layers, one page (owner, 2026-12-16)
+
+A factory is an outcome. amux makes the workers, apps, folders, schedules and
+tasks behind it, and each person decides how much of that to see:
+
+| Layer | For | Opens on | Shows |
+|---|---|---|---|
+| Results | Someone who wants the outcome | Factories, no tab bar | Ask, results, what needs them |
+| Builder | Someone who tweaks the parts | Factories | The same, with "What's inside" open, plus Apps, Files, Board, Scheduler, Workers and Messages |
+| Everything | Whoever runs it | Their last tab | Every tab, and the setup as YAML |
+
+- A layer is a view, not a permission. Member scope is what limits reach.
+- It is kept per signed-in person (`api/prefs.rs` `PERSONAL`), so two people on
+  one server do not overwrite each other.
+- "What's inside" never copies a part. Each row opens the app, folder, worker,
+  schedule, task or log where it already lives. Opened from a chosen layer, its
+  tab shows while it is open and does not join the bar.
+- The same thing as YAML: `view: {level, people, home, tabs, theme, dark_mode,
+  name, tagline, color}`, `resources`, and `factories`, including one over
+  workers and apps that already exist (`workers`, `apps`, `results`, `reads`).
+  `GET /api/env/export` writes it, `POST /api/env/apply?dry_run=1` checks it.

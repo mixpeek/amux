@@ -492,18 +492,18 @@ test('settings_theme_toggle', async ({ page }, testInfo) => {
   await settle(page);
   await openSettings(page);
 
-  await expect(page.locator('body')).not.toHaveClass(/light/); // default dark
-  await page.locator('#theme-checkbox + .theme-track').click();
-  await expect(page.locator('body')).toHaveClass(/light/);
+  await expect(page.locator('body')).toHaveClass(/light/); // light is the default, whatever the device prefers
   await expect(page.locator('#theme-label')).toHaveText('Light mode');
-
-  await settle(page); // initTheme reads localStorage before first paint
-  await expect(page.locator('body')).toHaveClass(/light/);
-
-  // Restore dark.
-  await openSettings(page);
   await page.locator('#theme-checkbox + .theme-track').click();
   await expect(page.locator('body')).not.toHaveClass(/light/);
+
+  await settle(page); // initTheme reads localStorage before first paint
+  await expect(page.locator('body')).not.toHaveClass(/light/);
+
+  // Restore light.
+  await openSettings(page);
+  await page.locator('#theme-checkbox + .theme-track').click();
+  await expect(page.locator('body')).toHaveClass(/light/);
 });
 
 test('settings_zoom_controls', async ({ page }, testInfo) => {

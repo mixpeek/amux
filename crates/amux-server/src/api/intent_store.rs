@@ -623,10 +623,8 @@ pub(crate) fn home_choice(pref: Option<&str>, env_default: Option<&str>, n_worke
     }
 }
 
-async fn home(State(state): State<AppState>) -> Response {
-    let pref: Option<String> = state.store.read().ok().and_then(|c| {
-        c.query_row("SELECT value FROM prefs WHERE key='home'", [], |r| r.get::<_, String>(0)).ok()
-    });
+async fn home(State(state): State<AppState>, headers: axum::http::HeaderMap) -> Response {
+    let pref: Option<String> = state.store.read().ok().and_then(|c| super::prefs::for_person(&c, &headers, "home"));
     // Helpers amux made for her requests do not make her "someone already
     // running a fleet": counted, her fifth request flipped her into the full
     // app (uc1, second load).
