@@ -65,6 +65,8 @@ jobs:
 
       - name: 401 backoff
         run: xcrun swiftc -parse-as-library -D AMUX_APP -o /tmp/backoff scripts/amux-menubar.swift desktop/test/unauthorized-backoff-test.swift -framework Cocoa -framework WebKit && /tmp/backoff
+      - name: Native calls verify public TLS certificates
+        run: xcrun swiftc -parse-as-library -D AMUX_APP -o /tmp/servertrust scripts/amux-menubar.swift desktop/test/server-trust-test.swift -framework Cocoa -framework WebKit && /tmp/servertrust
 
       - name: Zip
         run: ditto -c -k --keepParent Amux.app Amux-macOS.zip && ls -l Amux-macOS.zip

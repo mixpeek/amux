@@ -231,13 +231,8 @@ func normalized(_ url: String) -> String {
     url.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
 }
 
-/// Self-signed certificates are trusted for local and private-network hosts,
-/// which is where an amux server lives.
-func isLocalHost(_ host: String) -> Bool {
-    host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local")
-        || host.hasPrefix("10.") || host.hasPrefix("192.168.")
-        || (host.hasPrefix("172.") && (Int(host.split(separator: ".").dropFirst().first ?? "") ?? 0) / 16 == 1)
-}
+// isLocalHost(_:) and the native calls' ServerTrustDelegate live in
+// scripts/amux-menubar.swift, which both this app and the menu bar compile.
 
 
 // ── Connect page HTML ──
@@ -1855,7 +1850,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
                 req.httpBody = data
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
-            let session = URLSession(configuration: .ephemeral, delegate: InsecureDelegate(), delegateQueue: nil)
+            let session = URLSession(configuration: .ephemeral, delegate: ServerTrustDelegate(), delegateQueue: nil)
             session.dataTask(with: req) { data, resp, _ in
                 let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let obj = status == 401 ? nil : data.flatMap { try? JSONSerialization.jsonObject(with: $0) }

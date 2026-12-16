@@ -316,5 +316,5 @@ extension AppDelegate {
 extension AppDelegate: RecorderHost {
     var recorderServer: URL? { serverURL }
     func recorderToken(_ go: @escaping (String?) -> Void) { withAPIToken(go) }
-    func recorderSessionDelegate() -> URLSessionDelegate? { InsecureDelegate() }
+    func recorderSessionDelegate() -> URLSessionDelegate? { ServerTrustDelegate() }
 }
