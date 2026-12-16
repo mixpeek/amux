@@ -89,3 +89,22 @@ test('shared markdown: two people type at once, the file holds the merge, a disk
     await cleanup('remove the fixture folder', () => rm(dir, { recursive: true, force: true }));
   }
 });
+
+// A path this checkout lacks opens from git history (source:"git"). It has no
+// file behind a room, so it must not go live: the empty room replaced its text
+// with nothing (owner, 2026-12-16: a design doc linked by its repo path opened
+// blank on a phone).
+test('a markdown file shown from git history keeps its text and never joins a live room', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => typeof (window as any)._mdxLiveStart === 'function', null, { timeout: 30_000 });
+  const r = await page.evaluate(async () => {
+    const w = window as any;
+    const data = { path: '/nowhere/on/disk/design.md', content: '# Kept\n\nfrom git', is_markdown: true, source: 'git' };
+    await w._mdxLiveStart(data);
+    const live = w.eval('_mdxLive');
+    return { joined: !!live.h, path: live.path, content: data.content };
+  });
+  expect(r.joined).toBe(false);
+  expect(r.path).toBeNull();
+  expect(r.content).toContain('# Kept');
+});

@@ -88336,6 +88336,14 @@ function _mdxLivePush(ta) {
   _fileData.content = nu;   // the server saves it: nothing is unsaved here
 }
 async function _mdxLiveStart(data) {
+  // Only a file that is on disk goes live. One the viewer shows from git
+  // history (source:"git": a path this checkout lacks) has no file behind the
+  // room, so the room starts empty and replaced the text with nothing (owner,
+  // 2026-12-16: a design doc linked by its repo path opened blank on a phone).
+  if (data && data.source && data.source !== 'disk') {
+    try { window._clientDebug?.('file-collab', { verdict: 'md_live_skipped_not_on_disk', source: String(data.source), measured: true, n_considered: 1 }); } catch (e) { console.warn('[rt] md_live_skipped beacon failed', e); }
+    _mdxLiveStop(); return;
+  }
   if (!data || !data.path || data._isNew || !_fileEditable(data) || !/\.(md|markdown)$/i.test(data.path)) { _mdxLiveStop(); return; }
   if (_mdxLive.path === data.path && _mdxLive.h) return;
   _mdxLiveStop();
