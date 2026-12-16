@@ -180,14 +180,14 @@ test('a new person finds Factories, gives one a file from its page, and moves a 
 
     // Settings: its team is its group; a worker added joins the group, and leaves it.
     await page.locator('.fac-settings summary').click();
-    await expect(page.locator('#fac-team')).toContainText(f.lead);
+    await expect(page.locator('#fac-team')).toContainText(f.lead, { timeout: 20_000 });
     await page.locator('#fac-team select').selectOption(helper);
     await expect.poll(async () => {
       const s = (await (await request.get('/api/sessions', { headers: auth })).json());
       const L = Array.isArray(s) ? s : (s.sessions || []);
       return (L.find((x: any) => x.name === helper) || {}).tags || [];
     }, { timeout: 15_000 }).toContain(f.id);
-    await expect(page.locator('#fac-team')).toContainText(helper);
+    await expect(page.locator('#fac-team')).toContainText(helper, { timeout: 20_000 });
     await page.getByRole('button', { name: 'Take ' + helper + ' off this factory' }).click();
     await expect.poll(async () => {
       const s = (await (await request.get('/api/sessions', { headers: auth })).json());

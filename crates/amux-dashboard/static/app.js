@@ -93604,6 +93604,10 @@ async function _facOpen(id) {
   if (!f) { _fac.open = null; _facRenderHome(); return; }
   const asks = _facAsks(f);
   const outs = f.outputs.slice(0, 8);
+  // A redraw (a background refresh, files arriving) keeps what the person
+  // had open: Settings snapped shut under them while they used it.
+  const settingsOpen = !!(root.querySelector('.fac-page[data-factory="' + CSS.escape(f.id) + '"] .fac-settings') || {}).open;
+  const askDraft = (document.getElementById('fac-ask-input') || {}).value || '';
   root.innerHTML = `<div class="fac-wrap fac-page" data-factory="${esc(f.id)}">
     <div class="fac-head"><button class="btn" onclick="_fac.open=null;_facRenderHome()" aria-label="All factories">‹</button>
       <h1>${esc(f.name)}</h1><span class="fac-pill">${esc(_facRunning(f))}</span></div>
@@ -93622,7 +93626,7 @@ async function _facOpen(id) {
     <section class="fac-sec"><h2>Ask</h2><div class="fac-ask-row">
       <input class="input" id="fac-ask-input" placeholder="Ask this factory for something…" aria-label="Ask this factory">
       <button class="btn primary" onclick="_facAsk('${escJs(f.id)}')">Send</button></div></section>
-    <details class="fac-sec fac-settings" ontoggle="if(this.open)_facTeamRender('${escJs(f.id)}')"><summary>Settings</summary>
+    <details class="fac-sec fac-settings"${settingsOpen ? ' open' : ''} ontoggle="if(this.open)_facTeamRender('${escJs(f.id)}')"><summary>Settings</summary>
       <label class="fac-field">Runs <select class="input" id="fac-rhythm" onchange="_facSet('${escJs(f.id)}', 'rhythm', this.value)">
         ${FACTORY_RHYTHMS.map(r => `<option value="${esc(r.id)}"${r.id === f.rhythm ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
       <label class="fac-field">Messages to anyone outside <select class="input" id="fac-approvals" onchange="_facSet('${escJs(f.id)}', 'approvals', this.value)">
@@ -93632,6 +93636,7 @@ async function _facOpen(id) {
       <div class="fac-field"><span>Who works on it</span><div id="fac-team" class="fac-team"></div></div>
       <div class="fac-field"><span>When it runs</span><div id="fac-scheds" class="fac-team"></div></div>
     </details></div>`;
+  if (askDraft) { const ai = document.getElementById('fac-ask-input'); if (ai) ai.value = askDraft; }
 }
 
 // Files for the factory to read, uploaded into its sources folder with the
@@ -93669,13 +93674,15 @@ async function _facAddFiles(id, files) {
 // schedulers"). Its workers are the members of its group, so adding one is
 // giving that worker the factory's group, and its schedules are those of its
 // workers. Both read the same APIs the Workers, Groups and Scheduler tabs use.
-async function _facTeamRender(id) {
+async function _facTeamRender(id, fresh) {
   const f = _fac.list.find(x => x.id === id);
   const team = document.getElementById('fac-team'), sc = document.getElementById('fac-scheds');
   if (!f || !team) return;
-  // The page's worker list can lag a worker made a moment ago; read it fresh,
-  // and never wait on the page's own refresh (a busy page held it forever).
-  const all = await _facWorkers();
+  // Drawn at once from the page's copy, then again from a fresh read: the
+  // page's list can lag a worker made a moment ago, and a busy server can take
+  // seconds to answer.
+  if (!fresh) _facWorkers().then(w => _facTeamRender(id, w)).catch(e => console.warn('[factories] team not refreshed', e));
+  const all = fresh || (typeof sessions !== 'undefined' ? sessions : []);
   const inGroup = s => (s.tags || []).includes(f.id);
   const members = all.filter(inGroup), others = all.filter(s => !inGroup(s) && s.name);
   team.innerHTML = (members.length ? members.map(s => `<span class="fac-chip">${esc(s.name)}${s.name === f.lead ? '' : ` <button class="fac-chip-x" aria-label="Take ${esc(s.name)} off this factory" onclick="_facMember('${escJs(id)}','${escJs(s.name)}',false)">×</button>`}</span>`).join('') : '<span class="ui-help">Nobody yet.</span>')
