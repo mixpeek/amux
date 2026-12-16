@@ -156,17 +156,31 @@ pub async fn list(AxPath(worker): AxPath<String>, headers: HeaderMap) -> Respons
                 "converse": if has_converse { json!({"key": converse, "name": "Converse"}) } else { Value::Null }})).into_response()
 }
 
+const ID_TRIES: usize = 64;
+
+/// Six hex characters for a new sidecar, not taken by any in `list`. They come
+/// from the END of a new conversation id, its random bits. The id is a ULID, so
+/// its first characters are the clock: taking those gave every sidecar opened
+/// within about 4.7 hours the same candidate, and the second one on a worker
+/// looped forever on the request thread (2026-12-16). Bounded, so a full list
+/// answers with an error instead of spinning.
+fn new_id(list: &[Value]) -> Option<String> {
+    (0..ID_TRIES).find_map(|_| {
+        let hex: Vec<char> = super::chat_worker::new_conversation_id().chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        let candidate: String = hex[hex.len().saturating_sub(6)..].iter().collect::<String>().to_ascii_lowercase();
+        (!list.iter().any(|s| s["id"] == json!(candidate))).then_some(candidate)
+    })
+}
+
 pub async fn create(AxPath(worker): AxPath<String>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
     if let Err(r) = admit(&worker, &headers) {
         return *r;
     }
     let mut list = load(&worker);
-    let id = loop {
-        // Six hex characters from a new conversation id (random, as that id is).
-        let candidate: String = super::chat_worker::new_conversation_id().chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect::<String>().to_ascii_lowercase();
-        if !list.iter().any(|s| s["id"] == json!(candidate)) {
-            break candidate;
-        }
+    let Some(id) = new_id(&list) else {
+        tracing::warn!(worker, taken = list.len(), measured = true, n_considered = ID_TRIES, verdict = "sidecar_id_exhausted",
+            "no free sidecar id after every try");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "sidecar_id_exhausted", "no free sidecar id; try again");
     };
     let name = body.as_ref().and_then(|b| b["name"].as_str()).map(clean_name).filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("Sidecar {}", list.len() + 1));
@@ -357,6 +371,18 @@ pub async fn keys(AxPath((worker, id)): AxPath<(String, String)>, headers: Heade
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_sidecar_opened_at_once_gets_its_own_id() {
+        let mut list: Vec<Value> = Vec::new();
+        for _ in 0..50 {
+            let id = new_id(&list).expect("a free id");
+            assert_eq!(id.len(), 6);
+            assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(!list.iter().any(|s| s["id"] == json!(id)), "ids made in the same moment differ");
+            list.push(json!({"id": id}));
+        }
+    }
 
     #[test]
     fn a_sidecar_key_can_never_be_a_worker_name() {
