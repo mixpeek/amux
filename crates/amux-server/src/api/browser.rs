@@ -1408,7 +1408,19 @@ async fn start_inner(
     // worker is switched on with AMUX_BROWSER_OWNER_SCREEN=1. The owner's own
     // starts (no worker attribution) are unchanged.
     if let Some(worker) = attrib.as_deref().filter(|w| !w.trim().is_empty()) {
-        if body.headless == Some(false) && !owner_screen_allowed(&home, worker) {
+        // The server's own publisher (social posts through a signed-in page)
+        // is not a worker: it needs a real, headed Chrome, because a page
+        // that reads "HeadlessChrome" in the user agent gets a sign-in
+        // challenge (LinkedIn signed the owner out on 2026-12-15). Its window
+        // launches minimized to the Dock, so it is never on the owner's
+        // screen. This refusal failed every LinkedIn page post from 12-11.
+        let server_minimized = SERVER_DRIVE.try_with(|_| ()).is_ok() && chrome::start_minimized_by_default();
+        if server_minimized && body.headless == Some(false) {
+            tracing::info!(session = worker, profile = %body.profile, measured = true, n_considered = 1,
+                verdict = "browser_server_publisher_minimized",
+                "browser: the server's own publisher opens a headed window, minimized to the Dock");
+        }
+        if headed_refused(body.headless, server_minimized, || owner_screen_allowed(&home, worker)) {
             tracing::warn!(worker, profile = %body.profile, measured = true, n_considered = 1,
                 verdict = "browser_owner_screen_refused",
                 "browser: a worker asked for a visible window on the owner's screen; refused");
@@ -1973,6 +1985,13 @@ pub(crate) fn start_desktop(headless: bool, minimized: bool) -> &'static str {
 }
 
 /// Process env first, then worker > group > global, like every scoped switch.
+/// Whether a start that asked for a window is refused: a headed start that is
+/// neither the server's own minimized publisher nor a worker the owner
+/// switched on for his screen.
+fn headed_refused(headless: Option<bool>, server_minimized: bool, owner_screen: impl FnOnce() -> bool) -> bool {
+    headless == Some(false) && !server_minimized && !owner_screen()
+}
+
 fn owner_screen_allowed(home: &std::path::Path, worker: &str) -> bool {
     crate::environment::resolve_in(home, crate::environment::Scope::Lane(worker), OWNER_SCREEN_KEY,
         crate::environment::process(OWNER_SCREEN_KEY).as_deref())
@@ -5309,6 +5328,13 @@ mod tests {
     /// worker asking for a visible window is refused before any launch.
     #[tokio::test]
     async fn a_workers_visible_window_is_refused_before_launch() {
+        // Headless is never refused; a worker's window is, unless the owner
+        // switched that worker on; the server's minimized publisher is not.
+        assert!(!headed_refused(Some(true), false, || false));
+        assert!(!headed_refused(None, false, || false));
+        assert!(headed_refused(Some(false), false, || false), "a worker's window");
+        assert!(!headed_refused(Some(false), false, || true), "a worker the owner switched on");
+        assert!(!headed_refused(Some(false), true, || false), "the server's minimized publisher");
         assert_eq!(start_desktop(true, false), DESKTOP_HEADLESS);
         assert_eq!(start_desktop(false, true), DESKTOP_OWNER_SCREEN_MINIMIZED);
         if std::env::var(OWNER_SCREEN_KEY).is_ok() {

@@ -375,7 +375,10 @@ pub fn setup_page(url: &str) -> Option<&'static str> {
         "x.com" | "twitter.com" => path.starts_with("/i/flow/login") || path == "/login" || path.starts_with("/account/access") || path.starts_with("/account/login_challenge"),
         "instagram.com" => path.starts_with("/accounts/login") || path.starts_with("/accounts/password/reset") || path.starts_with("/accounts/onetap") || path.starts_with("/challenge") || path.starts_with("/accounts/emailsignup") || path.starts_with("/_n/"),
         "linkedin.com" => path == "/login" || path.starts_with("/login/") || path.starts_with("/uas/login") || path.starts_with("/checkpoint/"),
-        "facebook.com" | "m.facebook.com" => path == "/login" || path.starts_with("/login/") || path.starts_with("/checkpoint/"),
+        "facebook.com" | "m.facebook.com" | "business.facebook.com" => {
+            path == "/login" || path.starts_with("/login/") || path.starts_with("/login.php") || path.starts_with("/checkpoint/")
+                || path.starts_with("/recover/") || path.starts_with("/two_step_verification/") || path.starts_with("/business/loginpage")
+        }
         _ => false,
     };
     if sign_in {
@@ -1220,6 +1223,8 @@ mod tests {
             "https://www.instagram.com/accounts/password/reset/",
             "https://www.linkedin.com/uas/login?session_redirect=x",
             "https://www.linkedin.com/checkpoint/challenge/abc",
+            "https://business.facebook.com/business/loginpage/?next=x",
+            "https://www.facebook.com/login.php?next=x",
         ] {
             assert!(setup_page(u).is_some(), "{u} is setup");
         }
