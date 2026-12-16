@@ -116,7 +116,7 @@ final class BrowserSignin: NSObject, ASWebAuthenticationPresentationContextProvi
     /// (30 days, HttpOnly, as the server sets it) and Access's token until its
     /// own expiry.
     static func cookies(for server: URL, _ h: Handoff, now: Date) -> [HTTPCookie] {
-        guard let host = server.host else { return [] }
+        guard let host = server.host?.lowercased() else { return [] }
         func make(_ name: String, _ value: String, _ expires: Date) -> HTTPCookie? {
             HTTPCookie(properties: [.name: name, .value: value, .domain: host, .path: "/", .secure: "TRUE",
                                     .expires: expires, HTTPCookiePropertyKey("HttpOnly"): "TRUE"])
