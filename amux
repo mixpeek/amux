@@ -8355,6 +8355,11 @@ ${BOLD}Coordination:${RESET}
                                  Read (and consume) outcomes held back so they would not wake you
   amux memory [add --stdin]      Show, or append to, your worker memory (the Memory tab)
   amux remember "<note>" [--group G|--global|--worker W] [--stdin]   Add a note to a memory layer every worker in it reads
+  amux remote remotes            List saved remotes (* = in use), e.g. sandbox (sandbox.amux.io over SSH)
+  amux remote -r <name> <cmd>    Run one command on a saved remote: ls, peek W, send W TEXT, info W, curl PATH
+  amux remote use <name>         Make a saved remote the default for "amux remote <cmd>"
+  amux remote connect <name> [user@]host [--key F] [--as USER]
+                                 Save a remote reached over SSH (no token needed)
   amux signal wait <CARD> <name> Park YOUR card until a peer raises <name>
   amux signal raise <name> --note <text>
                                  Raise it: clears every waiting card, wakes their lanes
@@ -17602,6 +17607,30 @@ cmd_cdp() {
 # amux memory add --stdin | <text>  append a note to it
 # amux memory curate --stdin         replace it with a curated rewrite (the prior is kept)
 # --worker NAME targets another worker (the owner's use).
+# amux remote: drive another amux, such as sandbox.amux.io, from this terminal.
+# The named remotes `amux-cloud connect` and `amux-remote connect` save in
+# ~/.amux/remotes/<name>.env live in amux-remote, installed beside this script
+# by scripts/install-cli.sh. A worker looking for them searched `amux help` and
+# this file, found neither, and reported that no verb used the saved remote
+# (owner, 2026-12-16: "Fix this"). This verb hands the whole command line over.
+cmd_remote() {
+  local self dir bin=""
+  self="${BASH_SOURCE[0]:-$0}"
+  while [[ -L "$self" ]]; do
+    dir="$(cd -P "$(dirname "$self")" && pwd)"; self="$(readlink "$self")"
+    [[ "$self" == /* ]] || self="$dir/$self"
+  done
+  dir="$(cd -P "$(dirname "$self")" 2>/dev/null && pwd)"
+  if [[ -x "$dir/amux-remote" ]]; then bin="$dir/amux-remote"
+  elif command -v amux-remote >/dev/null 2>&1; then bin="$(command -v amux-remote)"
+  fi
+  if [[ -z "$bin" ]]; then
+    echo "amux remote: amux-remote is not installed beside $dir/amux or on PATH (verdict=remote_cli_missing); run make install-cli from an amux checkout" >&2
+    return 3
+  fi
+  exec "$bin" "$@"
+}
+
 # amux remember: add a note to a memory layer (owner, 2026-12-14: "Should remember be a command that
 # creates a memory for the worker, group, global"). It appends through the Scope tab's memory, the
 # text amux puts into the context of every worker in that layer: your own worker by default, a group
@@ -18059,6 +18088,7 @@ if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     social)           shift; cmd_social "$@" ;;
     memory|mem)       shift; cmd_memory "$@" ;;
     remember)         shift; cmd_remember "$@" ;;
+    remote|remotes)   [[ "$1" == remotes ]] && set -- remote remotes "${@:2}"; shift; cmd_remote "$@" ;;
     land)             shift; cmd_land "$@" ;;
     explain)          shift; cmd_explain "$@" ;;
     ci)               shift; cmd_ci "$@" ;;

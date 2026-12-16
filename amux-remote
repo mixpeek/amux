@@ -19,9 +19,13 @@
 #   AMUX_SSH_KEY   identity file for ssh
 #   AMUX_SSH_AS    the user amux runs as on the box (e.g. amux, when you SSH in as root)
 #   AMUX_VIA_SSH   1 = API calls go over SSH to https://127.0.0.1:$AMUX_REMOTE_PORT
+#   AMUX_SSH_ADDR  the box's own address, for a host name that resolves to a proxy
+#                  which carries no SSH (every amux Cloud name is behind Cloudflare
+#                  since 2026-10-31). ssh dials it and checks the host key saved
+#                  under AMUX_SSH_HOST (HostKeyAlias).
 #
 # Usage:
-#   amux-remote connect <name> [user@]host [--key F] [--as USER] [--url URL]
+#   amux-remote connect <name> [user@]host [--key F] [--as USER] [--url URL] [--addr IP]
 #                                      save a named remote reached over SSH and use it
 #   amux-remote remotes                list named remotes (* = in use)
 #   amux-remote use <name>             switch to a named remote
@@ -85,6 +89,8 @@ require_config() {
 _ssh_opts() {
   SSH_OPTS=(-o ConnectTimeout=15 -o ServerAliveInterval=30)
   [[ -n "${AMUX_SSH_KEY:-}" ]] && SSH_OPTS+=(-i "${AMUX_SSH_KEY/#\~/$HOME}" -o IdentitiesOnly=yes)
+  # Dialing the box's own address, the host key is still the one saved for its name.
+  [[ -n "${AMUX_SSH_ADDR:-}" && -n "${AMUX_SSH_HOST:-}" ]] && SSH_OPTS+=(-o "HostKeyAlias=${AMUX_SSH_HOST}")
   return 0
 }
 
@@ -110,10 +116,13 @@ api() {
   if [[ "${AMUX_VIA_SSH:-0}" == 1 ]]; then
     # The box's own loopback API: no door, no token (a cloud box's amux sits
     # behind its sign-in door and trusts loopback).
-    local host; host=$(_ssh_host); _ssh_opts
+    local host rc=0; host=$(_ssh_host); _ssh_opts
     ssh "${SSH_OPTS[@]}" -o BatchMode=yes "${AMUX_SSH_USER:-$USER}@${host}" \
-      "$(_remote_cmd curl -sk -m 30 -X "$method" "$@" "https://127.0.0.1:${AMUX_REMOTE_PORT:-8824}${path}")"
-    return
+      "$(_remote_cmd curl -sk -m 30 -X "$method" "$@" "https://127.0.0.1:${AMUX_REMOTE_PORT:-8824}${path}")" || rc=$?
+    # ssh's own failure (255) is not the API's answer: say which hop failed, so a
+    # caller does not blame the URL or a token this path never uses.
+    [[ $rc -eq 255 ]] && _ssh_unreachable "$host"
+    return $rc
   fi
   curl -sk -X "$method" \
     -H "Authorization: Bearer ${AMUX_TOKEN}" \
@@ -128,7 +137,9 @@ import json, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
-    sys.exit("could not parse response (check AMUX_URL / AMUX_TOKEN)")
+    import os
+    sys.exit("no answer from the remote (the SSH error above says why)" if os.environ.get("AMUX_VIA_SSH") == "1"
+             else "could not parse response (check AMUX_URL / AMUX_TOKEN)")
 if isinstance(data, dict) and data.get("error"):
     sys.exit("server: " + str(data["error"]))
 B=lambda s:"\033[1m"+s+"\033[0m"; D=lambda s:"\033[2m"+s+"\033[0m"; G="\033[32m"; R="\033[0m"
@@ -188,9 +199,24 @@ cmd_curl() {
   api GET "$path" "$@"
 }
 
+# SSH itself failed. A name behind Cloudflare resolves to the proxy, which
+# carries no SSH, so name that case and the fix rather than leave "No route".
+_ssh_unreachable() {
+  local host="$1" why="ssh_failed" hint=""
+  if [[ -z "${AMUX_SSH_ADDR:-}" ]] && command -v dig >/dev/null 2>&1; then
+    local ip; ip=$(dig +short "$host" A 2>/dev/null | head -1)
+    case "$ip" in
+      104.1[6-9].*|104.2[0-9].*|104.3[01].*|172.6[4-9].*|172.7[01].*|162.15[89].*|188.114.*|190.93.*|141.101.*|108.162.*|173.245.*|103.2[12].*|103.31.*|197.234.*|198.41.*)
+        why="ssh_host_behind_cloudflare"
+        hint=" ${host} resolves to Cloudflare (${ip}), which carries no SSH. Save the box's own address: amux remote connect ${AMUX_REMOTE_NAME:-<name>} ${AMUX_SSH_USER:-$USER}@${host} --addr <its IP>${AMUX_SSH_AS:+ --as $AMUX_SSH_AS}${AMUX_SSH_KEY:+ --key $AMUX_SSH_KEY}" ;;
+    esac
+  fi
+  echo "${RED:-}amux-remote: SSH to ${AMUX_SSH_USER:-$USER}@${host} failed (verdict=${why}).${hint}${RESET:-}" >&2
+}
+
 # Derive SSH host from AMUX_URL (strip scheme + port)
 _ssh_host() {
-  local host="${AMUX_SSH_HOST:-}"
+  local host="${AMUX_SSH_ADDR:-${AMUX_SSH_HOST:-}}"
   if [[ -z "$host" ]]; then
     host=$(python3 -c "
 import sys, re
@@ -257,13 +283,14 @@ cmd_connect() {
   [[ -n "$name" && -n "$target" ]] || die "usage: amux-remote connect <name> [user@]host [--key F] [--as USER] [--url URL] [--port P]"
   [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "a remote name is letters, digits, . _ and - only"
   shift 2
-  local key="" as="" url="" port=8824
+  local key="" as="" url="" port=8824 addr=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --key)  key="${2:?--key needs a file}"; shift 2 ;;
       --as)   as="${2:?--as needs a user}"; shift 2 ;;
       --url)  url="${2:?--url needs a URL}"; shift 2 ;;
       --port) port="${2:?--port needs a number}"; shift 2 ;;
+      --addr) addr="${2:?--addr needs an address}"; shift 2 ;;
       *) die "unknown connect option: $1" ;;
     esac
   done
@@ -273,8 +300,9 @@ cmd_connect() {
   [[ "$user" =~ ^[A-Za-z0-9._-]+$ ]] || die "not a user name: $user"
   [[ -z "$as" || "$as" =~ ^[A-Za-z0-9._-]+$ ]] || die "not a user name: $as"
   [[ "$port" =~ ^[0-9]+$ ]] || die "not a port: $port"
+  [[ -z "$addr" || "$addr" =~ ^[A-Za-z0-9.:-]+$ ]] || die "not an address: $addr"
   [[ -z "$key" || -f "${key/#\~/$HOME}" ]] || die "no such key file: $key"
-  AMUX_SSH_HOST="$host" AMUX_SSH_USER="$user" AMUX_SSH_KEY="$key" AMUX_SSH_AS="$as" AMUX_VIA_SSH=1 AMUX_REMOTE_PORT="$port"
+  AMUX_SSH_HOST="$host" AMUX_SSH_USER="$user" AMUX_SSH_KEY="$key" AMUX_SSH_AS="$as" AMUX_VIA_SSH=1 AMUX_REMOTE_PORT="$port" AMUX_SSH_ADDR="$addr"
   # Prove it before saving: SSH in, and the box's amux answers on loopback.
   local health
   health=$(api GET /health 2>&1) || die "could not reach amux on ${user}@${host} over SSH: ${health:0:300}"
@@ -287,6 +315,7 @@ cmd_connect() {
   {
     printf 'AMUX_VIA_SSH=1\n'
     printf 'AMUX_SSH_HOST=%q\n' "$host"
+    [[ -n "$addr" ]] && printf 'AMUX_SSH_ADDR=%q\n' "$addr"
     printf 'AMUX_SSH_USER=%q\n' "$user"
     [[ -n "$key" ]] && printf 'AMUX_SSH_KEY=%q\n' "$key"
     [[ -n "$as" ]] && printf 'AMUX_SSH_AS=%q\n' "$as"
