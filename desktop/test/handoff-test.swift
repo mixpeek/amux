@@ -43,6 +43,8 @@ func check(_ label: String, _ ok: Bool, _ detail: String = "") {
               BrowserSignin.cookies(for: URL(string: "https://amux.example.com")!, .init(ownerSession: "abc123", cfAuthorization: nil), now: now).map(\.name) == ["__Host-amux_owner"])
         check("the cookie host is lowercased like the browser's",
               BrowserSignin.cookies(for: URL(string: "https://Amux.Example.com")!, .init(ownerSession: "a", cfAuthorization: nil), now: now).first?.domain == "amux.example.com")
+        check("the app shows the server's code for its key (desktop_handoff.rs code())",
+              BrowserSignin.code(for: key.publicKey.rawRepresentation) == "837 880")
         if fails > 0 { print("\(fails) failed"); exit(1) }
         print("all passed")
     }

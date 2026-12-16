@@ -338,8 +338,8 @@ pub fn worker_token_valid(headers: &HeaderMap) -> bool {
 
 // ── Relayed requests ────────────────────────────────────────────────────────
 
-/// A TUNNEL IS NOT THIS MACHINE. cloudflared (and Caddy, nginx, `tailscale
-/// serve`) runs here and connects from 127.0.0.1, so everyone it relays from
+/// A TUNNEL IS NOT THIS MACHINE. cloudflared (and Caddy, `tailscale serve`,
+/// any local reverse proxy) runs here and connects from 127.0.0.1, so everyone it relays from
 /// the internet arrived as a loopback peer and an API call with no credential
 /// was admitted by `report` mode, the default (found 2026-12-15 behind
 /// amux.javanpoirier.com: the sign-in proxy was the only lock on the API). A
@@ -350,6 +350,13 @@ pub fn worker_token_valid(headers: &HeaderMap) -> bool {
 /// Not applied behind amux's own sign-in front door, whose Caddy always
 /// forwards and whose proof is checked above. `AMUX_TRUST_RELAYED_LOOPBACK=1`
 /// restores the old admission for a proxy that relays only trusted callers.
+///
+/// WHAT IT CANNOT SEE (security audit, 2026-12-16). It knows a relay only by
+/// those headers. cloudflared and Caddy add X-Forwarded-For; nginx's
+/// `proxy_pass` adds none of them unless configured to, so a local nginx (or
+/// any proxy that adds none) still gets loopback trust: configure it to send
+/// X-Forwarded-For. A server run with no owner token is open to whoever
+/// reaches it, relayed or not; this rule does not change that.
 ///
 /// Returns true when the caller of `require_bearer` must skip the loopback
 /// gate; counted (`relayed_treated_as_remote` in `/api/contract/counters`) and
