@@ -1,11 +1,13 @@
 // On-device model runner for the Models tab (app.js _mdl*). Runs in a Web
 // Worker so a model never blocks the page, and so the model library (loaded
 // from a pinned CDN URL) runs without access to the page's owner token or
-// DOM: it only sees the text it is asked to classify.
+// DOM: it only sees the text it is asked to run on.
 //
 // Messages in:  {id, op: 'run', task, model, input, labels}
 //               {id, op: 'load', task, model}
 // Messages out: {id, ok, output?, error?, model, run_ms, load_ms?}
+//   output is {text} (generate), {label, scores} (classify) or
+//   {embedding, dims} (embed): the shape the server's normalizer expects.
 //               {type: 'progress', model, file, progress}
 const TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 let lib = null;
@@ -24,6 +26,7 @@ async function getLib() {
 // labels the model was trained on (e.g. POSITIVE/NEGATIVE).
 function pipelineTask(task, model) {
   if (task === 'generate') return 'text-generation';
+  if (task === 'embed') return 'feature-extraction';
   return /mnli|nli|zero-shot/i.test(model) ? 'zero-shot-classification' : 'text-classification';
 }
 
@@ -59,8 +62,14 @@ self.onmessage = async (ev) => {
     const t0 = performance.now();
     let output;
     if (m.task === 'generate') {
-      const r = await pipe(m.input, { max_new_tokens: 64 });
-      output = { text: (r[0] && r[0].generated_text) || '' };
+      const r = await pipe(m.input, { max_new_tokens: 128 });
+      const g = r[0] && r[0].generated_text;
+      // A chat model answers with the whole conversation; the reply is last.
+      output = { text: Array.isArray(g) ? String((g[g.length - 1] || {}).content || '') : String(g || '') };
+    } else if (m.task === 'embed') {
+      const t = await pipe(m.input, { pooling: 'mean', normalize: true });
+      const embedding = Array.from(t.data, x => Math.round(x * 1e5) / 1e5);
+      output = { embedding, dims: embedding.length };
     } else if (pipelineTask(m.task, m.model) === 'zero-shot-classification') {
       const r = await pipe(m.input, m.labels || []);
       output = { label: r.labels[0], scores: Object.fromEntries(r.labels.map((l, i) => [l, Math.round(r.scores[i] * 1000) / 1000])) };

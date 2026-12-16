@@ -4475,6 +4475,22 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
         methods: &["GET"],
     },
     RouteEntry {
+        path: "/api/inference/runtimes",
+        methods: &["GET"],
+    },
+    RouteEntry {
+        path: "/api/inference/models",
+        methods: &["GET", "POST"],
+    },
+    RouteEntry {
+        path: "/api/inference/models/{id}",
+        methods: &["PATCH", "DELETE"],
+    },
+    RouteEntry {
+        path: "/api/inference/models/{id}/install",
+        methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/inference/run",
         methods: &["POST"],
     },

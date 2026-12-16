@@ -795,7 +795,7 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
   <button id="tab-files" onclick="switchView('files')"><span class="tab-ico">🗂</span><span class="tab-lbl">Files</span></button>
   <button id="tab-scratchpad" onclick="switchView('scratchpad')"><span class="tab-ico">📝</span><span class="tab-lbl">Scratchpad</span></button>
   <button id="tab-record" onclick="switchView('record')"><span class="tab-ico">🎙</span><span class="tab-lbl">Record</span></button>
-  <button id="tab-models" title="Models: run a model on this server (Ollama), in this browser, the iPhone app or the Mac app, through one amux API" onclick="switchView('models')"><span class="tab-ico">&#x1F9E0;</span><span class="tab-lbl">Models</span></button>
+  <button id="tab-models" title="Models: add a model, choose where it runs (this server, an endpoint, or a device), and use it through one amux API" onclick="switchView('models')"><span class="tab-ico">&#x1F9E0;</span><span class="tab-lbl">Models</span></button>
   <button id="tab-bluetooth" title="Bluetooth: connect any Bluetooth device and stream its data live" onclick="switchView('bluetooth')"><span class="tab-ico">&#x1F493;</span><span class="tab-lbl">Bluetooth</span></button>
   <button id="tab-dictation" title="Dictation: the dictionary and settings every worker, the Mac app and the phone dictate with" onclick="switchView('dictation')"><span class="tab-ico">🎤</span><span class="tab-lbl">Dictation</span></button>
   <button id="tab-mdai" onclick="switchView('mdai')"><span class="tab-ico">&#x2726;</span><span class="tab-lbl">MDAI</span></button>
@@ -1100,26 +1100,29 @@ setTimeout(function(){document.documentElement.classList.remove('boot-peek-pendi
     <div class="rec-head">
       <div class="rec-head-text">
         <div class="rec-title">Models</div>
-        <div class="rec-sub ui-help">Run a model on this server with Ollama, or on a device: this browser, the iPhone app or the Mac app. Workers and apps reach every one through the same amux API.</div>
+        <div class="rec-sub ui-help">Add a model, choose where it may run (this server with Ollama, an OpenAI-compatible endpoint, or a device: a browser, the iPhone app, the Mac app), and use it. Workers and apps run every one through the same amux API.</div>
       </div>
     </div>
-    <div class="mdl-me">
+    <div class="mdl-bar" role="toolbar" aria-label="Models">
+      <button class="btn primary" id="mdl-add" type="button" onclick="_mdlAdd()">Add model</button>
       <label class="mdl-toggle"><span>Run models on this device</span><label class="theme-toggle"><input type="checkbox" id="mdl-runner" aria-label="Run models on this device" onchange="_mdlSetRunner(this.checked)"><span class="theme-track"><span class="theme-thumb"></span></span></label></label>
-      <span id="mdl-me" class="ui-help"></span>
     </div>
+    <div class="mdl-section-label">Your models</div>
+    <div id="mdl-models" class="mdl-list"></div>
     <div class="mdl-section-label">Where models run</div>
-    <div id="mdl-targets" class="mdl-list"></div>
-    <div class="mdl-section-label">Try a text classifier</div>
-    <div class="mdl-try">
+    <div id="mdl-runtimes" class="mdl-list"></div>
+    <div class="mdl-section-label">Try it</div>
+    <div class="mdl-try" id="mdl-try">
+      <div class="mdl-row">
+        <select id="mdl-model" class="input" aria-label="Model" onchange="_mdlModelChanged()"></select>
+        <select id="mdl-task" class="input" aria-label="Task" onchange="_mdlTaskChanged()"></select>
+        <select id="mdl-target" class="input" aria-label="Where to run"></select>
+      </div>
       <textarea id="mdl-input" class="input mdl-input" rows="3" aria-label="Text to classify"></textarea>
       <input id="mdl-labels" class="input" value="positive, negative, neutral" aria-label="Labels, separated by commas">
       <div class="mdl-row">
-        <select id="mdl-target" class="input" aria-label="Where to run" onchange="_mdlRenderModelSelect()"></select>
-        <select id="mdl-model" class="input" aria-label="Model"></select>
-      </div>
-      <div class="mdl-row">
         <button class="btn primary" id="mdl-run" type="button" onclick="_mdlRun()">Run</button>
-        <button class="btn" id="mdl-run-all" type="button" onclick="_mdlRunAll()">Run on every target</button>
+        <button class="btn" id="mdl-run-all" type="button" onclick="_mdlRunAll()">Run on every runtime that has it</button>
       </div>
       <div id="mdl-status" class="ui-help mdl-status" role="status" aria-live="polite"></div>
       <div id="mdl-results" class="mdl-list"></div>

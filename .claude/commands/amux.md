@@ -599,6 +599,29 @@ curl -sk "$AMUX_URL/api/map/search?q=coffee+near+me"          # Google Places, f
 
 ---
 
+## Models: run a model on this server, an endpoint, or a device
+
+`/api/inference` (the Models tab). A model is a registry entry (`source`:
+`ollama`, `hf` for transformers.js, or `openai` for an OpenAI-compatible URL;
+`tasks`: `generate`, `classify`, `embed`; `runs_on`: where it may run). A
+runtime is where it runs: `server` (Ollama), `endpoint`, or a device runner
+(an open amux window: `browser`, `ios`, `mac`, or its id). Adding, changing
+and installing models is the owner's; listing and running is open to workers.
+
+```bash
+curl -sk $AMUX_URL/api/inference/models      # each model, where it may run, whether it is installed there
+curl -sk $AMUX_URL/api/inference/runtimes    # each runtime, its status and what it holds
+curl -sk -X POST -H 'Content-Type: application/json' \
+  -d '{"model":"mobilebert-zero-shot","input":"the heater died","labels":["positive","negative"]}' \
+  $AMUX_URL/api/inference/run                # target optional; output {label,scores} | {text} | {embedding,dims}
+```
+
+A refusal has a `code` (`unknown_model`, `not_allowed_here`, `wrong_runtime`,
+`runtime_offline`, `task_not_supported`) and says what to change. Full
+reference: `docs/models.md`.
+
+---
+
 ## SQL browser — raw access to the live database, use with care
 
 `/api/sql` runs against the SAME SQLite database backing board/sessions/
@@ -710,6 +733,7 @@ Parse the arguments to determine what the user wants:
 - **`groups`** → fleet group list/config via `/api/groups`
 - **`torrents`** → torrent status/add/control via `/api/torrents` (needs aria2c running)
 - **`graph`** or **`map`** → mind-map (`/api/graph`) or location map (`/api/map`)
+- **`models`** → list models and runtimes, or run one, via `/api/inference` (see Models section)
 - **`sql`** → browse schema/rows or run a query via `/api/sql`
 - **`dictation`** or **`tts`** → transcribe audio or synthesize speech
 - **`habits`** or **`review`** → habit tracking / weekly review data

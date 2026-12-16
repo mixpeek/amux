@@ -198,7 +198,7 @@ pub const NATIVE_FAMILIES: &[(&str, &str)] = &[
     ("/api/peek", "peek rendering steps (PEEK_SERVER_STEPS)"),
     ("/api/slash-commands", "slash commands"),
     ("/api/map", "map + geocoding"),
-    ("/api/inference", "models: Ollama on this server + on-device runners"),
+    ("/api/inference", "models: a registry of models (add, where each may run, install) and one run call across Ollama on this server, OpenAI-compatible endpoints and on-device runners (api/models.rs)"),
     ("/api/bluetooth", "live relay for any Bluetooth LE device: raw GATT values in, SSE out at /api/bluetooth/live, nothing stored (api/bluetooth.rs)"),
     ("/api/tools", "the Craft apps: install state and their files"),
     ("/api/healthkit", "Apple Health samples from the iPhone app"),

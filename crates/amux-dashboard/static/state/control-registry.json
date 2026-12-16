@@ -4158,30 +4158,6 @@
       "target": "control-or-request",
       "queue_policy": "transport-declared"
     },
-    "_mdlInfer": {
-      "kind": "command._mdlInfer",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdlPull": {
-      "kind": "command._mdlPull",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdlRun": {
-      "kind": "command._mdlRun",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
-    "_mdlRunAll": {
-      "kind": "command._mdlRunAll",
-      "feedback_required": true,
-      "target": "control-or-request",
-      "queue_policy": "transport-declared"
-    },
     "_mdlRunnerStart": {
       "kind": "command._mdlRunnerStart",
       "feedback_required": true,
