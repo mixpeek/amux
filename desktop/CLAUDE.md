@@ -73,6 +73,11 @@ script message handlers (`amuxPane`, `amuxWindowLabel`, `amuxNotify`, `amuxZoom`
   name its page had last, from `TabNames` (`<config>-tab-names.json` beside the config, by the link
   the tab reopens), never plain "amux". `verdict=tab_name_from_cache` logs each use;
   `tab-name-cache-e2e.py` proves it.
+- TLS: native calls and the app's windows accept a self-signed certificate only from a local
+  or private-network host (`isLocalHost`, `answerServerTrust` in `scripts/amux-menubar.swift`);
+  every other host needs a certificate the system trusts, never "it is the configured server".
+  A refusal logs `verdict=tls_untrusted_refused surface=native|webkit host=`.
+  `test/server-trust-test.swift` and `webkit-trust-e2e.py` prove it.
 - A test screenshot captures its own window or rectangle, never the whole screen: the owner's
   screen can hold a live call.
 - The page side of a feature lives in `crates/amux-dashboard`; the app side is opt-in behind
