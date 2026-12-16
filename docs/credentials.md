@@ -142,7 +142,7 @@ keys, the issuer, the audience and the expiry; the header alone is never a
 credential, and service tokens (no email) never qualify. None of these are
 secrets: the AUD tag appears in every Access login redirect. Off when unset; a
 signed request that arrives while they are unset logs `cf_access_unconfigured`
-once with the issuer and audience it claimed.
+once with the issuer and audience it claimed. Setup walkthrough: [`docs/remote-access/cloudflare.md`](remote-access/cloudflare.md).
 Unavailable identity checks leave ordinary token sign-in available and log
 `tailnet_owner_unmeasured`; completed checks log `tailnet_owner_checked`.
 
