@@ -48,3 +48,16 @@ test('a worker cannot read where people are', async ({ page }) => {
   const st = await page.evaluate(async () => (await fetch('/api/presence/where?key=person:owner', { headers: { 'X-Amux-Session': 'no-such-worker' } })).status);
   expect(st).toBe(403);
 });
+
+// A closing tab says so with the owner bearer. It used navigator.sendBeacon,
+// which cannot send one, so every remote tab's "closed" was refused 401, and
+// since 2026-12-16 every tab behind a tunnel too (auth.rs relays meet the
+// remote rule). The request is caught as the page makes it.
+test('a closing tab reports it with the owner credential', async ({ page }) => {
+  await boot(page);
+  const closed = page.waitForRequest(r => r.url().includes('/api/presence/where') && r.method() === 'POST'
+    && (r.postData() || '').includes('"closed":true'));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  const req = await closed;
+  expect(await req.headerValue('authorization')).toMatch(/^Bearer \S+/);
+});
