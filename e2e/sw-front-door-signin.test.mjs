@@ -1,0 +1,65 @@
+// Runs the real sw.js fetch handler for `/`. Behind a sign-in proxy
+// (Cloudflare Access) an expired sign-in answers `/` with a redirect to the
+// proxy's login site. Followed inside the worker's fetch it failed as a
+// cross-origin error, so the installed Android app kept opening its saved copy
+// with nothing behind it and never showed a login (2026-12-15). The worker now
+// fetches with redirect:'manual' and tells the open windows to sign in.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const src = fs.readFileSync(new URL('../crates/amux-dashboard/static/sw.js', import.meta.url), 'utf8');
+const SAVED = { saved: true };
+const REDIRECT = { type: 'opaqueredirect', ok: false, status: 0 };
+const FRESH = { type: 'basic', ok: true, status: 200, clone() { return this; } };
+
+// Node's Request needs an absolute URL; the worker builds `new Request('/')`.
+class ShellRequest { constructor(url, init = {}) { this.url = url; Object.assign(this, init); } }
+
+function worker({ cached, net }) {
+  const on = {}, posted = [], asked = [], put = [];
+  const store = { match: async () => cached, put: (k, v) => { put.push(v); } };
+  const clients = { matchAll: async () => [{ postMessage: m => posted.push(m) }] };
+  const fetch = async (req, opts) => { asked.push({ url: typeof req === 'string' ? req : req.url, opts }); return net(req, opts); };
+  vm.runInNewContext(src, {
+    self: { addEventListener: (t, f) => { on[t] = f; }, location: { origin: 'https://x' } },
+    caches: { open: async () => store }, clients, fetch, URL, Request: ShellRequest, Response, console, setTimeout, AbortSignal,
+  });
+  return {
+    posted, asked, put,
+    async load(mode = 'navigate') {
+      let answer; const waits = [];
+      on.fetch({
+        request: { method: 'GET', url: 'https://x/', mode },
+        respondWith: p => { answer = p; }, waitUntil: p => waits.push(p), resultingClientId: 'new-window',
+      });
+      const r = await answer;
+      await Promise.all(waits);
+      await new Promise(res => setTimeout(res, 0));   // the message is posted after matchAll
+      return r;
+    },
+  };
+}
+
+test('a redirect of `/` asks the open windows to sign in and keeps the saved shell', async () => {
+  const w = worker({ cached: SAVED, net: async () => REDIRECT });
+  assert.equal(await w.load(), SAVED, 'the saved copy still opens at once');
+  assert.equal(w.asked[0].opts.redirect, 'manual', 'the redirect reaches the worker instead of failing cross-origin');
+  assert.deepEqual(w.posted.map(m => m.type), ['amux-signin-required']);
+  assert.deepEqual(w.put, [], 'the redirect is never saved as the shell');
+});
+
+test('a normal answer refreshes the saved shell and asks for nothing', async () => {
+  const w = worker({ cached: SAVED, net: async () => FRESH });
+  assert.equal(await w.load(), SAVED);
+  assert.deepEqual(w.put, [FRESH]);
+  assert.deepEqual(w.posted, []);
+});
+
+test('with nothing saved, the app goes to the login page instead of "Offline"', async () => {
+  const LOGIN = { login: true };
+  const w = worker({ cached: undefined, net: async (req, opts) => (opts && opts.redirect === 'manual' ? REDIRECT : LOGIN) });
+  assert.equal(await w.load('navigate'), LOGIN, 'the navigation takes the redirect itself');
+  assert.equal(w.asked.length, 2);
+});

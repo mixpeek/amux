@@ -7214,9 +7214,32 @@ function _notifOpen(session, card) {
   if (card) { location.hash = '#issue=' + encodeURIComponent(card); return; }
   if (session) openPeek(session);
 }
+// The service worker saw the sign-in proxy in front (Cloudflare Access)
+// redirect `/`: the saved copy on screen has nothing behind it. Go to the
+// proxy's login page at the top level, the one place its cross-site redirect
+// can run; it returns here and the server mints the owner session
+// (cf_access.rs). At most once a minute, so a login that keeps failing shows
+// the proxy's own page instead of a loop. The beacon after the return is the
+// log signal that this path ran (verdict front_door_signin_returned).
+function _frontDoorSignin() {
+  const last = Number(sessionStorage.getItem('amux_front_door_signin') || '0');
+  if (Date.now() - last < 60000) return;
+  sessionStorage.setItem('amux_front_door_signin', String(Date.now()));
+  location.replace('/?_fresh=signin' + location.hash);
+}
+if (/[?&]_fresh=signin\b/.test(location.search)) {
+  try { history.replaceState(null, '', '/' + location.hash); } catch (_) {}
+  // After the whole script ran: APP_VER is declared further down.
+  setTimeout(() => {
+    const body = _beaconGate({kind:'auth', verdict:'front_door_signin_returned', measured:true, n_considered:1, ver:APP_VER});
+    if (body) fetch(API + '/api/client-debug', {method:'POST', _skipOutbox:true, keepalive:true,
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => {});
+  }, 0);
+}
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', e => {
     const d = e.data || {};
+    if (d.type === 'amux-signin-required') { _frontDoorSignin(); return; }
     if (d.type !== 'amux-open-url' || typeof d.url !== 'string') return;
     const i = d.url.indexOf('#');
     if (i >= 0) location.hash = d.url.slice(i);
