@@ -30,7 +30,7 @@
 //! named here rather than guessed at.
 
 use axum::extract::{ConnectInfo, Extension, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -51,9 +51,11 @@ fn capture_path() -> std::path::PathBuf {
         .join("latest.png")
 }
 
-fn loopback_only(peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<Response> {
+/// A tunnel (cloudflared, Caddy) connects from loopback too, so a request that
+/// carries a relay header came from somewhere else and is refused like one.
+fn loopback_only(peer: Option<Extension<ConnectInfo<SocketAddr>>>, headers: &HeaderMap) -> Option<Response> {
     let is_loopback = peer.map(|Extension(ConnectInfo(addr))| addr.ip().is_loopback());
-    if is_loopback == Some(true) {
+    if is_loopback == Some(true) && !super::static_files::relayed_without_front_door(headers) {
         return None;
     }
     Some(
@@ -75,8 +77,9 @@ fn loopback_only(peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<Res
 async fn capture(
     State(_state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
 ) -> Response {
-    if let Some(refusal) = loopback_only(peer) {
+    if let Some(refusal) = loopback_only(peer, &headers) {
         return refusal;
     }
     let path = capture_path();
@@ -189,8 +192,8 @@ async fn capture(
 /// same way `/api/browser/screenshot/file` does — this endpoint itself is
 /// still loopback-gated, so "remote" here means another process on the same
 /// machine, not the tunnel.
-async fn capture_file(peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> Response {
-    if let Some(refusal) = loopback_only(peer) {
+async fn capture_file(peer: Option<Extension<ConnectInfo<SocketAddr>>>, headers: HeaderMap) -> Response {
+    if let Some(refusal) = loopback_only(peer, &headers) {
         return refusal;
     }
     match tokio::fs::read(capture_path()).await {
@@ -221,14 +224,24 @@ mod tests {
 
     #[tokio::test]
     async fn a_loopback_peer_is_let_through() {
-        assert!(loopback_only(peer("127.0.0.1".parse().unwrap())).is_none());
-        assert!(loopback_only(peer("::1".parse().unwrap())).is_none());
+        assert!(loopback_only(peer("127.0.0.1".parse().unwrap()), &HeaderMap::new()).is_none());
+        assert!(loopback_only(peer("::1".parse().unwrap()), &HeaderMap::new()).is_none());
     }
 
     #[tokio::test]
     async fn a_lan_or_tunnel_peer_is_refused_before_touching_the_display() {
-        let refusal = loopback_only(peer("10.0.0.7".parse().unwrap()))
+        let refusal = loopback_only(peer("10.0.0.7".parse().unwrap()), &HeaderMap::new())
             .expect("a non-loopback peer must be refused");
+        assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_relaying_from_loopback_is_refused() {
+        // cloudflared connects from 127.0.0.1 and names the real client.
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-ip", "203.0.113.7".parse().unwrap());
+        let refusal = loopback_only(peer("127.0.0.1".parse().unwrap()), &h)
+            .expect("a relayed request is not from this machine");
         assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
     }
 
@@ -237,7 +250,7 @@ mod tests {
         // The extractor is `Option<...>` so a misconfigured router (missing
         // `into_make_service_with_connect_info`) yields `None` rather than a
         // rejection — the fail-safe direction here is closed, not open.
-        let refusal = loopback_only(None).expect("absent peer info must refuse, not allow");
+        let refusal = loopback_only(None, &HeaderMap::new()).expect("absent peer info must refuse, not allow");
         assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
     }
 }

@@ -60,9 +60,10 @@ ingress:
 Run it as a service so it survives reboots: `sudo cloudflared service install` (macOS and
 Linux), then check with `cloudflared tunnel info amux`.
 
-**Do not open the address yet.** Until Access is in front (step 2), anyone who finds the hostname
-reaches amux. The dashboard would show them as signed out, but in amux's default loopback mode
-its API admits calls that arrive through a tunnel.
+**Put Access in front before you share the address** (step 2). Without it, anyone who finds the
+hostname reaches amux's sign-in: the dashboard shows them as signed out and the API refuses their
+calls (a request the tunnel relays is held to the same rule as any remote one), but public links,
+the login pages and any weakness in them are open to the internet.
 
 ## 2. Put Access in front of it
 

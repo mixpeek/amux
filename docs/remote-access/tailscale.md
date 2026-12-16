@@ -78,11 +78,12 @@ If the Tailscale identity check is unavailable, token sign-in keeps working.
 - The dashboard, the apps and the REST API share one HTTPS address; there is no SSH tunnel to keep
   alive on your phone.
 - Port 8824 stays private to your tailnet. Never expose it to the public internet.
-- Use `tailscale cert`, not `tailscale serve` or another proxy in front of amux. A proxy on the
-  same machine connects to amux from localhost. amux no longer hands such a request the owner's
-  dashboard, but in the default loopback mode (`AMUX_LOOPBACK_TRUST=report`) its API still admits
-  uncredentialed localhost calls, so anyone who can reach the proxy can call the API. A proxy is
-  safe only behind a sign-in that covers every path; see [Cloudflare](cloudflare.md).
+- Prefer `tailscale cert` to `tailscale serve` or another proxy in front of amux. A proxy on the
+  same machine connects to amux from localhost, so amux treats a request carrying a forwarding
+  header (`X-Forwarded-For`, `Forwarded`, `X-Real-Ip`, `Cf-Connecting-Ip`) as remote: no owner
+  dashboard and no API without a credential. A proxy that strips those headers looks like this
+  machine itself; never run one. `AMUX_TRUST_RELAYED_LOOPBACK=1` trusts a forwarding proxy that
+  only relays trusted callers.
 
 ## Troubleshooting
 

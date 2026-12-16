@@ -61,6 +61,7 @@ pub const LEGACY_ENFORCE_ENV: &str = "AMUX_RS_NO_LOOPBACK_BYPASS";
 pub const FRONT_DOOR_HEADER: &str = "x-amux-front-door-owner";
 pub const FRONT_DOOR_SECRET_ENV: &str = "AMUX_FRONT_DOOR_SECRET";
 pub const FRONT_DOOR_FILE: &str = "front-door-owner";
+pub const TRUST_RELAYED_ENV: &str = "AMUX_TRUST_RELAYED_LOOPBACK";
 const FRONT_DOOR_SEEN_FILE: &str = "front-door-owner.seen";
 
 pub fn mode() -> Mode {
@@ -139,6 +140,7 @@ pub(crate) mod test_state {
     thread_local! {
         pub static MODE: Cell<Option<Mode>> = const { Cell::new(None) };
         pub static SEEN: Cell<bool> = const { Cell::new(false) };
+        pub static TRUST_RELAYED: Cell<Option<bool>> = const { Cell::new(None) };
         pub static DOOR: RefCell<FrontDoor> = const { RefCell::new(FrontDoor { secret: None, home: None }) };
     }
     pub fn set_mode(m: Option<Mode>) {
@@ -236,6 +238,7 @@ pub(crate) mod counters {
     pub static REFUSED: AtomicU64 = AtomicU64::new(0);
     pub static FRONT_DOOR_VALID: AtomicU64 = AtomicU64::new(0);
     pub static FRONT_DOOR_INVALID: AtomicU64 = AtomicU64::new(0);
+    pub static RELAYED_AS_REMOTE: AtomicU64 = AtomicU64::new(0);
     pub fn bump(c: &AtomicU64) {
         c.fetch_add(1, Ordering::Relaxed);
     }
@@ -333,6 +336,50 @@ pub fn worker_token_valid(headers: &HeaderMap) -> bool {
         == super::worker_identity::Check::Valid
 }
 
+// ── Relayed requests ────────────────────────────────────────────────────────
+
+/// A TUNNEL IS NOT THIS MACHINE. cloudflared (and Caddy, nginx, `tailscale
+/// serve`) runs here and connects from 127.0.0.1, so everyone it relays from
+/// the internet arrived as a loopback peer and an API call with no credential
+/// was admitted by `report` mode, the default (found 2026-12-15 behind
+/// amux.javanpoirier.com: the sign-in proxy was the only lock on the API). A
+/// request carrying a relay header (static_files::RELAY_HEADERS) is held to the
+/// remote rule instead: an API call needs the owner bearer or a member cookie.
+/// The shell, public paths and non-API GETs pass as for any remote browser.
+///
+/// Not applied behind amux's own sign-in front door, whose Caddy always
+/// forwards and whose proof is checked above. `AMUX_TRUST_RELAYED_LOOPBACK=1`
+/// restores the old admission for a proxy that relays only trusted callers.
+///
+/// Returns true when the caller of `require_bearer` must skip the loopback
+/// gate; counted (`relayed_treated_as_remote` in `/api/contract/counters`) and
+/// logged once per caller shape.
+pub fn relayed_counts_as_remote(headers: &HeaderMap, path: &str) -> bool {
+    if !super::static_files::relayed_without_front_door(headers) || trust_relayed() {
+        return false;
+    }
+    counters::bump(&counters::RELAYED_AS_REMOTE);
+    let caller = format!("{} {}", agent_family(headers), path_shape(path));
+    if first_time(&format!("relayed {caller}")) {
+        tracing::warn!(target: "amux::auth", caller, path, measured = true, n_considered = 1,
+            verdict = "relayed_loopback_treated_as_remote",
+            "a request relayed by a local proxy (a tunnel) presented no credential; held to the remote rule ({TRUST_RELAYED_ENV}=1 trusts the proxy instead)");
+    }
+    true
+}
+
+fn trust_relayed() -> bool {
+    #[cfg(test)]
+    if let Some(v) = test_state::TRUST_RELAYED.with(|c| c.get()) {
+        return v;
+    }
+    trust_relayed_from(std::env::var(TRUST_RELAYED_ENV).ok().as_deref())
+}
+
+fn trust_relayed_from(v: Option<&str>) -> bool {
+    v.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Gate {
     /// Let it through (credentialed, exempt, `off`, or counted in `report`).
@@ -423,7 +470,9 @@ pub fn report(owner_token_configured: bool) -> Value {
             "refused": get(&REFUSED),
             "front_door_owner_proofs": get(&FRONT_DOOR_VALID),
             "front_door_invalid_proofs": get(&FRONT_DOOR_INVALID),
+            "relayed_treated_as_remote": get(&RELAYED_AS_REMOTE),
         },
+        "trust_relayed": trust_relayed(),
         "uncredentialed_callers": callers,
         "how_to_enforce": if enforceable {
             format!("{MODE_ENV}=enforce in server.env, then restart, once would_refuse stays 0 (uncredentialed_callers names who is left)")
@@ -443,6 +492,16 @@ mod tests {
             m.insert(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
         }
         m
+    }
+
+    #[test]
+    fn only_an_explicit_yes_trusts_a_relaying_proxy() {
+        for v in ["1", "true", "yes", " 1 "] {
+            assert!(trust_relayed_from(Some(v)), "{v}");
+        }
+        for v in [None, Some(""), Some("0"), Some("no"), Some("off")] {
+            assert!(!trust_relayed_from(v), "{v:?}");
+        }
     }
 
     #[test]

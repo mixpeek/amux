@@ -608,7 +608,7 @@ const RELAY_HEADERS: &[&str] = &["forwarded", "x-forwarded-for", "x-real-ip", "c
 /// A host behind amux's own sign-in front door (loopback_trust.rs) keeps the
 /// old behaviour: its Caddy always forwards, and the door already stands in
 /// front of every path there.
-fn relayed_without_front_door(headers: &HeaderMap) -> bool {
+pub(crate) fn relayed_without_front_door(headers: &HeaderMap) -> bool {
     RELAY_HEADERS.iter().any(|h| headers.contains_key(*h))
         && !super::loopback_trust::front_door_active()
 }
