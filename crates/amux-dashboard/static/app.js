@@ -16897,8 +16897,13 @@ function _whereReport(force) {
 }
 setInterval(() => _whereReport(true), 30000);
 ['visibilitychange', 'focus', 'blur'].forEach(ev => (ev === 'visibilitychange' ? document : window).addEventListener(ev, () => _whereReport(false)));
+// keepalive fetch, not sendBeacon: it outlives the page the same way and goes
+// through the fetch wrapper that adds the owner bearer. sendBeacon cannot carry
+// it, so a remote tab's "closed" was refused 401, and since 2026-12-16 a tab
+// through a tunnel too (relayed requests meet the remote rule, auth.rs).
 window.addEventListener('pagehide', () => {
-  try { navigator.sendBeacon(API + '/api/presence/where', new Blob([JSON.stringify({ tab: _whereTab, closed: true })], { type: 'application/json' })); } catch (e) {}
+  fetch(API + '/api/presence/where', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tab: _whereTab, closed: true }), _skipOutbox: true, _background: true }).catch(() => {});
 });
 setTimeout(() => _whereReport(true), 1500);
 function _whoAgo(s) { return s < 45 ? 'now' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'; }
