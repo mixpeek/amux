@@ -292,6 +292,36 @@ disagree.
 - **Worker count**: workers per request through Intent, and how many sit
   idle with no open work (the retirement above should hold this near zero).
 
+### The eval: the five factories' real jobs, end to end
+
+Owner, 2026-12-16: the top sandbox use cases are the test set, and every UX
+change is checked by running them end to end and showing they got simpler.
+`scripts/factory-eval.mjs` does it, read-only. Each job (one per factory in
+4.4) is what a person comes for: the latest plan-of-correction draft, today's
+call sheet and exceptions, this week's leads and the drafts waiting, a
+project's cost estimate, this week's reconciliation and its exceptions. The
+customer-specific mapping (worker, folder) lives in a private
+`~/.amux/factory-evals.json`, never in this public repo.
+
+It walks today's route from home to the result and measures every screen:
+clicks, cards to scan to find the right worker, visible controls, developer
+terms on the way, and whether one place shows the result with what needs the
+person. Baseline, 2026-12-16, on sandbox.amux.io (33 workers):
+
+| Factory | Clicks | Cards to scan | Controls on the route | Developer terms | One place |
+|---|---|---|---|---|---|
+| Compliance desk | 4 | 0 | 675 | 299 | no |
+| Property operations desk | 4 | 5 | 642 | 30 | no |
+| Prospecting engine | 4 | 14 | 669 | 12 | no |
+| Bid and feasibility studio | 4 | 12 | 611 | 17 | no |
+| Close and reconciliation | 4 | 13 | 695 | 101 | no |
+| **Total** | **20** | **44** | **3,292** | **459** | **0 of 5** |
+
+The targets the factory page (4.1) has to hit on the same five jobs: one click
+from home to each result, no cards to scan, under 30 controls on the factory
+page, no developer terms at Use level, and one place for all five.
+`--baseline` prints the change against a saved run.
+
 ## 6. Order of work
 
 1. Levels and the workspace manifest (4.3, 4.5 layer 2), with Use as the
