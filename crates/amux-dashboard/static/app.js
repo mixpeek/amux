@@ -93456,10 +93456,12 @@ async function _facAbs(dir) {
 async function _facLoad() {
   // Before the first factory there is no folder; listing it answered 404 and
   // the server filed that as a bug card on a new person's board (2026-12-16
-  // walkthrough: "SPA calls GET /api/fs/list -> 404"). Look in its parent.
-  const parent = FACTORY_ROOT.replace(/\/[^/]+\/?$/, '') || '/', leaf = FACTORY_ROOT.replace(/\/$/, '').split('/').pop();
-  const exists = (await _facList(parent)).some(e => e.dir && e.name === leaf);
-  const dirs = exists ? (await _facList(FACTORY_ROOT)).filter(e => e.dir) : [];
+  // walkthrough: "SPA calls GET /api/fs/list -> 404"). The folder is the
+  // product's own, so it is made if missing (mkdir is idempotent). Listing
+  // its parent instead hung on a large folder.
+  await _facJson('/api/fs/mkdir', { method: 'POST', body: JSON.stringify({ path: FACTORY_ROOT }) })
+    .catch(e => console.warn('[factories] could not make the factories folder', e));
+  const dirs = (await _facList(FACTORY_ROOT)).filter(e => e.dir);
   const out = [];
   for (const d of dirs) {
     const base = FACTORY_ROOT + '/' + d.name;
