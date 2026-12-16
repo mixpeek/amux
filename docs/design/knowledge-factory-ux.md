@@ -83,8 +83,12 @@ follow:
   (Chat, Reports, Drive, Sheets, Notebooks, Spaces, Flows), with the agent as
   the front door and an explicit switch between co-pilot and autonomous. The
   machinery (models, runs, logs) sits one level behind the work.
-  Screenshots of the app itself are pending the owner's approval of computer
-  use for Athena.
+  Its Mac app's home (seen 2026-12-16 through `amux computer mac`, granted on
+  the owner's own message): one question in the middle, "What should we work
+  on?", one composer with a Tools count, a model picker and a voice button; a
+  left rail with two tabs, Chats and Files, and a session list; search on
+  Cmd-K; Apps at the bottom corner. No status ledgers, no developer terms,
+  no alarms. Everything else is behind search and Apps.
 - **Airtable Interfaces**: builders work in the base; everyone else gets an
   interface made for their role. Onboarding shows a role-aware gallery of app
   ideas before the builder opens, with sample data so nothing starts blank.
