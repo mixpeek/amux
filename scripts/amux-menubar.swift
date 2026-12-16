@@ -687,6 +687,12 @@ func serverTrustVerdict(host: String, systemTrusts: () -> Bool) -> ServerTrustVe
     return systemTrusts() ? .systemValidated : .refused
 }
 
+/// The old name, kept so a branch written against it (the cookie bridge,
+/// contrib/cf-access-owner-session-v3) still compiles and gets the check.
+/// It is no longer insecure: it IS ServerTrustDelegate. Remove once no
+/// call site names it.
+typealias InsecureDelegate = ServerTrustDelegate
+
 /// The URLSession delegate for every native call to an amux server.
 class ServerTrustDelegate: NSObject, URLSessionDelegate {
     private static let logLock = NSLock()
