@@ -633,6 +633,10 @@ pub const OWNER_WORDS_WINDOW_MS: i64 = 24 * 3600 * 1000;
 pub fn names_word(text: &str, name: &str) -> bool {
     let t = text.to_lowercase();
     let n = name.to_lowercase();
+    // An empty name matches nothing (and `find("")` would never advance).
+    if n.is_empty() {
+        return false;
+    }
     let mut from = 0;
     while let Some(i) = t[from..].find(&n) {
         let at = from + i;
@@ -966,6 +970,7 @@ mod tests {
         assert!(names_word("use the desktop app (athena)", "athena"));
         assert!(!names_word("the athenaeum is closed", "athena"), "part of a longer word is not a name");
         assert!(!names_word("no app named here", "athena"));
+        assert!(!names_word("hello", ""), "an empty name matches nothing and returns");
     }
 
     /// The grant on the owner's words writes the same worker setting the
