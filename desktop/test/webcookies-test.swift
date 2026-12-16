@@ -42,6 +42,15 @@ func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = t
               names("https://notamux.example.com/api/x"))
         check("the login site's cookie stays on the login site", ["CF_Session"], names("https://team.cloudflareaccess.com/x"))
         check("a host with no cookies sends none", [], names("https://127.0.0.1:8824/api/pinned"))
+        // The sign-in proxy's login stays in the app (SigninSite).
+        func signin(_ u: String, _ learned: Set<String> = []) -> [String] { SigninSite.matches(URL(string: u)!, learned: learned) ? ["in-app"] : ["browser"] }
+        check("Cloudflare Access's login stays in the app", ["in-app"], signin("https://team.cloudflareaccess.com/cdn-cgi/access/login/x"))
+        check("its OAuth callback host too", ["in-app"], signin("https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/cb"))
+        check("a look-alike host does not", ["browser"], signin("https://cloudflareaccess.com.evil.example/x"))
+        check("nor the bare name", ["browser"], signin("https://notcloudflareaccess.com/x"))
+        check("nor plain http", ["browser"], signin("http://team.cloudflareaccess.com/x"))
+        check("another proxy's login, once learned, stays in the app", ["in-app"], signin("https://login.example.org/x", ["login.example.org"]))
+        check("an ordinary site still opens in the browser", ["browser"], signin("https://github.com/x", ["login.example.org"]))
         if fails > 0 { print("\(fails) failed"); exit(1) }
         print("all passed")
     }

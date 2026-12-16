@@ -910,6 +910,13 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     /// later crash of the replacement process still recovers.
     var memoryKillPending = false
 
+    /// True from the moment this page goes to a sign-in proxy's login until it
+    /// is back on the server. Every link in between stays in this window: the
+    /// login offers other ways in (Cloudflare Access's "Cloudflare" button goes
+    /// to dash.cloudflare.com), and one that opened in the default browser
+    /// signed the browser in and left the app signed out (owner, 2026-12-16).
+    var inSignin = false
+
     // A page's web process ended: macOS did (memory pressure) or it crashed.
     // A blank tab is left behind, so load the page again in a new process, on
     // its saved view, and report it.
@@ -986,8 +993,21 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         }
         // Links off the amux server open in the default browser. blob: and
         // data: belong to this page, never to another app.
+        // A sign-in proxy's login, and every hop it takes until the server
+        // again, stays here too (SigninSite, inSignin).
+        if navigationAction.targetFrame?.isMainFrame ?? true, url.scheme == "https" || url.scheme == "http" {
+            if app?.isServerURL(url) ?? false {
+                if inSignin { dlog("verdict=signin_returned host=\(url.host ?? "-")") }
+                inSignin = false
+            } else if app?.isSigninURL(url) ?? false, !inSignin {
+                inSignin = true
+                dlog("verdict=signin_started host=\(url.host ?? "-")")
+            }
+        }
         if navigationAction.navigationType == .linkActivated, !(app?.isServerURL(url) ?? true),
+           !inSignin, !(app?.isSigninURL(url) ?? false),
            url.scheme != "blob", url.scheme != "data" {
+            dlog("verdict=link_opened_in_browser host=\(url.host ?? "-")")
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
             return
@@ -1063,6 +1083,13 @@ class DashboardWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             }
             // A blob: or data: URL opened in a new window (target=_blank) is a
             // file this page made: save it, rather than asking macOS for an app.
+            // A sign-in proxy's login opened as a new window: run it in this
+            // one, so its cookie lands in WebKit and the page returns here.
+            if app.isSigninURL(url) || inSignin {
+                dlog("verdict=signin_kept_in_app host=\(url.host ?? "-") via=new_window")
+                webView.load(navigationAction.request)
+                return nil
+            }
             if url.scheme == "blob" || url.scheme == "data" {
                 dlog("verdict=download_started url_scheme=\(url.scheme ?? "-") via=new_window")
                 webView.startDownload(using: navigationAction.request) { $0.delegate = self }
@@ -1820,6 +1847,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
     // a minute from one laptop, so pins and the badge never loaded).
     var apiToken: String?
     var unauthorized = UnauthorizedBackoff()
+    /// Login hosts a sign-in proxy redirected a native call to (SigninSite).
+    var signinHosts = Set<String>()
+    func isSigninURL(_ url: URL) -> Bool { SigninSite.matches(url, learned: signinHosts) }
     enum WorkspacesSync { case never, running, reached }
     var workspacesSync = WorkspacesSync.never
     // One sync at a time: a second waits, so two never read the same server
@@ -1869,6 +1899,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifi
                 let obj = status == 401 ? nil : data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
                 DispatchQueue.main.async {
                     if proxyLogin {
+                        if let h = resp?.url?.host?.lowercased() { self?.signinHosts.insert(h) }
                         NSLog("amux-desktop: native_api_proxy_login verdict=native_api_signin_needed path=%@ login_host=%@ had_cookie=%d",
                               path, resp?.url?.host ?? "-", hadCookie ? 1 : 0)
                     }
