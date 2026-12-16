@@ -4465,6 +4465,8 @@ pub const ROUTE_TABLE: &[RouteEntry] = &[
     RouteEntry {
         path: "/api/inference/runners/result",
         methods: &["POST"],
+    },
+    RouteEntry {
         path: "/api/bluetooth/samples",
         methods: &["GET", "POST"],
     },
