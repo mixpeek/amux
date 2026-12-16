@@ -190,3 +190,29 @@ test('Models: one row of controls, nothing wider than the screen', async ({ page
   const cardOverflow = await page.evaluate(() => [...document.querySelectorAll('.mdl-card')].map(c => c.scrollWidth - c.clientWidth));
   expect(Math.max(0, ...cardOverflow)).toBeLessThanOrEqual(0);
 });
+
+// Owner's Mac, 2026-12-16: the app's main window and a second window share a
+// runner id, the server kept one stream per id, and the two ended each other's
+// stream 3,907 times in an hour. Jobs sent in a gap were never answered.
+test('Models: two windows of one app stay connected, and either one answers', async ({ page }) => {
+  const connects: string[] = [];
+  page.context().on('request', r => { if (r.url().includes('/inference/runners/connect')) connects.push(r.url()); });
+  const me = await openModels(page);
+  const second = await page.context().newPage();
+  await second.goto('/');
+  await second.waitForFunction(() => typeof (window as any)._mdlRunnerId === 'function');
+  expect(await second.evaluate(() => (window as any)._mdlRunnerId())).toBe(me);
+  await expect.poll(() => connects.length, { timeout: 20000 }).toBe(2);
+  // EventSource reconnects 3 s after its stream ends, so a loop shows here.
+  await page.waitForTimeout(8000);
+  expect(connects.length, 'each window connects once').toBe(2);
+  const run = () => api(page, '/api/inference/run', { model: 'distilbert-sentiment', target: me, input: 'good' });
+  const both = await run();
+  expect(both.ok, JSON.stringify(both)).toBe(true);
+  // The newest window closes; the first one, never reconnected, answers.
+  await second.close();
+  const one = await run();
+  expect(one.ok, JSON.stringify(one)).toBe(true);
+  expect(one.output.label).toBe('POSITIVE');
+  expect(connects.length).toBe(2);
+});

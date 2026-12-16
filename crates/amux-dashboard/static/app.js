@@ -92143,7 +92143,7 @@ const _MDL_SOURCES = {
 const _MDL_KIND_LABEL = { server: 'Server', endpoint: 'Endpoint', browser: 'Browser', ios: 'iPhone', mac: 'Mac app' };
 // An older server sends a job with no model; this is what it meant then.
 const _MDL_FALLBACK_MODEL = 'Xenova/mobilebert-uncased-mnli';
-const _mdl = { worker: null, seq: 0, pending: {}, es: null, runtimes: [], models: [], progress: '', results: [], inited: false, retry: 0, lastModel: '' };
+const _mdl = { worker: null, seq: 0, pending: {}, jobs: new Set(), es: null, runtimes: [], models: [], progress: '', results: [], inited: false, retry: 0, lastModel: '' };
 
 function _mdlKind() {
   const ua = navigator.userAgent || '';
@@ -92245,6 +92245,10 @@ function _mdlSetRunner(on) {
 }
 
 async function _mdlHandleJob(job) {
+  // The server sends a job again when the stream it went to closed. One this
+  // window is still running answers on its own.
+  if (_mdl.jobs.has(job.job)) return;
+  _mdl.jobs.add(job.job);
   const model = job.model || _MDL_FALLBACK_MODEL;
   const op = job.op === 'load' ? 'load' : 'run';
   const t0 = performance.now();
@@ -92260,6 +92264,7 @@ async function _mdlHandleJob(job) {
   try {
     await fetch(API + '/api/inference/runners/result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch (e) { console.debug('[models] result post failed', e && e.message); }
+  _mdl.jobs.delete(job.job);
 }
 
 // ── Tab ──
@@ -92616,6 +92621,13 @@ function _mdlRenderApi() {
 }
 
 // Every open window offers its device to the API (Models > Run models on this device).
+// The switch is for the device: turning it off in one window stops them all.
+window.addEventListener('storage', e => {
+  if (e.key !== 'amux_models_runner') return;
+  if (_mdlRunnerOn()) _mdlRunnerStart(); else _mdlRunnerStop();
+  const cb = document.getElementById('mdl-runner');
+  if (cb) cb.checked = _mdlRunnerOn();
+});
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(_mdlRunnerStart, 3000));
 else setTimeout(_mdlRunnerStart, 3000);
 // ── Bluetooth tab (owner, 2026-12-16: "a way to connect bluetooth devices

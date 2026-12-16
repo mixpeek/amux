@@ -436,17 +436,29 @@ struct Runner {
     tasks: Vec<String>,
     connected_at: Instant,
     last_seen: Instant,
-    /// Which connection this entry belongs to. A reconnect replaces the entry,
-    /// and the OLD stream's guard must not mark the new one offline.
+    /// One open stream per window, oldest first, keyed by connection. The
+    /// windows of one app share a runner id, so a second window must never
+    /// end the first one's stream: EventSource reconnects, and the two then
+    /// replace each other forever (2026-12-16, 3,907 connects in an hour, with
+    /// jobs lost in the gaps). Empty once every window has gone.
+    windows: Vec<(u64, mpsc::Sender<Value>)>,
+    /// Connects since `burst_at`, so a reconnect storm is logged.
+    burst: u32,
+    burst_at: Instant,
+}
+
+/// A job waiting for its answer: who waits, and which window holds it.
+struct PendingJob {
+    answer: oneshot::Sender<Value>,
+    runner: String,
     conn: u64,
-    /// None while the stream is closed (a window that went away).
-    tx: Option<mpsc::Sender<Value>>,
+    msg: Value,
 }
 
 #[derive(Default)]
 struct Registry {
     runners: HashMap<String, Runner>,
-    pending: HashMap<String, oneshot::Sender<Value>>,
+    pending: HashMap<String, PendingJob>,
 }
 
 fn reg() -> &'static Mutex<Registry> {
@@ -492,24 +504,21 @@ async fn runner_connect(State(state): State<AppState>, headers: HeaderMap, Origi
     if tasks.is_empty() {
         tasks = vec!["classify".into()];
     }
-    {
-        let mut r = lock();
-        r.runners.insert(q.id.clone(), Runner {
-            kind: q.kind.clone(), label: q.label.chars().take(80).collect(), models, tasks, connected_at: now, last_seen: now, conn, tx: Some(tx),
-        });
-    }
-    tracing::info!(target: "amux::models", verdict = "model_runner_connected", runner = %q.id, kind = %q.kind, "model runner connected");
+    let windows = add_window(&q.id, Runner {
+        kind: q.kind.clone(), label: q.label.chars().take(80).collect(), models, tasks, connected_at: now, last_seen: now,
+        windows: vec![(conn, tx)], burst: 0, burst_at: now,
+    });
+    tracing::info!(target: "amux::models", verdict = "model_runner_connected", runner = %q.id, kind = %q.kind, windows, "model runner connected");
     let hello = Event::default().data(json!({"type": "hello", "id": q.id}).to_string());
     let id = q.id.clone();
     // When the client goes away the stream is dropped; Guard marks the runner gone.
-    // Only this connection's own entry: after a reconnect the id maps to the
-    // new connection, which this guard must leave alone.
+    // Only this connection: the device's other windows stay connected.
     struct Guard(String, u64);
     impl Drop for Guard {
         fn drop(&mut self) {
-            let mine = mark_stream_closed(&self.0, self.1);
+            let left = mark_stream_closed(&self.0, self.1);
             tracing::info!(target: "amux::models", verdict = "model_runner_disconnected", runner = %self.0,
-                superseded = !mine, "model runner stream closed");
+                windows_left = left, "model runner stream closed");
         }
     }
     let guard = Guard(id, conn);
@@ -555,7 +564,7 @@ async fn runner_result(State(state): State<AppState>, headers: HeaderMap, Origin
                 run.last_seen = Instant::now();
             }
         }
-        r.pending.remove(&b.job)
+        r.pending.remove(&b.job).map(|p| p.answer)
     };
     match tx {
         Some(tx) => {
@@ -595,23 +604,70 @@ fn refuse_non_owner(state: &AppState, headers: &HeaderMap, uri: &axum::http::Uri
         "error": "only the owner's own amux windows can do this (owner bearer required); workers can list models and run them"}))).into_response())
 }
 
-/// A runner's stream closed: mark that connection offline. Returns false
-/// when the id already belongs to a newer connection (a reconnect), which is
-/// left alone.
-fn mark_stream_closed(id: &str, conn: u64) -> bool {
+/// More connects than this in a minute from one device is a reconnect loop.
+const STORM_CONNECTS: u32 = 20;
+
+/// A window connected. It joins the windows its device already has open and
+/// takes over any job whose window is gone. Returns how many are open.
+fn add_window(id: &str, mut new: Runner) -> usize {
     let mut r = lock();
-    match r.runners.get_mut(id) {
-        Some(run) if run.conn == conn => {
-            run.tx = None;
-            run.last_seen = Instant::now();
-            true
+    if let Some(old) = r.runners.remove(id) {
+        let mut windows = old.windows;
+        windows.append(&mut new.windows);
+        new.windows = windows;
+        if old.burst_at.elapsed() < Duration::from_secs(60) {
+            new.burst = old.burst;
+            new.burst_at = old.burst_at;
         }
-        _ => false,
+    }
+    new.burst += 1;
+    if new.burst == STORM_CONNECTS {
+        tracing::warn!(target: "amux::models", verdict = "model_runner_reconnect_storm", runner = %id, connects = new.burst,
+            windows = new.windows.len(), "a model runner keeps reconnecting; jobs sent to it may be slow or lost");
+    }
+    let n = new.windows.len();
+    r.runners.insert(id.to_string(), new);
+    rehome_jobs(&mut r, id);
+    n
+}
+
+/// One window's stream closed. Its device's other windows stay online and take
+/// over its jobs. Returns how many windows are left.
+fn mark_stream_closed(id: &str, conn: u64) -> usize {
+    let mut r = lock();
+    let Some(run) = r.runners.get_mut(id) else { return 0 };
+    run.windows.retain(|(c, _)| *c != conn);
+    let left = run.windows.len();
+    if left == 0 {
+        run.last_seen = Instant::now();
+    }
+    rehome_jobs(&mut r, id);
+    left
+}
+
+/// Send each of this device's jobs whose window has gone to its newest open
+/// window. The page ignores a job it is already running, and the first answer
+/// wins, so a window that only lost its stream does no work twice.
+fn rehome_jobs(r: &mut Registry, id: &str) {
+    let Registry { runners, pending } = r;
+    let Some(run) = runners.get(id) else { return };
+    let Some((conn, tx)) = run.windows.last() else { return };
+    for (job, p) in pending.iter_mut().filter(|(_, p)| p.runner == id) {
+        if run.windows.iter().any(|(c, _)| *c == p.conn) {
+            continue;
+        }
+        let sent = tx.try_send(p.msg.clone()).is_ok();
+        if sent {
+            p.conn = *conn;
+        }
+        tracing::info!(target: "amux::models", verdict = "model_job_rehomed", runner = %id, job = %job, sent,
+            "the window holding this job closed; it went to another window");
     }
 }
 
-fn runner_tx(id: &str) -> Option<mpsc::Sender<Value>> {
-    lock().runners.get(id).and_then(|r| r.tx.clone())
+/// The newest open window of a device.
+fn runner_tx(id: &str) -> Option<(u64, mpsc::Sender<Value>)> {
+    lock().runners.get(id).and_then(|r| r.windows.last().cloned())
 }
 
 // ---------------------------------------------------------------------------
@@ -685,9 +741,9 @@ async fn runtime_snapshot() -> (Vec<RuntimeInfo>, Vec<Value>) {
     let mut runners: Vec<RuntimeInfo> = {
         let r = lock();
         r.runners.iter()
-            .filter(|(_, run)| run.tx.is_some() || now.duration_since(run.last_seen) < RUNNER_STALE)
+            .filter(|(_, run)| !run.windows.is_empty() || now.duration_since(run.last_seen) < RUNNER_STALE)
             .map(|(id, run)| RuntimeInfo {
-                id: id.clone(), kind: run.kind.clone(), label: run.label.clone(), available: run.tx.is_some(),
+                id: id.clone(), kind: run.kind.clone(), label: run.label.clone(), available: !run.windows.is_empty(),
                 installed: run.models.clone(), tasks: run.tasks.clone(), why: None,
                 age_s: now.duration_since(run.connected_at).as_secs(),
             })
@@ -1117,16 +1173,22 @@ async fn infer_openai(m: &ModelEntry, task: &str, input: &str, labels: &[String]
 
 /// Send a job to a runner and wait for its answer.
 async fn runner_job(runner: &str, msg: Value, timeout: Duration) -> Result<Value, String> {
-    let tx = runner_tx(runner).ok_or_else(|| no_runner_error(runner))?;
+    let (conn, tx) = runner_tx(runner).ok_or_else(|| no_runner_error(runner))?;
     let job = next_job_id();
-    let (otx, orx) = oneshot::channel();
-    lock().pending.insert(job.clone(), otx);
+    let (answer, orx) = oneshot::channel();
     let mut msg = msg;
     msg["type"] = json!("job");
     msg["job"] = json!(job);
+    lock().pending.insert(job.clone(), PendingJob { answer, runner: runner.to_string(), conn, msg: msg.clone() });
+    // A window that closed in between hands the job to another one: here if
+    // its stream was already gone, in mark_stream_closed if it goes later.
     if tx.send(msg).await.is_err() {
-        lock().pending.remove(&job);
-        return Err("the runner went away before it got the job".into());
+        let mut r = lock();
+        rehome_jobs(&mut r, runner);
+        if r.pending.get(&job).is_some_and(|p| p.conn == conn) {
+            r.pending.remove(&job);
+            return Err("the runner went away before it got the job".into());
+        }
     }
     match tokio::time::timeout(timeout, orx).await {
         Ok(Ok(v)) if v["ok"].as_bool() == Some(true) => Ok(v),
@@ -1478,20 +1540,50 @@ mod tests {
         assert_eq!(normalize_output("embed", &json!({"embedding": ["a"]})), None);
     }
 
+    fn window(conn: u64, tx: mpsc::Sender<Value>) -> Runner {
+        Runner { kind: "mac".into(), label: "m".into(), models: vec![], tasks: vec![], connected_at: Instant::now(),
+            last_seen: Instant::now(), windows: vec![(conn, tx)], burst: 0, burst_at: Instant::now() }
+    }
+
     #[tokio::test]
-    async fn an_old_stream_closing_does_not_take_the_reconnected_runner_offline() {
-        let (old_tx, _a) = mpsc::channel(1);
-        let (new_tx, _b) = mpsc::channel(1);
-        let entry = |conn, tx| Runner { kind: "browser".into(), label: "b".into(), models: vec![], tasks: vec![],
-            connected_at: Instant::now(), last_seen: Instant::now(), conn, tx: Some(tx) };
-        lock().runners.insert("t-re".into(), entry(1, old_tx));
-        // The window reconnects with the same id: the entry is replaced.
-        lock().runners.insert("t-re".into(), entry(2, new_tx));
-        // Then the first stream's guard runs.
-        assert!(!mark_stream_closed("t-re", 1), "the old connection must not touch the new entry");
-        assert!(runner_tx("t-re").is_some(), "the reconnected runner stays reachable");
-        assert!(mark_stream_closed("t-re", 2));
-        assert!(runner_tx("t-re").is_none());
-        lock().runners.remove("t-re");
+    async fn two_windows_of_one_app_stay_connected_side_by_side() {
+        let (tx1, mut rx1) = mpsc::channel(4);
+        let (tx2, _rx2) = mpsc::channel(4);
+        assert_eq!(add_window("t-two", window(1, tx1)), 1);
+        assert_eq!(add_window("t-two", window(2, tx2)), 2);
+        // The first window's stream is still open: the server did not end it,
+        // which is what made the two replace each other forever.
+        assert!(matches!(rx1.try_recv(), Err(mpsc::error::TryRecvError::Empty)), "the first stream must not be closed");
+        assert_eq!(runner_tx("t-two").unwrap().0, 2, "the newest window gets the work");
+        assert_eq!(mark_stream_closed("t-two", 2), 1);
+        assert_eq!(runner_tx("t-two").unwrap().0, 1, "the other window takes over");
+        assert_eq!(mark_stream_closed("t-two", 1), 0);
+        assert!(runner_tx("t-two").is_none());
+        lock().runners.remove("t-two");
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_window_closed_is_answered_by_the_other_window() {
+        let (tx1, mut rx1) = mpsc::channel(4);
+        let (tx2, mut rx2) = mpsc::channel(4);
+        add_window("t-job", window(1, tx1));
+        add_window("t-job", window(2, tx2));
+        let wait = tokio::spawn(async { runner_job("t-job", json!({"op": "run"}), Duration::from_secs(10)).await });
+        let first = rx2.recv().await.unwrap();
+        assert_eq!(first["type"], "job");
+        // The window holding it closes before it answers.
+        mark_stream_closed("t-job", 2);
+        let again = tokio::time::timeout(Duration::from_secs(2), rx1.recv()).await.expect("the job moves").unwrap();
+        assert_eq!(again["job"], first["job"]);
+        // With no window left it waits for the next one to connect.
+        mark_stream_closed("t-job", 1);
+        let (tx3, mut rx3) = mpsc::channel(4);
+        add_window("t-job", window(3, tx3));
+        let third = tokio::time::timeout(Duration::from_secs(2), rx3.recv()).await.expect("the job moves").unwrap();
+        assert_eq!(third["job"], first["job"]);
+        let answer = lock().pending.remove(first["job"].as_str().unwrap()).unwrap().answer;
+        answer.send(json!({"ok": true, "output": 1})).unwrap();
+        assert_eq!(wait.await.unwrap().unwrap()["output"], 1);
+        lock().runners.remove("t-job");
     }
 }
