@@ -207,7 +207,10 @@ fn spawn_in_background(worker: &str, id: &str, verdict_ok: &'static str) -> bool
                 Some(e) => { list[i]["error"] = json!(e); }
                 None => { if let Some(o) = list[i].as_object_mut() { o.remove("error"); } }
             }
-            let _ = save(&worker, &list);
+            if let Err(e) = save(&worker, &list) {
+                tracing::warn!(worker, id, error = %e, measured = true, n_considered = 1, verdict = "sidecar_record_save_failed",
+                    "a sidecar's start outcome could not be written to its record");
+            }
         } else if err_text.is_none() {
             // Deleted while it was starting: its terminal must not outlive it.
             sv::chat_terminal_kill(&key(&worker, &id)).await;
